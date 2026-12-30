@@ -1,0 +1,1706 @@
+defmodule FactoryHarnessUi.ModelCatalog do
+  @moduledoc """
+  Background cache of models available from each local planner harness.
+
+  A supervised `GenServer` (started after PubSub, before the Endpoint)
+  owns an ETS table that LiveViews read directly — reads never call this
+  process or a CLI, so a hanging harness can never block a page load, a
+  menu open, or a model change. Refreshes run outside the GenServer
+  process, query harnesses concurrently with a per-harness timeout, and
+  keep the last good list for a harness when a refresh fails. The last
+  good state persists to `<state_dir>/model_catalog.json` (via
+  `RuntimeConfig.atomic_write_private!/2`) and reloads at startup.
+
+  List sources are injectable for tests: pass `sources:` (a map of
+  harness => fun/0, fun/1, or a static result) to `start_link/1`, or set
+  the `:model_catalog_sources` application env. Automatic refresh is off
+  in the test environment (`config/test.exs`).
+  """
+
+  use GenServer
+
+  require Logger
+
+  alias FactoryHarnessUi.{Models, PlannerSelection, Reasoning, RuntimeConfig}
+
+  @pubsub FactoryHarnessUi.PubSub
+  @topic "model_catalog"
+  @version 1
+  @harnesses ["claude", "codex", "agy"]
+  @default_timeout_ms 15_000
+  @default_interval_ms 6 * 60 * 60 * 1000
+
+  @claude_fallback_models [
+    %{id: "fable", label: "Fable", default: false},
+    %{id: "opus", label: "Opus", default: false},
+    %{id: "sonnet", label: "Sonnet", default: false},
+    %{id: "haiku", label: "Haiku", default: false}
+  ]
+
+  # --- Public reads (ETS only; never call the GenServer or a CLI) ---
+
+  @doc "PubSub topic broadcast on when a refresh finishes."
+  def topic, do: @topic
+
+  def subscribe, do: Phoenix.PubSub.subscribe(@pubsub, @topic)
+
+  @doc """
+  Returns `%{harnesses: %{\"claude\" => entry, ...}, pi_installed: boolean}`.
+  An entry has `:installed`, `:models` (`id`/`label`/`default`),
+  `:default_model`, `:refreshed_at`, and `:last_error`. When the catalog
+  is not running, first-launch defaults are returned.
+  """
+  def snapshot(arg \\ [])
+
+  def snapshot([]), do: snapshot(__MODULE__)
+
+  def snapshot(opts) when is_list(opts) do
+    table =
+      Keyword.get(opts, :table) || Keyword.get(opts, :server) || Keyword.get(opts, :name) ||
+        __MODULE__
+
+    snapshot_from_table(table)
+  end
+
+  def snapshot(%{table: table}), do: snapshot_from_table(table)
+  def snapshot(table) when is_atom(table), do: snapshot_from_table(table)
+
+  def snapshot(_other), do: default_snapshot()
+
+  @doc "Alias for `snapshot/0`."
+  def catalog, do: snapshot()
+
+  @doc "Returns the catalog snapshot with harnesses keyed by name."
+  def harnesses, do: snapshot().harnesses
+
+  @doc "Returns one harness entry (defaults when unknown)."
+  def entry(harness, opts \\ []) do
+    snap = snapshot(opts)
+    Map.get(snap.harnesses, to_string(harness)) || default_entry(to_string(harness))
+  end
+
+  def get_entry(harness, opts \\ []), do: entry(harness, opts)
+
+  @doc "Models (`id`/`label`/`default`) offered by a harness from cache."
+  def models_for(harness, opts \\ []), do: entry(harness, opts).models
+
+  @doc "Whether the local `pi` CLI was found at the last check."
+  def pi_installed?(opts \\ []), do: snapshot(opts).pi_installed
+
+  defp snapshot_from_table(table) do
+    if table != nil and :ets.whereis(table) != :undefined do
+      harnesses =
+        Map.new(@harnesses, fn harness ->
+          case :ets.lookup(table, harness) do
+            [{^harness, entry}] -> {harness, entry}
+            [] -> {harness, default_entry(harness)}
+          end
+        end)
+
+      pi_installed =
+        case :ets.lookup(table, :meta) do
+          [{:meta, %{pi_installed: pi}}] -> pi == true
+          _ -> false
+        end
+
+      %{harnesses: harnesses, pi_installed: pi_installed}
+    else
+      default_snapshot()
+    end
+  rescue
+    _ -> default_snapshot()
+  end
+
+  @doc "The first-launch catalog used until a refresh succeeds."
+  def default_snapshot do
+    %{
+      harnesses: Map.new(@harnesses, &{&1, default_entry(&1)}),
+      pi_installed: false
+    }
+  end
+
+  @doc "First-launch entry for a harness."
+  def default_entry(harness) do
+    models = if harness == "claude", do: @claude_fallback_models, else: []
+
+    %{
+      harness: harness,
+      label: PlannerSelection.harness_name(harness),
+      installed: true,
+      models: models,
+      default_model: nil,
+      refreshed_at: nil,
+      last_error: nil
+    }
+  end
+
+  # --- Refresh triggers ---
+
+  @doc """
+  Starts a background refresh and returns `:ok` immediately. A request
+  while a refresh is already running joins it (no second refresh runs).
+  """
+  def refresh_async(server \\ __MODULE__)
+
+  def refresh_async(opts) when is_list(opts) do
+    server = Keyword.get(opts, :server) || Keyword.get(opts, :name) || __MODULE__
+    GenServer.cast(server, :refresh_async)
+    :ok
+  catch
+    :exit, _ -> :ok
+  end
+
+  def refresh_async(server) when is_atom(server) or is_pid(server) do
+    GenServer.cast(server, :refresh_async)
+    :ok
+  catch
+    :exit, _ -> :ok
+  end
+
+  @doc "Alias for `refresh_async/0`."
+  def rescan(server \\ __MODULE__), do: refresh_async(server)
+
+  @doc "Alias for `refresh_async/0`."
+  def trigger_refresh(server \\ __MODULE__), do: refresh_async(server)
+
+  @doc """
+  Runs a refresh and waits for it (joining an in-flight one). Returns
+  `:ok` on completion. Intended for tests and maintenance; page code
+  should use `refresh_async/0`.
+  """
+  def refresh(server \\ __MODULE__)
+
+  def refresh(opts) when is_list(opts) do
+    server = Keyword.get(opts, :server) || Keyword.get(opts, :name) || __MODULE__
+    GenServer.call(server, :refresh, :infinity)
+  catch
+    :exit, _ -> {:error, :not_running}
+  end
+
+  def refresh(server) when is_atom(server) or is_pid(server) do
+    GenServer.call(server, :refresh, :infinity)
+  catch
+    :exit, _ -> {:error, :not_running}
+  end
+
+  # --- GenServer ---
+
+  def start_link(opts \\ []) do
+    name = Keyword.get(opts, :name, __MODULE__)
+    GenServer.start_link(__MODULE__, opts, name: name)
+  end
+
+  @impl true
+  def init(opts) do
+    config = app_config()
+    merged = Keyword.merge(config, opts)
+
+    name = Keyword.get(merged, :name, __MODULE__)
+    table = Keyword.get(merged, :table) || default_table(name)
+
+    if :ets.whereis(table) != :undefined, do: :ets.delete(table)
+    :ets.new(table, [:named_table, :public, read_concurrency: true])
+
+    state_dir =
+      Keyword.get(merged, :state_dir) ||
+        Application.get_env(:factory_harness_ui, :state_dir) ||
+        RuntimeConfig.default_state_dir()
+
+    state_dir =
+      try do
+        RuntimeConfig.ensure_state_dir!(state_dir)
+      rescue
+        _ -> state_dir
+      end
+
+    loaded = load_persisted(state_dir)
+
+    entries =
+      Map.new(@harnesses, fn harness ->
+        {harness, Map.merge(default_entry(harness), Map.get(loaded, harness, %{}))}
+      end)
+
+    Enum.each(entries, fn {harness, entry} -> :ets.insert(table, {harness, entry}) end)
+
+    pi_installed = compute_pi_installed(merged)
+    :ets.insert(table, {:meta, %{pi_installed: pi_installed, refreshing: false}})
+
+    state = %{
+      table: table,
+      state_dir: state_dir,
+      sources: normalize_sources(Keyword.get(merged, :sources)),
+      fetcher: Keyword.get(merged, :fetcher) || Keyword.get(merged, :model_fetcher),
+      timeout_ms: timeout_opt(merged) || timeout_opt(config) || @default_timeout_ms,
+      interval_ms: interval_opt(merged, config),
+      auto_refresh: auto_refresh_opt(merged, config),
+      start_opts: merged,
+      refreshing: nil
+    }
+
+    schedule_refresh(state.interval_ms)
+    {:ok, state, {:continue, :maybe_auto_refresh}}
+  end
+
+  @impl true
+  def handle_continue(:maybe_auto_refresh, state) do
+    if state.auto_refresh do
+      {:noreply, start_refresh(state, [])}
+    else
+      {:noreply, state}
+    end
+  end
+
+  @impl true
+  def handle_cast(:refresh_async, state) do
+    {:noreply, start_refresh(state, [])}
+  end
+
+  @impl true
+  def handle_call(:refresh, from, state) do
+    {:noreply, start_refresh(state, [from])}
+  end
+
+  @impl true
+  def handle_info(:refresh_tick, state) do
+    schedule_refresh(state.interval_ms)
+    {:noreply, start_refresh(state, [])}
+  end
+
+  def handle_info({:model_catalog_refresh_done, ref, results}, state) do
+    case state.refreshing do
+      %{ref: ^ref, waiters: waiters} ->
+        entries = apply_results(state, results)
+        snap = snapshot_from_entries(state.table, entries, results.pi_installed)
+        persist(state, entries)
+
+        Phoenix.PubSub.broadcast(@pubsub, @topic, {:model_catalog_updated, snap})
+
+        Enum.each(waiters, &GenServer.reply(&1, :ok))
+        {:noreply, %{state | refreshing: nil}}
+
+      _ ->
+        {:noreply, state}
+    end
+  end
+
+  def handle_info(
+        {:DOWN, ref, :process, _pid, _reason},
+        %{refreshing: %{monitor: ref, waiters: waiters}} = state
+      ) do
+    :ets.insert(state.table, {:meta, %{pi_installed: current_pi(state.table), refreshing: false}})
+    Enum.each(waiters, &GenServer.reply(&1, {:error, :refresh_failed}))
+    {:noreply, %{state | refreshing: nil}}
+  end
+
+  def handle_info(_other, state), do: {:noreply, state}
+
+  defp current_pi(table) do
+    case :ets.lookup(table, :meta) do
+      [{:meta, %{pi_installed: pi}}] -> pi
+      _ -> false
+    end
+  end
+
+  defp default_table(name) when is_atom(name), do: name
+  defp default_table(_name), do: __MODULE__
+
+  defp schedule_refresh(interval) when is_integer(interval) and interval > 0 do
+    Process.send_after(self(), :refresh_tick, interval)
+  end
+
+  defp schedule_refresh(_), do: nil
+
+  defp start_refresh(%{refreshing: %{waiters: waiters} = refreshing} = state, new_waiters) do
+    %{state | refreshing: %{refreshing | waiters: waiters ++ new_waiters}}
+  end
+
+  defp start_refresh(state, waiters) do
+    parent = self()
+    ref = make_ref()
+    ctx = refresh_context(state)
+
+    {pid, monitor} =
+      spawn_monitor(fn ->
+        results = query_all(ctx)
+        send(parent, {:model_catalog_refresh_done, ref, results})
+      end)
+
+    :ets.insert(state.table, {:meta, %{pi_installed: current_pi(state.table), refreshing: true}})
+    %{state | refreshing: %{pid: pid, ref: ref, monitor: monitor, waiters: waiters}}
+  end
+
+  defp refresh_context(state) do
+    %{
+      harness: nil,
+      sources: Map.merge(env_sources(), state.sources),
+      fetcher: state.fetcher || env_fetcher(),
+      timeout_ms: state.timeout_ms,
+      state_dir: state.state_dir,
+      cd: Keyword.get(state.start_opts, :cd) || state.state_dir,
+      start_opts: state.start_opts
+    }
+  end
+
+  defp apply_results(state, results) do
+    now = DateTime.utc_now()
+
+    Map.new(@harnesses, fn harness ->
+      previous =
+        case :ets.lookup(state.table, harness) do
+          [{^harness, entry}] -> entry
+          [] -> default_entry(harness)
+        end
+
+      entry =
+        case Map.get(results.results, harness) do
+          {:ok, data} when is_map(data) ->
+            models = data.models || []
+
+            if models == [] do
+              %{previous | installed: true, last_error: "empty model list"}
+            else
+              default_model =
+                data.default_model ||
+                  case Enum.find(models, & &1.default) do
+                    %{id: id, label: label} -> %{id: id, label: label}
+                    _ -> nil
+                  end
+
+              %{
+                previous
+                | installed: true,
+                  models: models,
+                  default_model: default_model,
+                  refreshed_at: now,
+                  last_error: nil
+              }
+            end
+
+          {:error, reason, installed} ->
+            %{previous | installed: installed, last_error: sanitize_reason(reason)}
+
+          {:error, reason} ->
+            %{previous | last_error: sanitize_reason(reason)}
+
+          _ ->
+            previous
+        end
+
+      :ets.insert(state.table, {harness, entry})
+      {harness, entry}
+    end)
+    |> tap(fn _ ->
+      :ets.insert(state.table, {:meta, %{pi_installed: results.pi_installed, refreshing: false}})
+    end)
+  end
+
+  defp snapshot_from_entries(table, entries, pi_installed) do
+    _ = table
+    %{harnesses: entries, pi_installed: pi_installed}
+  end
+
+  # --- Refresh querying (runs in the worker process, not the GenServer) ---
+
+  defp query_all(ctx) do
+    results =
+      Task.async_stream(
+        @harnesses,
+        fn harness -> {harness, query_harness(harness, %{ctx | harness: harness})} end,
+        # Grace period beyond the per-harness deadline so the fetch's own
+        # timeout path (which kills its CLI port) runs before the stream
+        # kills the worker task.
+        timeout: ctx.timeout_ms + 1_000,
+        max_concurrency: length(@harnesses),
+        on_timeout: :kill_task
+      )
+      |> Enum.to_list()
+      |> Map.new(fn
+        {:ok, {harness, result}} -> {harness, result}
+        {:exit, _} -> {nil, nil}
+        other -> {nil, other}
+      end)
+      |> Map.delete(nil)
+
+    results =
+      Map.new(@harnesses, fn harness ->
+        {harness, Map.get(results, harness, {:error, :timeout})}
+      end)
+
+    %{results: results, pi_installed: compute_pi_installed(ctx.start_opts)}
+  end
+
+  defp query_harness(harness, ctx) do
+    source = Map.get(ctx.sources, harness)
+
+    cond do
+      source != nil ->
+        source
+        |> call_source(ctx)
+        |> normalize_source_result(harness)
+
+      ctx.fetcher != nil ->
+        ctx.fetcher
+        |> call_source(%{ctx | fetcher_call: :harness})
+        |> normalize_source_result(harness)
+
+      true ->
+        real_query(harness, ctx)
+    end
+  rescue
+    e -> {:error, sanitize_reason(Exception.message(e))}
+  catch
+    kind, value -> {:error, sanitize_reason("#{kind} #{inspect(value)}")}
+  end
+
+  defp call_source(source, _ctx) when is_function(source, 0), do: source.()
+
+  defp call_source(source, ctx) when is_function(source, 1) do
+    if Map.get(ctx, :fetcher_call) == :harness do
+      source.(ctx.harness)
+    else
+      source.(ctx)
+    end
+  end
+
+  defp call_source(source, _ctx) when is_function(source), do: {:error, :unparseable}
+
+  # Static (non-function) injection: the term itself is the result.
+  defp call_source(static, _ctx), do: static
+
+  defp normalize_source_result({:ok, {:ok, inner}}, harness),
+    do: normalize_source_result({:ok, inner}, harness)
+
+  defp normalize_source_result({:ok, output}, harness) when is_binary(output) do
+    case parse_for_harness(harness, output) do
+      {:ok, data} -> {:ok, data}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp normalize_source_result({:ok, %{models: models} = map}, _harness) do
+    default_model =
+      normalize_default_model(
+        Map.get(map, :default_model) || Map.get(map, "default_model") ||
+          Map.get(map, :default) || Map.get(map, "default")
+      )
+
+    {:ok, %{models: normalize_models(models), default_model: default_model}}
+  end
+
+  defp normalize_source_result({:ok, %{"models" => models} = map}, _harness) do
+    {:ok,
+     %{
+       models: normalize_models(models),
+       default_model:
+         normalize_default_model(Map.get(map, "default_model") || Map.get(map, :default_model))
+     }}
+  end
+
+  defp normalize_source_result({:ok, %{"data" => data}}, _harness) when is_list(data) do
+    {:ok, models_data(normalize_models(data))}
+  end
+
+  defp normalize_source_result({:ok, models}, _harness) when is_list(models) do
+    {:ok, models_data(normalize_models(models))}
+  end
+
+  defp normalize_source_result({:ok, _other}, _harness), do: {:error, :unparseable}
+  defp normalize_source_result(:not_installed, _harness), do: {:error, :not_installed, false}
+
+  defp normalize_source_result({:error, :not_installed}, _harness),
+    do: {:error, :not_installed, false}
+
+  defp normalize_source_result({:error, reason}, _harness), do: {:error, reason}
+
+  defp normalize_source_result(models, _harness) when is_list(models),
+    do: {:ok, models_data(normalize_models(models))}
+
+  defp normalize_source_result(_other, _harness), do: {:error, :unparseable}
+
+  defp models_data(models) do
+    default_model =
+      case Enum.find(models, & &1.default) do
+        %{id: id, label: label} -> %{id: id, label: label}
+        _ -> nil
+      end
+
+    %{models: models, default_model: default_model}
+  end
+
+  defp normalize_default_model(%{} = map) do
+    id = field(map, ["id", "value", "model"])
+    label = field(map, ["label", "displayName", "display_name", "name"]) || id
+
+    if is_binary(id) and id != "" and valid_model_id?(id) do
+      %{id: id, label: to_string(label)}
+    else
+      nil
+    end
+  end
+
+  defp normalize_default_model(_other), do: nil
+
+  defp normalize_models(models) when is_list(models) do
+    models
+    |> Enum.map(&normalize_model/1)
+    |> Enum.reject(&is_nil/1)
+    |> dedupe_models()
+  end
+
+  defp normalize_models(_other), do: []
+
+  defp normalize_model(entry) when is_map(entry) do
+    id = field(entry, ["id", "value", "model", "name"])
+    label = field(entry, ["label", "displayName", "display_name", "name", "title"]) || id
+
+    cond do
+      not is_binary(id) or id == "" ->
+        nil
+
+      not valid_model_id?(id) ->
+        nil
+
+      true ->
+        %{
+          id: id,
+          label: label |> to_string() |> String.trim() |> fallback_label(id),
+          default: truthy?(field(entry, ["default", "isDefault", "is_default", "default?"])),
+          reasoning_levels:
+            Reasoning.normalize_levels(field(entry, ["reasoning_levels", "reasoningLevels"]))
+        }
+    end
+  end
+
+  defp normalize_model(id) when is_binary(id) do
+    if valid_model_id?(id),
+      do: %{id: id, label: id, default: false, reasoning_levels: []},
+      else: nil
+  end
+
+  defp normalize_model(_other), do: nil
+
+  defp dedupe_models(models) do
+    {result, _seen} =
+      Enum.reduce(models, {[], MapSet.new()}, fn model, {acc, seen} ->
+        if MapSet.member?(seen, model.id) do
+          # Keep the first occurrence, but preserve a default flag.
+          acc =
+            if model.default do
+              Enum.map(acc, fn existing ->
+                if existing.id == model.id, do: %{existing | default: true}, else: existing
+              end)
+            else
+              acc
+            end
+
+          {acc, seen}
+        else
+          {[model | acc], MapSet.put(seen, model.id)}
+        end
+      end)
+
+    Enum.reverse(result)
+  end
+
+  # Returns the first present key's value (string or existing-atom key),
+  # which may legitimately be `false` or `nil`; missing keys yield nil.
+  defp field(map, keys) when is_map(map) do
+    Enum.reduce_while(keys, nil, fn key, _acc ->
+      atom_key =
+        cond do
+          is_atom(key) ->
+            key
+
+          is_binary(key) ->
+            try do
+              String.to_existing_atom(key)
+            rescue
+              _ -> nil
+            end
+
+          true ->
+            nil
+        end
+
+      cond do
+        Map.has_key?(map, key) -> {:halt, Map.get(map, key)}
+        atom_key != nil and Map.has_key?(map, atom_key) -> {:halt, Map.get(map, atom_key)}
+        true -> {:cont, nil}
+      end
+    end)
+  end
+
+  defp field(_map, _keys), do: nil
+
+  defp truthy?(value), do: value == true or value == "true"
+
+  defp fallback_label("", id), do: id
+
+  defp fallback_label(label, _id),
+    do: label |> String.replace(~r/[[:cntrl:]]/, " ") |> String.slice(0, 200)
+
+  defp valid_model_id?(id) when is_binary(id) do
+    PlannerSelection.validate("x:" <> id) == :ok
+  end
+
+  defp valid_model_id?(_other), do: false
+
+  defp sanitize_reason(reason) when is_atom(reason) do
+    reason
+    |> Atom.to_string()
+    |> String.replace("_", " ")
+    |> String.slice(0, 200)
+  end
+
+  defp sanitize_reason(reason) when is_binary(reason) do
+    reason
+    |> String.replace(~r/[[:cntrl:]]/, " ")
+    |> String.trim()
+    |> String.slice(0, 200)
+  end
+
+  defp sanitize_reason(reason), do: reason |> inspect() |> sanitize_reason()
+
+  # --- Real CLI listing sources ---
+
+  defp real_query(harness, ctx) do
+    exec_path = find_harness_executable(harness, ctx.start_opts)
+
+    cond do
+      exec_path == nil ->
+        {:error, :not_installed, false}
+
+      true ->
+        result =
+          try do
+            fetch_real(harness, exec_path, ctx)
+          rescue
+            e -> {:error, sanitize_reason(Exception.message(e))}
+          catch
+            kind, value -> {:error, sanitize_reason("#{kind} #{inspect(value)}")}
+          end
+
+        case result do
+          {:ok, data} -> {:ok, data}
+          {:error, reason} -> {:error, reason, true}
+        end
+    end
+  end
+
+  defp find_harness_executable(harness, opts) do
+    find_opts = Keyword.take(opts, [:home, :find_executable, :executable_file?])
+
+    FactoryHarnessUi.Runtime.PlannerRunner.find_cli_executable(harness, find_opts)
+  rescue
+    _ -> nil
+  end
+
+  defp compute_pi_installed(opts) do
+    cond do
+      is_boolean(Keyword.get(opts, :pi_installed)) ->
+        Keyword.get(opts, :pi_installed)
+
+      is_function(Keyword.get(opts, :pi_installed_fun)) ->
+        !!Keyword.get(opts, :pi_installed_fun).()
+
+      true ->
+        find_harness_executable("pi", opts_list(opts)) != nil
+    end
+  rescue
+    _ -> false
+  end
+
+  defp opts_list(opts) when is_list(opts), do: opts
+  defp opts_list(_other), do: []
+
+  defp fetch_real("claude", exec_path, ctx), do: fetch_claude(exec_path, ctx)
+  defp fetch_real("codex", exec_path, ctx), do: fetch_codex(exec_path, ctx)
+  defp fetch_real("agy", exec_path, ctx), do: fetch_agy(exec_path, ctx)
+  defp fetch_real(_other, _exec_path, _ctx), do: {:error, :unparseable}
+
+  @doc """
+  Lists Claude Code models via an `initialize` control request over
+  stream-json. Returns `{:ok, %{models: [...], default_model: ...}}`.
+  """
+  def fetch_claude(exec_path, ctx \\ %{})
+
+  def fetch_claude(exec_path, ctx) do
+    timeout = Map.get(ctx, :timeout_ms, @default_timeout_ms)
+    cd = Map.get(ctx, :cd) || safe_cd(ctx)
+
+    args = [
+      "-p",
+      "--input-format",
+      "stream-json",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--safe-mode",
+      "--no-session-persistence"
+    ]
+
+    port = open_port(exec_path, args, cd)
+
+    request = %{
+      "type" => "control_request",
+      "request_id" => "model-catalog",
+      "request" => %{"subtype" => "initialize"}
+    }
+
+    Port.command(port, Jason.encode!(request) <> "\n")
+
+    matcher = fn decoded ->
+      case claude_data(decoded) do
+        {:ok, data} -> {:match, {:ok, data}}
+        :error_response -> {:match, {:error, :unparseable}}
+        :continue -> :continue
+      end
+    end
+
+    await_match(port, "", deadline(timeout), matcher, true)
+  end
+
+  @doc """
+  Lists Codex models via `model/list` on `codex app-server`.
+  Returns `{:ok, %{models: [...], default_model: ...}}`.
+  """
+  def fetch_codex(exec_path, ctx \\ %{})
+
+  def fetch_codex(exec_path, ctx) do
+    timeout = Map.get(ctx, :timeout_ms, @default_timeout_ms)
+    cd = Map.get(ctx, :cd) || safe_cd(ctx)
+    deadline = deadline(timeout)
+    port = open_port(exec_path, ["app-server"], cd)
+
+    try do
+      send_rpc(port, %{
+        "jsonrpc" => "2.0",
+        "id" => 1,
+        "method" => "initialize",
+        "params" => %{
+          "clientInfo" => %{"name" => "factory-harness-ui", "version" => "1.0.0"},
+          "capabilities" => %{"experimentalApi" => true}
+        }
+      })
+
+      with {:ok, :ok} <-
+             await_match(
+               port,
+               "",
+               deadline,
+               fn decoded ->
+                 cond do
+                   decoded["id"] == 1 and match?(%{}, decoded["result"]) -> {:match, {:ok, :ok}}
+                   decoded["id"] == 1 -> {:match, {:error, :unparseable}}
+                   true -> :continue
+                 end
+               end,
+               false
+             ) do
+        send_rpc(port, %{"jsonrpc" => "2.0", "method" => "initialized", "params" => %{}})
+        fetch_codex_pages(port, deadline, nil, [], nil, 0)
+      end
+    after
+      kill_port(port)
+    end
+  end
+
+  defp fetch_codex_pages(_port, _deadline, _cursor, _acc, _default, page) when page >= 10 do
+    {:error, :unparseable}
+  end
+
+  defp fetch_codex_pages(port, deadline, cursor, acc, default_model, page) do
+    params = %{"cursor" => cursor, "includeHidden" => false, "limit" => 100}
+    send_rpc(port, %{"jsonrpc" => "2.0", "id" => 2, "method" => "model/list", "params" => params})
+
+    matcher = fn decoded ->
+      cond do
+        decoded["id"] != 2 ->
+          :continue
+
+        match?(%{"result" => %{"data" => _}}, decoded) ->
+          {:match, {:ok, decoded["result"]}}
+
+        true ->
+          {:match, {:error, :unparseable}}
+      end
+    end
+
+    case await_match(port, "", deadline, matcher, false) do
+      {:ok, result} ->
+        data = transform_codex_data(result)
+        acc = acc ++ data.models
+        default_model = default_model || data.default_model
+        next_cursor = result["nextCursor"]
+
+        if is_binary(next_cursor) and next_cursor != "" do
+          fetch_codex_pages(port, deadline, next_cursor, acc, default_model, page + 1)
+        else
+          {:ok, %{models: dedupe_models(acc), default_model: default_model}}
+        end
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  @doc """
+  Lists Antigravity models via `agy models`.
+  Returns `{:ok, %{models: [...], default_model: nil}}`.
+  """
+  def fetch_agy(exec_path, ctx \\ %{})
+
+  def fetch_agy(exec_path, ctx) do
+    timeout = Map.get(ctx, :timeout_ms, @default_timeout_ms)
+    cd = Map.get(ctx, :cd) || safe_cd(ctx)
+    port = open_port(exec_path, ["models"], cd)
+    collect_until_exit(port, "", deadline(timeout), {:ok, :agy})
+  end
+
+  defp collect_until_exit(port, acc, deadline_ms, {:ok, :agy}) do
+    remaining = deadline_ms - System.monotonic_time(:millisecond)
+
+    if remaining <= 0 do
+      kill_port(port)
+      {:error, :timeout}
+    else
+      receive do
+        {^port, {:data, chunk}} ->
+          collect_until_exit(port, acc <> chunk, deadline_ms, {:ok, :agy})
+
+        {^port, {:exit_status, 0}} ->
+          parse_agy_models(acc)
+
+        {^port, {:exit_status, _code}} ->
+          {:error, :exit_status}
+      after
+        remaining ->
+          kill_port(port)
+          {:error, :timeout}
+      end
+    end
+  end
+
+  # --- Parsers (public for fixture tests) ---
+
+  @doc """
+  Parses Claude Code stream-json output, extracting `models` from the
+  `initialize` control response. The `default` entry is reported as
+  `:default_model` rather than as a selectable model.
+  """
+  def parse_claude_models(output) when is_binary(output) do
+    output
+    |> String.split("\n")
+    |> Enum.find_value(fn line ->
+      case decode_json(line) do
+        {:ok, decoded} ->
+          case claude_data(decoded) do
+            {:ok, data} -> {:ok, data}
+            _ -> nil
+          end
+
+        _ ->
+          nil
+      end
+    end)
+    |> case do
+      {:ok, _data} = ok -> ok
+      nil -> {:error, :unparseable}
+    end
+  end
+
+  def parse_claude_models(_other), do: {:error, :unparseable}
+
+  defp claude_data(%{} = decoded) do
+    response = decoded["response"]
+
+    cond do
+      is_map(response) and response["subtype"] == "error" ->
+        :error_response
+
+      is_map(response) and is_map(response["response"]) and
+          is_list(response["response"]["models"]) ->
+        {:ok, transform_claude_models(response["response"]["models"])}
+
+      true ->
+        :continue
+    end
+  end
+
+  defp claude_data(_other), do: :continue
+
+  defp transform_claude_models(entries) do
+    default_entry = Enum.find(entries, &(is_map(&1) and &1["value"] == "default"))
+
+    models =
+      entries
+      |> Enum.reject(&(is_map(&1) and &1["value"] == "default"))
+      |> Enum.map(fn entry ->
+        id = entry["value"]
+        label = entry["displayName"] || id
+
+        %{
+          id: id,
+          label: label,
+          default:
+            is_map(default_entry) and is_binary(entry["resolvedModel"]) and
+              entry["resolvedModel"] == default_entry["resolvedModel"] and
+              entry["resolvedModel"] != ""
+        }
+      end)
+      |> normalize_models()
+
+    default_model =
+      if is_map(default_entry) do
+        resolved = default_entry["resolvedModel"]
+
+        label =
+          Enum.find_value(entries, fn entry ->
+            if is_map(entry) and entry["value"] != "default" and
+                 entry["resolvedModel"] == resolved and resolved not in [nil, ""],
+               do: entry["displayName"],
+               else: nil
+          end) ||
+            default_entry["displayName"] ||
+            resolved
+
+        if is_binary(resolved) and label do
+          %{id: resolved, label: label}
+        else
+          nil
+        end
+      end
+
+    %{models: models, default_model: default_model}
+  end
+
+  @doc """
+  Parses Codex app-server output, aggregating every `model/list` result
+  (`result.data`) found. Hidden models are skipped; `isDefault` models
+  become `:default_model`.
+  """
+  def parse_codex_models(output) when is_binary(output) do
+    results =
+      output
+      |> String.split("\n")
+      |> Enum.flat_map(fn line ->
+        case decode_json(line) do
+          {:ok, %{"result" => %{"data" => data}}} when is_list(data) -> [data]
+          _ -> []
+        end
+      end)
+
+    if results == [] do
+      {:error, :unparseable}
+    else
+      models =
+        results
+        |> List.flatten()
+        |> Enum.reject(&(is_map(&1) and &1["hidden"] == true))
+        |> Enum.map(fn entry ->
+          id = entry["model"] || entry["id"]
+          label = entry["displayName"] || id
+
+          %{
+            id: id,
+            label: label,
+            default: entry["isDefault"] == true,
+            reasoning_levels: codex_reasoning_levels(entry)
+          }
+        end)
+        |> normalize_models()
+
+      {:ok, models_data(models)}
+    end
+  end
+
+  def parse_codex_models(_other), do: {:error, :unparseable}
+
+  defp transform_codex_data(%{"data" => data}) when is_list(data) do
+    models =
+      data
+      |> Enum.reject(&(is_map(&1) and &1["hidden"] == true))
+      |> Enum.map(fn entry ->
+        id = entry["model"] || entry["id"]
+        label = entry["displayName"] || id
+
+        %{
+          id: id,
+          label: label,
+          default: entry["isDefault"] == true,
+          reasoning_levels: codex_reasoning_levels(entry)
+        }
+      end)
+      |> normalize_models()
+
+    models_data(models)
+  end
+
+  defp transform_codex_data(_other), do: %{models: [], default_model: nil}
+
+  defp codex_reasoning_levels(entry) when is_map(entry) do
+    case entry["supportedReasoningEfforts"] || entry[:supportedReasoningEfforts] do
+      list when is_list(list) ->
+        list
+        |> Enum.map(fn
+          %{"reasoningEffort" => effort} -> effort
+          %{reasoningEffort: effort} -> effort
+          effort when is_binary(effort) -> effort
+          _ -> nil
+        end)
+        |> Reasoning.normalize_levels()
+
+      _ ->
+        []
+    end
+  end
+
+  defp codex_reasoning_levels(_), do: []
+
+  @doc """
+  Parses `agy models` output: tab-separated `id<TAB>label` lines,
+  ignoring the leading "Fetching available models..." line.
+  """
+  def parse_agy_models(output) when is_binary(output) do
+    models =
+      output
+      |> String.split("\n")
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == "" or &1 == "Fetching available models..."))
+      |> Enum.map(fn line ->
+        case String.split(line, "\t", parts: 2) do
+          [id, label] -> %{id: String.trim(id), label: String.trim(label), default: false}
+          [single] -> %{id: single, label: single, default: false}
+        end
+      end)
+      |> Enum.reject(&String.contains?(&1.id, " "))
+      |> normalize_models()
+
+    if models == [],
+      do: {:error, :unparseable},
+      else: {:ok, %{models: models, default_model: nil}}
+  end
+
+  def parse_agy_models(_other), do: {:error, :unparseable}
+
+  defp parse_for_harness("claude", output), do: parse_claude_models(output)
+  defp parse_for_harness("codex", output), do: parse_codex_models(output)
+  defp parse_for_harness("agy", output), do: parse_agy_models(output)
+  defp parse_for_harness(_other, _output), do: {:error, :unparseable}
+
+  # --- Port helpers ---
+
+  # Receives newline-delimited JSON until `matcher` matches a decoded
+  # message. Kills the port on a terminal match (when `kill_on_match`)
+  # and on timeout, so no CLI process is left running.
+  defp await_match(port, buffer, deadline_ms, matcher, kill_on_match) do
+    remaining = deadline_ms - System.monotonic_time(:millisecond)
+
+    cond do
+      remaining <= 0 ->
+        kill_port(port)
+        {:error, :timeout}
+
+      true ->
+        receive do
+          {^port, {:data, chunk}} ->
+            # List.pop_at/2 returns {element, list}: the trailing partial
+            # line is the element, all complete lines are the list.
+            {partial, lines} =
+              (buffer <> chunk) |> String.split("\n") |> List.pop_at(-1)
+
+            case scan_lines(lines, matcher) do
+              {:match, value} ->
+                if kill_on_match, do: kill_port(port)
+                value
+
+              :continue ->
+                await_match(port, partial, deadline_ms, matcher, kill_on_match)
+            end
+
+          {^port, {:exit_status, _code}} ->
+            case scan_lines([buffer], matcher) do
+              {:match, value} -> value
+              :continue -> {:error, :unparseable}
+            end
+        after
+          remaining ->
+            kill_port(port)
+            {:error, :timeout}
+        end
+    end
+  end
+
+  defp scan_lines(lines, matcher) do
+    Enum.find_value(lines, :continue, fn line ->
+      case decode_json(line) do
+        {:ok, decoded} ->
+          case matcher.(decoded) do
+            {:match, value} -> {:match, value}
+            :continue -> nil
+          end
+
+        _ ->
+          nil
+      end
+    end)
+  end
+
+  defp open_port(exec_path, args, cd) do
+    Port.open(
+      {:spawn_executable, exec_path},
+      [:binary, :exit_status, :stderr_to_stdout, :use_stdio, {:args, args}, {:cd, cd}]
+    )
+  end
+
+  defp kill_port(port) when is_port(port) do
+    os_pid =
+      case Port.info(port, :os_pid) do
+        {:os_pid, pid} -> pid
+        _ -> nil
+      end
+
+    if is_integer(os_pid), do: kill_pid(os_pid, "TERM")
+
+    try do
+      Port.close(port)
+    catch
+      _, _ -> :ok
+    end
+
+    if is_integer(os_pid), do: kill_pid(os_pid, "KILL")
+    :ok
+  end
+
+  defp kill_port(_other), do: :ok
+
+  defp kill_pid(pid, signal) do
+    # The dash is required: `kill TERM <pid>` treats "TERM" as a process
+    # id and signals nothing, leaking the timed-out CLI process.
+    System.cmd("kill", ["-" <> signal, Integer.to_string(pid)], stderr_to_stdout: true)
+    :ok
+  rescue
+    _ -> :ok
+  end
+
+  defp send_rpc(port, message) do
+    Port.command(port, Jason.encode!(message) <> "\n")
+  end
+
+  defp decode_json(line) when is_binary(line) do
+    case Jason.decode(String.trim(line)) do
+      {:ok, decoded} when is_map(decoded) -> {:ok, decoded}
+      _ -> :error
+    end
+  end
+
+  defp deadline(timeout_ms), do: System.monotonic_time(:millisecond) + timeout_ms
+
+  defp safe_cd(ctx) do
+    dir = Map.get(ctx, :state_dir)
+
+    cond do
+      is_binary(dir) and File.dir?(dir) -> dir
+      true -> System.tmp_dir!()
+    end
+  end
+
+  # --- Persistence ---
+
+  defp catalog_path(state_dir), do: Path.join(state_dir, "model_catalog.json")
+
+  defp persist(state, entries) do
+    data = %{
+      "version" => @version,
+      "harnesses" => Map.new(entries, fn {harness, entry} -> {harness, serialize(entry)} end)
+    }
+
+    RuntimeConfig.atomic_write_private!(catalog_path(state.state_dir), Jason.encode!(data))
+    :ok
+  rescue
+    e ->
+      Logger.warning("ModelCatalog could not persist catalog: #{Exception.message(e)}")
+      {:error, e}
+  end
+
+  defp serialize(entry) do
+    %{
+      "installed" => entry.installed == true,
+      "models" =>
+        Enum.map(entry.models, fn m ->
+          %{
+            "id" => m.id,
+            "label" => m.label,
+            "default" => m.default == true,
+            "reasoning_levels" => Reasoning.normalize_levels(Map.get(m, :reasoning_levels, []))
+          }
+        end),
+      "default_model" =>
+        case entry.default_model do
+          %{id: id, label: label} -> %{"id" => id, "label" => label}
+          _ -> nil
+        end,
+      "refreshed_at" =>
+        case entry.refreshed_at do
+          %DateTime{} = dt -> DateTime.to_iso8601(dt)
+          _ -> nil
+        end,
+      "last_error" => entry.last_error
+    }
+  end
+
+  defp load_persisted(state_dir) do
+    case File.read(catalog_path(state_dir)) do
+      {:ok, content} ->
+        case Jason.decode(content) do
+          {:ok, %{"version" => @version, "harnesses" => harnesses}} when is_map(harnesses) ->
+            Map.new(@harnesses, fn harness ->
+              {harness, deserialize(Map.get(harnesses, harness))}
+            end)
+            |> Enum.reject(fn {_h, entry} -> entry == %{} end)
+            |> Map.new()
+
+          _ ->
+            %{}
+        end
+
+      _ ->
+        %{}
+    end
+  rescue
+    _ -> %{}
+  end
+
+  defp deserialize(%{} = raw) do
+    entry = %{}
+    entry = put_if(entry, :installed, if(is_boolean(raw["installed"]), do: raw["installed"]))
+    entry = put_if(entry, :models, normalize_models(raw["models"] || []))
+
+    entry =
+      put_if(
+        entry,
+        :default_model,
+        normalize_default_model(raw["default_model"])
+      )
+
+    entry = put_if(entry, :refreshed_at, parse_time(raw["refreshed_at"]))
+    entry = put_if(entry, :last_error, sanitize_or_nil(raw["last_error"]))
+    entry
+  end
+
+  defp deserialize(_other), do: %{}
+
+  defp put_if(map, _key, nil), do: map
+  defp put_if(map, key, false) when key == :installed, do: Map.put(map, key, false)
+  defp put_if(map, key, value), do: Map.put(map, key, value)
+
+  defp parse_time(value) when is_binary(value) do
+    case DateTime.from_iso8601(value) do
+      {:ok, dt, _offset} -> dt
+      _ -> nil
+    end
+  end
+
+  defp parse_time(_other), do: nil
+
+  defp sanitize_or_nil(nil), do: nil
+
+  defp sanitize_or_nil(value) when is_binary(value) do
+    case sanitize_reason(value) do
+      "" -> nil
+      sanitized -> sanitized
+    end
+  end
+
+  defp sanitize_or_nil(_other), do: nil
+
+  # --- Config helpers ---
+
+  defp app_config do
+    case Application.get_env(:factory_harness_ui, :model_catalog, []) do
+      opts when is_list(opts) -> opts
+      _ -> []
+    end
+  end
+
+  defp env_sources do
+    Application.get_env(:factory_harness_ui, :model_catalog_sources)
+    |> normalize_sources()
+  end
+
+  defp env_fetcher do
+    Application.get_env(:factory_harness_ui, :model_catalog_fetcher) ||
+      Application.get_env(:factory_harness_ui, :model_catalog_fun)
+  end
+
+  defp normalize_sources(nil), do: %{}
+
+  defp normalize_sources(map) when is_map(map) do
+    Map.new(map, fn {harness, source} -> {to_string(harness), source} end)
+  end
+
+  defp normalize_sources(_other), do: %{}
+
+  defp timeout_opt(opts) do
+    Keyword.get(opts, :timeout_ms) || Keyword.get(opts, :refresh_timeout_ms) ||
+      Keyword.get(opts, :source_timeout_ms)
+  end
+
+  defp interval_opt(opts, config) do
+    interval =
+      Keyword.get(opts, :refresh_interval_ms) || Keyword.get(opts, :interval_ms) ||
+        Keyword.get(config, :refresh_interval_ms) || Keyword.get(config, :interval_ms) ||
+        @default_interval_ms
+
+    if interval == false or interval == nil, do: nil, else: interval
+  end
+
+  defp auto_refresh_opt(opts, config) do
+    cond do
+      Keyword.has_key?(opts, :auto_refresh) -> Keyword.get(opts, :auto_refresh) != false
+      Keyword.has_key?(config, :auto_refresh) -> Keyword.get(config, :auto_refresh) != false
+      true -> Application.get_env(:factory_harness_ui, :model_catalog_auto_refresh, true) != false
+    end
+  end
+
+  # --- Menu data (pure) ---
+
+  @doc """
+  Builds the planner menu groups for `selected_value` from a catalog
+  snapshot (or the live cache when omitted). See the Planner Model
+  Detail spec: local harness groups with a leading "Default model"
+  entry, missing/uninstalled selections kept visible, and a final
+  Workhorse group via Pi ending in "Other workhorse model…".
+  """
+  def menu_groups(selected_value, snapshot_input \\ nil)
+
+  def menu_groups(selected_value, nil), do: menu_groups(selected_value, snapshot())
+
+  def menu_groups(selected_value, snapshot_input) do
+    {harness_entries, pi_installed} = normalize_snapshot_input(snapshot_input)
+    selection = PlannerSelection.parse!(selected_value)
+    selected_value = PlannerSelection.build(selection.harness, selection.model)
+
+    local_groups =
+      Enum.map(@harnesses, fn harness ->
+        entry = Map.get(harness_entries, harness) || default_entry(harness)
+        installed = entry[:installed] != false
+        is_selected_harness = selection.harness == harness
+
+        if installed or is_selected_harness do
+          local_group(harness, entry, selection, selected_value)
+        else
+          nil
+        end
+      end)
+      |> Enum.reject(&is_nil/1)
+
+    local_groups ++ [workhorse_group(selection, selected_value, pi_installed)]
+  end
+
+  defp local_group(harness, entry, selection, selected_value) do
+    installed = entry[:installed] != false
+    is_selected_harness = selection.harness == harness
+    models = entry[:models] || []
+    model_ids = MapSet.new(Enum.map(models, & &1.id))
+
+    default_label =
+      case entry[:default_model] do
+        %{label: label} when is_binary(label) and label != "" ->
+          "Default model (#{label})"
+
+        _ ->
+          "Default model · " <> PlannerSelection.harness_name(harness)
+      end
+
+    default_option = %{
+      value: harness,
+      label: default_label,
+      model: nil,
+      default: true,
+      missing: false,
+      not_installed: false
+    }
+
+    model_options =
+      Enum.map(models, fn model ->
+        %{
+          value: PlannerSelection.build(harness, model.id),
+          label: model.label,
+          model: model.id,
+          default: model.default == true,
+          missing: false,
+          not_installed: false
+        }
+      end)
+
+    missing_options =
+      if is_selected_harness and selection.model != nil and
+           not MapSet.member?(model_ids, selection.model) do
+        [
+          %{
+            value: selected_value,
+            label: "#{humanize_model_id(selection.model)} (not in current list)",
+            model: selection.model,
+            default: false,
+            missing: true,
+            not_installed: false
+          }
+        ]
+      else
+        []
+      end
+
+    options =
+      ([default_option] ++ missing_options ++ model_options)
+      |> Enum.map(fn option ->
+        if not installed and is_selected_harness and option.value == selected_value do
+          %{option | label: option.label <> " · not installed", not_installed: true}
+        else
+          option
+        end
+      end)
+
+    %{
+      harness: harness,
+      heading: PlannerSelection.harness_name(harness),
+      installed: installed,
+      disabled: false,
+      options: options
+    }
+  end
+
+  defp workhorse_group(selection, selected_value, pi_installed) do
+    heading = if pi_installed, do: "Workhorse (via Pi)", else: "Workhorse (requires Pi)"
+
+    presets =
+      workhorse_presets()
+      |> Enum.map(fn preset ->
+        %{
+          value: preset.value,
+          label: preset.label,
+          model: preset.model,
+          default: false,
+          missing: false,
+          not_installed: false,
+          preset: true
+        }
+      end)
+
+    preset_values = MapSet.new(Enum.map(presets, & &1.value))
+
+    missing_options =
+      if selection.harness == "pi" and selection.model != nil and
+           not MapSet.member?(preset_values, selected_value) do
+        [
+          %{
+            value: selected_value,
+            label: "#{humanize_model_id(selection.model)} (not in current list)",
+            model: selection.model,
+            default: false,
+            missing: true,
+            not_installed: false,
+            preset: false
+          }
+        ]
+      else
+        []
+      end
+
+    other_option = %{
+      value: PlannerSelection.other_workhorse_sentinel(),
+      label: "Other workhorse model…",
+      model: nil,
+      default: false,
+      missing: false,
+      not_installed: false,
+      other: true
+    }
+
+    %{
+      harness: "pi",
+      heading: heading,
+      installed: pi_installed,
+      disabled: not pi_installed,
+      options: presets ++ missing_options ++ [other_option]
+    }
+  end
+
+  @doc """
+  Workhorse presets offered in the planner menu: the de-duplicated
+  union of the existing builder/reviewer presets that run on OpenRouter.
+  """
+  def workhorse_presets do
+    Models.standard()
+    |> Enum.filter(&(&1.route == :openrouter))
+    |> Enum.uniq_by(& &1.id)
+    |> Enum.map(fn entry ->
+      %{
+        id: entry.id,
+        label: entry.short_label,
+        model: "openrouter/" <> entry.id,
+        value: "pi:openrouter/" <> entry.id
+      }
+    end)
+  end
+
+  @doc """
+  A fingerprint of the menu-relevant catalog contents (models,
+  installed flags, Pi availability), excluding refresh timestamps and
+  errors. LiveViews use it to re-render menus only when they change.
+  """
+  def fingerprint(snapshot_input \\ nil)
+
+  def fingerprint(nil), do: fingerprint(snapshot())
+
+  def fingerprint(snapshot_input) do
+    {entries, pi_installed} = normalize_snapshot_input(snapshot_input)
+
+    relevant =
+      Map.new(@harnesses, fn harness ->
+        entry = Map.get(entries, harness) || default_entry(harness)
+
+        {harness,
+         %{
+           installed: entry[:installed] != false,
+           models: entry[:models] || [],
+           default_model: entry[:default_model]
+         }}
+      end)
+
+    :erlang.phash2(%{harnesses: relevant, pi_installed: pi_installed})
+  end
+
+  defp normalize_snapshot_input(nil), do: normalize_snapshot_input(snapshot())
+
+  defp normalize_snapshot_input(%{harnesses: harnesses} = snap) when is_map(harnesses) do
+    pi = Map.get(snap, :pi_installed) || Map.get(snap, "pi_installed")
+    {normalize_entries(harnesses), pi == true}
+  end
+
+  defp normalize_snapshot_input(%{"harnesses" => harnesses} = snap) when is_map(harnesses) do
+    pi = Map.get(snap, "pi_installed") || Map.get(snap, :pi_installed)
+    {normalize_entries(harnesses), pi == true}
+  end
+
+  defp normalize_snapshot_input(%{} = snap) do
+    pi_entry = snap["pi"] || snap[:pi]
+
+    pi =
+      snap["pi_installed"] || snap[:pi_installed] || (is_map(pi_entry) && pi_entry["installed"])
+
+    entries =
+      Map.new(@harnesses, fn harness ->
+        {harness, normalize_entry(harness, fetch_key(snap, harness))}
+      end)
+
+    {entries, pi == true}
+  end
+
+  defp normalize_snapshot_input(entries) when is_list(entries) do
+    map =
+      Map.new(entries, fn entry ->
+        harness = field(entry, ["harness", "id", "name"]) || "claude"
+        {to_string(harness), entry}
+      end)
+
+    normalize_snapshot_input(map)
+  end
+
+  defp normalize_snapshot_input(_other), do: normalize_snapshot_input(snapshot())
+
+  defp normalize_entries(map) do
+    Map.new(@harnesses, fn harness ->
+      {harness, normalize_entry(harness, fetch_key(map, harness))}
+    end)
+  end
+
+  defp fetch_key(map, string_key) when is_map(map) do
+    case field(map, [string_key]) do
+      nil ->
+        try do
+          Map.get(map, String.to_existing_atom(string_key))
+        rescue
+          _ -> nil
+        end
+
+      value ->
+        value
+    end
+  end
+
+  defp fetch_key(_map, _key), do: nil
+
+  defp normalize_entry(harness, nil), do: default_entry(harness)
+
+  defp normalize_entry(harness, %{} = raw) do
+    base = default_entry(harness)
+
+    %{
+      base
+      | installed: field(raw, ["installed"]) != false,
+        models: normalize_models(field(raw, ["models"]) || base.models),
+        default_model:
+          normalize_default_model(
+            field(raw, ["default_model", "defaultModel"]) || raw[:default_model]
+          )
+    }
+  rescue
+    _ -> default_entry(harness)
+  end
+
+  defp normalize_entry(harness, _other), do: default_entry(harness)
+
+  @doc "Humanizes a model ID for display when no catalog label exists."
+  def humanize_model_id(model) when is_binary(model) do
+    model
+    |> String.replace_prefix("openrouter/", "")
+    |> String.split("/")
+    |> List.last()
+    |> humanize_segment()
+  end
+
+  def humanize_model_id(_other), do: "Default model"
+
+  defp humanize_segment(segment) when is_binary(segment) and segment != "" do
+    case String.first(segment) do
+      first
+      when first in [
+             "a",
+             "b",
+             "c",
+             "d",
+             "e",
+             "f",
+             "g",
+             "h",
+             "i",
+             "j",
+             "k",
+             "l",
+             "m",
+             "n",
+             "o",
+             "p",
+             "q",
+             "r",
+             "s",
+             "t",
+             "u",
+             "v",
+             "w",
+             "x",
+             "y",
+             "z"
+           ] ->
+        String.upcase(first) <> String.slice(segment, 1..-1//1)
+
+      _ ->
+        segment
+    end
+  rescue
+    _ -> segment
+  end
+
+  defp humanize_segment(segment), do: segment
+end

@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Zero-env local launcher for Factory Harness UI.
+# Runs in :prod mode by default so LiveView never hot-reloads and wipes active UI state.
+
+ROOT_DIR="$(CDPATH="" cd -- "$(dirname -- "$0")/.." && pwd)"
+cd "$ROOT_DIR"
+
+export MIX_ENV=prod
+
+STATE_DIR="${FACTORY_HARNESS_UI_STATE_DIR:-${HOME:-/tmp}/.local/state/factory-harness-ui}"
+mkdir -p "$STATE_DIR"
+chmod 700 "$STATE_DIR" 2>/dev/null || true
+PID_FILE="$STATE_DIR/factory-ui.pid"
+
+write_pid() {
+  # Tag the VM so restarts can distinguish checkouts and state directories.
+  local instance
+  instance="$(printf '%s\0%s' "$(pwd -P)" "$STATE_DIR" | base64 | tr -d '[:space:]')"
+  export ERL_AFLAGS="-factory_ui_instance $instance ${ERL_AFLAGS:-}"
+  printf '%s\n' "$$" > "$PID_FILE"
+}
+
+RELEASE_BIN="$ROOT_DIR/_build/prod/rel/factory_harness_ui/bin/factory_harness_ui"
+if [ -x "$RELEASE_BIN" ]; then
+  write_pid
+  exec "$RELEASE_BIN" start
+fi
+
+# Ensure Mix can locate Hex/Rebar even when launched with an isolated HOME (e.g. env -i HOME=/tmp/...).
+if [ -z "${MIX_HOME:-}" ]; then
+  if ! ls "${HOME:-/nonexistent}/.mix/archives"/hex-* >/dev/null 2>&1; then
+    LOGIN_USER="$(id -un 2>/dev/null || true)"
+    REAL_HOME=""
+    if [ -n "$LOGIN_USER" ]; then
+      REAL_HOME="$(eval echo "~$LOGIN_USER" 2>/dev/null || true)"
+    fi
+    if [ -n "$REAL_HOME" ] && ls "$REAL_HOME/.mix/archives"/hex-* >/dev/null 2>&1; then
+      export MIX_HOME="$REAL_HOME/.mix"
+      export HEX_HOME="${HEX_HOME:-$REAL_HOME/.hex}"
+    else
+      mix local.hex --force --if-missing
+      mix local.rebar --force --if-missing
+    fi
+  fi
+fi
+
+if [ ! -d "$ROOT_DIR/deps" ]; then
+  echo "Fetching production dependencies..."
+  mix deps.get --only prod
+fi
+
+mix compile
+
+need_assets=0
+MANIFEST="$ROOT_DIR/priv/static/cache_manifest.json"
+if [ ! -f "$MANIFEST" ]; then
+  need_assets=1
+elif [ -n "$(find "$ROOT_DIR/assets" "$ROOT_DIR/priv/static/fonts" -type f -newer "$MANIFEST" 2>/dev/null | head -n 1)" ]; then
+  need_assets=1
+fi
+
+if [ "$need_assets" -eq 1 ]; then
+  echo "Building and digesting production assets..."
+  mix assets.setup
+  mix assets.deploy
+fi
+
+write_pid
+exec mix phx.server

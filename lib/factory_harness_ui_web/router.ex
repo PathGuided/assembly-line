@@ -1,0 +1,66 @@
+defmodule FactoryHarnessUiWeb.Router do
+  use FactoryHarnessUiWeb, :router
+
+  pipeline :browser do
+    plug :accepts, ["html"]
+    plug :fetch_session
+    plug :fetch_live_flash
+    plug :put_root_layout, html: {FactoryHarnessUiWeb.Layouts, :root}
+    plug :protect_from_forgery
+    plug :put_secure_browser_headers
+  end
+
+  pipeline :api do
+    plug :accepts, ["json"]
+  end
+
+  scope "/", FactoryHarnessUiWeb do
+    pipe_through :api
+    post "/internal/embeddings", InternalEmbeddingController, :create, log: false
+    get "/api/v1/workspaces/:workspace_id/*path", LocalSearchController, :proxy, log: false
+    post "/api/v1/workspaces/:workspace_id/*path", LocalSearchController, :proxy, log: false
+  end
+
+  pipeline :design_assets do
+    plug :put_secure_browser_headers
+  end
+
+  scope "/", FactoryHarnessUiWeb do
+    pipe_through :design_assets
+
+    get "/workspaces/:workspace_id/design-systems/:slug/assets/*path",
+        DesignAssetController,
+        :system
+
+    get "/workspaces/:workspace_id/design-revisions/:id/preview", DesignAssetController, :revision
+    get "/workspaces/:workspace_id/design-variants/:id/preview", DesignAssetController, :variant
+
+    get "/workspaces/:workspace_id/design-components/:slug/preview",
+        DesignAssetController,
+        :component
+
+    get "/workspaces/:workspace_id/design-fonts/:filename", DesignAssetController, :font
+
+    get "/workspaces/:workspace_id/threads/:thread_id/design-assets/*path",
+        DesignAssetController,
+        :show
+  end
+
+  scope "/", FactoryHarnessUiWeb do
+    pipe_through :browser
+
+    post "/auth/pathguided", CloudAuthController, :start, log: false
+    get "/auth/callback", CloudAuthController, :callback, log: false
+    get "/shared-attachments/:id", SharedAttachmentController, :show, log: false
+
+    live "/", ThreadLive, :index
+    live "/accounts", ThreadLive, :accounts
+    live "/models", ThreadLive, :models
+    live "/workspaces/:workspace_id", ThreadLive, :workspace
+    live "/workspaces/:workspace_id/design-systems", DesignSystemsLive, :index
+    live "/workspaces/:workspace_id/design-systems/:slug", DesignSystemsLive, :show
+    live "/workspaces/:workspace_id/epics", ThreadLive, :epics
+    live "/workspaces/:workspace_id/epics/:epic_slug", ThreadLive, :epic
+    live "/workspaces/:workspace_id/threads/:thread_id", ThreadLive, :thread
+  end
+end

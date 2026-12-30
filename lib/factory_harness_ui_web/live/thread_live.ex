@@ -1,0 +1,6756 @@
+defmodule FactoryHarnessUiWeb.ThreadLive do
+  @moduledoc """
+  Main Slack-like Phoenix LiveView shell for Factory Harness UI.
+
+  Routes:
+  - `/`
+  - `/workspaces/:workspace_id`
+  - `/workspaces/:workspace_id/threads/:thread_id`
+  """
+  use FactoryHarnessUiWeb, :live_view
+
+  alias FactoryHarnessUi.{
+    CloudAuth,
+    Credentials,
+    DesignArtifacts,
+    Epics,
+    LocalEnv,
+    ModelCatalog,
+    ModelPreferences,
+    Models,
+    PlannerSelection,
+    Reasoning,
+    Search,
+    SpecFiles,
+    Threads,
+    UtilityModel,
+    Workspaces
+  }
+
+  alias FactoryHarnessUi.LocalSearch.{IndexManager, Settings}
+  alias FactoryHarnessUi.Sync.{Attachments, Connection, DocBridge, Events, Link, RunMirror}
+  alias FactoryHarnessUi.Threads.Thread
+
+  alias FactoryHarnessUiWeb.ThreadLive.{
+    Components,
+    DesignStudio,
+    EpicComponents,
+    Helpers,
+    ModelComponents,
+    RunThreadComponents,
+    SearchComponents,
+    SharedComponents,
+    ThreadTypeComponents
+  }
+
+  @impl true
+  def mount(_params, _session, socket) do
+    socket =
+      socket
+      |> assign(:page_title, "Factory Harness")
+      |> assign(:github_user, %{authenticated: false, login: nil, source: nil})
+      |> assign(:planning_clis, %{})
+      |> assign(:credential_statuses, [])
+      |> assign(:storage_description, "")
+      |> assign(:editing_credential_provider, nil)
+      |> assign(:credential_error, nil)
+      |> assign(:workspaces, [])
+      |> assign(:active_workspace, nil)
+      |> assign(:cloud_account, CloudAuth.account())
+      |> assign(:cloud_busy, false)
+      |> assign(:shared_presence, %{})
+      |> assign(:shared_status, :syncing)
+      |> assign(:shared_queued, 0)
+      |> assign(:shared_typing, %{})
+      |> assign(:shared_reactions, %{})
+      |> assign(:shared_attachments, [])
+      |> assign(:shared_attachment_candidates, [])
+      |> assign(:shared_last_typed_at, nil)
+      |> assign(:shared_trace, [])
+      |> assign(:shared_run_topic, nil)
+      |> assign(:shared_run_key, nil)
+      |> assign(:shared_run_control, nil)
+      |> assign(:threads, [])
+      |> assign(:active_thread, nil)
+      |> assign(:messages, [])
+      |> assign(:runs, [])
+      |> assign(:latest_run, nil)
+      |> assign(:verifications, [])
+      |> assign(:verifications_by_id, %{})
+      |> assign(:verifications_by_run_id, %{})
+      |> assign(:latest_verification, nil)
+      |> assign(:verification_active?, false)
+      |> assign(:sidebar_verification_id, nil)
+      |> assign(:verification_drawer_tab, :structured)
+      |> assign(:verification_plan_json, "")
+      |> assign(:verification_plan_saved_json, "")
+      |> assign(:verification_plan_error, nil)
+      |> assign(:checkout_info, nil)
+      |> assign(:spec_files, [])
+      |> assign(:new_shared_note_revision, nil)
+      |> assign(:spec_content, nil)
+      |> assign(:spec_ready?, false)
+      |> assign(:planner_active?, false)
+      |> assign(:run_active?, false)
+      |> assign(:view_mode, :thread)
+      |> assign(:needs_filter, false)
+      |> assign(:type_filter, "all")
+      |> assign(:source_thread, nil)
+      |> assign(:spawned_threads, [])
+      |> DesignStudio.reset()
+      |> assign(:design_package, nil)
+      |> assign(:design_path_input, "")
+      |> assign(:editing_design_path?, false)
+      |> assign(:design_preview_screen_id, nil)
+      |> assign(:design_preview_viewport, "1280")
+      |> assign(:design_brief_open?, false)
+      |> assign(:new_note_open?, false)
+      |> assign(:new_note_name, "")
+      |> assign(:new_note_error, nil)
+      |> assign(:handoff_modal_open, false)
+      |> assign(:handoff_target_type, "spec")
+      |> assign(:handoff_form, %{})
+      |> assign(:handoff_artifacts, [])
+      |> assign(:handoff_error, nil)
+      |> assign(:handoff_summary_dirty?, false)
+      |> assign(:handoff_synthesis_status, :idle)
+      |> assign(:handoff_utility_workspace, nil)
+      |> assign(:handoff_synthesis_fallback_reason, nil)
+      |> assign(:handoff_pending_summary, nil)
+      |> assign(:handoff_synthesis_token, 0)
+      |> assign(:epics, [])
+      |> assign(:epic_rollups, [])
+      |> assign(:epics_filter, "all")
+      |> assign(:active_epic_view, nil)
+      |> assign(:epic_tab, :status)
+      |> assign(:selected_lineage_node_id, nil)
+      |> assign(:editing_epic_goal?, false)
+      |> assign(:epic_goal_input, "")
+      |> assign(:attach_thread_menu_open?, false)
+      |> assign(:unassigned_threads, [])
+      |> assign(:new_epic_modal_open, false)
+      |> assign(:new_epic_form, %{"title" => "", "slug" => "", "goal" => ""})
+      |> assign(:new_epic_error, nil)
+      |> assign(:epic_picker_open?, false)
+      |> assign(:epic_picker_query, "")
+      |> assign(:lineage_chain, [])
+      |> reset_spawn_epic_modal()
+      |> assign(:inspector_handoff_id, nil)
+      |> assign(:pending_new_thread_epic_id, nil)
+      |> assign(:drafting_pr_copy?, false)
+      |> assign(:pr_draft_token, 0)
+      |> assign(:show_workspace_modal, false)
+      |> assign(:workspace_form, %{"name" => "", "repo_path" => ""})
+      |> assign(:workspace_error, nil)
+      |> assign(:new_thread_form, %{})
+      |> assign(:new_thread_error, nil)
+      |> assign(:composer_body, "")
+      |> assign(:composer_mode, :plan)
+      |> assign(:show_compact_models, false)
+      |> assign(:sidebar_mode, nil)
+      |> assign(:sidebar_file, nil)
+      |> assign(:sidebar_run_id, nil)
+      |> assign(:pane_checkout_info, nil)
+      |> assign(:url_run_id, nil)
+      |> assign(:focus_run_on_open, false)
+      |> assign(:focus_run_card_id, nil)
+      |> assign(:auto_open_run_id, nil)
+      |> assign(:auto_open_file, nil)
+      |> assign(:pending_scroll_target, nil)
+      |> assign(:browser_request, nil)
+      |> assign(:search_scope, "all")
+      |> assign(:search_preview, nil)
+      |> assign(:repository_notice, nil)
+      |> assign(:search_settings, false)
+      |> assign(:search_query, "")
+      |> assign(:search_results, [])
+      |> assign(:search_mode, :keyword)
+      |> assign(:search_loading, false)
+      |> assign(:search_loading_visible, false)
+      |> assign(:search_loading_token, 0)
+      |> assign(:search_error, nil)
+      |> assign(:search_status, nil)
+      |> assign(:search_token, 0)
+      |> assign(:search_active_key, nil)
+      |> assign(:search_timer, nil)
+      |> assign(:search_submitted?, false)
+      |> assign(:search_starting_status, nil)
+      |> assign(:search_rerun_flags, %{indexing: false, model: false})
+      |> assign(:search_pending_rerun, false)
+      |> assign(:pr_form_location, :channel)
+      |> assign(:builder_body, "")
+      |> assign(:builder_mode, "steer")
+      |> assign(:builder_error, nil)
+      |> assign(:now, DateTime.utc_now())
+      |> assign(:editor_new?, false)
+      |> assign(:editor_content, "")
+      |> assign(:editor_saved_content, "")
+      |> assign(:editor_revision, 0)
+      |> assign(:editor_conflict, nil)
+      |> assign(:pending_discard, nil)
+      |> assign(:file_return_mode, nil)
+      |> assign(:diff_data, nil)
+      |> assign(:diff_run_id, nil)
+      |> assign(:diff_error, nil)
+      |> assign(:selected_diff_path, nil)
+      |> assign(:pr_form_open, false)
+      |> assign(:pr_form, %{"title" => "", "body" => ""})
+      |> assign(:follow_up_form_open, false)
+      |> assign(:follow_up_prompt, "")
+      |> assign(:subscribed_workspace_id, nil)
+      |> assign(:subscribed_thread_id, nil)
+      |> assign(:synced_pr_workspace_ids, MapSet.new())
+      |> assign(:live_working_ids, MapSet.new())
+      |> assign(:planner_other_open?, false)
+      |> assign(:planner_other_value, "")
+      |> assign(:planner_other_error, nil)
+      |> assign(:planner_other_location, nil)
+      |> assign(:planner_other_previous, nil)
+      |> assign(:preferred_models, ModelPreferences.list())
+      |> assign(:models_search, "")
+      |> assign(:open_role, nil)
+      |> assign(:control_view, "preferred")
+      |> assign(:control_search, "")
+      |> assign(:clamp_notice, nil)
+      |> assign(:model_catalog_subscribed, false)
+      |> subscribe_model_catalog()
+      |> subscribe_model_preferences()
+      |> refresh_local_accounts()
+
+    if connected?(socket) do
+      Process.send_after(self(), :clock_tick, 1_000)
+      CloudAuth.subscribe()
+
+      try do
+        Search.subscribe()
+        IndexManager.subscribe()
+        Settings.subscribe()
+      rescue
+        _ -> :ok
+      catch
+        _, _ -> :ok
+      end
+    end
+
+    {:ok, socket}
+  end
+
+  @impl true
+  def handle_params(params, _uri, socket) do
+    previous_workspace_id = socket.assigns.active_workspace && socket.assigns.active_workspace.id
+    workspaces = Workspaces.list_workspaces()
+    accounts_route? = socket.assigns.live_action == :accounts
+    models_route? = socket.assigns.live_action == :models
+    epics_route? = socket.assigns.live_action == :epics
+    epic_route? = socket.assigns.live_action == :epic
+    handoff_id = socket.assigns.inspector_handoff_id
+    keep_files = socket.assigns[:keep_files_on_thread_delete] == true
+
+    socket =
+      socket
+      |> reset_model_control()
+      |> assign(:keep_files_on_thread_delete, false)
+      |> assign(:inspector_handoff_id, nil)
+      |> assign(:pending_new_thread_epic_id, nil)
+
+    case workspaces do
+      [] ->
+        socket =
+          socket
+          |> reset_spawn_epic_modal()
+          |> unsubscribe_all()
+          |> assign(
+            :page_title,
+            cond do
+              accounts_route? -> "Accounts & credentials"
+              models_route? -> "Models"
+              true -> "Welcome"
+            end
+          )
+          |> assign(
+            :view_mode,
+            cond do
+              accounts_route? -> :accounts
+              models_route? -> :models
+              true -> :thread
+            end
+          )
+          |> assign(:workspaces, [])
+          |> assign(:active_workspace, nil)
+          |> assign(:threads, [])
+          |> assign(:active_thread, nil)
+          |> assign(:messages, [])
+          |> assign(:runs, [])
+          |> assign(:latest_run, nil)
+          |> assign(:checkout_info, nil)
+          |> assign(:spec_files, [])
+          |> assign(:spec_content, nil)
+          |> assign(:spec_ready?, false)
+          |> assign(:planner_active?, false)
+          |> assign(:run_active?, false)
+          |> assign(:sidebar_mode, nil)
+          |> assign(:pr_form_open, false)
+
+        socket =
+          if previous_workspace_id != nil do
+            reset_search_for_workspace_change(socket)
+          else
+            socket
+          end
+
+        {:noreply, socket}
+
+      workspaces ->
+        workspace = select_workspace(workspaces, params["workspace_id"])
+
+        socket =
+          if previous_workspace_id != nil and previous_workspace_id != workspace.id do
+            reset_search_for_workspace_change(socket)
+          else
+            socket
+          end
+
+        if connected?(socket) and workspace.id != previous_workspace_id,
+          do: IndexManager.prioritize(workspace.id)
+
+        socket = sync_workspace_subscription(socket, workspace.id)
+        threads = Threads.list_threads(workspace.id)
+        epics = Epics.list_epics(workspace.id)
+        epic_rollups = Epics.list_epics_with_rollups(workspace.id)
+        previous_sidebar_mode = socket.assigns.sidebar_mode
+
+        thread =
+          cond do
+            epics_route? or epic_route? ->
+              nil
+
+            models_route? ->
+              case params["thread_id"] do
+                nil ->
+                  case socket.assigns.active_thread do
+                    %Thread{workspace_id: ws_id} = active when ws_id == workspace.id -> active
+                    _ -> nil
+                  end
+
+                _id ->
+                  select_thread(threads, params["thread_id"])
+              end
+
+            true ->
+              select_thread(threads, params["thread_id"])
+          end
+
+        prev_thread_id = socket.assigns.active_thread && socket.assigns.active_thread.id
+        next_thread_id = thread && thread.id
+        thread_changed? = prev_thread_id != next_thread_id
+
+        {view_mode, active_epic_view, epic_tab, epic_not_found?} =
+          cond do
+            accounts_route? ->
+              {:accounts, nil, :status, false}
+
+            models_route? ->
+              {:models, nil, :status, false}
+
+            epics_route? ->
+              {:epics, nil, :status, false}
+
+            epic_route? ->
+              case Epics.get_epic_by_slug(workspace.id, params["epic_slug"] || "") do
+                nil ->
+                  {:epics, nil, :status, true}
+
+                epic ->
+                  tab = parse_epic_tab(params["tab"], socket.assigns.epic_tab)
+                  {:epic, Epics.build_epic_view(epic), tab, false}
+              end
+
+            keep_files and workspace.id == previous_workspace_id and is_nil(params["thread_id"]) ->
+              {:files, nil, :status, false}
+
+            true ->
+              {:thread, nil, :status, false}
+          end
+
+        socket =
+          socket
+          |> assign(:workspaces, workspaces)
+          |> assign(:active_workspace, workspace)
+          |> assign(:threads, threads)
+          |> assign(:epics, epics)
+          |> assign(:epic_rollups, epic_rollups)
+          |> assign(:active_epic_view, active_epic_view)
+          |> assign(:epic_tab, epic_tab)
+          |> assign(:editing_epic_goal?, false)
+          |> assign(:attach_thread_menu_open?, false)
+          |> assign(:epic_picker_open?, false)
+          |> assign(:epic_picker_query, "")
+          |> assign(
+            :unassigned_threads,
+            if(view_mode == :epic, do: Epics.list_unassigned_threads(workspace.id), else: [])
+          )
+          |> assign(:live_working_ids, compute_live_working_ids(threads))
+          |> assign(:view_mode, view_mode)
+          |> then(fn s ->
+            if view_mode != :epic do
+              assign(s, :selected_lineage_node_id, nil)
+            else
+              s
+            end
+          end)
+          |> then(fn s ->
+            if epic_not_found? do
+              put_flash(s, :error, "Epic not found.")
+            else
+              s
+            end
+          end)
+          |> maybe_sync_workspace_prs(workspace, threads)
+
+        socket =
+          case thread do
+            nil ->
+              socket
+              |> unsubscribe_thread()
+              |> assign(
+                :page_title,
+                cond do
+                  accounts_route? -> "Accounts & credentials"
+                  models_route? -> "Models"
+                  view_mode == :files -> "Files"
+                  view_mode == :epics -> "Epics"
+                  view_mode == :epic and active_epic_view != nil -> active_epic_view.epic.title
+                  true -> workspace.name
+                end
+              )
+              |> assign(:active_thread, nil)
+              |> assign(:source_thread, nil)
+              |> assign(:spawned_threads, [])
+              |> assign(:lineage_chain, [])
+              |> DesignStudio.reset()
+              |> assign(:design_package, nil)
+              |> assign(:design_path_input, "")
+              |> assign(:editing_design_path?, false)
+              |> reset_handoff_modal()
+              |> reset_pr_draft()
+              |> assign(:messages, [])
+              |> assign(:runs, [])
+              |> assign(:latest_run, nil)
+              |> assign(:verifications, [])
+              |> assign(:verifications_by_id, %{})
+              |> assign(:verifications_by_run_id, %{})
+              |> assign(:latest_verification, nil)
+              |> assign(:verification_active?, false)
+              |> assign(:sidebar_verification_id, nil)
+              |> assign(:verification_drawer_tab, :structured)
+              |> assign(:verification_plan_json, "")
+              |> assign(:verification_plan_saved_json, "")
+              |> assign(:verification_plan_error, nil)
+              |> assign(:checkout_info, nil)
+              |> assign(:spec_files, [])
+              |> assign(:spec_content, nil)
+              |> assign(:spec_ready?, false)
+              |> assign(:planner_active?, false)
+              |> assign(:run_active?, false)
+              |> assign(:sidebar_mode, nil)
+              |> assign(:pr_form_open, false)
+              |> assign(:follow_up_form_open, false)
+              |> assign(:follow_up_prompt, "")
+              |> assign(:auto_open_file, nil)
+              |> assign(:pending_scroll_target, nil)
+              |> then(fn s ->
+                if s.assigns.editor_content != "" or s.assigns.editor_saved_content != "" or
+                     s.assigns.editor_new? or is_binary(s.assigns.sidebar_file) do
+                  s
+                  |> assign(:sidebar_file, nil)
+                  |> assign(:editor_new?, false)
+                  |> assign(:editor_content, "")
+                  |> assign(:editor_saved_content, "")
+                  |> assign(:editor_conflict, nil)
+                  |> assign(:pending_discard, nil)
+                  |> assign(:file_return_mode, nil)
+                  |> assign(:editor_revision, s.assigns.editor_revision + 1)
+                else
+                  s
+                end
+              end)
+
+            %Thread{} = t ->
+              socket = sync_thread_subscription(socket, t.id)
+
+              had_file_buffer? =
+                is_binary(socket.assigns.sidebar_file) or
+                  socket.assigns.sidebar_mode in [:file_view, :file_edit] or
+                  socket.assigns.editor_new? or socket.assigns.editor_content != "" or
+                  socket.assigns.editor_saved_content != "" or
+                  socket.assigns.editor_conflict != nil
+
+              socket =
+                cond do
+                  accounts_route? and previous_sidebar_mode == :run_thread ->
+                    socket
+                    |> assign(:pr_form_open, false)
+                    |> assign(:pr_form_location, :channel)
+
+                  accounts_route? or thread_changed? or models_route? ->
+                    socket
+                    |> assign(:sidebar_mode, nil)
+                    |> assign(:sidebar_run_id, nil)
+                    |> assign(:pane_checkout_info, nil)
+                    |> assign(:pr_form_open, false)
+                    |> assign(:pr_form_location, :channel)
+                    |> assign(:follow_up_form_open, false)
+                    |> assign(:follow_up_prompt, "")
+                    |> assign(:show_compact_models, false)
+                    |> then(fn s ->
+                      if previous_sidebar_mode == :run_thread and
+                           (accounts_route? or models_route?) do
+                        # Opening Models or Accounts from a Run Thread resets the file buffer.
+                        s
+                        |> assign(:sidebar_file, nil)
+                        |> assign(:editor_new?, false)
+                        |> assign(:editor_content, "")
+                        |> assign(:editor_saved_content, "")
+                        |> assign(:editor_conflict, nil)
+                        |> assign(:pending_discard, nil)
+                        |> assign(:file_return_mode, nil)
+                        |> assign(:diff_data, nil)
+                        |> assign(:diff_run_id, nil)
+                        |> assign(:diff_error, nil)
+                        |> assign(:selected_diff_path, nil)
+                        |> assign(
+                          :editor_revision,
+                          if(had_file_buffer?,
+                            do: s.assigns.editor_revision + 1,
+                            else: s.assigns.editor_revision
+                          )
+                        )
+                      else
+                        s
+                        |> assign(:sidebar_file, nil)
+                        |> assign(:editor_new?, false)
+                        |> assign(:editor_content, "")
+                        |> assign(:editor_saved_content, "")
+                        |> assign(:editor_conflict, nil)
+                        |> assign(:pending_discard, nil)
+                        |> assign(:file_return_mode, nil)
+                        |> assign(:diff_data, nil)
+                        |> assign(:diff_run_id, nil)
+                        |> assign(:diff_error, nil)
+                        |> assign(:selected_diff_path, nil)
+                        |> assign(:design_preview_screen_id, nil)
+                        |> assign(:design_brief_open?, false)
+                        |> assign(:sidebar_verification_id, nil)
+                        |> assign(:verification_drawer_tab, :structured)
+                        |> assign(:verification_plan_json, "")
+                        |> assign(:verification_plan_saved_json, "")
+                        |> assign(:verification_plan_error, nil)
+                        |> assign(:editing_design_path?, false)
+                        |> assign(:new_note_open?, false)
+                        |> assign(:new_note_name, "")
+                        |> assign(:new_note_error, nil)
+                        |> reset_handoff_modal()
+                        |> reset_pr_draft()
+                        |> assign(
+                          :editor_revision,
+                          if(had_file_buffer?,
+                            do: s.assigns.editor_revision + 1,
+                            else: s.assigns.editor_revision
+                          )
+                        )
+                        |> assign(
+                          :composer_body,
+                          if(accounts_route?, do: "", else: s.assigns.composer_body)
+                        )
+                      end
+                    end)
+
+                  true ->
+                    socket
+                end
+
+              socket = if thread_changed?, do: DesignStudio.reset(socket), else: socket
+              socket = load_thread_details(socket, t.id, reset_composer_mode?: thread_changed?)
+              socket = sync_shared_focus(socket, workspace, t, previous_workspace_id)
+
+              socket =
+                case parse_int(params["revision"]) do
+                  id when t.thread_type == "design" and id in 1..9_223_372_036_854_775_807 ->
+                    assign(socket, design_stage: true, design_revision: id)
+
+                  _ ->
+                    socket
+                end
+
+              socket = apply_run_param(socket, params["run"], t, accounts_route?, models_route?)
+              socket = maybe_open_auto_file(socket, t)
+              socket = maybe_scroll_to_pending_target(socket, t)
+
+              cond do
+                accounts_route? ->
+                  assign(socket, :page_title, "Accounts & credentials")
+
+                models_route? ->
+                  assign(socket, :page_title, "Models")
+
+                true ->
+                  socket
+              end
+          end
+
+        socket =
+          if thread_changed? or view_mode != :thread,
+            do: reset_spawn_epic_modal(socket),
+            else: socket
+
+        if view_mode == :thread and is_integer(handoff_id) and handoff_id == next_thread_id do
+          handle_event("open_handoff_modal", %{"target" => "spec"}, socket)
+        else
+          {:noreply, socket}
+        end
+    end
+  end
+
+  @impl true
+  def render(assigns) do
+    assigns =
+      assigns
+      |> assign(:primary_cta, Helpers.primary_cta_slot(assigns))
+      |> assign(:latest_result_id, Helpers.latest_result_id(assigns.latest_run, assigns.messages))
+      |> assign(:channel_feed, Helpers.channel_feed(assigns.messages, assigns.runs))
+      |> assign(:sidebar_run, Enum.find(assigns.runs, &(&1.id == assigns.sidebar_run_id)))
+      |> assign(
+        :channel_pr_form_open,
+        assigns.pr_form_open and assigns.pr_form_location == :channel
+      )
+      |> assign(
+        :banner_pr_form_open,
+        assigns.pr_form_open and assigns.pr_form_location == :banner
+      )
+      |> assign(
+        :verification_pr_form_open,
+        assigns.pr_form_open and assigns.pr_form_location == :verification
+      )
+      |> assign(
+        :sidebar_verification,
+        Map.get(assigns.verifications_by_id, assigns.sidebar_verification_id)
+      )
+      |> assign(:utility_model_label, utility_model_label(assigns.active_workspace))
+
+    ~H"""
+    <Components.flash_notices flash={@flash} />
+
+    <%= if @workspaces == [] do %>
+      <%= if @view_mode == :accounts do %>
+        <div class="flex h-screen w-screen flex-col overflow-hidden bg-white">
+          <Components.accounts_view
+            github_user={@github_user}
+            planning_clis={@planning_clis}
+            credential_statuses={@credential_statuses}
+            storage_description={@storage_description}
+            editing_credential_provider={@editing_credential_provider}
+            credential_error={@credential_error}
+            primary_cta={@primary_cta}
+            cloud_account={@cloud_account}
+            cloud_workspaces={@workspaces}
+            cloud_busy={@cloud_busy}
+            back_label="Back to setup"
+            model_catalog={@model_catalog}
+          />
+        </div>
+      <% else %>
+        <Components.empty_workspace_onboarding
+          github_user={@github_user}
+          workspace_form={@workspace_form}
+          workspace_error={@workspace_error}
+          credential_statuses={@credential_statuses}
+        />
+      <% end %>
+    <% else %>
+      <div
+        id="thread-live-shell"
+        phx-hook="MessageScroller"
+        data-file-dirty={to_string(assigns.editor_content != assigns.editor_saved_content)}
+        class="relative flex h-screen w-screen overflow-hidden bg-white"
+      >
+        <Components.workspace_rail
+          workspaces={@workspaces}
+          active_workspace={@active_workspace}
+          active_thread={@active_thread}
+          github_user={@github_user}
+          view_mode={@view_mode}
+          epics_count={length(@epics)}
+        />
+
+        <%= cond do %>
+          <% @view_mode == :models -> %>
+            <ModelComponents.local_setup_sidebar
+              workspace={@active_workspace}
+              threads={@threads}
+              active_thread={@active_thread}
+              github_user={@github_user}
+              view_mode={@view_mode}
+              preferred_models={@preferred_models}
+            />
+          <% @view_mode in [:epics, :epic] -> %>
+            <EpicComponents.epics_sidebar
+              workspace={@active_workspace}
+              threads={@threads}
+              epic_rollups={@epic_rollups}
+              active_epic_slug={@active_epic_view && @active_epic_view.epic.slug}
+              view_mode={@view_mode}
+            />
+          <% true -> %>
+            <Components.thread_sidebar
+              workspace={@active_workspace}
+              threads={@threads}
+              active_thread={@active_thread}
+              live_working_ids={@live_working_ids}
+              view_mode={@view_mode}
+              needs_filter={@needs_filter}
+              type_filter={@type_filter}
+              epics_count={length(@epics)}
+            />
+        <% end %>
+
+        <Components.separator
+          id="left-sidebar-separator"
+          label="Resize left sidebar"
+          controls="left-sidebar"
+          side="left"
+        />
+
+        <main class="flex min-w-0 flex-1 flex-col bg-white">
+          <%= cond do %>
+            <% @view_mode == :accounts -> %>
+              <Components.accounts_view
+                github_user={@github_user}
+                planning_clis={@planning_clis}
+                credential_statuses={@credential_statuses}
+                storage_description={@storage_description}
+                editing_credential_provider={@editing_credential_provider}
+                credential_error={@credential_error}
+                primary_cta={@primary_cta}
+                cloud_account={@cloud_account}
+                cloud_workspaces={@workspaces}
+                cloud_busy={@cloud_busy}
+                back_label="Back"
+                model_catalog={@model_catalog}
+              />
+            <% @view_mode == :new_thread -> %>
+              <Components.new_thread_form
+                workspace={@active_workspace}
+                new_thread_form={@new_thread_form}
+                new_thread_error={@new_thread_error}
+                has_existing_threads={@threads != []}
+                primary_cta={@primary_cta}
+                model_catalog={@model_catalog}
+                planner_other_open?={@planner_other_open?}
+                planner_other_value={@planner_other_value}
+                planner_other_error={@planner_other_error}
+                planner_other_location={@planner_other_location}
+              />
+            <% @view_mode == :models -> %>
+              <ModelComponents.models_page
+                workspace={@active_workspace}
+                model_catalog={@model_catalog}
+                preferred_models={@preferred_models}
+                credential_statuses={@credential_statuses}
+                search={@models_search}
+                primary_cta={@primary_cta}
+                planner_other_open?={@planner_other_open?}
+                planner_other_value={@planner_other_value}
+                planner_other_error={@planner_other_error}
+                planner_other_location={@planner_other_location}
+              />
+            <% @view_mode == :epics -> %>
+              <EpicComponents.epics_index_view
+                workspace={@active_workspace}
+                epic_rollups={@epic_rollups}
+                filter={@epics_filter}
+                primary_cta={@primary_cta}
+              />
+            <% @view_mode == :epic and @active_epic_view != nil -> %>
+              <EpicComponents.epic_detail_view
+                workspace={@active_workspace}
+                epic_view={@active_epic_view}
+                tab={@epic_tab}
+                selected_node_id={@selected_lineage_node_id}
+                editing_goal?={@editing_epic_goal?}
+                goal_input={@epic_goal_input}
+                attach_menu_open?={@attach_thread_menu_open?}
+                unassigned_threads={@unassigned_threads}
+                primary_cta={@primary_cta}
+              />
+            <% @view_mode in [:files, :architecture, :changes] -> %>
+              <.live_component
+                module={FactoryHarnessUiWeb.ThreadLive.WorkspaceBrowser}
+                id={"workspace-files-#{@active_workspace.id}"}
+                workspace={@active_workspace}
+                request={@browser_request}
+              />
+            <% @view_mode == :search -> %>
+              <SearchComponents.search_view
+                settings={@search_settings}
+                scope={@search_scope}
+                preview={@search_preview}
+                repository_notice={@repository_notice}
+                workspace={@active_workspace}
+                query={@search_query}
+                results={@search_results}
+                mode={@search_mode}
+                loading={@search_loading}
+                loading_visible={@search_loading_visible}
+                error={@search_error}
+                status={@search_status}
+                now={@now}
+              />
+            <% @active_thread == nil -> %>
+              <Components.empty_threads_state
+                workspace={@active_workspace}
+                primary_cta={@primary_cta}
+                model_catalog={@model_catalog}
+              />
+            <% true -> %>
+              <%= cond do %>
+                <% Helpers.research_thread?(@active_thread) -> %>
+                  <ThreadTypeComponents.research_header
+                    thread={@active_thread}
+                    source_thread={@source_thread}
+                    spawned_threads={@spawned_threads}
+                    spec_files={@spec_files}
+                    sidebar_mode={@sidebar_mode}
+                    sidebar_file={@sidebar_file}
+                    primary_cta={@primary_cta}
+                    epics={@epics}
+                    epic_picker_open?={@epic_picker_open?}
+                    epic_picker_query={@epic_picker_query}
+                    lineage_chain={@lineage_chain}
+                  />
+                <% Helpers.design_thread?(@active_thread) -> %>
+                  <ThreadTypeComponents.design_header
+                    thread={@active_thread}
+                    source_thread={@source_thread}
+                    spawned_threads={@spawned_threads}
+                    spec_files={@spec_files}
+                    design_package={@design_package}
+                    systems={@design_systems}
+                    system={@design_system}
+                    expanded={@design_stage}
+                    undo={@design_undo}
+                    design_path_input={@design_path_input}
+                    editing_design_path?={@editing_design_path?}
+                    sidebar_mode={@sidebar_mode}
+                    sidebar_file={@sidebar_file}
+                    primary_cta={@primary_cta}
+                    epics={@epics}
+                    epic_picker_open?={@epic_picker_open?}
+                    epic_picker_query={@epic_picker_query}
+                    lineage_chain={@lineage_chain}
+                  />
+                <% true -> %>
+                  <Components.thread_header
+                    system={@design_system}
+                    thread={@active_thread}
+                    source_thread={@source_thread}
+                    spawned_threads={@spawned_threads}
+                    latest_run={@latest_run}
+                    checkout_info={@checkout_info}
+                    spec_files={@spec_files}
+                    spec_ready?={@spec_ready?}
+                    planner_active?={@planner_active?}
+                    run_active?={@run_active?}
+                    sidebar_mode={@sidebar_mode}
+                    sidebar_file={@sidebar_file}
+                    diff_data={@diff_data}
+                    model_catalog={@model_catalog}
+                    epics={@epics}
+                    epic_picker_open?={@epic_picker_open?}
+                    epic_picker_query={@epic_picker_query}
+                    lineage_chain={@lineage_chain}
+                  />
+              <% end %>
+
+              <div class={[
+                @design_stage && "studio-split",
+                !@design_stage && if(@design_readiness, do: "studio-with-drawer", else: "contents")
+              ]}>
+                <.live_component
+                  :if={@design_stage && @design_package}
+                  module={FactoryHarnessUiWeb.DesignStage}
+                  id={"stage-#{@active_thread.id}"}
+                  thread={@active_thread}
+                  workspace={@active_workspace}
+                  package={@design_package}
+                  theme={@design_theme}
+                  system={@design_system}
+                  audit={@design_audit}
+                  revision_id={@design_revision}
+                  refresh={@design_refresh}
+                />
+                <div class={[
+                  @design_stage && "studio-chat",
+                  !@design_stage && "contents",
+                  @design_readiness && @design_stage && "studio-covered"
+                ]}>
+                  <SharedComponents.workspace_status
+                    :if={@active_workspace.sync_mode == "linked" and @cloud_account}
+                    people={viewing_teammates(@shared_presence, @active_thread, @cloud_account)}
+                    status={@shared_status}
+                    queued={@shared_queued}
+                    policy={@active_workspace.org_policy}
+                  />
+                  <SharedComponents.attachments
+                    :if={
+                      (@active_workspace.sync_mode == "linked" and @cloud_account) &&
+                        (@shared_attachments != [] or @shared_attachment_candidates != [])
+                    }
+                    files={@shared_attachments}
+                    candidates={@shared_attachment_candidates}
+                    writable={@active_workspace.cloud_role in ["admin", "editor"]}
+                  />
+                  <Components.live_status_banner
+                    thread={@active_thread}
+                    latest_run={@latest_run}
+                    model_catalog={@model_catalog}
+                    run_active?={@run_active?}
+                    planner_active?={@planner_active?}
+                  />
+
+                  <Components.blocked_run_banner
+                    thread={@active_thread}
+                    latest_run={@latest_run}
+                    messages={@messages}
+                    diff_data={@diff_data}
+                    diff_run_id={@diff_run_id}
+                    sidebar_mode={@sidebar_mode}
+                    sidebar_run_id={@sidebar_run_id}
+                    run_active?={@run_active?}
+                    planner_active?={@planner_active?}
+                    primary_cta={@primary_cta}
+                    pr_form_open={@banner_pr_form_open}
+                    pr_form={@pr_form}
+                    drafting_pr_copy?={@drafting_pr_copy?}
+                    utility_model_label={@utility_model_label}
+                  />
+
+                  <div class="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto">
+                    <ol aria-label="Messages" class="py-3">
+                      <li
+                        :if={
+                          Helpers.spec_thread?(@active_thread) and @spec_ready? and
+                            not Enum.any?(@messages, &(&1.kind == "spec_card"))
+                        }
+                        class="px-6 py-2.5"
+                      >
+                        <Components.spec_document_card
+                          thread={@active_thread}
+                          spec_content={@spec_content}
+                          spec_files={@spec_files}
+                          spec_ready?={@spec_ready?}
+                          planner_active?={@planner_active?}
+                          sidebar_mode={@sidebar_mode}
+                          sidebar_file={@sidebar_file}
+                          primary_cta={@primary_cta}
+                        />
+                      </li>
+
+                      <%= for item <- @channel_feed do %>
+                        <%= case item do %>
+                          <% {:message, msg} -> %>
+                            <Components.message_item
+                              message={msg}
+                              latest_result_id={@latest_result_id}
+                              thread={@active_thread}
+                              latest_run={@latest_run}
+                              checkout_info={@checkout_info}
+                              spec_content={@spec_content}
+                              spec_files={@spec_files}
+                              spec_ready?={@spec_ready?}
+                              run_active?={@run_active?}
+                              planner_active?={@planner_active?}
+                              sidebar_mode={@sidebar_mode}
+                              sidebar_file={@sidebar_file}
+                              primary_cta={@primary_cta}
+                              pr_form_open={@channel_pr_form_open}
+                              verification_pr_form_open={@verification_pr_form_open}
+                              pr_form={@pr_form}
+                              drafting_pr_copy?={@drafting_pr_copy?}
+                              utility_model_label={@utility_model_label}
+                              verifications_by_id={@verifications_by_id}
+                              verifications_by_run_id={@verifications_by_run_id}
+                              shared_reactions={Map.get(@shared_reactions, msg.sync_id, [])}
+                              shared_user_id={
+                                if @active_workspace.sync_mode == "linked" and @cloud_account,
+                                  do: @cloud_account["user"]["id"]
+                              }
+                              shared_can_write={@active_workspace.cloud_role in ["admin", "editor"]}
+                              latest_verification_id={@latest_verification && @latest_verification.id}
+                              verification_active?={@verification_active?}
+                              now={@now}
+                            />
+                          <% {:run, run} -> %>
+                            <RunThreadComponents.run_card
+                              thread={@active_thread}
+                              run={run}
+                              messages={@messages}
+                              latest_run={@latest_run}
+                              run_active?={@run_active?}
+                              now={@now}
+                              primary_cta={@primary_cta}
+                              sidebar_mode={@sidebar_mode}
+                              sidebar_run_id={@sidebar_run_id}
+                              focus?={@focus_run_card_id == run.id}
+                            />
+                        <% end %>
+                      <% end %>
+
+                      <li
+                        :if={
+                          Helpers.spec_thread?(@active_thread) and not @spec_ready? and
+                            not @planner_active?
+                        }
+                        class="px-6 py-2.5"
+                      >
+                        <Components.spec_needed_card
+                          thread={@active_thread}
+                          primary_cta={@primary_cta}
+                        />
+                      </li>
+                    </ol>
+                  </div>
+
+                  <p
+                    :if={
+                      @active_workspace.sync_mode == "linked" and
+                        typing_teammates(@shared_typing) != []
+                    }
+                    class="px-6 py-1 text-xs text-muted"
+                    role="status"
+                  >
+                    {Enum.join(typing_teammates(@shared_typing), ", ")} typing…
+                  </p>
+                  <div
+                    :if={
+                      @active_workspace.sync_mode == "linked" and
+                        @active_workspace.cloud_role in ["admin", "editor"] and
+                        Helpers.spec_thread?(@active_thread)
+                    }
+                    class="flex px-6 py-1"
+                  >
+                    <button
+                      type="button"
+                      phx-click="toggle_shared_run_control"
+                      aria-pressed={to_string(@shared_run_control == @active_thread.id)}
+                      class="text-xs font-medium text-muted hover:text-ink"
+                    >
+                      {if @shared_run_control == @active_thread.id,
+                        do: "Team control on for next local run",
+                        else: "Allow team control on next local run"}
+                    </button>
+                    <button
+                      :if={@spec_ready? and fly_enabled?(@cloud_account, @active_workspace)}
+                      type="button"
+                      phx-click="start_shared_fly_run"
+                      class="ml-4 text-xs font-medium text-pine hover:underline"
+                    >
+                      Run on Fly
+                    </button>
+                  </div>
+                  <%= if Helpers.spec_thread?(@active_thread) do %>
+                    <Components.composer
+                      thread={@active_thread}
+                      composer_body={@composer_body}
+                      composer_mode={@composer_mode}
+                      run_active?={@run_active?}
+                      spec_ready?={@spec_ready?}
+                      planner_active?={@planner_active?}
+                      sidebar_open?={not is_nil(@sidebar_mode)}
+                      show_compact_models={@show_compact_models}
+                      primary_cta={@primary_cta}
+                      model_catalog={@model_catalog}
+                      planner_other_open?={@planner_other_open?}
+                      planner_other_value={@planner_other_value}
+                      planner_other_error={@planner_other_error}
+                      planner_other_location={@planner_other_location}
+                      workspace={@active_workspace}
+                      preferred_models={@preferred_models}
+                      credential_statuses={@credential_statuses}
+                      open_role={@open_role}
+                      control_view={@control_view}
+                      control_search={@control_search}
+                      clamp_notice={@clamp_notice}
+                      latest_run={@latest_run}
+                    />
+                  <% else %>
+                    <%= if @design_package do %>
+                      <FactoryHarnessUiWeb.DesignTools.suggestions
+                        thread={@active_thread}
+                        package={@design_package}
+                        breakpoint={@design_width}
+                        drift_count={@design_audit.drift_count}
+                      />
+                      <div
+                        :if={@design_chips != []}
+                        class="studio-row"
+                        aria-label="Design attachments"
+                      >
+                        <button
+                          :for={chip <- @design_chips}
+                          phx-click="studio_remove"
+                          phx-value-id={chip.id}
+                          aria-label={"Remove #{chip.label}"}
+                        >{chip.label} ×</button>
+                      </div>
+                    <% end %>
+                    <ThreadTypeComponents.exploration_composer
+                      thread={@active_thread}
+                      composer_body={@composer_body}
+                      planner_active?={@planner_active?}
+                      sidebar_open?={not is_nil(@sidebar_mode)}
+                      model_catalog={@model_catalog}
+                      preferred_models={@preferred_models}
+                      credential_statuses={@credential_statuses}
+                      open_role={@open_role}
+                      control_view={@control_view}
+                      control_search={@control_search}
+                      clamp_notice={@clamp_notice}
+                      planner_other_open?={@planner_other_open?}
+                      planner_other_value={@planner_other_value}
+                      planner_other_error={@planner_other_error}
+                      planner_other_location={@planner_other_location}
+                      workspace={@active_workspace}
+                    />
+                  <% end %>
+                </div>
+                <DesignStudio.readiness
+                  :if={@design_readiness && @design_audit}
+                  audit={@design_audit}
+                  theme={@design_theme}
+                  undo={@design_undo}
+                />
+              </div>
+          <% end %>
+        </main>
+
+        <Components.separator
+          :if={@active_thread != nil and @view_mode == :thread and not is_nil(@sidebar_mode)}
+          id="right-sidebar-separator"
+          label="Resize right sidebar"
+          controls="right-sidebar"
+          side="right"
+        />
+
+        <Components.right_sidebar
+          :if={@active_thread != nil and @view_mode == :thread and not is_nil(@sidebar_mode)}
+          workspace={@active_workspace}
+          shared_trace={@shared_trace}
+          thread={@active_thread}
+          sidebar_mode={@sidebar_mode}
+          sidebar_file={@sidebar_file}
+          editor_new?={@editor_new?}
+          editor_content={@editor_content}
+          editor_saved_content={@editor_saved_content}
+          editor_revision={@editor_revision}
+          editor_conflict={@editor_conflict}
+          diff_data={@diff_data}
+          diff_error={@diff_error}
+          selected_diff_path={@selected_diff_path}
+          spec_ready?={@spec_ready?}
+          planner_active?={@planner_active?}
+          primary_cta={@primary_cta}
+          run={@sidebar_run}
+          sidebar_run_id={@sidebar_run_id}
+          messages={@messages}
+          latest_run={@latest_run}
+          run_active?={@run_active?}
+          now={@now}
+          checkout_info={@checkout_info}
+          pane_checkout_info={@pane_checkout_info}
+          focus_on_open={@focus_run_on_open}
+          pr_form_open={@pr_form_open and @pr_form_location == :pane}
+          pr_form_location={@pr_form_location}
+          pr_form={@pr_form}
+          follow_up_form_open={@follow_up_form_open}
+          follow_up_prompt={@follow_up_prompt}
+          drafting_pr_copy?={@drafting_pr_copy?}
+          utility_model_label={@utility_model_label}
+          builder_body={@builder_body}
+          builder_mode={@builder_mode}
+          builder_error={@builder_error}
+          spec_files={@spec_files}
+          publish_new_note?={@new_shared_note_revision == @editor_revision}
+          new_note_open?={@new_note_open?}
+          new_note_name={@new_note_name}
+          new_note_error={@new_note_error}
+          design_package={@design_package}
+          design_preview_screen_id={@design_preview_screen_id}
+          design_preview_viewport={@design_preview_viewport}
+          design_brief_open?={@design_brief_open?}
+          sidebar_verification={@sidebar_verification}
+          verification_drawer_tab={@verification_drawer_tab}
+          verification_plan_json={@verification_plan_json}
+          verification_plan_saved_json={@verification_plan_saved_json}
+          verification_plan_error={@verification_plan_error}
+          verification_active?={@verification_active?}
+        />
+
+        <Components.create_workspace_modal
+          :if={@show_workspace_modal}
+          workspace_form={@workspace_form}
+          workspace_error={@workspace_error}
+          primary_cta={@primary_cta}
+        />
+
+        <ThreadTypeComponents.handoff_modal
+          :if={@handoff_modal_open and @active_thread != nil and @active_workspace != nil}
+          audit={@design_audit}
+          undo={@design_undo}
+          workspace={@active_workspace}
+          source_thread={@active_thread}
+          target_type={@handoff_target_type}
+          handoff_form={@handoff_form}
+          handoff_artifacts={@handoff_artifacts}
+          handoff_error={@handoff_error}
+          primary_cta={@primary_cta}
+          synthesis_status={@handoff_synthesis_status}
+          synthesis_model={utility_model_label(@handoff_utility_workspace)}
+          synthesis_fallback_reason={@handoff_synthesis_fallback_reason}
+          pending_summary={@handoff_pending_summary}
+        />
+
+        <EpicComponents.new_epic_modal
+          :if={@new_epic_modal_open}
+          form={@new_epic_form}
+          error={@new_epic_error}
+          primary_cta={@primary_cta}
+        />
+
+        <EpicComponents.spawn_epic_modal
+          :if={@spawn_epic_modal_open and @active_thread != nil and @active_workspace != nil}
+          audit={@design_audit}
+          undo={@design_undo}
+          workspace={@active_workspace}
+          source_thread={@active_thread}
+          epics={@epics}
+          form={@spawn_epic_form}
+          error={@spawn_epic_error}
+          primary_cta={@primary_cta}
+        />
+
+        <Components.discard_confirmation
+          :if={@pending_discard}
+          filename={@sidebar_file}
+        />
+      </div>
+    <% end %>
+    """
+  end
+
+  # --- Accounts & Local Credentials Events ---
+
+  @impl true
+  def handle_event("open_accounts", _params, socket) do
+    {:noreply,
+     socket
+     |> reset_model_control()
+     |> refresh_local_accounts()
+     |> assign(:view_mode, :accounts)
+     |> assign(:editing_credential_provider, nil)
+     |> assign(:credential_error, nil)
+     |> assign(:page_title, "Accounts & credentials")}
+  end
+
+  def handle_event("open_workspace_view", %{"view" => view}, socket)
+      when view in ["files", "architecture", "changes"] do
+    {:noreply, show_workspace_view(socket, String.to_existing_atom(view), nil)}
+  end
+
+  # --- Search Events ---
+
+  def handle_event("search_scope", %{"scope" => scope}, socket)
+      when scope in ["all", "threads", "specs", "files", "code", "architecture", "documents"] do
+    socket = socket |> discard_search_work(clear_results: true) |> assign(:search_scope, scope)
+    handle_event("search_submit", %{"query" => socket.assigns.search_query}, socket)
+  end
+
+  def handle_event("close_search_preview", _, socket) do
+    socket = assign(socket, :search_preview, nil)
+
+    if socket.assigns.search_pending_rerun do
+      {:noreply, start_search_auto_rerun(assign(socket, :search_pending_rerun, false))}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("toggle_search_settings", _, socket),
+    do: {:noreply, update(socket, :search_settings, &(!&1))}
+
+  def handle_event("open_search", _params, socket) do
+    case socket.assigns.active_workspace do
+      nil ->
+        {:noreply, socket}
+
+      workspace ->
+        socket =
+          socket
+          |> cancel_search_timer()
+          |> assign(:view_mode, :search)
+          |> assign(:page_title, "Search")
+          |> assign(:search_error, nil)
+
+        IndexManager.prioritize(workspace.id)
+        Search.reindex_workspace(workspace.id)
+        socket = assign(socket, :search_status, Search.status())
+        query = socket.assigns.search_query || ""
+        trimmed = String.trim(query)
+
+        cond do
+          trimmed == "" ->
+            {:noreply,
+             socket
+             |> discard_search_work(clear_results: true)
+             |> assign(:search_query, query)}
+
+          String.length(trimmed) > 500 ->
+            {:noreply,
+             socket
+             |> discard_search_work(clear_results: true)
+             |> assign(:search_query, query)}
+
+          true ->
+            {:noreply, start_search_submission(socket, query)}
+        end
+    end
+  end
+
+  def handle_event("close_search", _params, socket) do
+    socket =
+      socket
+      |> cancel_search_timer()
+      |> cancel_search_async()
+      |> assign(:search_token, socket.assigns.search_token + 1)
+      |> assign(:search_active_key, nil)
+      |> assign(:search_loading, false)
+      |> assign(:search_loading_visible, false)
+      |> assign(:search_loading_token, socket.assigns.search_loading_token + 1)
+      |> assign(:search_pending_rerun, false)
+      |> assign(:search_submitted?, false)
+      |> assign(:search_starting_status, nil)
+      |> assign(:search_rerun_flags, %{indexing: false, model: false})
+
+    title =
+      cond do
+        socket.assigns.active_thread -> "##{socket.assigns.active_thread.slug}"
+        socket.assigns.active_workspace -> socket.assigns.active_workspace.name
+        true -> "Factory Harness"
+      end
+
+    {:noreply,
+     socket
+     |> assign(:view_mode, :thread)
+     |> assign(:page_title, title)}
+  end
+
+  def handle_event(event, params, socket)
+      when event in ["search_query_change", "search_change", "search_input", "search_query"] do
+    query = search_query_from_params(params)
+
+    query =
+      case query do
+        value when is_binary(value) -> value
+        _ -> socket.assigns.search_query
+      end
+
+    {:noreply, handle_search_query_change(socket, query)}
+  end
+
+  def handle_event(event, params, socket) when event in ["search_submit", "search_enter"] do
+    query =
+      case search_query_from_params(params) do
+        value when is_binary(value) -> value
+        _ -> socket.assigns.search_query
+      end
+
+    socket = cancel_search_timer(socket)
+    trimmed = String.trim(query)
+
+    cond do
+      trimmed == "" ->
+        {:noreply,
+         socket
+         |> discard_search_work(clear_results: true)
+         |> assign(:search_query, query)}
+
+      String.length(trimmed) > 500 ->
+        {:noreply,
+         socket
+         |> discard_search_work(clear_results: true)
+         |> assign(:search_query, query)}
+
+      true ->
+        {:noreply, start_search_submission(socket, query)}
+    end
+  end
+
+  def handle_event("retry_search", _params, socket) do
+    query = socket.assigns.search_query || ""
+    trimmed = String.trim(query)
+
+    if trimmed != "" and String.length(trimmed) <= 500 do
+      {:noreply, start_search_submission(socket, query)}
+    else
+      {:noreply, assign(socket, :search_error, nil)}
+    end
+  end
+
+  def handle_event("clear_search", _params, socket) do
+    {:noreply,
+     socket
+     |> cancel_search_timer()
+     |> discard_search_work(clear_results: true)
+     |> assign(:search_query, "")}
+  end
+
+  def handle_event("download_model", _params, socket) do
+    Search.download_model()
+    {:noreply, assign(socket, :search_status, Search.status())}
+  end
+
+  def handle_event("open_search_result", %{"index" => index_param}, socket) do
+    index = parse_int(index_param)
+    result = if is_integer(index), do: Enum.at(socket.assigns.search_results, index)
+
+    cond do
+      is_nil(result) ->
+        {:noreply, socket}
+
+      result.source in [:repository, :filename, :guide] ->
+        case FactoryHarnessUi.FileSearch.destination(socket.assigns.active_workspace, result) do
+          {:spec, target} -> open_thread_result(socket, target)
+          {mode, target} -> {:noreply, show_workspace_view(socket, mode, target)}
+          :excerpt -> {:noreply, assign(socket, :search_preview, result)}
+          :expired -> handle_event("open_search", %{}, socket)
+        end
+
+      true ->
+        open_thread_result(socket, result)
+    end
+  end
+
+  def handle_event("close_accounts", _params, socket) do
+    title =
+      cond do
+        socket.assigns.active_thread -> "##{socket.assigns.active_thread.slug}"
+        socket.assigns.active_workspace -> socket.assigns.active_workspace.name
+        true -> "Welcome"
+      end
+
+    {:noreply,
+     socket
+     |> assign(:view_mode, :thread)
+     |> assign(:open_role, nil)
+     |> assign(:control_search, "")
+     |> assign(:editing_credential_provider, nil)
+     |> assign(:credential_error, nil)
+     |> assign(:page_title, title)}
+  end
+
+  def handle_event("rescan_accounts", _params, socket) do
+    # Start the model refresh in the background; the page never waits on it.
+    _ = ModelCatalog.refresh_async()
+
+    {:noreply,
+     socket
+     |> refresh_local_accounts()
+     |> put_flash(:info, "Rescanned local CLIs and credentials")}
+  end
+
+  def handle_event("edit_credential", %{"provider" => provider_str}, socket) do
+    case parse_provider(provider_str) do
+      {:ok, provider} ->
+        {:noreply,
+         socket
+         |> assign(:editing_credential_provider, provider)
+         |> assign(:credential_error, nil)}
+
+      :error ->
+        {:noreply, put_flash(socket, :error, "Unknown provider")}
+    end
+  end
+
+  def handle_event("cancel_edit_credential", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:editing_credential_provider, nil)
+     |> assign(:credential_error, nil)}
+  end
+
+  def handle_event(
+        "save_credential",
+        %{"credential" => %{"provider" => provider_str, "secret" => secret}},
+        socket
+      ) do
+    case parse_provider(provider_str) do
+      {:ok, provider} ->
+        opts = credentials_opts()
+        info = Credentials.provider_info(provider)
+
+        case Credentials.put_key(provider, secret, opts) do
+          {:ok, _source} ->
+            desc = Credentials.storage_description(opts)
+
+            {:noreply,
+             socket
+             |> refresh_local_accounts()
+             |> assign(:editing_credential_provider, nil)
+             |> assign(:credential_error, nil)
+             |> put_flash(:info, "Saved #{info.name} key to #{desc}")}
+
+          {:error, :empty_secret} ->
+            {:noreply, assign(socket, :credential_error, "API key cannot be empty.")}
+
+          {:error, :invalid_secret} ->
+            {:noreply, assign(socket, :credential_error, "API key contains invalid characters.")}
+
+          {:error, reason} ->
+            {:noreply,
+             assign(socket, :credential_error, "Could not save key: #{inspect(reason)}")}
+        end
+
+      :error ->
+        {:noreply, put_flash(socket, :error, "Unknown provider")}
+    end
+  end
+
+  def handle_event("delete_credential", %{"provider" => provider_str}, socket) do
+    case parse_provider(provider_str) do
+      {:ok, provider} ->
+        opts = credentials_opts()
+        info = Credentials.provider_info(provider)
+
+        case Credentials.delete_key(provider, opts) do
+          :ok ->
+            after_status = Credentials.status(provider, opts)
+
+            notice =
+              if after_status.connected do
+                "Removed saved #{info.name} key — now using #{after_status.source_label} (#{after_status.masked})"
+              else
+                "Removed saved #{info.name} key"
+              end
+
+            {:noreply,
+             socket
+             |> refresh_local_accounts()
+             |> assign(:editing_credential_provider, nil)
+             |> assign(:credential_error, nil)
+             |> put_flash(:info, notice)}
+
+          {:error, reason} ->
+            {:noreply,
+             put_flash(socket, :error, "Could not remove #{info.name} key: #{inspect(reason)}")}
+        end
+
+      :error ->
+        {:noreply, put_flash(socket, :error, "Unknown provider")}
+    end
+  end
+
+  def handle_event("sign_out_pathguided", _, socket) do
+    {:noreply,
+     socket
+     |> assign(:cloud_busy, true)
+     |> start_async(:pathguided_sign_out, &CloudAuth.sign_out/0)}
+  end
+
+  def handle_event("refresh_pathguided", _, socket) do
+    {:noreply,
+     socket |> assign(:cloud_busy, true) |> start_async(:pathguided_refresh, &CloudAuth.reload/0)}
+  end
+
+  def handle_event("link_cloud_workspace", %{"local_id" => local, "cloud_id" => cloud}, socket) do
+    case Link.create(local, cloud) do
+      {:ok, workspace} ->
+        {:noreply,
+         socket
+         |> put_flash(:info, "Workspace linked")
+         |> push_patch(to: ~p"/workspaces/#{workspace.id}")}
+
+      {:error, {:unbound_repositories, names}} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Add local checkouts for #{Enum.join(names, ", ")} and try again."
+         )}
+
+      {:error, :unbound_local_threads} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Some threads use checkouts outside the shared repository list."
+         )}
+
+      {:error, :viewer_requires_empty_workspace} ->
+        {:noreply,
+         put_flash(socket, :error, "Choose an empty local workspace to link with view access.")}
+
+      {:error, _} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Could not link this workspace. Check your account and workspace access."
+         )}
+    end
+  end
+
+  def handle_event("share_thread_attachment", %{"filename" => filename}, socket) do
+    %{active_workspace: workspace, active_thread: thread} = socket.assigns
+
+    if workspace && thread && workspace.sync_mode == "linked" &&
+         filename in socket.assigns.shared_attachment_candidates do
+      {:noreply,
+       start_async(socket, {:shared_attachment, thread.id}, fn ->
+         Attachments.share(workspace, thread, filename)
+       end)}
+    else
+      {:noreply, put_flash(socket, :error, "Choose a file from this thread’s artifact folder")}
+    end
+  end
+
+  def handle_event("toggle_shared_reaction", %{"message" => id, "emoji" => emoji}, socket) do
+    with %{id: thread_id} <- socket.assigns.active_thread,
+         %{} = message <- Enum.find(socket.assigns.messages, &(to_string(&1.id) == id)),
+         {:ok, ^thread_id} <- Events.toggle_reaction(message, emoji) do
+      Events.reaction_updated(thread_id)
+      {:noreply, assign(socket, :shared_reactions, Events.reactions(thread_id))}
+    else
+      _ -> {:noreply, put_flash(socket, :error, "Could not update reaction")}
+    end
+  end
+
+  # --- Workspace Events ---
+
+  def handle_event("open_workspace_modal", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:show_workspace_modal, true)
+     |> assign(:workspace_error, nil)
+     |> assign(:workspace_form, %{"name" => "", "repo_path" => ""})}
+  end
+
+  def handle_event("close_workspace_modal", _params, socket) do
+    {:noreply, assign(socket, :show_workspace_modal, false)}
+  end
+
+  def handle_event("create_workspace", %{"workspace" => params}, socket) do
+    name = String.trim(params["name"] || "")
+    raw_paths = params["repo_path"] || ""
+
+    repo_paths =
+      raw_paths
+      |> String.split([",", "\n"], trim: true)
+      |> Enum.map(&(&1 |> String.trim() |> Path.expand()))
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.uniq()
+
+    case Workspaces.create_workspace(%{name: name, repo_paths: repo_paths}) do
+      {:ok, workspace} ->
+        {:noreply,
+         socket
+         |> assign(:show_workspace_modal, false)
+         |> assign(:workspace_error, nil)
+         |> assign(:workspace_form, %{"name" => "", "repo_path" => ""})
+         |> put_flash(:info, "Workspace \"#{workspace.name}\" created")
+         |> push_patch(to: ~p"/workspaces/#{workspace.id}")}
+
+      {:error, changeset} ->
+        error_msg = format_changeset_errors(changeset)
+
+        {:noreply,
+         socket
+         |> assign(:workspace_form, %{"name" => name, "repo_path" => raw_paths})
+         |> assign(:workspace_error, error_msg)}
+    end
+  end
+
+  # --- Sidebar & Thread Navigation Events ---
+
+  def handle_event("toggle_needs_filter", _params, socket) do
+    {:noreply, assign(socket, :needs_filter, !socket.assigns.needs_filter)}
+  end
+
+  def handle_event("set_thread_type_filter", %{"type" => type}, socket) do
+    filter = if type in ["all", "spec", "research", "design"], do: type, else: "all"
+    {:noreply, assign(socket, :type_filter, filter)}
+  end
+
+  # --- Research Notes, Design Artifacts & Linked Handoff Events ---
+
+  def handle_event(
+        event,
+        _params,
+        %{assigns: %{editor_content: current, editor_saved_content: saved}} = socket
+      )
+      when current != saved and
+             event in [
+               "create_research_note",
+               "studio_expand",
+               "toggle_design_artifacts",
+               "open_design_artifacts",
+               "open_design_brief",
+               "preview_design_screen",
+               "update_design_package_path",
+               "open_handoff_modal",
+               "submit_handoff"
+             ] do
+    message = "Save or discard your note edits before continuing."
+
+    case event do
+      "submit_handoff" -> {:noreply, assign(socket, :handoff_error, message)}
+      _ -> {:noreply, put_flash(socket, :error, message)}
+    end
+  end
+
+  def handle_event("toggle_research_notes", _params, socket) do
+    cond do
+      socket.assigns.sidebar_mode in [:file_view, :file_edit, :research_notes] ->
+        if file_has_changes?(socket.assigns) do
+          {:noreply, assign(socket, :pending_discard, %{event: "close_sidebar", params: %{}})}
+        else
+          {:noreply, close_file_sidebar(socket)}
+        end
+
+      true ->
+        case socket.assigns.spec_files do
+          [first | _] ->
+            {:noreply, open_sidebar_file_socket(socket, first.name, :file_view)}
+
+          [] ->
+            {:noreply,
+             socket
+             |> assign(:sidebar_mode, :research_notes)
+             |> assign(:sidebar_file, nil)
+             |> clear_run_param()}
+        end
+    end
+  end
+
+  def handle_event("toggle_new_note_form", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:new_note_open?, !socket.assigns.new_note_open?)
+     |> assign(:new_note_name, "")
+     |> assign(:new_note_error, nil)}
+  end
+
+  def handle_event("create_research_note", params, socket) do
+    thread = socket.assigns.active_thread
+    raw_name = get_in(params, ["note", "filename"]) || params["filename"] || ""
+    trimmed = String.trim(raw_name)
+
+    cond do
+      is_nil(thread) ->
+        {:noreply, socket}
+
+      not workspace_writable?(thread) ->
+        {:noreply, read_only_notice(socket)}
+
+      trimmed == "" ->
+        {:noreply, assign(socket, :new_note_error, "Enter a note filename (e.g. findings.md).")}
+
+      true ->
+        case SpecFiles.create_note(thread, trimmed, "# #{Path.rootname(trimmed)}\n\n") do
+          {:ok, path} ->
+            filename = Path.basename(path)
+            Search.reindex_thread(thread.id)
+
+            socket =
+              socket
+              |> assign(:new_note_open?, false)
+              |> assign(:new_note_name, "")
+              |> assign(:new_note_error, nil)
+              |> refresh_spec_files(thread)
+              |> open_sidebar_file_socket(
+                filename,
+                if(socket.assigns.active_workspace.sync_mode == "linked",
+                  do: :file_view,
+                  else: :file_edit
+                )
+              )
+              |> then(&assign(&1, :new_shared_note_revision, &1.assigns.editor_revision))
+              |> put_flash(:info, "Created #{filename}")
+
+            {:noreply, socket}
+
+          {:error, :eexist} ->
+            filename =
+              if String.ends_with?(String.downcase(trimmed), ".md"),
+                do: trimmed,
+                else: "#{trimmed}.md"
+
+            {:noreply,
+             socket
+             |> assign(:new_note_open?, false)
+             |> assign(:new_note_error, nil)
+             |> open_sidebar_file_socket(filename, :file_view)}
+
+          {:error, :invalid_filename} ->
+            {:noreply,
+             assign(
+               socket,
+               :new_note_error,
+               "Use a plain filename without slashes (e.g. notes.md)."
+             )}
+
+          {:error, reason} ->
+            {:noreply,
+             assign(socket, :new_note_error, "Could not create note: #{inspect(reason)}")}
+        end
+    end
+  end
+
+  def handle_event("pin_to_findings", %{"message_id" => id_param}, socket) do
+    thread = socket.assigns.active_thread
+    msg_id = parse_int(id_param)
+    msg = Enum.find(socket.assigns.messages, &(&1.id == msg_id))
+
+    cond do
+      is_nil(thread) or is_nil(msg) ->
+        {:noreply, socket}
+
+      not workspace_writable?(thread) ->
+        {:noreply, read_only_notice(socket)}
+
+      true ->
+        chunk = String.trim(msg.body || "")
+
+        case SpecFiles.append_to_file(thread, "findings.md", chunk) do
+          {:ok, _path} ->
+            Search.reindex_thread(thread.id)
+
+            socket =
+              socket
+              |> refresh_spec_files(thread)
+              |> put_flash(:info, "Pinned excerpt to findings.md")
+
+            {:noreply, socket}
+
+          {:error, reason} ->
+            {:noreply,
+             put_flash(socket, :error, "Could not pin to findings.md: #{inspect(reason)}")}
+        end
+    end
+  end
+
+  def handle_event("pin_ref_to_findings", %{"ref" => ref}, socket) do
+    thread = socket.assigns.active_thread
+    trimmed = String.trim(ref || "")
+
+    cond do
+      is_nil(thread) or trimmed == "" ->
+        {:noreply, socket}
+
+      not workspace_writable?(thread) ->
+        {:noreply, read_only_notice(socket)}
+
+      true ->
+        case SpecFiles.append_to_file(thread, "findings.md", "- `#{trimmed}`") do
+          {:ok, _path} ->
+            Search.reindex_thread(thread.id)
+
+            {:noreply,
+             socket
+             |> refresh_spec_files(thread)
+             |> put_flash(:info, "Pinned #{trimmed} to findings.md")}
+
+          {:error, reason} ->
+            {:noreply, put_flash(socket, :error, "Could not pin reference: #{inspect(reason)}")}
+        end
+    end
+  end
+
+  def handle_event("studio_" <> action, params, socket),
+    do: {:noreply, DesignStudio.event(action, params, socket)}
+
+  def handle_event("design_suggest", params, socket),
+    do: {:noreply, DesignStudio.event("suggest", params, socket)}
+
+  def handle_event("toggle_design_artifacts", _params, socket) do
+    if socket.assigns.sidebar_mode in [:design_artifacts, :design_preview] do
+      {:noreply,
+       socket
+       |> assign(:sidebar_mode, nil)
+       |> assign(:design_preview_screen_id, nil)}
+    else
+      {:noreply,
+       socket
+       |> assign(:sidebar_mode, :design_artifacts)
+       |> assign(:design_preview_screen_id, nil)
+       |> clear_run_param()}
+    end
+  end
+
+  def handle_event("open_design_artifacts", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:sidebar_mode, :design_artifacts)
+     |> assign(:design_preview_screen_id, nil)
+     |> clear_run_param()}
+  end
+
+  def handle_event("open_design_brief", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:sidebar_mode, :design_artifacts)
+     |> assign(:design_preview_screen_id, nil)
+     |> assign(:design_brief_open?, true)
+     |> clear_run_param()}
+  end
+
+  def handle_event("toggle_design_brief", _params, socket) do
+    {:noreply, assign(socket, :design_brief_open?, !socket.assigns.design_brief_open?)}
+  end
+
+  def handle_event("preview_design_screen", %{"screen_id" => screen_id}, socket) do
+    {:noreply,
+     socket
+     |> assign(:sidebar_mode, :design_preview)
+     |> assign(:design_preview_screen_id, screen_id)
+     |> clear_run_param()}
+  end
+
+  def handle_event("back_to_design_artifacts", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:sidebar_mode, :design_artifacts)
+     |> assign(:design_preview_screen_id, nil)}
+  end
+
+  def handle_event("set_design_preview_viewport", %{"viewport" => viewport}, socket) do
+    vp = if viewport == "1440", do: "1440", else: "1280"
+    {:noreply, assign(socket, :design_preview_viewport, vp)}
+  end
+
+  def handle_event("toggle_design_path_editor", _params, socket) do
+    thread = socket.assigns.active_thread
+
+    {:noreply,
+     socket
+     |> assign(:editing_design_path?, !socket.assigns.editing_design_path?)
+     |> assign(:design_path_input, (thread && thread.design_package_path) || "")}
+  end
+
+  def handle_event("update_design_package_path", %{"design_package_path" => raw_path}, socket) do
+    thread = socket.assigns.active_thread
+
+    if is_nil(thread) do
+      {:noreply, socket}
+    else
+      case Threads.update_design_package_path(thread, raw_path) do
+        {:ok, updated} ->
+          pkg = DesignArtifacts.inspect_package(updated.design_package_path)
+
+          socket =
+            socket
+            |> assign(:active_thread, updated)
+            |> DesignStudio.reset()
+            |> DesignStudio.load(updated, pkg)
+            |> assign(:design_path_input, updated.design_package_path || "")
+            |> assign(:editing_design_path?, false)
+            |> then(fn s ->
+              if pkg.valid? do
+                s
+                |> assign(:sidebar_mode, :design_artifacts)
+                |> put_flash(:info, "Linked design package (#{length(pkg.screens)} screens)")
+              else
+                put_flash(s, :info, "Updated design package path")
+              end
+            end)
+
+          {:noreply, socket}
+
+        {:error, changeset} ->
+          {:noreply,
+           put_flash(
+             socket,
+             :error,
+             "Could not update design package path: #{format_changeset_errors(changeset)}"
+           )}
+      end
+    end
+  end
+
+  def handle_event("open_handoff_modal", params, socket) do
+    thread = socket.assigns.active_thread
+
+    if is_nil(thread) do
+      {:noreply, socket}
+    else
+      target_type = if params["target"] == "design", do: "design", else: "spec"
+      summary = Threads.handoff_conversation(thread)
+      artifacts = Threads.list_handoff_artifacts(thread)
+
+      default_selected =
+        artifacts
+        |> Enum.filter(&(&1.default_selected == true))
+        |> Enum.map(& &1.id)
+
+      suffix = if target_type == "design", do: "design", else: "spec"
+      default_title = "#{thread.title} #{suffix}"
+
+      form = %{
+        "title" => default_title,
+        "repo_path" => thread.repo_path,
+        "summary" => summary,
+        "selected_artifacts" => default_selected
+      }
+
+      socket =
+        socket
+        |> reset_model_control()
+        |> reset_handoff_modal()
+        |> assign(:handoff_modal_open, true)
+        |> assign(:handoff_target_type, target_type)
+        |> assign(:handoff_form, form)
+        |> assign(:handoff_artifacts, artifacts)
+        |> assign(:handoff_utility_workspace, socket.assigns.active_workspace)
+
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("close_handoff_modal", _params, socket) do
+    {:noreply, reset_handoff_modal(socket)}
+  end
+
+  def handle_event("regenerate_handoff_summary", _params, socket) do
+    thread = socket.assigns.active_thread
+    ws = socket.assigns.handoff_utility_workspace
+
+    if is_nil(thread) or not socket.assigns.handoff_modal_open do
+      {:noreply, socket}
+    else
+      selected =
+        case socket.assigns.handoff_form["selected_artifacts"] do
+          list when is_list(list) -> list
+          _ -> []
+        end
+
+      {:noreply,
+       socket
+       |> assign(:handoff_pending_summary, nil)
+       |> start_handoff_synthesis(thread, ws, socket.assigns.handoff_target_type, selected)}
+    end
+  end
+
+  def handle_event("apply_handoff_synthesis", _params, socket) do
+    case socket.assigns.handoff_pending_summary do
+      pending when is_binary(pending) and pending != "" ->
+        form = Map.put(socket.assigns.handoff_form, "summary", pending)
+
+        {:noreply,
+         socket
+         |> assign(:handoff_form, form)
+         |> assign(:handoff_summary_dirty?, false)
+         |> assign(:handoff_pending_summary, nil)}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("handoff_form_change", %{"handoff" => params} = event, socket) do
+    selected =
+      case params["selected_artifacts"] do
+        list when is_list(list) -> list
+        _ -> []
+      end
+
+    prev_summary = socket.assigns.handoff_form["summary"] || ""
+    # Consecutive checkbox changes can both carry the old textarea value.
+    next_summary =
+      case event["_target"] do
+        ["handoff", "summary"] -> params["summary"] || ""
+        nil -> params["summary"] || prev_summary
+        _ -> prev_summary
+      end
+
+    dirty? = socket.assigns.handoff_summary_dirty? or next_summary != prev_summary
+
+    selection_changed? =
+      MapSet.new(selected) != MapSet.new(socket.assigns.handoff_form["selected_artifacts"] || [])
+
+    {socket, summary} =
+      if selection_changed? do
+        # Discard any generated summary based on the old selection, including late replies.
+        summary =
+          if dirty?,
+            do: next_summary,
+            else: Threads.handoff_conversation(socket.assigns.active_thread)
+
+        {reset_handoff_synthesis(socket), summary}
+      else
+        {socket, next_summary}
+      end
+
+    form =
+      socket.assigns.handoff_form
+      |> Map.merge(%{
+        "title" => params["title"] || "",
+        "repo_path" => params["repo_path"] || socket.assigns.handoff_form["repo_path"],
+        "summary" => summary,
+        "selected_artifacts" => selected
+      })
+
+    {:noreply,
+     socket
+     |> assign(:handoff_form, form)
+     |> assign(:handoff_summary_dirty?, dirty?)}
+  end
+
+  def handle_event("submit_handoff", %{"handoff" => params}, socket) do
+    source = socket.assigns.active_thread
+    ws = socket.assigns.active_workspace
+
+    if is_nil(source) or is_nil(ws) do
+      {:noreply, socket}
+    else
+      target_type =
+        if (params["target_type"] || socket.assigns.handoff_target_type) == "design",
+          do: "design",
+          else: "spec"
+
+      selected =
+        case Map.get(params, "selected_artifacts") do
+          list when is_list(list) -> list
+          _ -> []
+        end
+
+      attrs = %{
+        title: String.trim(params["title"] || ""),
+        repo_path: params["repo_path"] || source.repo_path,
+        summary: params["summary"] || "",
+        selected_artifacts: selected
+      }
+
+      result =
+        if target_type == "design" do
+          Threads.spawn_design_from_thread(source, attrs)
+        else
+          Threads.spawn_spec_from_thread(source, attrs)
+        end
+
+      case result do
+        {:ok, new_thread} ->
+          label = if target_type == "design", do: "Design", else: "Spec"
+
+          {:noreply,
+           socket
+           |> reset_handoff_modal()
+           |> refresh_workspace_threads()
+           |> put_flash(:info, "Created linked #{label} thread ##{new_thread.slug}")
+           |> push_patch(to: ~p"/workspaces/#{ws.id}/threads/#{new_thread.id}")}
+
+        {:error, changeset} ->
+          {:noreply, assign(socket, :handoff_error, format_changeset_errors(changeset))}
+      end
+    end
+  end
+
+  def handle_event("start_new_thread", _params, socket) do
+    ws = Workspaces.get_workspace!(socket.assigns.active_workspace.id)
+
+    form = %{
+      "thread_type" => "spec",
+      "title" => "",
+      "prompt" => "",
+      "design_package_path" => "",
+      "repo_path" => List.first(ws.repo_paths) || "",
+      "planner" => ws.default_planner,
+      "builder" => ws.default_builder,
+      "reviewer" => ws.default_reviewer
+    }
+
+    {:noreply,
+     socket
+     |> reset_model_control()
+     |> assign(:active_workspace, ws)
+     |> assign(:view_mode, :new_thread)
+     |> assign(:pending_new_thread_epic_id, nil)
+     |> assign(:new_thread_form, form)
+     |> assign(:new_thread_error, nil)
+     |> assign(:page_title, "New spec thread")
+     |> close_planner_other()}
+  end
+
+  def handle_event("cancel_new_thread", _params, socket) do
+    title =
+      if socket.assigns.active_thread,
+        do: "##{socket.assigns.active_thread.slug}",
+        else: socket.assigns.active_workspace.name
+
+    {:noreply,
+     socket
+     |> assign(:view_mode, :thread)
+     |> assign(:pending_new_thread_epic_id, nil)
+     |> assign(:page_title, title)}
+  end
+
+  # Keeps every entered new-thread value in assigns on any field change,
+  # so a background catalog refresh re-rendering the menu cannot reset
+  # an unsaved form. The "Other workhorse model…" sentinel is never
+  # stored as the planner value.
+  def handle_event("new_thread_change", params, socket) do
+    thread_params = params["thread"] || %{}
+    form = Map.merge(socket.assigns.new_thread_form || %{}, thread_params)
+
+    socket =
+      case params["workhorse_model"] || thread_params["workhorse_model"] do
+        typed when is_binary(typed) -> assign(socket, :planner_other_value, typed)
+        _ -> socket
+      end
+
+    if thread_params["planner"] == PlannerSelection.other_workhorse_sentinel() do
+      previous =
+        if socket.assigns.planner_other_open? and
+             socket.assigns.planner_other_location == "new-thread" and
+             socket.assigns.planner_other_previous do
+          socket.assigns.planner_other_previous
+        else
+          socket.assigns.new_thread_form["planner"]
+        end
+
+      {:noreply,
+       socket
+       |> assign(:new_thread_form, Map.put(form, "planner", previous))
+       |> open_planner_other("new-thread", previous)}
+    else
+      socket =
+        if socket.assigns.planner_other_location == "new-thread" do
+          close_planner_other(socket)
+        else
+          socket
+        end
+
+      {:noreply, assign(socket, :new_thread_form, form)}
+    end
+  end
+
+  def handle_event("create_thread", %{"thread" => params} = all_params, socket) do
+    ws = Workspaces.get_workspace!(socket.assigns.active_workspace.id)
+    title = String.trim(params["title"] || "")
+    prompt = String.trim(params["prompt"] || "")
+
+    mode =
+      case all_params["planning_mode"] || params["planning_mode"] do
+        "fast" -> :fast
+        _ -> :full
+      end
+
+    planner_param = params["planner"]
+
+    if planner_param == PlannerSelection.other_workhorse_sentinel() do
+      typed =
+        all_params["workhorse_model"] || params["workhorse_model"] ||
+          socket.assigns.planner_other_value
+
+      case PlannerSelection.workhorse_value(typed) do
+        {:ok, stored} ->
+          attrs = new_thread_attrs(ws, title, params, stored)
+          create_thread_from_attrs(socket, ws, attrs, prompt, mode, params)
+
+        {:error, message} ->
+          previous =
+            socket.assigns.planner_other_previous ||
+              socket.assigns.new_thread_form["planner"] || ws.default_planner
+
+          form =
+            params
+            |> Map.put("planner", previous)
+            |> Map.put("workhorse_model", typed || "")
+
+          {:noreply,
+           socket
+           |> assign(:new_thread_form, form)
+           |> assign(:planner_other_open?, true)
+           |> assign(:planner_other_location, "new-thread")
+           |> assign(:planner_other_previous, previous)
+           |> assign(:planner_other_value, typed || "")
+           |> assign(:planner_other_error, message)
+           |> assign(:new_thread_error, message)}
+      end
+    else
+      attrs = new_thread_attrs(ws, title, params, planner_param)
+      create_thread_from_attrs(socket, ws, attrs, prompt, mode, params)
+    end
+  end
+
+  def handle_event("launch_spec_plan", %{"mode" => mode_str}, socket) do
+    thread = socket.assigns.active_thread
+    mode = if mode_str == "fast", do: :fast, else: :full
+
+    with true <- workspace_writable?(thread),
+         {:ok, goal} <- spec_plan_goal(socket, thread) do
+      socket = assign(socket, :composer_body, "")
+
+      case runtime_mod().run_planner(thread, goal, mode: mode) do
+        {:ok, _pid} ->
+          label = if mode == :fast, do: "Fast spec", else: "Write spec"
+
+          {:noreply,
+           socket
+           |> load_thread_details(thread.id)
+           |> put_flash(:info, "Started #{label}")}
+
+        {:error, reason} ->
+          {:noreply, put_flash(socket, :error, planner_start_error(reason))}
+      end
+    else
+      false -> {:noreply, read_only_notice(socket)}
+      {:error, _} -> {:noreply, put_flash(socket, :error, "Could not send your message.")}
+    end
+  end
+
+  # --- Pinned File Preview & Direct Markdown Editor Events ---
+
+  def handle_event("create_starter_spec", _params, socket) do
+    cond do
+      not workspace_writable?(socket.assigns.active_thread) ->
+        {:noreply, read_only_notice(socket)}
+
+      planner_active?(socket.assigns.active_thread) ->
+        {:noreply, put_flash(socket, :error, "Stop planning before creating a spec manually.")}
+
+      file_has_changes?(socket.assigns) and socket.assigns.sidebar_file != "spec.md" ->
+        {:noreply, assign(socket, :pending_discard, %{event: "create_starter_spec", params: %{}})}
+
+      true ->
+        {:noreply, do_create_starter_spec(socket)}
+    end
+  end
+
+  def handle_event("open_file", %{"filename" => filename}, socket) do
+    if file_has_changes?(socket.assigns) and socket.assigns.sidebar_file != filename do
+      {:noreply,
+       assign(socket, :pending_discard, %{
+         event: "open_file",
+         params: %{"filename" => filename}
+       })}
+    else
+      {:noreply, open_sidebar_file_socket(socket, filename, :file_view)}
+    end
+  end
+
+  def handle_event("edit_file", %{"filename" => filename}, socket) do
+    if file_has_changes?(socket.assigns) and socket.assigns.sidebar_file != filename do
+      {:noreply,
+       assign(socket, :pending_discard, %{
+         event: "edit_file",
+         params: %{"filename" => filename}
+       })}
+    else
+      {:noreply, open_sidebar_file_socket(socket, filename, :file_edit)}
+    end
+  end
+
+  def handle_event("switch_to_edit", _params, socket) do
+    if workspace_writable?(socket.assigns.active_thread) do
+      {:noreply,
+       socket
+       |> assign(:sidebar_mode, :file_edit)
+       |> assign(:file_return_mode, :file_edit)}
+    else
+      {:noreply, read_only_notice(socket)}
+    end
+  end
+
+  def handle_event("switch_to_preview", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:sidebar_mode, :file_view)
+     |> assign(:file_return_mode, :file_view)}
+  end
+
+  def handle_event("close_sidebar", _params, socket) do
+    cond do
+      socket.assigns.sidebar_mode == :run_thread ->
+        {:noreply,
+         socket
+         |> assign(:follow_up_form_open, false)
+         |> assign(:follow_up_prompt, "")
+         |> clear_run_param()}
+
+      socket.assigns.sidebar_mode == :diff and editor_dirty?(socket.assigns) and
+          is_binary(socket.assigns.sidebar_file) ->
+        {:noreply,
+         socket
+         |> assign(:sidebar_mode, Map.get(socket.assigns, :file_return_mode) || :file_view)
+         |> clear_run_param()}
+
+      socket.assigns.sidebar_mode in [:file_view, :file_edit] and
+          file_has_changes?(socket.assigns) ->
+        {:noreply, assign(socket, :pending_discard, %{event: "close_sidebar", params: %{}})}
+
+      true ->
+        {:noreply, close_file_sidebar(socket)}
+    end
+  end
+
+  def handle_event("editor_change", params, socket) do
+    cond do
+      socket.assigns.active_thread == nil or
+        socket.assigns.sidebar_mode not in [:file_view, :file_edit] or
+          not is_binary(socket.assigns.sidebar_file) ->
+        {:noreply, socket}
+
+      stale_revision_payload?(params, socket.assigns.editor_revision) ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "#{socket.assigns.sidebar_file} was reloaded before your last edit arrived. That edit was not applied."
+         )}
+
+      true ->
+        content = get_in(params, ["file", "content"])
+
+        if is_binary(content) do
+          {:noreply, assign(socket, :editor_content, content)}
+        else
+          {:noreply, socket}
+        end
+    end
+  end
+
+  def handle_event("discard_file_edits", _params, socket) do
+    cond do
+      socket.assigns.active_thread == nil or not is_binary(socket.assigns.sidebar_file) ->
+        {:noreply, socket}
+
+      file_has_changes?(socket.assigns) ->
+        {:noreply, assign(socket, :pending_discard, %{event: "discard_file_edits", params: %{}})}
+
+      true ->
+        perform_discard_file(socket)
+    end
+  end
+
+  def handle_event("confirm_discard", _params, socket) do
+    case socket.assigns.pending_discard do
+      nil ->
+        {:noreply, socket}
+
+      pending ->
+        socket = assign(socket, :pending_discard, nil)
+
+        case pending do
+          %{event: "close_sidebar"} ->
+            {:noreply, close_file_sidebar(socket)}
+
+          %{event: "open_file", params: %{"filename" => filename}} ->
+            {:noreply, open_sidebar_file_socket(socket, filename, :file_view)}
+
+          %{event: "edit_file", params: %{"filename" => filename}} ->
+            {:noreply, open_sidebar_file_socket(socket, filename, :file_edit)}
+
+          %{event: "create_starter_spec"} ->
+            {:noreply, do_create_starter_spec(socket)}
+
+          %{event: "discard_file_edits"} ->
+            perform_discard_file(socket)
+
+          _ ->
+            {:noreply, socket}
+        end
+    end
+  end
+
+  def handle_event("cancel_discard", _params, socket) do
+    case socket.assigns.pending_discard do
+      nil -> {:noreply, socket}
+      _ -> {:noreply, assign(socket, :pending_discard, nil)}
+    end
+  end
+
+  def handle_event("save_file", params, socket) do
+    thread = socket.assigns.active_thread
+    filename = socket.assigns.sidebar_file
+
+    cond do
+      is_nil(thread) or not is_binary(filename) or
+          socket.assigns.sidebar_mode not in [:file_view, :file_edit] ->
+        {:noreply, socket}
+
+      not workspace_writable?(thread) ->
+        {:noreply, read_only_notice(socket)}
+
+      stale_revision_payload?(params, socket.assigns.editor_revision) ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "#{filename} was reloaded before your last edit arrived. That edit was not applied."
+         )}
+
+      true ->
+        submitted = get_in(params, ["file", "content"])
+
+        socket =
+          if is_binary(submitted), do: assign(socket, :editor_content, submitted), else: socket
+
+        save_file_to_disk(socket, thread, filename)
+    end
+  end
+
+  def handle_event("overwrite_file", _params, socket) do
+    thread = socket.assigns.active_thread
+    filename = socket.assigns.sidebar_file
+
+    cond do
+      is_nil(thread) or not is_binary(filename) or is_nil(socket.assigns.editor_conflict) ->
+        {:noreply, socket}
+
+      not workspace_writable?(thread) ->
+        {:noreply, read_only_notice(socket)}
+
+      filename == "spec.md" and planner_active?(thread) ->
+        {:noreply,
+         put_flash(socket, :error, "Wait for planning to finish before saving spec.md.")}
+
+      true ->
+        case SpecFiles.write_file(thread, filename, socket.assigns.editor_content, :replace) do
+          {:ok, _path} ->
+            Search.reindex_thread(thread.id)
+            {:noreply, mark_file_saved(socket, thread, filename)}
+
+          {:error, reason} ->
+            {:noreply,
+             put_flash(socket, :error, "Failed to save #{filename}: #{inspect(reason)}")}
+        end
+    end
+  end
+
+  def handle_event("load_disk_file", _params, socket) do
+    thread = socket.assigns.active_thread
+    filename = socket.assigns.sidebar_file
+
+    if is_nil(thread) or not is_binary(filename) or is_nil(socket.assigns.editor_conflict) do
+      {:noreply, socket}
+    else
+      case SpecFiles.read_file(thread, filename) do
+        {:ok, disk} ->
+          {:noreply,
+           socket
+           |> assign(:editor_content, disk)
+           |> assign(:editor_saved_content, disk)
+           |> assign(:editor_new?, false)
+           |> assign(:editor_conflict, nil)
+           |> bump_editor_revision()}
+
+        {:error, reason} ->
+          {:noreply,
+           put_flash(socket, :error, "Could not load #{filename} from disk: #{inspect(reason)}")}
+      end
+    end
+  end
+
+  # --- Diff Viewer Events ---
+
+  def handle_event("open_diff", params, socket) do
+    run =
+      case params do
+        %{"run_id" => id} -> Enum.find(socket.assigns.runs, &(&1.id == parse_int(id)))
+        _ -> socket.assigns.latest_run
+      end
+
+    selected_path = non_blank(params["path"])
+
+    case run do
+      nil ->
+        {:noreply,
+         socket
+         |> enter_diff_drawer()
+         |> assign(:diff_data, nil)
+         |> assign(:diff_run_id, nil)
+         |> assign(:diff_error, "This run is unavailable for this thread.")
+         |> assign(:selected_diff_path, nil)
+         |> clear_run_param()}
+
+      run ->
+        case runtime_mod().diff_summary(run) do
+          {:ok, diff_data} ->
+            {:noreply,
+             socket
+             |> enter_diff_drawer()
+             |> assign(:diff_data, diff_data)
+             |> assign(:diff_run_id, run.id)
+             |> assign(:diff_error, nil)
+             |> assign(:selected_diff_path, selected_path)
+             |> clear_run_param()}
+
+          {:error, reason} ->
+            {:noreply,
+             socket
+             |> enter_diff_drawer()
+             |> assign(:diff_data, nil)
+             |> assign(:diff_run_id, nil)
+             |> assign(:diff_error, "Unable to load diff: #{inspect(reason)}")
+             |> assign(:selected_diff_path, nil)
+             |> clear_run_param()}
+        end
+    end
+  end
+
+  def handle_event("select_diff_file", %{"path" => path}, socket) do
+    {:noreply, assign(socket, :selected_diff_path, non_blank(path))}
+  end
+
+  # --- 3-Model & Composer Events ---
+
+  def handle_event("update_models", params, socket) do
+    model_params = params["models"] || %{}
+    thread = socket.assigns.active_thread
+
+    socket =
+      case params["workhorse_model"] do
+        typed when is_binary(typed) -> assign(socket, :planner_other_value, typed)
+        _ -> socket
+      end
+
+    location = planner_other_location(socket)
+    sentinel? = model_params["planner"] == PlannerSelection.other_workhorse_sentinel()
+
+    {attrs, socket} =
+      if sentinel? do
+        previous = thread.planner
+
+        socket =
+          if socket.assigns.open_role == nil do
+            socket
+            |> assign(:open_role, :planner)
+            |> assign(:control_view, "all")
+            |> assign(:control_search, "")
+          else
+            socket
+          end
+
+        {Map.delete(model_params, "planner"), open_planner_other(socket, location, previous)}
+      else
+        socket =
+          if socket.assigns.planner_other_location == location,
+            do: close_planner_other(socket),
+            else: socket
+
+        {model_params, socket}
+      end
+
+    if sentinel? and attrs == %{} do
+      # Choosing "Other workhorse model…" alone stores nothing.
+      {:noreply, socket}
+    else
+      case save_thread_models(socket, attrs) do
+        {:ok, socket} -> {:noreply, socket}
+        {:error, socket} -> {:noreply, socket}
+      end
+    end
+  end
+
+  # --- Models page & role control events ---
+
+  def handle_event("models_search", params, socket) do
+    query = params["query"] || params["value"] || ""
+    {:noreply, assign(socket, :models_search, query)}
+  end
+
+  def handle_event("clear_models_search", _params, socket) do
+    {:noreply, assign(socket, :models_search, "")}
+  end
+
+  def handle_event("toggle_preferred_model", params, socket) do
+    value = params["value"] || params["model"]
+
+    case ModelPreferences.key(value) do
+      {:ok, key} ->
+        current = ModelPreferences.list()
+
+        result =
+          if key in current do
+            ModelPreferences.unstar(key)
+          else
+            ModelPreferences.star(key)
+          end
+
+        case result do
+          {:ok, _key} ->
+            {:noreply, assign(socket, :preferred_models, ModelPreferences.list())}
+
+          {:error, :invalid_model} ->
+            {:noreply, put_flash(socket, :error, "That model cannot be made preferred")}
+        end
+
+      {:error, :invalid_model} ->
+        {:noreply, put_flash(socket, :error, "That model cannot be made preferred")}
+    end
+  end
+
+  def handle_event("open_model_control", params, socket) do
+    role = role_from_param(params["role"])
+
+    if is_nil(role) do
+      {:noreply, socket}
+    else
+      socket =
+        socket
+        |> close_planner_other()
+        |> assign(:clamp_notice, nil)
+
+      if socket.assigns.open_role == role do
+        socket = assign(socket, :open_role, nil) |> assign(:control_search, "")
+        {:noreply, socket}
+      else
+        view =
+          ModelComponents.default_control_view(
+            role,
+            socket.assigns.preferred_models,
+            socket.assigns.model_catalog
+          )
+
+        {:noreply,
+         socket
+         |> assign(:open_role, role)
+         |> assign(:control_view, view)
+         |> assign(:control_search, "")}
+      end
+    end
+  end
+
+  def handle_event("close_model_control", params, socket) do
+    role = role_from_param(params["role"])
+
+    socket =
+      if is_nil(role) or socket.assigns.open_role == role do
+        close_model_control(socket)
+      else
+        socket
+      end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("model_control_view", params, socket) do
+    role = role_from_param(params["role"])
+    view = if params["view"] == "all", do: "all", else: "preferred"
+
+    socket =
+      if socket.assigns.open_role == role do
+        assign(socket, control_view: view, control_search: "")
+      else
+        socket
+      end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("model_control_search", params, socket) do
+    query =
+      cond do
+        is_binary(params["query"]) -> params["query"]
+        is_binary(params["value"]) -> params["value"]
+        true -> ""
+      end
+
+    {:noreply, assign(socket, :control_search, query)}
+  end
+
+  def handle_event("select_thread_model", params, socket) do
+    role = role_from_param(params["role"])
+    value = params["model"]
+
+    cond do
+      is_nil(role) or not is_binary(value) ->
+        {:noreply, socket}
+
+      role == :planner and value == PlannerSelection.other_workhorse_sentinel() ->
+        thread = socket.assigns.active_thread
+
+        {:noreply, open_planner_other(socket, "control", thread && thread.planner)}
+
+      true ->
+        case save_thread_models(socket, %{Atom.to_string(role) => value}) do
+          {:ok, socket} -> {:noreply, socket}
+          {:error, socket} -> {:noreply, socket}
+        end
+    end
+  end
+
+  def handle_event("select_thread_reasoning", params, socket) do
+    role = role_from_param(params["role"])
+    level = params["level"] || ""
+
+    if is_nil(role) do
+      {:noreply, socket}
+    else
+      field = Atom.to_string(Reasoning.reasoning_field(role))
+
+      case save_thread_models(socket, %{field => level}) do
+        {:ok, socket} ->
+          {:noreply, assign(socket, :clamp_notice, nil)}
+
+        {:error, socket} ->
+          {:noreply, socket}
+      end
+    end
+  end
+
+  def handle_event("set_role_default", params, socket) do
+    workspace = socket.assigns.active_workspace
+
+    role =
+      if params["role"] in ["utility", :utility],
+        do: :utility,
+        else: role_from_param(params["role"])
+
+    socket =
+      case params["workhorse_model"] do
+        typed when is_binary(typed) -> assign(socket, :planner_other_value, typed)
+        _ -> socket
+      end
+
+    cond do
+      is_nil(workspace) or is_nil(role) ->
+        {:noreply, socket}
+
+      role == :planner and params["model"] == PlannerSelection.other_workhorse_sentinel() ->
+        {:noreply, open_planner_other(socket, "models", workspace.default_planner)}
+
+      true ->
+        attrs = changed_default_attrs(workspace, role, params)
+
+        socket =
+          if params["model"] != nil do
+            if socket.assigns.planner_other_location == "models",
+              do: close_planner_other(socket),
+              else: socket
+          else
+            socket
+          end
+
+        if attrs == %{} do
+          {:noreply, socket}
+        else
+          case Workspaces.set_role_default(workspace, role, attrs) do
+            {:ok, updated_ws} ->
+              {:noreply,
+               socket
+               |> assign(:active_workspace, updated_ws)
+               |> assign(:workspaces, Workspaces.list_workspaces())
+               |> close_planner_other()}
+
+            {:error, changeset} ->
+              {:noreply,
+               put_flash(
+                 socket,
+                 :error,
+                 "Could not update default: #{format_changeset_errors(changeset)}"
+               )}
+          end
+        end
+    end
+  end
+
+  def handle_event("workhorse_model_input", params, socket) do
+    value = params["value"] || ""
+    {:noreply, assign(socket, :planner_other_value, value)}
+  end
+
+  def handle_event("use_workhorse_model", params, socket) do
+    location = params["location"] || socket.assigns.planner_other_location
+
+    typed =
+      cond do
+        Map.has_key?(params, "value") -> params["value"]
+        Map.has_key?(params, "workhorse_model") -> params["workhorse_model"]
+        true -> socket.assigns.planner_other_value
+      end
+
+    case PlannerSelection.workhorse_value(typed) do
+      {:error, message} ->
+        {:noreply,
+         socket
+         |> assign(:planner_other_open?, true)
+         |> assign(:planner_other_location, location)
+         |> assign(:planner_other_value, typed || "")
+         |> assign(:planner_other_error, message)}
+
+      {:ok, stored} ->
+        cond do
+          location == "new-thread" ->
+            form = Map.put(socket.assigns.new_thread_form || %{}, "planner", stored)
+
+            {:noreply,
+             socket
+             |> assign(:new_thread_form, form)
+             |> close_planner_other()}
+
+          location == "models" ->
+            workspace = socket.assigns.active_workspace
+
+            case Workspaces.set_role_default(workspace, :planner, %{"model" => stored}) do
+              {:ok, updated_ws} ->
+                {:noreply,
+                 socket
+                 |> assign(:active_workspace, updated_ws)
+                 |> assign(:workspaces, Workspaces.list_workspaces())
+                 |> close_planner_other()}
+
+              {:error, changeset} ->
+                {:noreply,
+                 assign(socket, :planner_other_error, format_changeset_errors(changeset))}
+            end
+
+          true ->
+            case save_thread_models(socket, %{"planner" => stored}) do
+              {:ok, socket} ->
+                {:noreply, close_planner_other(socket)}
+
+              {:error, socket} ->
+                {:noreply, assign(socket, :planner_other_error, "Unable to use that model")}
+            end
+        end
+    end
+  end
+
+  def handle_event("cancel_workhorse_model", params, socket) do
+    location = params["location"] || socket.assigns.planner_other_location
+    previous = socket.assigns.planner_other_previous
+
+    socket = close_planner_other(socket)
+
+    socket =
+      if location == "new-thread" and previous do
+        assign(
+          socket,
+          :new_thread_form,
+          Map.put(socket.assigns.new_thread_form || %{}, "planner", previous)
+        )
+      else
+        socket
+      end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("toggle_compact_models", _params, socket) do
+    {:noreply, assign(socket, :show_compact_models, !socket.assigns.show_compact_models)}
+  end
+
+  def handle_event("toggle_composer_mode", _params, socket) do
+    next_mode =
+      if socket.assigns.run_active? do
+        :plan
+      else
+        if socket.assigns.composer_mode == :plan, do: :build, else: :plan
+      end
+
+    {:noreply, assign(socket, :composer_mode, next_mode)}
+  end
+
+  def handle_event("composer_change", %{"composer" => %{"body" => body}}, socket) do
+    {:noreply, socket |> assign(:composer_body, body) |> maybe_share_typing(body)}
+  end
+
+  def handle_event("send_message", %{"composer" => %{"body" => raw_body}}, socket) do
+    body = String.trim(raw_body || "")
+    thread = socket.assigns.active_thread
+
+    cond do
+      body == "" or is_nil(thread) ->
+        {:noreply, socket}
+
+      not workspace_writable?(thread) ->
+        {:noreply, read_only_notice(socket)}
+
+      Helpers.spec_thread?(thread) and socket.assigns.composer_mode == :build ->
+        case start_run_from_composer(socket, thread, body) do
+          {:ok, socket} -> {:noreply, assign(socket, :composer_body, "")}
+          {:error, socket} -> {:noreply, socket}
+        end
+
+      true ->
+        case save_composer_message(socket, thread, body) do
+          {:ok, _message} ->
+            socket =
+              socket
+              |> assign(:composer_body, "")
+              |> assign(:design_chips, [])
+              |> dispatch_planner_message(
+                thread,
+                DesignStudio.prompt(body, socket.assigns.design_chips)
+              )
+              |> load_thread_details(thread.id)
+
+            {:noreply, socket}
+
+          {:error, _changeset} ->
+            {:noreply, put_flash(socket, :error, "Could not send your message.")}
+        end
+    end
+  end
+
+  # --- Run Thread Events ---
+
+  def handle_event("close_run_thread", _params, socket) do
+    card_id = socket.assigns.sidebar_run_id || socket.assigns.url_run_id
+
+    {:noreply,
+     socket
+     |> assign(:focus_run_on_open, false)
+     |> assign(:focus_run_card_id, card_id)
+     |> clear_run_param()}
+  end
+
+  def handle_event("builder_draft_change", %{"builder" => params}, socket) do
+    socket =
+      socket
+      |> assign(:builder_body, params["body"] || "")
+      |> assign(:builder_mode, params["mode"] || socket.assigns.builder_mode)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("send_builder_message", %{"builder" => params}, socket) do
+    thread = socket.assigns.active_thread
+    run_id = parse_int(params["run_id"])
+    mode = params["mode"] || "steer"
+    body = params["body"] || ""
+
+    cond do
+      is_nil(thread) ->
+        {:noreply, socket}
+
+      non_blank(body) == nil ->
+        {:noreply, socket |> assign(:builder_body, body) |> assign(:builder_mode, mode)}
+
+      true ->
+        mod = runtime_mod()
+
+        result =
+          if function_exported?(mod, :send_builder_message, 5) do
+            mod.send_builder_message(thread.id, run_id, mode, body,
+              author: current_user_author(socket)
+            )
+          else
+            {:error, :not_running}
+          end
+
+        case result do
+          {:ok, _message} ->
+            socket =
+              socket
+              |> assign(:builder_body, "")
+              |> assign(:builder_mode, "steer")
+              |> assign(:builder_error, nil)
+              |> load_thread_details(thread.id)
+
+            {:noreply, socket}
+
+          {:error, reason} ->
+            socket =
+              socket
+              |> assign(:builder_body, body)
+              |> assign(:builder_mode, mode)
+              |> assign(:builder_error, format_runtime_error(reason))
+
+            {:noreply, socket}
+        end
+    end
+  end
+
+  def handle_event("retry_run", params, socket) do
+    if current_drawer_action?(socket, params, :retry) do
+      do_start_run(socket, expected_result: drawer_result(params))
+    else
+      stale_drawer_action(socket)
+    end
+  end
+
+  def handle_event("start_follow_up_run", params, socket) do
+    if current_drawer_action?(socket, params, :follow_up) do
+      {:noreply,
+       socket
+       |> assign(:pr_form_open, false)
+       |> assign(:follow_up_form_open, true)
+       |> assign(:follow_up_prompt, "")}
+    else
+      stale_drawer_action(socket)
+    end
+  end
+
+  def handle_event("follow_up_form_change", %{"follow_up" => params}, socket) do
+    {:noreply, assign(socket, :follow_up_prompt, params["prompt"] || "")}
+  end
+
+  def handle_event("cancel_follow_up_run", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:follow_up_form_open, false)
+     |> assign(:follow_up_prompt, "")}
+  end
+
+  def handle_event("submit_follow_up_run", %{"follow_up" => params}, socket) do
+    if socket.assigns.follow_up_form_open and current_drawer_action?(socket, params, :follow_up) do
+      opts =
+        case String.trim(params["prompt"] || "") do
+          "" -> []
+          prompt -> [prompt: prompt, author: current_user_author(socket)]
+        end
+
+      do_start_run(socket, [expected_result: drawer_result(params)] ++ opts)
+    else
+      stale_drawer_action(socket)
+    end
+  end
+
+  # --- Run Execution & Decision Events ---
+
+  def handle_event("run_spec", _params, socket) do
+    do_start_run(socket, [])
+  end
+
+  def handle_event("start_run", _params, socket) do
+    do_start_run(socket, [])
+  end
+
+  def handle_event("stop_planning", _params, socket) do
+    thread = socket.assigns.active_thread
+    mod = runtime_mod()
+
+    result =
+      if function_exported?(mod, :cancel_planner, 1) do
+        case mod.cancel_planner(thread.id) do
+          {:error, :not_running} ->
+            FactoryHarnessUi.Runtime.PlannerRunner.recover_interrupted(thread.id)
+
+          other ->
+            other
+        end
+      else
+        {:error, :not_running}
+      end
+
+    case result do
+      :ok ->
+        {:noreply,
+         socket
+         |> load_thread_details(thread.id)
+         |> put_flash(:info, "Stopped planning turn")}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, "Could not stop planner: #{inspect(reason)}")}
+    end
+  end
+
+  def handle_event("start_shared_fly_run", _, socket) do
+    %{cloud_account: account, active_workspace: workspace, active_thread: thread} = socket.assigns
+
+    if workspace && thread && workspace.sync_mode == "linked" && fly_enabled?(account, workspace) do
+      prompt = socket.assigns.composer_body
+
+      {:noreply,
+       start_async(socket, :shared_fly_run, fn ->
+         RunMirror.launch_fly(workspace, thread, prompt)
+       end)}
+    else
+      {:noreply, put_flash(socket, :error, "Cloud runs are unavailable for this workspace")}
+    end
+  end
+
+  def handle_event("toggle_shared_run_control", _, socket) do
+    %{active_thread: thread, active_workspace: workspace, shared_run_control: pending} =
+      socket.assigns
+
+    if thread && workspace && workspace.sync_mode == "linked" && DocBridge.writable?(workspace) do
+      {:noreply,
+       assign(socket, :shared_run_control, if(pending == thread.id, do: nil, else: thread.id))}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event(
+        "shared_run_command",
+        %{"command" => %{"action" => action, "text" => text}},
+        socket
+      )
+      when action in ["steer", "follow_up", "abort"] do
+    run = socket.assigns.sidebar_run
+    workspace = socket.assigns.active_workspace
+
+    result =
+      with %{sync_mode: "linked"} <- workspace,
+           %{owner_user_id: owner} when is_binary(owner) <- run,
+           true <- owner != get_in(socket.assigns.cloud_account || %{}, ["user", "id"]),
+           true <- action == "abort" or String.trim(text) != "" do
+        RunMirror.command(workspace, run, %{
+          "type" => action,
+          "text" => text,
+          "by" => current_user_author(socket)
+        })
+      else
+        _ -> {:error, :team_control_unavailable}
+      end
+
+    case result do
+      :ok -> {:noreply, put_flash(socket, :info, "Command sent")}
+      _ -> {:noreply, put_flash(socket, :error, "Could not send command to this run")}
+    end
+  end
+
+  def handle_event("stop_run", _params, socket) do
+    thread = socket.assigns.active_thread
+
+    case runtime_mod().send_command(thread.id, %{"type" => "abort"}) do
+      :ok ->
+        {:noreply,
+         socket
+         |> load_thread_details(thread.id)
+         |> put_flash(:info, "Stop signal sent to active run")}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, "Could not stop run: #{inspect(reason)}")}
+    end
+  end
+
+  def handle_event("submit_decision", %{"decision" => params}, socket) do
+    thread = socket.assigns.active_thread
+    msg_id = parse_int(params["message_id"])
+    request_id = params["request_id"] || "decision-#{msg_id}"
+    choice_int = parse_int(params["choice"])
+    note = non_blank(params["text"])
+    author = current_user_author(socket)
+
+    run = Threads.latest_run(thread.id)
+    msg = Enum.find(Threads.list_messages(thread.id), &(&1.id == msg_id))
+    decision_info = if msg, do: Helpers.decision_data(msg, run), else: nil
+
+    chosen_label =
+      if decision_info && choice_int do
+        case Enum.find(decision_info.alternatives, &(&1.index == choice_int)) do
+          %{label: label} -> label
+          nil -> "Option #{choice_int}"
+        end
+      else
+        nil
+      end
+
+    summary =
+      [chosen_label, note]
+      |> Enum.reject(&is_nil/1)
+      |> Enum.join(" — ")
+      |> case do
+        "" -> "Submitted"
+        val -> val
+      end
+
+    cmd =
+      %{"type" => "answer", "request_id" => request_id, "by" => author}
+      |> maybe_put("choice", choice_int)
+      |> maybe_put("text", note)
+
+    remote_shared? =
+      match?(%{allow_team_control: true, run_dir: nil}, run) and
+        match?(%{sync_mode: "linked"}, socket.assigns.active_workspace)
+
+    pending? =
+      not is_nil(msg) and (runtime_mod().run_active?(thread.id) or remote_shared?) and
+        Helpers.pending_decision?(msg, run) and
+        decision_info.request_id == request_id
+
+    with true <- pending?,
+         :ok <- send_run_decision(socket, thread, run, cmd, remote_shared?) do
+      updated_meta =
+        msg.metadata
+        |> Map.put("answered", true)
+        |> Map.put("answer_choice", choice_int)
+        |> Map.put("answer_summary", summary)
+
+      if not remote_shared?, do: Threads.update_message(msg, %{metadata: updated_meta})
+
+      {:ok, _} =
+        Threads.create_message(thread, %{
+          role: "user",
+          author: author,
+          kind: "chat",
+          body: "Decision answer: #{summary}",
+          metadata: %{"run_id" => run.id}
+        })
+
+      # The harness decision_answer event owns the run and thread status.
+      {:noreply,
+       socket
+       |> load_thread_details(thread.id)
+       |> put_flash(:info, "Answer sent to active run")}
+    else
+      {:error, _} ->
+        {:noreply,
+         put_flash(socket, :error, "Could not send your answer. Check the run and try again.")}
+
+      _ ->
+        {:noreply, put_flash(socket, :error, "This decision is no longer pending.")}
+    end
+  end
+
+  def handle_event("resume_run", params, socket) do
+    thread = socket.assigns.active_thread
+    resume_params = Map.get(params, "resume", params)
+    message = non_blank(resume_params["message"])
+    run = current_action_run(thread, resume_params)
+
+    cond do
+      is_nil(run) ->
+        {:noreply, put_flash(socket, :error, "No saved run available to resume.")}
+
+      not Helpers.resumable_run?(run, socket.assigns.run_active?, socket.assigns.planner_active?) ->
+        {:noreply, put_flash(socket, :error, "This run cannot be resumed right now.")}
+
+      true ->
+        opts = if message, do: [message: message], else: []
+
+        case runtime_mod().resume_run(thread, run, opts) do
+          {:ok, _resumed} ->
+            socket =
+              socket
+              |> assign(:pr_form_open, false)
+              |> assign(:pr_form_location, :channel)
+              |> load_thread_details(thread.id)
+              |> assign(:composer_mode, :plan)
+              |> put_flash(:info, "Resumed Factory Harness run")
+
+            socket = maybe_open_run_thread_url(socket, thread, run.id)
+            {:noreply, socket}
+
+          {:error, reason} ->
+            {:noreply,
+             put_flash(socket, :error, "Could not resume run: #{format_runtime_error(reason)}")}
+        end
+    end
+  end
+
+  # --- Open Pull Request Events ---
+
+  def handle_event("sync_pr_status", _params, socket) do
+    thread = socket.assigns.active_thread
+
+    cond do
+      is_nil(thread) ->
+        {:noreply, socket}
+
+      (is_nil(thread.pr_url) or thread.pr_url == "") and is_nil(thread.pr_number) ->
+        {:noreply, put_flash(socket, :info, "No pull request linked to this thread yet.")}
+
+      true ->
+        case call_sync_pr_status(thread, []) do
+          {:ok, {:updated, updated}} ->
+            {:noreply,
+             socket
+             |> load_thread_details(updated.id)
+             |> refresh_workspace_threads()
+             |> put_flash(:info, "PR status updated: #{Helpers.status_label(updated.status)}")}
+
+          {:ok, :unchanged} ->
+            {:noreply,
+             socket
+             |> load_thread_details(thread.id)
+             |> refresh_workspace_threads()
+             |> put_flash(
+               :info,
+               "PR status is up to date (#{Helpers.status_label(thread.status)})"
+             )}
+
+          {:error, reason} ->
+            {:noreply,
+             put_flash(
+               socket,
+               :error,
+               "Could not refresh PR status: #{format_runtime_error(reason)}"
+             )}
+        end
+    end
+  end
+
+  def handle_event("start_open_pr", params, socket) do
+    thread = socket.assigns.active_thread
+    allow_blocked? = params["allow_blocked"] == "true"
+
+    case current_action_run(thread, params) do
+      %{status: status} = run
+      when status == "finished" or (status == "blocked" and allow_blocked?) ->
+        verification = Map.get(socket.assigns.verifications_by_run_id, run.id)
+
+        result_id =
+          parse_int(params["result_id"]) || Helpers.latest_result_id(run, socket.assigns.messages)
+
+        pr_form = %{
+          "run_id" => run.id,
+          "result_id" => result_id,
+          "allow_blocked" => allow_blocked?,
+          "title" => Helpers.default_pr_title(thread, socket.assigns.spec_content),
+          "body" =>
+            Helpers.default_pr_body(thread, socket.assigns.spec_content, run, verification)
+        }
+
+        location =
+          case params["location"] do
+            "pane" -> :pane
+            "banner" -> :banner
+            "verification" -> :verification
+            _ -> :channel
+          end
+
+        {:noreply,
+         socket
+         |> reset_pr_draft()
+         |> assign(
+           pr_form_open: true,
+           pr_form: pr_form,
+           pr_form_location: location,
+           follow_up_form_open: false,
+           follow_up_prompt: ""
+         )}
+
+      _ ->
+        {:noreply,
+         put_flash(socket, :error, "Open the latest finished result to create a pull request.")}
+    end
+  end
+
+  # --- Post-Review Verification Planning & Execution Events ---
+
+  def handle_event("plan_verification", params, socket) do
+    thread = socket.assigns.active_thread
+    run_id = parse_int(params["run_id"])
+
+    run =
+      (run_id && Enum.find(socket.assigns.runs, &(&1.id == run_id))) ||
+        socket.assigns.latest_run
+
+    cond do
+      is_nil(thread) or is_nil(run) ->
+        {:noreply, put_flash(socket, :error, "Select a finished run to plan verification.")}
+
+      true ->
+        case call_runtime(:plan_verification, [thread, run]) do
+          {:ok, verification} ->
+            {:noreply,
+             socket
+             |> load_thread_details(thread.id)
+             |> maybe_sync_verification_drawer(verification)
+             |> put_flash(:info, "Started verification planning")}
+
+          {:error, reason} ->
+            {:noreply,
+             put_flash(
+               socket,
+               :error,
+               "Could not plan verification: #{format_runtime_error(reason)}"
+             )}
+        end
+    end
+  end
+
+  def handle_event("run_verification", params, socket) do
+    thread = socket.assigns.active_thread
+    verification = lookup_verification_from_params(socket, params)
+
+    cond do
+      is_nil(thread) or is_nil(verification) ->
+        {:noreply, put_flash(socket, :error, "Verification plan not found.")}
+
+      true ->
+        case call_runtime(:run_verification, [thread, verification]) do
+          {:ok, _updated} ->
+            {:noreply,
+             socket
+             |> load_thread_details(thread.id)
+             |> put_flash(:info, "Started local verification")}
+
+          {:error, reason} ->
+            {:noreply,
+             put_flash(
+               socket,
+               :error,
+               "Could not start verification: #{format_runtime_error(reason)}"
+             )}
+        end
+    end
+  end
+
+  def handle_event("stop_verification", _params, socket) do
+    thread = socket.assigns.active_thread
+
+    if is_nil(thread) do
+      {:noreply, socket}
+    else
+      case call_runtime(:stop_verification, [thread.id]) do
+        :ok ->
+          {:noreply,
+           socket
+           |> load_thread_details(thread.id)
+           |> put_flash(:info, "Stopped verification")}
+
+        {:error, :not_running} ->
+          {:noreply, load_thread_details(socket, thread.id)}
+
+        {:error, reason} ->
+          {:noreply,
+           put_flash(
+             socket,
+             :error,
+             "Could not stop verification: #{format_runtime_error(reason)}"
+           )}
+      end
+    end
+  end
+
+  def handle_event("resume_from_verification_failure", params, socket) do
+    thread = socket.assigns.active_thread
+    verification = lookup_verification_from_params(socket, params)
+
+    cond do
+      is_nil(thread) or is_nil(verification) ->
+        {:noreply, put_flash(socket, :error, "Verification record not found.")}
+
+      true ->
+        case call_runtime(:resume_from_verification_failure, [thread, verification]) do
+          {:ok, _run} ->
+            {:noreply,
+             socket
+             |> load_thread_details(thread.id)
+             |> refresh_workspace_threads()
+             |> put_flash(:info, "Resumed run to fix failing verification gates")}
+
+          {:error, reason} ->
+            {:noreply,
+             put_flash(
+               socket,
+               :error,
+               "Could not resume run: #{format_runtime_error(reason)}"
+             )}
+        end
+    end
+  end
+
+  def handle_event("open_verification_plan", params, socket) do
+    verification = lookup_verification_from_params(socket, params)
+
+    if is_nil(verification) do
+      {:noreply, put_flash(socket, :error, "Verification plan not found.")}
+    else
+      json_text =
+        case call_runtime(:read_verification_plan, [verification]) do
+          {:ok, text} when is_binary(text) -> text
+          _ -> encode_plan_fallback(verification.plan_json)
+        end
+
+      {:noreply,
+       socket
+       |> reset_model_control()
+       |> clear_run_param()
+       |> assign(:sidebar_mode, :verification_plan)
+       |> assign(:sidebar_verification_id, verification.id)
+       |> assign(:verification_drawer_tab, :structured)
+       |> assign(:verification_plan_json, json_text)
+       |> assign(:verification_plan_saved_json, json_text)
+       |> assign(:verification_plan_error, nil)}
+    end
+  end
+
+  def handle_event("set_verification_drawer_tab", %{"tab" => tab}, socket) do
+    next_tab = if tab == "json", do: :json, else: :structured
+    {:noreply, assign(socket, :verification_drawer_tab, next_tab)}
+  end
+
+  def handle_event("verification_plan_json_change", %{"plan_json" => text}, socket) do
+    error =
+      case Jason.decode(text) do
+        {:ok, %{"gates" => gates}} when is_list(gates) -> nil
+        {:ok, %{}} -> "Plan JSON must include a `gates` array."
+        {:ok, _} -> "Verification plan must be a JSON object."
+        {:error, err} -> "Invalid JSON: #{Exception.message(err)}"
+      end
+
+    {:noreply,
+     socket
+     |> assign(:verification_plan_json, text)
+     |> assign(:verification_plan_error, error)}
+  end
+
+  def handle_event("revert_verification_plan", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:verification_plan_json, socket.assigns.verification_plan_saved_json)
+     |> assign(:verification_plan_error, nil)}
+  end
+
+  def handle_event("save_verification_plan", params, socket) do
+    verification =
+      Map.get(socket.assigns.verifications_by_id, socket.assigns.sidebar_verification_id)
+
+    json_text = Map.get(params, "plan_json", socket.assigns.verification_plan_json)
+
+    if is_nil(verification) do
+      {:noreply, put_flash(socket, :error, "Verification plan not found.")}
+    else
+      case call_runtime(:save_verification_plan, [verification, json_text]) do
+        {:ok, updated} ->
+          pretty =
+            case call_runtime(:read_verification_plan, [updated]) do
+              {:ok, text} when is_binary(text) -> text
+              _ -> encode_plan_fallback(updated.plan_json)
+            end
+
+          {:noreply,
+           socket
+           |> load_thread_details(updated.thread_id)
+           |> assign(:verification_plan_json, pretty)
+           |> assign(:verification_plan_saved_json, pretty)
+           |> assign(:verification_plan_error, nil)
+           |> put_flash(:info, "Saved verification plan")}
+
+        {:error, reason} ->
+          {:noreply,
+           socket
+           |> assign(:verification_plan_json, json_text)
+           |> assign(:verification_plan_error, format_runtime_error(reason))}
+      end
+    end
+  end
+
+  def handle_event("cancel_open_pr", _params, socket) do
+    {:noreply,
+     socket
+     |> reset_pr_draft()
+     |> assign(:pr_form_open, false)
+     |> assign(:pr_form_location, :channel)}
+  end
+
+  def handle_event("pr_form_change", %{"pr" => params}, socket) do
+    changes = Map.take(params, ["title", "body"])
+    {:noreply, update(socket, :pr_form, &Map.merge(&1, changes))}
+  end
+
+  def handle_event("draft_pr_copy", _params, socket) do
+    thread = socket.assigns.active_thread
+    ws = socket.assigns.active_workspace
+    run = thread && current_action_run(thread, socket.assigns.pr_form)
+
+    cond do
+      not socket.assigns.pr_form_open or is_nil(thread) or is_nil(run) ->
+        {:noreply, socket}
+
+      socket.assigns.drafting_pr_copy? ->
+        {:noreply, socket}
+
+      true ->
+        token = socket.assigns.pr_draft_token + 1
+
+        original = Map.take(socket.assigns.pr_form, ["title", "body"])
+        opts = [workspace: ws] ++ credentials_opts()
+
+        {:noreply,
+         socket
+         |> assign(:drafting_pr_copy?, true)
+         |> assign(:pr_draft_token, token)
+         |> start_async({:draft_pr_copy, token}, fn ->
+           # Resuming a blocked run can change its checkout without changing the run ID.
+           diff =
+             case runtime_mod().draft_summary(run) do
+               {:ok, summary} -> summary
+               _ -> %{}
+             end
+
+           with {:ok, draft} <-
+                  UtilityModel.draft_pr_copy(thread, run, [diff_summary: diff] ++ opts) do
+             {:ok, draft, original}
+           end
+         end)}
+    end
+  end
+
+  def handle_event("confirm_open_pr", %{"pr" => params}, socket) do
+    thread = Threads.get_thread!(socket.assigns.active_thread.id)
+    run = current_action_run(thread, params)
+    run_id = socket.assigns.pr_form["run_id"]
+
+    allow_blocked? =
+      socket.assigns.pr_form["allow_blocked"] == true and params["allow_blocked"] == "true"
+
+    title = String.trim(params["title"] || "")
+    body = String.trim(params["body"] || "")
+
+    valid_status? =
+      not is_nil(run) and
+        (run.status == "finished" or (run.status == "blocked" and allow_blocked?))
+
+    cond do
+      not socket.assigns.pr_form_open or not valid_status? or
+        run.id != run_id or parse_int(params["result_id"]) != socket.assigns.pr_form["result_id"] or
+          thread.pr_url not in [nil, ""] ->
+        {:noreply,
+         socket
+         |> assign(:pr_form_open, false)
+         |> put_flash(
+           :error,
+           "The run changed. Review the latest result before opening a pull request."
+         )}
+
+      title == "" ->
+        {:noreply,
+         socket
+         |> assign(:pr_form, %{
+           "run_id" => run_id,
+           "result_id" => socket.assigns.pr_form["result_id"],
+           "allow_blocked" => allow_blocked?,
+           "title" => title,
+           "body" => body
+         })
+         |> put_flash(:error, "Pull request title cannot be blank.")}
+
+      true ->
+        pr_opts =
+          [title: title, body: body] ++
+            if(allow_blocked?, do: [allow_blocked: true], else: [])
+
+        case runtime_mod().open_pr(thread, run, pr_opts) do
+          {:ok, pr_info} ->
+            pr_url = pr_info[:url] || pr_info["url"]
+            pr_number = pr_info[:number] || pr_info["number"]
+            branch = pr_info[:branch] || pr_info["branch"] || "spec/#{thread.slug}"
+
+            reloaded = Threads.get_thread!(thread.id)
+
+            reloaded =
+              if is_nil(reloaded.pr_url) or reloaded.pr_url == "" do
+                {:ok, updated} =
+                  Threads.update_thread(reloaded, %{
+                    pr_url: pr_url,
+                    pr_number: pr_number,
+                    status: "pr_open"
+                  })
+
+                updated
+              else
+                reloaded
+              end
+
+            existing_pr_msg? =
+              Threads.list_messages(reloaded.id)
+              |> Enum.any?(&(&1.kind == "pr" and (&1.metadata || %{})["url"] == pr_url))
+
+            if not existing_pr_msg? do
+              {:ok, _} =
+                Threads.create_message(reloaded, %{
+                  role: "system",
+                  author: "Factory Harness",
+                  kind: "pr",
+                  body: "Opened pull request ##{pr_number} on GitHub.",
+                  metadata: %{
+                    "url" => pr_url,
+                    "number" => pr_number,
+                    "branch" => branch,
+                    "allow_blocked" => allow_blocked?
+                  }
+                })
+            end
+
+            {:noreply,
+             socket
+             |> assign(:pr_form_open, false)
+             |> assign(:pr_form_location, :channel)
+             |> load_thread_details(reloaded.id)
+             |> refresh_workspace_threads()
+             |> put_flash(:info, "Pull request ##{pr_number} opened")}
+
+          {:error, reason} ->
+            {:noreply,
+             socket
+             |> assign(:pr_form, %{
+               "run_id" => run_id,
+               "result_id" => socket.assigns.pr_form["result_id"],
+               "allow_blocked" => allow_blocked?,
+               "title" => title,
+               "body" => body
+             })
+             |> put_flash(
+               :error,
+               "Could not open pull request: #{format_runtime_error(reason)}"
+             )}
+        end
+    end
+  end
+
+  # --- Lightweight Epics & Multi-Hop Lineage Events ---
+
+  def handle_event("open_new_epic_modal", _params, socket) do
+    {:noreply,
+     socket
+     |> reset_model_control()
+     |> assign(:new_epic_modal_open, true)
+     |> assign(:new_epic_form, %{"title" => "", "slug" => "", "goal" => ""})
+     |> assign(:new_epic_error, nil)}
+  end
+
+  def handle_event("close_new_epic_modal", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:new_epic_modal_open, false)
+     |> assign(:new_epic_error, nil)}
+  end
+
+  def handle_event("new_epic_form_change", %{"epic" => params}, socket) do
+    form = %{
+      "title" => params["title"] || "",
+      "slug" => params["slug"] || "",
+      "goal" => params["goal"] || ""
+    }
+
+    {:noreply, assign(socket, :new_epic_form, form)}
+  end
+
+  def handle_event("submit_new_epic", %{"epic" => params}, socket) do
+    ws = socket.assigns.active_workspace
+
+    if is_nil(ws) do
+      {:noreply, socket}
+    else
+      attrs = %{
+        "title" => String.trim(params["title"] || ""),
+        "slug" => String.trim(params["slug"] || ""),
+        "goal" => String.trim(params["goal"] || "")
+      }
+
+      case Epics.create_epic(ws, attrs) do
+        {:ok, epic} ->
+          {:noreply,
+           socket
+           |> assign(:new_epic_modal_open, false)
+           |> assign(:new_epic_error, nil)
+           |> refresh_epics_state(ws.id)
+           |> put_flash(:info, "Created epic #{epic.slug}")
+           |> push_patch(to: ~p"/workspaces/#{ws.id}/epics/#{epic.slug}")}
+
+        {:error, changeset} ->
+          {:noreply, assign(socket, :new_epic_error, format_changeset_errors(changeset))}
+      end
+    end
+  end
+
+  def handle_event("set_epics_filter", %{"filter" => filter}, socket)
+      when filter in ["all", "needs_you", "active", "shipped"] do
+    {:noreply, assign(socket, :epics_filter, filter)}
+  end
+
+  def handle_event("set_epic_tab", %{"tab" => tab_str}, socket) do
+    tab = parse_epic_tab(tab_str, :status)
+
+    socket =
+      socket
+      |> assign(:epic_tab, tab)
+      |> assign(:attach_thread_menu_open?, false)
+      |> then(fn s ->
+        if tab != :lineage, do: assign(s, :selected_lineage_node_id, nil), else: s
+      end)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("select_lineage_node", %{"thread_id" => id_str}, socket) do
+    id = parse_int(id_str)
+
+    next =
+      if socket.assigns.selected_lineage_node_id == id, do: nil, else: id
+
+    {:noreply, assign(socket, :selected_lineage_node_id, next)}
+  end
+
+  def handle_event("close_lineage_inspector", _params, socket) do
+    {:noreply, assign(socket, :selected_lineage_node_id, nil)}
+  end
+
+  def handle_event("start_edit_epic_goal", _params, socket) do
+    goal =
+      case socket.assigns.active_epic_view do
+        %{epic: epic} -> epic.goal || ""
+        _ -> ""
+      end
+
+    {:noreply,
+     socket
+     |> assign(:editing_epic_goal?, true)
+     |> assign(:epic_goal_input, goal)}
+  end
+
+  def handle_event("cancel_edit_epic_goal", _params, socket) do
+    {:noreply, assign(socket, :editing_epic_goal?, false)}
+  end
+
+  def handle_event("save_epic_goal", %{"goal" => goal}, socket) do
+    case socket.assigns.active_epic_view do
+      %{epic: epic} ->
+        case Epics.update_epic(epic, %{"goal" => String.trim(goal || "")}) do
+          {:ok, _updated} ->
+            {:noreply,
+             socket
+             |> assign(:editing_epic_goal?, false)
+             |> refresh_epics_state(epic.workspace_id)
+             |> put_flash(:info, "Updated epic goal")}
+
+          {:error, changeset} ->
+            {:noreply,
+             put_flash(
+               socket,
+               :error,
+               "Could not update goal: #{format_changeset_errors(changeset)}"
+             )}
+        end
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("toggle_attach_thread_menu", _params, socket) do
+    open? = not socket.assigns.attach_thread_menu_open?
+
+    unassigned =
+      if open? and socket.assigns.active_workspace do
+        Epics.list_unassigned_threads(socket.assigns.active_workspace.id)
+      else
+        socket.assigns.unassigned_threads
+      end
+
+    {:noreply,
+     socket
+     |> assign(:attach_thread_menu_open?, open?)
+     |> assign(:unassigned_threads, unassigned)}
+  end
+
+  def handle_event("attach_thread_to_epic", %{"thread_id" => tid_str}, socket) do
+    tid = parse_int(tid_str)
+
+    case {socket.assigns.active_epic_view, tid && Threads.get_thread(tid)} do
+      {%{epic: epic}, %Thread{epic_id: nil} = thread} ->
+        case Epics.attach_thread_to_epic(epic, thread) do
+          {:ok, _updated} ->
+            {:noreply,
+             socket
+             |> assign(:attach_thread_menu_open?, false)
+             |> refresh_epics_state(epic.workspace_id)
+             |> put_flash(:info, "Added #{thread.slug} to #{epic.slug}")}
+
+          {:error, reason} ->
+            {:noreply, put_flash(socket, :error, "Could not attach thread: #{inspect(reason)}")}
+        end
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("detach_thread_from_epic", %{"thread_id" => tid_str}, socket) do
+    tid = parse_int(tid_str)
+
+    case {socket.assigns.active_workspace, socket.assigns.active_epic_view,
+          tid && Threads.get_thread(tid)} do
+      {%{id: ws_id} = ws, %{epic: %{id: epic_id, workspace_id: ws_id}},
+       %Thread{workspace_id: ws_id, epic_id: epic_id} = thread} ->
+        case Epics.detach_thread_from_epic(thread) do
+          {:ok, _updated} ->
+            {:noreply,
+             socket
+             |> refresh_epics_state(ws.id)
+             |> then(fn s ->
+               if s.assigns.selected_lineage_node_id == thread.id,
+                 do: assign(s, :selected_lineage_node_id, nil),
+                 else: s
+             end)
+             |> put_flash(:info, "Removed #{thread.slug} from epic")}
+
+          {:error, reason} ->
+            {:noreply, put_flash(socket, :error, "Could not detach thread: #{inspect(reason)}")}
+        end
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("start_new_spec_in_epic", _params, socket) do
+    ws = socket.assigns.active_workspace
+    epic = socket.assigns.active_epic_view && socket.assigns.active_epic_view.epic
+
+    if is_nil(ws) do
+      {:noreply, socket}
+    else
+      ws = Workspaces.get_workspace!(ws.id)
+
+      form = %{
+        "thread_type" => "spec",
+        "title" => "",
+        "prompt" => "",
+        "design_package_path" => "",
+        "repo_path" => List.first(ws.repo_paths) || "",
+        "planner" => ws.default_planner,
+        "builder" => ws.default_builder,
+        "reviewer" => ws.default_reviewer
+      }
+
+      {:noreply,
+       socket
+       |> reset_model_control()
+       |> assign(:active_workspace, ws)
+       |> assign(:view_mode, :new_thread)
+       |> assign(:pending_new_thread_epic_id, epic && epic.id)
+       |> assign(:new_thread_form, form)
+       |> assign(:new_thread_error, nil)
+       |> assign(:page_title, "New spec thread")
+       |> close_planner_other()}
+    end
+  end
+
+  def handle_event("spawn_child_spec_from_inspector", %{"thread_id" => tid_str}, socket) do
+    ws = socket.assigns.active_workspace
+    tid = parse_int(tid_str)
+
+    case {ws, tid && Threads.get_thread(tid)} do
+      {%{id: ws_id}, %Thread{workspace_id: ws_id, thread_type: type} = source}
+      when type in ["research", "design"] ->
+        {:noreply,
+         socket
+         |> assign(:inspector_handoff_id, source.id)
+         |> assign(:selected_lineage_node_id, nil)
+         |> push_patch(to: ~p"/workspaces/#{ws.id}/threads/#{source.id}")}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("toggle_epic_picker", _params, socket) do
+    open? = not socket.assigns.epic_picker_open?
+
+    socket =
+      socket
+      |> assign(:epic_picker_open?, open?)
+      |> assign(:epic_picker_query, "")
+
+    {:noreply, socket}
+  end
+
+  def handle_event("close_epic_picker", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:epic_picker_open?, false)
+     |> assign(:epic_picker_query, "")}
+  end
+
+  def handle_event("epic_picker_filter_change", %{"query" => query}, socket) do
+    {:noreply, assign(socket, :epic_picker_query, query || "")}
+  end
+
+  def handle_event("set_thread_epic", %{"epic_id" => epic_id_str}, socket) do
+    thread = socket.assigns.active_thread
+    ws = socket.assigns.active_workspace
+
+    if is_nil(thread) or is_nil(ws) do
+      {:noreply, socket}
+    else
+      target_epic =
+        case parse_int(epic_id_str) do
+          nil -> nil
+          id -> Epics.get_epic(id)
+        end
+
+      case Epics.set_thread_epic(thread, target_epic) do
+        {:ok, _updated} ->
+          msg =
+            if target_epic,
+              do: "Labeled thread with epic: #{target_epic.slug}",
+              else: "Removed epic label"
+
+          {:noreply,
+           socket
+           |> assign(:epic_picker_open?, false)
+           |> assign(:epic_picker_query, "")
+           |> load_thread_details(thread.id)
+           |> refresh_epics_state(ws.id)
+           |> put_flash(:info, msg)}
+
+        {:error, reason} ->
+          {:noreply, put_flash(socket, :error, "Could not update epic: #{inspect(reason)}")}
+      end
+    end
+  end
+
+  def handle_event("create_and_attach_thread_epic", params, socket) do
+    thread = socket.assigns.active_thread
+    ws = socket.assigns.active_workspace
+    query = String.trim(params["query"] || socket.assigns.epic_picker_query || "")
+
+    cond do
+      is_nil(thread) or is_nil(ws) or query == "" ->
+        {:noreply, socket}
+
+      true ->
+        matches = EpicComponents.exact_epic_matches(Epics.list_epics(ws.id), query)
+
+        case matches do
+          [epic] ->
+            handle_event("set_thread_epic", %{"epic_id" => to_string(epic.id)}, socket)
+
+          [] ->
+            create_picker_epic(socket, ws, thread, query)
+
+          _ ->
+            {:noreply, put_flash(socket, :error, "Choose an epic from the matching labels.")}
+        end
+    end
+  end
+
+  def handle_event("open_spawn_epic_modal", _params, socket) do
+    thread = socket.assigns.active_thread
+    ws = socket.assigns.active_workspace
+
+    if is_nil(thread) or is_nil(ws) do
+      {:noreply, socket}
+    else
+      starter_specs = build_starter_epic_specs(thread, socket.assigns.design_package)
+
+      form = %{
+        "epic_id" => if(thread.epic_id, do: to_string(thread.epic_id), else: ""),
+        "epic_title" => thread.title,
+        "epic_goal" => "",
+        "repo_path" => thread.repo_path || List.first(ws.repo_paths) || "",
+        "specs" => starter_specs
+      }
+
+      {:noreply,
+       socket
+       |> reset_model_control()
+       |> assign(:spawn_epic_modal_open, true)
+       |> assign(:spawn_epic_form, form)
+       |> assign(:spawn_epic_error, nil)}
+    end
+  end
+
+  def handle_event("close_spawn_epic_modal", _params, socket) do
+    {:noreply, reset_spawn_epic_modal(socket)}
+  end
+
+  def handle_event("spawn_epic_form_change", %{"spawn" => params}, socket) do
+    prev = socket.assigns.spawn_epic_form || %{}
+    prev_rows = prev["specs"] || []
+    updated_rows = merge_spawn_epic_rows(prev_rows, params["specs"] || %{})
+
+    form = %{
+      "epic_id" => Map.get(params, "epic_id", prev["epic_id"] || ""),
+      "epic_title" => Map.get(params, "epic_title", prev["epic_title"] || ""),
+      "epic_goal" => Map.get(params, "epic_goal", prev["epic_goal"] || ""),
+      "repo_path" => Map.get(params, "repo_path", prev["repo_path"] || ""),
+      "specs" => updated_rows
+    }
+
+    {:noreply, assign(socket, :spawn_epic_form, form)}
+  end
+
+  def handle_event("add_spawn_epic_spec_row", _params, socket) do
+    rows =
+      (socket.assigns.spawn_epic_form["specs"] || []) ++
+        [%{"selected" => true, "title" => "", "summary" => "", "screen_file" => ""}]
+
+    {:noreply, update(socket, :spawn_epic_form, &Map.put(&1, "specs", rows))}
+  end
+
+  def handle_event("remove_spawn_epic_spec_row", %{"index" => idx_str}, socket) do
+    idx = parse_int(idx_str) || -1
+    rows = socket.assigns.spawn_epic_form["specs"] || []
+
+    updated =
+      if idx >= 0 and length(rows) > 1 do
+        List.delete_at(rows, idx)
+      else
+        rows
+      end
+
+    {:noreply, update(socket, :spawn_epic_form, &Map.put(&1, "specs", updated))}
+  end
+
+  def handle_event("submit_spawn_epic", %{"spawn" => params}, socket) do
+    source = socket.assigns.active_thread
+    ws = socket.assigns.active_workspace
+
+    if not socket.assigns.spawn_epic_modal_open or is_nil(source) or is_nil(ws) do
+      {:noreply, socket}
+    else
+      prev_rows = socket.assigns.spawn_epic_form["specs"] || []
+      rows = merge_spawn_epic_rows(prev_rows, params["specs"] || %{})
+      repo_path = params["repo_path"] || source.repo_path
+
+      selected_specs =
+        rows
+        |> Enum.filter(fn row ->
+          row["selected"] != false and String.trim(row["title"] || "") != ""
+        end)
+        |> Enum.map(fn row ->
+          %{
+            "title" => String.trim(row["title"]),
+            "repo_path" => repo_path,
+            "summary" => non_blank(row["summary"])
+          }
+        end)
+
+      attrs = %{
+        "epic_id" => params["epic_id"],
+        "epic_title" => String.trim(params["epic_title"] || ""),
+        "epic_goal" => String.trim(params["epic_goal"] || ""),
+        "specs" => selected_specs
+      }
+
+      case Epics.spawn_epic_and_specs_from_thread(source, attrs) do
+        {:ok, %{epic: epic, specs: specs}} ->
+          spec_noun = if length(specs) == 1, do: "spec", else: "specs"
+
+          flash_msg =
+            if String.trim(to_string(params["epic_id"] || "")) != "" do
+              "Added #{length(specs)} linked #{spec_noun} to epic #{epic.slug}"
+            else
+              "Created epic #{epic.slug} with #{length(specs)} linked #{spec_noun}"
+            end
+
+          {:noreply,
+           socket
+           |> reset_spawn_epic_modal()
+           |> refresh_workspace_threads()
+           |> refresh_epics_state(ws.id)
+           |> put_flash(:info, flash_msg)
+           |> push_patch(to: ~p"/workspaces/#{ws.id}/epics/#{epic.slug}?tab=lineage")}
+
+        {:error, :no_specs_requested} ->
+          {:noreply, assign(socket, :spawn_epic_error, "Select at least one spec with a title.")}
+
+        {:error, changeset} when is_struct(changeset, Ecto.Changeset) ->
+          {:noreply, assign(socket, :spawn_epic_error, format_changeset_errors(changeset))}
+
+        {:error, reason} ->
+          {:noreply,
+           assign(socket, :spawn_epic_error, "Could not create epic: #{inspect(reason)}")}
+      end
+    end
+  end
+
+  # --- PubSub Live Updates ---
+
+  @impl true
+  def handle_info({:design_mode, mode}, socket) do
+    send_update(FactoryHarnessUiWeb.DesignStage,
+      id: "stage-#{socket.assigns.active_thread.id}",
+      action: {:mode, mode}
+    )
+
+    {:noreply, socket}
+  end
+
+  def handle_info({:pathguided_account, account}, socket) do
+    socket = assign(socket, cloud_account: account, workspaces: Workspaces.list_workspaces())
+    workspace = socket.assigns.active_workspace
+
+    if workspace && workspace.sync_mode == "linked" &&
+         workspace.cloud_user_id != get_in(account || %{}, ["user", "id"]) do
+      {:noreply, push_patch(socket, to: ~p"/accounts")}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info({:shared_sync_status, id, status, queued}, socket) do
+    if match?(%{id: ^id}, socket.assigns.active_workspace),
+      do: {:noreply, assign(socket, shared_status: status, shared_queued: queued)},
+      else: {:noreply, socket}
+  end
+
+  def handle_info({:shared_reactions_updated, id}, socket) do
+    if match?(%{id: ^id}, socket.assigns.active_thread),
+      do: {:noreply, assign(socket, :shared_reactions, Events.reactions(id))},
+      else: {:noreply, socket}
+  end
+
+  def handle_info({:shared_topic_frame, topic, "trace:chunk", {:binary, cipher}}, socket) do
+    if topic == socket.assigns.shared_run_topic do
+      workspace = socket.assigns.active_workspace
+
+      case RunMirror.decrypt_trace(workspace, topic, cipher, socket.assigns.shared_run_key) do
+        {:ok, frames, key} ->
+          {:noreply, socket |> assign(:shared_run_key, key) |> append_shared_trace(frames)}
+
+        _ ->
+          {:noreply, socket}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info({:shared_topic_frame, _, _, _}, socket), do: {:noreply, socket}
+
+  def handle_info({:shared_workspace_frame, id, event, payload}, socket) do
+    if match?(%{id: ^id}, socket.assigns.active_workspace),
+      do: {:noreply, shared_frame(socket, event, payload)},
+      else: {:noreply, socket}
+  end
+
+  def handle_info({:clear_shared_typing, user, ref}, socket) do
+    typing = socket.assigns.shared_typing
+    typing = if match?({_, ^ref}, typing[user]), do: Map.delete(typing, user), else: typing
+    {:noreply, assign(socket, :shared_typing, typing)}
+  end
+
+  def handle_info({:design_variant_updated, id}, socket) do
+    if socket.assigns.design_stage && socket.assigns.active_thread.id == id do
+      send_update(FactoryHarnessUiWeb.DesignStage, id: "stage-#{id}", action: :variants)
+    end
+
+    {:noreply, socket}
+  end
+
+  def handle_info({:design_width, width}, socket),
+    do: {:noreply, assign(socket, :design_width, width)}
+
+  def handle_info({:design_attach, label, text}, socket),
+    do: {:noreply, DesignStudio.attach(socket, label, text)}
+
+  def handle_info({:design_prompt, text}, socket),
+    do: handle_event("send_message", %{"composer" => %{"body" => text}}, socket)
+
+  def handle_info({:design_refresh, receipt}, socket) do
+    socket = DesignStudio.reload(socket)
+    socket = if is_nil(receipt), do: update(socket, :design_refresh, &(&1 + 1)), else: socket
+    {:noreply, if(receipt, do: assign(socket, :design_undo, {nil, receipt}), else: socket)}
+  end
+
+  def handle_info({:expire_snap, ref}, socket) do
+    case socket.assigns.design_undo do
+      {^ref, _} -> {:noreply, assign(socket, :design_undo, nil)}
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_info({:model_preferences_updated, keys}, socket) do
+    {:noreply, assign(socket, :preferred_models, keys)}
+  end
+
+  def handle_info({:model_catalog_updated, catalog}, socket) do
+    fingerprint = ModelCatalog.fingerprint(catalog)
+
+    # Always take the new catalog: a refresh can change only status
+    # fields (last_error / refreshed_at), which the Accounts page shows,
+    # and dropping those updates would leave stale status on screen.
+    # When the menu-relevant fingerprint is unchanged the rendered menu
+    # HTML is identical, so LiveView's DOM patch is a no-op for an open
+    # menu select.
+    {:noreply,
+     socket
+     |> assign(:model_catalog, catalog)
+     |> assign(:model_catalog_fingerprint, fingerprint)}
+  end
+
+  def handle_info({event, thread_id}, socket)
+      when event in [:thread_updated] do
+    {:noreply, handle_thread_pubsub_update(socket, thread_id)}
+  end
+
+  def handle_info({event, thread_id, _payload}, socket)
+      when event in [
+             :planner_status,
+             :message_created,
+             :message_updated,
+             :run_updated,
+             :verification_updated
+           ] do
+    {:noreply, handle_thread_pubsub_update(socket, thread_id)}
+  end
+
+  def handle_info({:workspace_updated, workspace_id}, socket) do
+    workspaces = Workspaces.list_workspaces()
+
+    socket =
+      socket
+      |> assign(:workspaces, workspaces)
+      |> then(fn s ->
+        if s.assigns.active_workspace && s.assigns.active_workspace.id == workspace_id do
+          ws = Workspaces.get_workspace!(workspace_id)
+
+          if ws.repo_paths != s.assigns.active_workspace.repo_paths,
+            do: send(self(), :repository_search_changed)
+
+          s
+          |> assign(:active_workspace, ws)
+          |> then(fn s ->
+            if s.assigns.active_thread do
+              DesignStudio.load(s, s.assigns.active_thread, s.assigns.design_package)
+            else
+              s
+            end
+          end)
+          |> assign(:threads, Threads.list_threads(workspace_id))
+          |> refresh_epics_state(workspace_id)
+          |> refresh_shared_attachments()
+        else
+          s
+        end
+      end)
+
+    {:noreply, socket}
+  end
+
+  def handle_info({:thread_deleted, thread_id}, socket) do
+    socket = refresh_workspace_threads(socket)
+
+    if match?(%Thread{id: ^thread_id}, socket.assigns.active_thread) do
+      {:noreply,
+       socket
+       |> cancel_search_timer()
+       |> discard_search_work(clear_results: true)
+       # Clear the deleted thread through normal routing without unmounting the editor.
+       |> assign(:keep_files_on_thread_delete, socket.assigns.view_mode == :files)
+       |> push_patch(
+         to: ~p"/workspaces/#{socket.assigns.active_workspace.id}",
+         replace: socket.assigns.view_mode == :files
+       )}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info(:repository_search_changed, socket) do
+    socket = discard_search_work(socket, clear_results: true)
+
+    if socket.assigns.view_mode == :search do
+      handle_event("search_submit", %{"query" => socket.assigns.search_query}, socket)
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info({:local_search_index, {id, _}, info}, socket) do
+    a = socket.assigns
+
+    if a.view_mode == :search and a.active_workspace.id == id and a.search_submitted? and
+         a.search_scope not in ["threads", "specs", "files"] and
+         info.status in [:ready, :error] and
+         (info.status == :error or
+            a.repository_notice in [:pending, :updating, :keyword, :unavailable] or
+            (info[:upsert_files] || 0) > 0 or (info[:delete_files] || 0) > 0) do
+      if a.search_loading or not is_nil(a.search_preview) do
+        {:noreply, assign(socket, :search_pending_rerun, true)}
+      else
+        {:noreply, start_search_auto_rerun(socket)}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info({:search_status, status}, socket) do
+    socket = assign(socket, :search_status, status)
+
+    socket =
+      if socket.assigns.view_mode == :search do
+        maybe_trigger_auto_rerun(socket, status)
+      else
+        socket
+      end
+
+    {:noreply, socket}
+  end
+
+  def handle_info({:search_debounce, ref}, socket) do
+    if socket.assigns.search_timer == ref do
+      socket = assign(socket, :search_timer, nil)
+
+      if socket.assigns.view_mode == :search do
+        query = socket.assigns.search_query || ""
+        trimmed = String.trim(query)
+
+        cond do
+          trimmed == "" ->
+            {:noreply, socket}
+
+          String.length(trimmed) > 500 ->
+            {:noreply, socket}
+
+          true ->
+            {:noreply, start_search_submission(socket, query)}
+        end
+      else
+        {:noreply, socket}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info({:search_loading_visible, token}, socket) do
+    if socket.assigns.search_loading and socket.assigns.search_loading_token == token and
+         socket.assigns.view_mode == :search do
+      {:noreply, assign(socket, :search_loading_visible, true)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info(:clock_tick, socket) do
+    if connected?(socket), do: Process.send_after(self(), :clock_tick, 1_000)
+    {:noreply, assign(socket, :now, DateTime.utc_now())}
+  end
+
+  def handle_info(_other, socket), do: {:noreply, socket}
+
+  # --- Internal Helpers ---
+
+  defp search_query_from_params(params) when is_map(params) do
+    cond do
+      is_binary(Map.get(params, "query")) -> Map.get(params, "query")
+      is_binary(get_in(params, ["search", "query"])) -> get_in(params, ["search", "query"])
+      is_binary(Map.get(params, "value")) -> Map.get(params, "value")
+      is_binary(get_in(params, ["search", "value"])) -> get_in(params, ["search", "value"])
+      true -> nil
+    end
+  end
+
+  defp search_query_from_params(query) when is_binary(query), do: query
+  defp search_query_from_params(_), do: nil
+
+  defp handle_search_query_change(socket, query) do
+    query = if is_binary(query), do: query, else: ""
+    socket = cancel_search_timer(socket)
+    trimmed = String.trim(query)
+
+    cond do
+      trimmed == "" ->
+        socket
+        |> discard_search_work(clear_results: true)
+        |> assign(:search_query, query)
+
+      String.length(trimmed) > 500 ->
+        socket
+        |> discard_search_work(clear_results: true)
+        |> assign(:search_query, query)
+
+      true ->
+        socket =
+          if socket.assigns.search_submitted? or socket.assigns.search_loading or
+               socket.assigns.search_active_key != nil do
+            invalidate_search_submission(socket)
+          else
+            socket
+          end
+
+        ref = make_ref()
+        Process.send_after(self(), {:search_debounce, ref}, 300)
+
+        socket
+        |> assign(:search_query, query)
+        |> assign(:search_timer, ref)
+        |> assign(:search_error, nil)
+    end
+  end
+
+  defp start_search_submission(socket, query) do
+    case socket.assigns.active_workspace do
+      nil ->
+        socket
+
+      workspace ->
+        socket = socket |> cancel_search_timer() |> cancel_search_async()
+        token = socket.assigns.search_token + 1
+        loading_token = socket.assigns.search_loading_token + 1
+        key = {:search, workspace.id, token}
+        scope = socket.assigns.search_scope
+        starting_status = Search.status()
+        Process.send_after(self(), {:search_loading_visible, loading_token}, 300)
+
+        socket
+        |> assign(:search_query, query)
+        |> assign(:search_token, token)
+        |> assign(:search_preview, nil)
+        |> assign(:search_active_key, key)
+        |> assign(:search_loading, true)
+        |> assign(:search_loading_visible, false)
+        |> assign(:search_loading_token, loading_token)
+        |> assign(:search_error, nil)
+        |> assign(:search_submitted?, true)
+        |> assign(:search_starting_status, starting_status)
+        |> assign(:search_rerun_flags, %{indexing: false, model: false})
+        |> assign(:search_pending_rerun, false)
+        |> assign(:search_status, starting_status)
+        |> start_async(key, fn ->
+          FactoryHarnessUi.UnifiedSearch.query(workspace, query, scope)
+        end)
+    end
+  end
+
+  defp start_search_auto_rerun(socket) do
+    case socket.assigns.active_workspace do
+      nil ->
+        socket
+
+      workspace ->
+        socket = cancel_search_async(socket)
+        token = socket.assigns.search_token + 1
+        loading_token = socket.assigns.search_loading_token + 1
+        key = {:search, workspace.id, token}
+        scope = socket.assigns.search_scope
+        query = socket.assigns.search_query
+        Process.send_after(self(), {:search_loading_visible, loading_token}, 300)
+
+        socket
+        |> assign(:search_token, token)
+        |> assign(:search_preview, nil)
+        |> assign(:search_active_key, key)
+        |> assign(:search_loading, true)
+        |> assign(:search_loading_visible, false)
+        |> assign(:search_loading_token, loading_token)
+        |> assign(:search_error, nil)
+        |> start_async(key, fn ->
+          FactoryHarnessUi.UnifiedSearch.query(workspace, query, scope)
+        end)
+    end
+  end
+
+  defp maybe_trigger_auto_rerun(socket, status) do
+    starting = socket.assigns.search_starting_status
+
+    if is_map(starting) and socket.assigns.search_submitted? do
+      flags = socket.assigns.search_rerun_flags
+
+      indexing_condition =
+        starting.indexing == true and status.indexing == false and not flags.indexing
+
+      model_now_complete? = status.model == :ready and Map.get(status, :pending, 0) == 0
+
+      model_starting_complete? =
+        starting.model == :ready and Map.get(starting, :pending, 0) == 0
+
+      model_condition =
+        model_now_complete? and not model_starting_complete? and not flags.model
+
+      if indexing_condition or model_condition do
+        new_flags = %{
+          indexing: flags.indexing or indexing_condition,
+          model: flags.model or model_condition
+        }
+
+        socket = assign(socket, :search_rerun_flags, new_flags)
+
+        if socket.assigns.search_loading or not is_nil(socket.assigns.search_preview) do
+          assign(socket, :search_pending_rerun, true)
+        else
+          start_search_auto_rerun(socket)
+        end
+      else
+        socket
+      end
+    else
+      socket
+    end
+  end
+
+  defp invalidate_search_submission(socket) do
+    socket = cancel_search_async(socket)
+
+    socket
+    |> assign(:search_token, socket.assigns.search_token + 1)
+    |> assign(:search_loading, false)
+    |> assign(:search_loading_visible, false)
+    |> assign(:search_loading_token, socket.assigns.search_loading_token + 1)
+    |> assign(:search_error, nil)
+    |> assign(:search_submitted?, false)
+    |> assign(:search_starting_status, nil)
+    |> assign(:search_rerun_flags, %{indexing: false, model: false})
+    |> assign(:search_pending_rerun, false)
+  end
+
+  defp discard_search_work(socket, opts) do
+    socket = invalidate_search_submission(socket)
+
+    if Keyword.get(opts, :clear_results, true) do
+      assign(socket, search_results: [], search_preview: nil, repository_notice: nil)
+    else
+      socket
+    end
+  end
+
+  defp cancel_search_timer(socket) do
+    case socket.assigns[:search_timer] do
+      ref when is_reference(ref) -> Process.cancel_timer(ref)
+      _ -> :ok
+    end
+
+    assign(socket, :search_timer, nil)
+  end
+
+  defp cancel_search_async(socket) do
+    case socket.assigns[:search_active_key] do
+      nil ->
+        socket
+
+      key ->
+        socket
+        |> cancel_async(key)
+        |> assign(:search_active_key, nil)
+    end
+  end
+
+  defp reset_search_for_workspace_change(socket) do
+    socket
+    |> cancel_search_timer()
+    |> discard_search_work(clear_results: true)
+    |> assign(:search_query, "")
+    |> assign(:search_status, nil)
+    |> assign(:browser_request, nil)
+    |> assign(:search_scope, "all")
+    |> assign(:auto_open_file, nil)
+    |> assign(:pending_scroll_target, nil)
+  end
+
+  defp search_failed(socket) do
+    socket
+    |> assign(:search_loading, false)
+    |> assign(:search_loading_visible, false)
+    |> assign(:search_error, :failed)
+    |> assign(:search_pending_rerun, false)
+  end
+
+  defp show_workspace_view(socket, mode, target) do
+    socket
+    |> cancel_search_timer()
+    |> invalidate_search_submission()
+    |> assign(
+      view_mode: mode,
+      page_title: String.capitalize(Atom.to_string(mode)),
+      browser_request: %{mode: mode, target: target, token: make_ref()}
+    )
+  end
+
+  defp open_thread_result(socket, result) do
+    cond do
+      replaces_unsaved_file?(socket.assigns, result) ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Close search and save or discard your file edits before opening this result."
+         )}
+
+      true ->
+        workspace_id = socket.assigns.active_workspace.id
+        socket = invalidate_search_submission(socket)
+
+        case result.source do
+          :thread ->
+            socket =
+              socket
+              |> assign(:pending_scroll_target, nil)
+              |> assign(:auto_open_file, nil)
+
+            {:noreply,
+             push_patch(socket, to: "/workspaces/#{workspace_id}/threads/#{result.thread_id}")}
+
+          :message ->
+            {path, target_id} = message_destination(workspace_id, result)
+
+            socket =
+              socket
+              |> assign(:pending_scroll_target, %{
+                thread_id: result.thread_id,
+                element_id: target_id
+              })
+              |> assign(:auto_open_file, nil)
+
+            {:noreply, push_patch(socket, to: path)}
+
+          :file ->
+            socket =
+              socket
+              |> assign(:auto_open_file, %{
+                thread_id: result.thread_id,
+                filename: result.filename
+              })
+              |> assign(:pending_scroll_target, nil)
+
+            {:noreply,
+             push_patch(socket, to: "/workspaces/#{workspace_id}/threads/#{result.thread_id}")}
+
+          _ ->
+            {:noreply, socket}
+        end
+    end
+  end
+
+  defp replaces_unsaved_file?(assigns, result) do
+    assigns.active_thread != nil and file_has_changes?(assigns) and
+      (result.thread_id != assigns.active_thread.id or
+         (result.source == :file and result.filename != assigns.sidebar_file))
+  end
+
+  defp message_destination(workspace_id, result) do
+    base = "/workspaces/#{workspace_id}/threads/#{result.thread_id}"
+
+    cond do
+      is_nil(result.message_id) ->
+        {base, nil}
+
+      is_nil(result.run_id) or result.message_kind in ["result", "pr"] ->
+        {base <> "#message-#{result.message_id}", "message-#{result.message_id}"}
+
+      true ->
+        {base <> "?run=#{result.run_id}#thread-message-#{result.message_id}",
+         "thread-message-#{result.message_id}"}
+    end
+  end
+
+  defp maybe_open_auto_file(socket, %Thread{} = thread) do
+    case socket.assigns[:auto_open_file] do
+      %{thread_id: thread_id, filename: filename} ->
+        socket = assign(socket, :auto_open_file, nil)
+
+        if thread_id == thread.id and is_binary(filename) do
+          open_sidebar_file_socket(socket, filename, :file_view)
+        else
+          socket
+        end
+
+      _ ->
+        socket
+    end
+  end
+
+  defp maybe_open_auto_file(socket, _thread), do: socket
+
+  defp maybe_scroll_to_pending_target(socket, %Thread{} = thread) do
+    case socket.assigns[:pending_scroll_target] do
+      %{thread_id: thread_id, element_id: element_id} ->
+        socket = assign(socket, :pending_scroll_target, nil)
+
+        if thread_id == thread.id and is_binary(element_id) do
+          push_event(socket, "scroll_to_message", %{id: element_id})
+        else
+          socket
+        end
+
+      _ ->
+        socket
+    end
+  end
+
+  defp maybe_scroll_to_pending_target(socket, _thread), do: socket
+
+  defp save_composer_message(socket, thread, body) do
+    Threads.create_message(thread, %{
+      role: "user",
+      author: current_user_author(socket),
+      kind: "chat",
+      body: body
+    })
+  end
+
+  defp spec_plan_goal(socket, thread) do
+    case non_blank(socket.assigns.composer_body) do
+      nil ->
+        messages =
+          for {:message, message} <-
+                Helpers.channel_feed(socket.assigns.messages, socket.assigns.runs),
+              do: message
+
+        {:ok, latest_user_prompt(messages) || thread.title}
+
+      goal ->
+        with {:ok, _} <- save_composer_message(socket, thread, goal), do: {:ok, goal}
+    end
+  end
+
+  defp dispatch_planner_message(socket, thread, body) do
+    mode =
+      case Helpers.thread_type(thread) do
+        "research" -> :research
+        "design" -> :design
+        _ -> if SpecFiles.spec_ready?(thread), do: :revise, else: :full
+      end
+
+    case runtime_mod().run_planner(thread, body, mode: mode) do
+      {:ok, _pid} ->
+        socket
+
+      {:error, reason} ->
+        put_flash(socket, :error, planner_start_error(reason))
+    end
+  end
+
+  defp start_run_from_composer(socket, thread, body) do
+    cond do
+      not Helpers.spec_thread?(thread) ->
+        {:error, put_flash(socket, :error, format_runtime_error(:not_a_spec_thread))}
+
+      runtime_mod().run_active?(thread.id) ->
+        {:error, put_flash(socket, :error, format_runtime_error(:already_running))}
+
+      true ->
+        opts =
+          shared_run_options(socket, thread, prompt: body, author: current_user_author(socket))
+
+        case runtime_mod().start_run(thread, opts) do
+          {:ok, run} ->
+            socket =
+              socket
+              |> consume_team_control(thread)
+              |> load_thread_details(thread.id)
+              |> assign(:composer_mode, :plan)
+              |> put_flash(:info, "Factory Harness run started")
+
+            {:ok, maybe_open_run_thread_url(socket, thread, run.id)}
+
+          {:error, reason} ->
+            {:error,
+             put_flash(socket, :error, "Could not start run: #{format_runtime_error(reason)}")}
+        end
+    end
+  end
+
+  defp latest_run_id(socket), do: socket.assigns.latest_run && socket.assigns.latest_run.id
+
+  defp send_run_decision(socket, _thread, run, command, true),
+    do: RunMirror.command(socket.assigns.active_workspace, run, command)
+
+  defp send_run_decision(_socket, thread, _run, command, _),
+    do: runtime_mod().send_command(thread.id, command)
+
+  defp shared_run_options(socket, thread, opts) do
+    if match?(%{sync_mode: "linked"}, socket.assigns.active_workspace),
+      do: Keyword.put(opts, :allow_team_control, socket.assigns.shared_run_control == thread.id),
+      else: opts
+  end
+
+  defp consume_team_control(socket, thread) do
+    if socket.assigns.shared_run_control == thread.id,
+      do: assign(socket, :shared_run_control, nil),
+      else: socket
+  end
+
+  defp do_start_run(socket, opts) do
+    thread = socket.assigns.active_thread
+
+    cond do
+      is_nil(thread) ->
+        {:noreply, put_flash(socket, :error, "Select a thread first.")}
+
+      not Helpers.spec_thread?(thread) ->
+        {:noreply, put_flash(socket, :error, format_runtime_error(:not_a_spec_thread))}
+
+      planner_active?(thread) ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Wait for spec planning to finish (or stop it) before running Factory Harness."
+         )}
+
+      not SpecFiles.spec_ready?(thread) ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "A description isn't a runnable spec yet. Use Write spec or Fast spec (or edit spec.md) first."
+         )}
+
+      true ->
+        case runtime_mod().start_run(thread, shared_run_options(socket, thread, opts)) do
+          {:ok, _run} ->
+            socket =
+              socket
+              |> consume_team_control(thread)
+              |> assign(:follow_up_form_open, false)
+              |> assign(:follow_up_prompt, "")
+              |> load_thread_details(thread.id)
+              |> assign(:composer_mode, :plan)
+              |> put_flash(:info, "Factory Harness run started")
+
+            {:noreply, maybe_open_run_thread_url(socket, thread, latest_run_id(socket))}
+
+          {:error, :stale_result} ->
+            stale_drawer_action(socket)
+
+          {:error, reason} ->
+            {:noreply,
+             put_flash(socket, :error, "Could not start run: #{format_runtime_error(reason)}")}
+        end
+    end
+  end
+
+  defp planner_start_error(:already_running),
+    do: "The Planner is already working on this thread."
+
+  defp planner_start_error(reason), do: "Planner could not start: #{format_runtime_error(reason)}"
+
+  defp drawer_result(params), do: {parse_int(params["run_id"]), parse_int(params["result_id"])}
+
+  defp current_drawer_action?(%{assigns: assigns}, params, action) do
+    with %{sidebar_mode: :run_thread, active_thread: %{} = thread, sidebar_run_id: id} <- assigns,
+         %{id: ^id} = run <- current_action_run(thread, params) do
+      not Helpers.resumable_run?(run, false, false) and
+        case action do
+          :retry -> run.status in ["error", "cancelled"]
+          :follow_up -> run.status in ["finished", "blocked", "waiting_decision"]
+        end
+    else
+      _ -> false
+    end
+  end
+
+  defp stale_drawer_action(socket) do
+    {:noreply,
+     socket
+     |> assign(follow_up_form_open: false, follow_up_prompt: "")
+     |> put_flash(
+       :error,
+       "The run changed. Review the latest result before starting another run."
+     )}
+  end
+
+  # Each resume reuses the run ID but appends a new result. Validate the
+  # submitted snapshot even if the socket has not processed PubSub yet.
+  defp current_action_run(thread, params) do
+    unless runtime_mod().run_active?(thread.id) do
+      Threads.current_run_for_result(thread.id, drawer_result(params))
+    end
+  end
+
+  defp handle_thread_pubsub_update(socket, thread_id) do
+    socket = refresh_workspace_threads(socket)
+
+    socket =
+      if socket.assigns.active_workspace && socket.assigns.view_mode in [:epics, :epic] do
+        refresh_epics_state(socket, socket.assigns.active_workspace.id)
+      else
+        socket
+      end
+
+    if socket.assigns.active_thread && socket.assigns.active_thread.id == thread_id do
+      load_thread_details(socket, thread_id)
+    else
+      socket
+    end
+  end
+
+  defp refresh_workspace_threads(socket) do
+    case socket.assigns.active_workspace do
+      nil ->
+        socket
+
+      ws ->
+        threads = Threads.list_threads(ws.id)
+
+        socket
+        |> assign(:threads, threads)
+        |> assign(:live_working_ids, compute_live_working_ids(threads))
+    end
+  end
+
+  defp load_thread_details(socket, thread_id, opts \\ []) do
+    thread = Threads.get_thread_with_details!(thread_id)
+    latest_run = List.first(thread.runs)
+    run_active? = runtime_mod().run_active?(thread.id)
+    planner_active? = planner_active?(thread)
+    verifications = Threads.list_verifications_for_thread(thread.id)
+    verifications_by_id = Map.new(verifications, &{&1.id, &1})
+
+    verifications_by_run_id =
+      verifications
+      |> Enum.reverse()
+      |> Map.new(&{&1.run_id, &1})
+
+    latest_verification = List.first(verifications)
+    verification_active? = verification_active?(thread.id)
+    checkout_info = fetch_checkout_info(latest_run, thread)
+    allow_blocked_form? = socket.assigns.pr_form["allow_blocked"] == true
+
+    # A refresh must not attach an open draft to a newer result on the same run.
+    socket =
+      if socket.assigns.follow_up_form_open and
+           (run_active? or is_nil(latest_run) or latest_run.id != socket.assigns.sidebar_run_id or
+              Helpers.latest_result_id(latest_run, thread.messages) !=
+                Helpers.latest_result_id(latest_run, socket.assigns.messages)) do
+        assign(socket, follow_up_form_open: false, follow_up_prompt: "")
+      else
+        socket
+      end
+
+    pr_form_still_valid? =
+      socket.assigns.pr_form_open and
+        not is_nil(latest_run) and
+        latest_run.id == socket.assigns.pr_form["run_id"] and
+        Helpers.latest_result_id(latest_run, thread.messages) ==
+          socket.assigns.pr_form["result_id"] and
+        (latest_run.status == "finished" or
+           (latest_run.status == "blocked" and allow_blocked_form?))
+
+    page_title =
+      cond do
+        socket.assigns.view_mode == :models ->
+          "Models"
+
+        socket.assigns.view_mode in [:files, :changes, :architecture, :search] ->
+          String.capitalize(Atom.to_string(socket.assigns.view_mode))
+
+        true ->
+          "##{thread.slug}"
+      end
+
+    source_thread = Threads.get_source_thread(thread)
+    spawned_threads = Threads.list_spawned_threads(thread.id)
+    lineage_chain = Epics.thread_lineage_chain(thread)
+
+    design_package =
+      if Helpers.design_thread?(thread) do
+        DesignArtifacts.inspect_package(thread.design_package_path)
+      else
+        nil
+      end
+
+    socket =
+      socket
+      |> assign(:page_title, page_title)
+      |> assign(:active_thread, thread)
+      |> assign(:source_thread, source_thread)
+      |> assign(:spawned_threads, spawned_threads)
+      |> assign(:lineage_chain, lineage_chain)
+      |> DesignStudio.load(thread, design_package)
+      |> assign(:design_path_input, thread.design_package_path || "")
+      |> assign(:messages, thread.messages)
+      |> assign(:runs, thread.runs)
+      |> assign(:latest_run, latest_run)
+      |> assign(:verifications, verifications)
+      |> assign(:verifications_by_id, verifications_by_id)
+      |> assign(:verifications_by_run_id, verifications_by_run_id)
+      |> assign(:latest_verification, latest_verification)
+      |> assign(:verification_active?, verification_active?)
+      |> assign(:checkout_info, checkout_info)
+      |> assign(:pr_form_open, pr_form_still_valid?)
+      |> assign(:run_active?, run_active?)
+      |> assign(:planner_active?, planner_active?)
+      |> assign(:now, DateTime.utc_now())
+      |> refresh_spec_files(thread)
+      |> refresh_verification_drawer_buffer()
+
+    if Keyword.get(opts, :reset_composer_mode?, false) or run_active? do
+      assign(socket, :composer_mode, :plan)
+    else
+      socket
+    end
+  end
+
+  defp refresh_spec_files(socket, thread) do
+    spec_files = DocBridge.list_files(socket.assigns.active_workspace, thread)
+    spec_ready? = SpecFiles.spec_ready?(thread)
+
+    spec_content =
+      case SpecFiles.read_file(thread, "spec.md") do
+        {:ok, content} -> content
+        {:error, _} -> nil
+      end
+
+    socket =
+      socket
+      |> assign(:spec_files, spec_files)
+      |> assign(:spec_content, spec_content)
+      |> assign(:spec_ready?, spec_ready?)
+
+    # Refresh the Document buffer only when it is clean and not a new unsaved spec.
+    if socket.assigns.sidebar_mode == :file_view and is_binary(socket.assigns.sidebar_file) and
+         not socket.assigns.editor_new? and
+         socket.assigns.editor_content == socket.assigns.editor_saved_content do
+      case SpecFiles.read_file(thread, socket.assigns.sidebar_file) do
+        {:ok, fresh} ->
+          if fresh == socket.assigns.editor_saved_content and
+               fresh == socket.assigns.editor_content do
+            socket
+          else
+            socket
+            |> assign(:editor_new?, false)
+            |> assign(:editor_saved_content, fresh)
+            |> assign(:editor_content, fresh)
+            |> assign(:editor_conflict, nil)
+            |> bump_editor_revision()
+          end
+
+        {:error, _} ->
+          socket
+      end
+    else
+      socket
+    end
+  end
+
+  defp open_sidebar_file_socket(socket, filename, mode, allow_new? \\ false) do
+    thread = socket.assigns.active_thread
+
+    cond do
+      mode == :file_edit and not workspace_writable?(thread) ->
+        read_only_notice(socket)
+
+      socket.assigns.sidebar_file == filename and file_has_changes?(socket.assigns) ->
+        socket
+        |> assign(:sidebar_mode, mode)
+        |> assign(:file_return_mode, mode)
+        |> assign(:show_compact_models, false)
+        |> clear_run_param()
+
+      true ->
+        # A remote note has no local Markdown yet. The document channel
+        # loads its checkpoint before the editor seeds from disk.
+        result =
+          case SpecFiles.read_file(thread, filename) do
+            {:error, :enoent} = error ->
+              if Enum.any?(
+                   socket.assigns.spec_files,
+                   &(&1.name == filename and Map.get(&1, :remote, false))
+                 ), do: {:ok, ""}, else: error
+
+            other ->
+              other
+          end
+
+        case result do
+          {:ok, content} ->
+            socket
+            |> assign(:editor_new?, false)
+            |> assign(:sidebar_mode, mode)
+            |> assign(:file_return_mode, mode)
+            |> assign(:sidebar_file, filename)
+            |> assign(:editor_saved_content, content)
+            |> assign(:editor_content, content)
+            |> assign(:editor_conflict, nil)
+            |> assign(:pending_discard, nil)
+            |> assign(:show_compact_models, false)
+            |> bump_editor_revision()
+            |> clear_run_param()
+
+          {:error, :enoent} when allow_new? ->
+            socket
+            |> assign(:editor_new?, true)
+            |> assign(:sidebar_mode, mode)
+            |> assign(:file_return_mode, mode)
+            |> assign(:sidebar_file, filename)
+            |> assign(:editor_saved_content, "")
+            |> assign(:editor_content, "")
+            |> assign(:editor_conflict, nil)
+            |> assign(:pending_discard, nil)
+            |> assign(:show_compact_models, false)
+            |> bump_editor_revision()
+            |> clear_run_param()
+
+          {:error, :enoent} ->
+            if socket.assigns.sidebar_file == filename and socket.assigns.editor_new? do
+              socket
+              |> assign(:sidebar_mode, mode)
+              |> assign(:file_return_mode, mode)
+              |> assign(:show_compact_models, false)
+              |> clear_run_param()
+            else
+              put_flash(socket, :error, "Could not open #{filename}: :enoent")
+            end
+
+          {:error, reason} ->
+            put_flash(socket, :error, "Could not open #{filename}: #{inspect(reason)}")
+        end
+    end
+  end
+
+  defp workspace_writable?(%Thread{workspace_id: workspace_id}),
+    do: DocBridge.writable?(Workspaces.get_workspace(workspace_id))
+
+  defp workspace_writable?(_), do: false
+
+  defp read_only_notice(socket),
+    do: put_flash(socket, :error, "Sign in with a workspace editor account to make changes.")
+
+  defp do_create_starter_spec(socket) do
+    thread = socket.assigns.active_thread
+
+    cond do
+      is_nil(thread) ->
+        socket
+
+      not workspace_writable?(thread) ->
+        read_only_notice(socket)
+
+      planner_active?(thread) ->
+        put_flash(socket, :error, "Stop planning before creating a spec manually.")
+
+      socket.assigns.sidebar_file == "spec.md" and editor_dirty?(socket.assigns) ->
+        socket
+        |> assign(:sidebar_mode, :file_view)
+        |> assign(:file_return_mode, :file_view)
+        |> assign(:show_compact_models, false)
+
+      true ->
+        open_sidebar_file_socket(socket, "spec.md", :file_view, true)
+    end
+  end
+
+  defp save_file_to_disk(socket, thread, filename) do
+    buffer = socket.assigns.editor_content
+
+    if filename == "spec.md" and planner_active?(thread) do
+      {:noreply, put_flash(socket, :error, "Wait for planning to finish before saving spec.md.")}
+    else
+      case SpecFiles.read_file(thread, filename) do
+        {:ok, disk} when disk == buffer ->
+          {:noreply, mark_file_saved(socket, thread, filename)}
+
+        {:ok, disk} ->
+          cond do
+            socket.assigns.editor_new? ->
+              {:noreply, show_file_conflict(socket, :new)}
+
+            disk == socket.assigns.editor_saved_content ->
+              write_file_saved(socket, thread, filename, buffer, :replace)
+
+            true ->
+              {:noreply, show_file_conflict(socket, :opened)}
+          end
+
+        {:error, :enoent} ->
+          mode = if socket.assigns.editor_new?, do: :create, else: :replace
+          write_file_saved(socket, thread, filename, buffer, mode)
+
+        {:error, reason} ->
+          {:noreply, put_flash(socket, :error, "Failed to save #{filename}: #{inspect(reason)}")}
+      end
+    end
+  end
+
+  defp write_file_saved(socket, thread, filename, buffer, mode) do
+    case SpecFiles.write_file(thread, filename, buffer, mode) do
+      {:ok, _path} ->
+        Search.reindex_thread(thread.id)
+
+        {:noreply,
+         socket
+         |> assign(:editor_content, buffer)
+         |> mark_file_saved(thread, filename)}
+
+      {:error, :eexist} when mode == :create ->
+        {:noreply, show_file_conflict(socket, :new)}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, "Failed to save #{filename}: #{inspect(reason)}")}
+    end
+  end
+
+  defp mark_file_saved(socket, thread, filename) do
+    socket
+    |> assign(:editor_saved_content, socket.assigns.editor_content)
+    |> assign(:editor_new?, false)
+    |> assign(:editor_conflict, nil)
+    |> assign(:pending_discard, nil)
+    |> refresh_spec_files(thread)
+    |> put_flash(:info, "Saved #{filename}")
+  end
+
+  defp show_file_conflict(socket, kind) do
+    socket
+    |> assign(:editor_conflict, kind)
+    |> assign(:pending_discard, nil)
+  end
+
+  defp perform_discard_file(socket) do
+    thread = socket.assigns.active_thread
+    filename = socket.assigns.sidebar_file
+
+    cond do
+      is_nil(thread) or not is_binary(filename) ->
+        {:noreply, socket}
+
+      true ->
+        case SpecFiles.read_file(thread, filename) do
+          {:ok, disk} ->
+            {:noreply,
+             socket
+             |> assign(:editor_content, disk)
+             |> assign(:editor_saved_content, disk)
+             |> assign(:editor_new?, false)
+             |> assign(:editor_conflict, nil)
+             |> assign(:pending_discard, nil)
+             |> bump_editor_revision()
+             |> put_flash(:info, "Discarded unsaved edits")}
+
+          {:error, :enoent} ->
+            if socket.assigns.editor_new? do
+              {:noreply,
+               socket
+               |> assign(:editor_content, "")
+               |> assign(:editor_saved_content, "")
+               |> assign(:editor_new?, true)
+               |> assign(:editor_conflict, nil)
+               |> assign(:pending_discard, nil)
+               |> bump_editor_revision()
+               |> put_flash(:info, "Discarded unsaved edits")}
+            else
+              saved = socket.assigns.editor_saved_content
+
+              {:noreply,
+               socket
+               |> assign(:editor_content, saved)
+               |> assign(:editor_saved_content, saved)
+               |> assign(:editor_new?, false)
+               |> assign(:editor_conflict, nil)
+               |> assign(:pending_discard, nil)
+               |> bump_editor_revision()
+               |> put_flash(:info, "Discarded unsaved edits")}
+            end
+
+          {:error, reason} ->
+            {:noreply,
+             put_flash(socket, :error, "Could not discard #{filename}: #{inspect(reason)}")}
+        end
+    end
+  end
+
+  defp close_file_sidebar(socket) do
+    socket
+    |> assign(:sidebar_mode, nil)
+    |> assign(:sidebar_file, nil)
+    |> assign(:sidebar_verification_id, nil)
+    |> assign(:verification_plan_error, nil)
+    |> assign(:editor_new?, false)
+    |> assign(:editor_content, "")
+    |> assign(:editor_saved_content, "")
+    |> assign(:editor_conflict, nil)
+    |> assign(:pending_discard, nil)
+    |> assign(:file_return_mode, nil)
+    |> assign(:show_compact_models, false)
+    |> bump_editor_revision()
+    |> clear_run_param()
+  end
+
+  defp verification_active?(thread_id) do
+    mod = runtime_mod()
+
+    if function_exported?(mod, :verification_active?, 1) do
+      mod.verification_active?(thread_id)
+    else
+      false
+    end
+  end
+
+  defp call_runtime(fun, args) do
+    mod = runtime_mod()
+
+    if function_exported?(mod, fun, length(args)) do
+      apply(mod, fun, args)
+    else
+      apply(FactoryHarnessUi.Runtime, fun, args)
+    end
+  end
+
+  defp lookup_verification_from_params(socket, params) do
+    id = parse_int(params["verification_id"])
+
+    (id && Map.get(socket.assigns.verifications_by_id, id)) ||
+      (id && Threads.get_verification(id)) ||
+      socket.assigns.latest_verification
+  end
+
+  defp maybe_sync_verification_drawer(socket, verification) do
+    if socket.assigns.sidebar_mode == :verification_plan and verification do
+      json_text =
+        case call_runtime(:read_verification_plan, [verification]) do
+          {:ok, text} when is_binary(text) -> text
+          _ -> encode_plan_fallback(verification.plan_json)
+        end
+
+      socket
+      |> assign(:sidebar_verification_id, verification.id)
+      |> assign(:verification_plan_json, json_text)
+      |> assign(:verification_plan_saved_json, json_text)
+      |> assign(:verification_plan_error, nil)
+    else
+      socket
+    end
+  end
+
+  defp refresh_verification_drawer_buffer(socket) do
+    if socket.assigns.sidebar_mode == :verification_plan and
+         socket.assigns.verification_plan_json == socket.assigns.verification_plan_saved_json do
+      case Map.get(socket.assigns.verifications_by_id, socket.assigns.sidebar_verification_id) do
+        nil ->
+          socket
+
+        verification ->
+          json_text =
+            case call_runtime(:read_verification_plan, [verification]) do
+              {:ok, text} when is_binary(text) -> text
+              _ -> encode_plan_fallback(verification.plan_json)
+            end
+
+          socket
+          |> assign(:verification_plan_json, json_text)
+          |> assign(:verification_plan_saved_json, json_text)
+      end
+    else
+      socket
+    end
+  end
+
+  defp encode_plan_fallback(%{} = map) when map_size(map) > 0 do
+    Jason.encode!(map, pretty: true) <> "\n"
+  end
+
+  defp encode_plan_fallback(_), do: "{\n  \"gates\": []\n}\n"
+
+  defp stale_revision_payload?(params, current_revision) do
+    file = get_in(params, ["file"])
+
+    if is_map(file) and Map.has_key?(file, "revision") do
+      not revision_matches?(Map.get(file, "revision"), current_revision)
+    else
+      false
+    end
+  end
+
+  defp revision_matches?(revision, current) when is_integer(revision), do: revision == current
+
+  defp revision_matches?(revision, current) when is_binary(revision) do
+    case Integer.parse(revision) do
+      {value, ""} -> value == current
+      _ -> false
+    end
+  end
+
+  defp revision_matches?(_revision, _current), do: false
+
+  defp bump_editor_revision(socket) do
+    assign(socket, :editor_revision, socket.assigns.editor_revision + 1)
+  end
+
+  defp apply_run_param(socket, _run_param, _thread, true, _models?), do: socket
+
+  defp apply_run_param(socket, _run_param, _thread, _accounts?, true) do
+    close_run_thread_if_open(socket)
+  end
+
+  defp apply_run_param(socket, run_param, thread, _accounts?, _models?) do
+    run_id = parse_int(run_param)
+    run = if run_id, do: Enum.find(socket.assigns.runs, &(&1.id == run_id))
+
+    cond do
+      run != nil ->
+        run_changed? = socket.assigns.sidebar_run_id != run.id
+        auto_open? = socket.assigns.auto_open_run_id == run.id
+
+        socket =
+          socket
+          |> assign(:sidebar_mode, :run_thread)
+          |> assign(:sidebar_run_id, run.id)
+          |> assign(:url_run_id, run.id)
+          |> assign(:show_compact_models, false)
+          |> assign(:auto_open_run_id, nil)
+          |> assign(:focus_run_on_open, not auto_open?)
+          |> assign(:focus_run_card_id, nil)
+          |> then(fn s ->
+            if run_changed? do
+              s
+              |> assign(:builder_body, "")
+              |> assign(:builder_error, nil)
+              |> assign(:builder_mode, "steer")
+              |> assign(:pr_form_open, false)
+              |> assign(:pr_form_location, :channel)
+              |> assign(:follow_up_form_open, false)
+              |> assign(:follow_up_prompt, "")
+            else
+              s
+            end
+          end)
+
+        socket =
+          if not is_nil(socket.assigns.latest_run) and socket.assigns.latest_run.id == run.id do
+            assign(socket, :pane_checkout_info, nil)
+          else
+            if run_changed? or is_nil(socket.assigns.pane_checkout_info) do
+              assign(socket, :pane_checkout_info, fetch_checkout_info(run, thread))
+            else
+              socket
+            end
+          end
+
+        shared_run_subscription(socket, run)
+
+      socket.assigns.sidebar_mode == :run_thread ->
+        close_run_thread_if_open(socket)
+
+      true ->
+        socket =
+          socket
+          |> assign(:url_run_id, nil)
+          |> assign(:focus_run_on_open, false)
+          |> assign(:follow_up_form_open, false)
+          |> assign(:follow_up_prompt, "")
+
+        if socket.assigns.pr_form_location == :pane do
+          socket |> assign(:pr_form_open, false) |> assign(:pr_form_location, :channel)
+        else
+          socket
+        end
+    end
+  end
+
+  defp shared_run_subscription(socket, run) do
+    workspace = socket.assigns.active_workspace
+
+    topic =
+      if run && workspace && workspace.sync_mode == "linked" && run.owner_user_id,
+        do: RunMirror.topic(workspace, run)
+
+    old = socket.assigns.shared_run_topic
+
+    if connected?(socket) and old != topic do
+      if old, do: Connection.unfollow(old)
+      socket = assign(socket, shared_run_topic: topic, shared_trace: [], shared_run_key: nil)
+
+      if topic && is_nil(run.run_dir) do
+        Connection.follow(topic)
+
+        start_async(socket, {:shared_trace, topic}, fn -> RunMirror.historical(workspace, run) end)
+      else
+        socket
+      end
+    else
+      socket
+    end
+  end
+
+  defp close_run_thread_if_open(socket) do
+    socket = shared_run_subscription(socket, nil)
+
+    socket
+    |> assign(:url_run_id, nil)
+    |> assign(:focus_run_on_open, false)
+    |> then(fn s ->
+      if s.assigns.sidebar_mode == :run_thread do
+        s =
+          assign(s, :sidebar_mode, nil)
+          |> assign(:focus_run_card_id, s.assigns.sidebar_run_id)
+          |> assign(:sidebar_run_id, nil)
+          |> assign(:pane_checkout_info, nil)
+          |> assign(:follow_up_form_open, false)
+          |> assign(:follow_up_prompt, "")
+
+        if s.assigns.pr_form_location == :pane do
+          s |> assign(:pr_form_open, false) |> assign(:pr_form_location, :channel)
+        else
+          s
+        end
+      else
+        s
+      end
+    end)
+  end
+
+  defp clear_run_param(socket) do
+    if socket.assigns.url_run_id != nil and not is_nil(socket.assigns.active_thread) and
+         not is_nil(socket.assigns.active_workspace) do
+      thread = socket.assigns.active_thread
+      push_patch(socket, to: "/workspaces/#{thread.workspace_id}/threads/#{thread.id}")
+    else
+      socket
+    end
+  end
+
+  defp maybe_open_run_thread_url(socket, _thread, nil), do: socket
+
+  defp maybe_open_run_thread_url(socket, thread, run_id) do
+    if file_drawer_dirty?(socket.assigns) do
+      socket
+    else
+      path = "/workspaces/#{thread.workspace_id}/threads/#{thread.id}?run=#{run_id}"
+
+      socket
+      |> assign(:auto_open_run_id, run_id)
+      |> push_patch(to: path)
+    end
+  end
+
+  defp editor_dirty?(assigns) do
+    Map.get(assigns, :editor_new?, false) or file_has_changes?(assigns)
+  end
+
+  defp file_has_changes?(assigns) do
+    Map.get(assigns, :editor_content, "") != Map.get(assigns, :editor_saved_content, "")
+  end
+
+  defp file_drawer_dirty?(assigns) do
+    assigns.sidebar_mode in [:file_view, :file_edit] and editor_dirty?(assigns)
+  end
+
+  defp enter_diff_drawer(socket) do
+    dirty_file? = editor_dirty?(socket.assigns)
+
+    socket
+    |> assign(:sidebar_mode, :diff)
+    |> then(fn s ->
+      if dirty_file? do
+        s
+      else
+        s |> assign(:sidebar_file, nil)
+      end
+    end)
+  end
+
+  defp fly_enabled?(%{"workspaces" => entries}, workspace),
+    do:
+      Enum.any?(
+        entries,
+        &(&1["id"] == workspace.cloud_workspace_id and &1["fly_available"] == true)
+      )
+
+  defp fly_enabled?(_, _), do: false
+
+  defp append_shared_trace(socket, frames) do
+    update(socket, :shared_trace, fn current ->
+      (current ++ Enum.filter(frames, &is_map/1))
+      |> Enum.uniq_by(& &1["seq"])
+      |> Enum.sort_by(& &1["seq"])
+      |> Enum.take(-200)
+    end)
+  end
+
+  defp refresh_shared_attachments(
+         %{
+           assigns: %{active_workspace: %{sync_mode: "linked"}, active_thread: %Thread{} = thread}
+         } = socket
+       ) do
+    assign(socket,
+      shared_attachments: Attachments.list(thread.id),
+      shared_attachment_candidates: Attachments.candidates(thread)
+    )
+  end
+
+  defp refresh_shared_attachments(socket), do: socket
+
+  defp sync_shared_focus(socket, workspace, thread, previous_workspace_id) do
+    if workspace.sync_mode == "linked" and socket.assigns.cloud_account do
+      if connected?(socket), do: Connection.focus(workspace.cloud_workspace_id, thread.sync_id)
+
+      socket =
+        if workspace.id != previous_workspace_id,
+          do:
+            assign(socket,
+              shared_presence: %{},
+              shared_status: :syncing,
+              shared_queued: 0,
+              shared_typing: %{}
+            ),
+          else: socket
+
+      assign(socket,
+        shared_reactions: Events.reactions(thread.id),
+        shared_attachments: Attachments.list(thread.id),
+        shared_attachment_candidates: Attachments.candidates(thread)
+      )
+    else
+      socket
+    end
+  end
+
+  defp shared_frame(socket, "presence_state", state), do: assign(socket, :shared_presence, state)
+
+  defp shared_frame(socket, "presence_diff", %{"joins" => joins, "leaves" => leaves}) do
+    presence =
+      Enum.reduce(leaves, socket.assigns.shared_presence, fn {key, %{"metas" => removed}}, acc ->
+        refs = MapSet.new(removed, & &1["phx_ref"])
+        current = get_in(acc, [key, "metas"]) || []
+        kept = Enum.reject(current, &MapSet.member?(refs, &1["phx_ref"]))
+        if kept == [], do: Map.delete(acc, key), else: Map.put(acc, key, %{"metas" => kept})
+      end)
+      |> Map.merge(joins, fn _key, left, right ->
+        %{"metas" => Enum.uniq_by(left["metas"] ++ right["metas"], & &1["phx_ref"])}
+      end)
+
+    assign(socket, :shared_presence, presence)
+  end
+
+  defp shared_frame(socket, "typing", %{"thread" => thread_id, "user_id" => user, "name" => name}) do
+    if match?(%Thread{sync_id: ^thread_id}, socket.assigns.active_thread) and
+         get_in(socket.assigns.cloud_account || %{}, ["user", "id"]) != user do
+      ref = make_ref()
+      Process.send_after(self(), {:clear_shared_typing, user, ref}, 3_000)
+      update(socket, :shared_typing, &Map.put(&1, user, {name, ref}))
+    else
+      socket
+    end
+  end
+
+  defp shared_frame(socket, _, _), do: socket
+
+  defp typing_teammates(typing),
+    do: typing |> Map.values() |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+
+  defp viewing_teammates(presence, thread, account) do
+    user_id = account["user"]["id"]
+
+    presence
+    |> Map.values()
+    |> Enum.flat_map(& &1["metas"])
+    |> Enum.filter(
+      &(&1["active_thread_id"] == thread.sync_id and &1["user_id"] != user_id and
+          is_binary(&1["name"]) and &1["name"] != "")
+    )
+    |> Enum.uniq_by(& &1["user_id"])
+  end
+
+  defp maybe_share_typing(socket, body) do
+    workspace = socket.assigns.active_workspace
+    thread = socket.assigns.active_thread
+    now = System.monotonic_time(:millisecond)
+    past = socket.assigns.shared_last_typed_at
+
+    if workspace && workspace.sync_mode == "linked" && workspace.cloud_role in ["admin", "editor"] &&
+         thread && body != "" && (is_nil(past) or now - past > 1_000) do
+      Connection.typing(workspace.cloud_workspace_id, thread.sync_id)
+      assign(socket, :shared_last_typed_at, now)
+    else
+      socket
+    end
+  end
+
+  defp sync_workspace_subscription(socket, workspace_id) do
+    old_id = socket.assigns.subscribed_workspace_id
+
+    if connected?(socket) and old_id != workspace_id do
+      if old_id do
+        Phoenix.PubSub.unsubscribe(FactoryHarnessUi.PubSub, Threads.workspace_topic(old_id))
+      end
+
+      Threads.subscribe_workspace(workspace_id)
+      assign(socket, :subscribed_workspace_id, workspace_id)
+    else
+      socket
+    end
+  end
+
+  defp sync_thread_subscription(socket, thread_id) do
+    old_id = socket.assigns.subscribed_thread_id
+
+    if connected?(socket) and old_id != thread_id do
+      if old_id do
+        Phoenix.PubSub.unsubscribe(FactoryHarnessUi.PubSub, Threads.thread_topic(old_id))
+      end
+
+      Threads.subscribe_thread(thread_id)
+      assign(socket, :subscribed_thread_id, thread_id)
+    else
+      socket
+    end
+  end
+
+  defp unsubscribe_thread(socket) do
+    if connected?(socket) and socket.assigns.subscribed_thread_id do
+      Phoenix.PubSub.unsubscribe(
+        FactoryHarnessUi.PubSub,
+        Threads.thread_topic(socket.assigns.subscribed_thread_id)
+      )
+    end
+
+    assign(socket, :subscribed_thread_id, nil)
+  end
+
+  defp unsubscribe_all(socket) do
+    socket = unsubscribe_thread(socket)
+
+    if connected?(socket) and socket.assigns.subscribed_workspace_id do
+      Phoenix.PubSub.unsubscribe(
+        FactoryHarnessUi.PubSub,
+        Threads.workspace_topic(socket.assigns.subscribed_workspace_id)
+      )
+    end
+
+    assign(socket, :subscribed_workspace_id, nil)
+  end
+
+  defp select_workspace(workspaces, nil), do: hd(workspaces)
+
+  defp select_workspace(workspaces, id_param) do
+    case parse_int(id_param) do
+      nil -> hd(workspaces)
+      id -> Enum.find(workspaces, hd(workspaces), &(&1.id == id))
+    end
+  end
+
+  defp select_thread([], _), do: nil
+  defp select_thread(threads, nil), do: hd(threads)
+
+  defp select_thread(threads, id_param) do
+    case parse_int(id_param) do
+      nil -> hd(threads)
+      id -> Enum.find(threads, hd(threads), &(&1.id == id))
+    end
+  end
+
+  defp current_user_author(%{
+         assigns: %{
+           active_workspace: %{sync_mode: "linked"},
+           cloud_account: %{"user" => %{"name" => name}}
+         }
+       }),
+       do: name
+
+  defp current_user_author(socket) do
+    case socket.assigns.github_user do
+      %{authenticated: true, login: login} when is_binary(login) and login != "" ->
+        "@#{login}"
+
+      _ ->
+        "You"
+    end
+  end
+
+  defp runtime_mod do
+    Application.get_env(:factory_harness_ui, :runtime_module, FactoryHarnessUi.Runtime)
+  end
+
+  defp fetch_checkout_info(nil, _thread), do: nil
+
+  defp fetch_checkout_info(run, thread) do
+    mod = runtime_mod()
+
+    if function_exported?(mod, :checkout_info, 2) do
+      mod.checkout_info(run, thread)
+    else
+      FactoryHarnessUi.Runtime.checkout_info(run, thread)
+    end
+  end
+
+  defp planner_active?(%Thread{id: id, status: status}) do
+    mod = runtime_mod()
+
+    status == "planning" or
+      (function_exported?(mod, :planner_active?, 1) and mod.planner_active?(id))
+  end
+
+  defp planner_active?(_), do: false
+
+  defp latest_user_prompt(messages) when is_list(messages) do
+    messages
+    |> Enum.reverse()
+    |> Enum.find_value(fn
+      %{role: "user", kind: "chat", body: body} -> non_blank(body)
+      _ -> nil
+    end)
+  end
+
+  defp latest_user_prompt(_), do: nil
+
+  defp format_runtime_error(:workspace_model_policy),
+    do: "This workspace requires a model route the local CLI cannot verify."
+
+  defp format_runtime_error(reason) do
+    mod = runtime_mod()
+
+    if function_exported?(mod, :format_error, 1) do
+      mod.format_error(reason)
+    else
+      FactoryHarnessUi.Runtime.format_error(reason)
+    end
+  end
+
+  defp refresh_local_accounts(socket) do
+    c_opts = credentials_opts()
+    env_opts = local_env_opts()
+    catalog = ModelCatalog.snapshot()
+
+    socket
+    |> assign(:planning_clis, LocalEnv.planning_clis(env_opts))
+    |> assign(:storage_description, Credentials.storage_description(c_opts))
+    |> assign(:model_catalog, catalog)
+    |> assign(:model_catalog_fingerprint, ModelCatalog.fingerprint(catalog))
+    |> start_async(:github_user, fn -> LocalEnv.github_user(env_opts) end)
+    |> start_async(:credential_statuses, fn -> Credentials.all_statuses(c_opts) end)
+  end
+
+  @impl true
+  def handle_async({:shared_attachment, id}, {:ok, {:ok, _}}, socket) do
+    if match?(%{id: ^id}, socket.assigns.active_thread) do
+      {:noreply,
+       socket
+       |> assign(:shared_attachments, Attachments.list(id))
+       |> put_flash(:info, "File shared")}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_async({:shared_attachment, _}, _, socket),
+    do: {:noreply, put_flash(socket, :error, "Could not share the attachment")}
+
+  def handle_async(:shared_fly_run, {:ok, {:ok, _}}, socket),
+    do: {:noreply, put_flash(socket, :info, "Cloud run started")}
+
+  def handle_async(:shared_fly_run, _, socket),
+    do:
+      {:noreply,
+       put_flash(
+         socket,
+         :error,
+         "Could not start a cloud run. Check workspace sync and Fly access."
+       )}
+
+  def handle_async({:shared_trace, topic}, {:ok, {:ok, frames}}, socket) do
+    if topic == socket.assigns.shared_run_topic,
+      do: {:noreply, append_shared_trace(socket, frames)},
+      else: {:noreply, socket}
+  end
+
+  def handle_async({:shared_trace, _}, _, socket), do: {:noreply, socket}
+
+  def handle_async(:pathguided_sign_out, result, socket) do
+    socket = assign(socket, :cloud_busy, false)
+
+    case result do
+      {:ok, :ok} ->
+        {:noreply, socket}
+
+      {:ok, {:error, :revocation_unavailable}} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Signed out on this device. PathGuided could not revoke the session while offline."
+         )}
+
+      _ ->
+        {:noreply, put_flash(socket, :error, "Could not sign out of PathGuided")}
+    end
+  end
+
+  def handle_async(:pathguided_refresh, result, socket) do
+    socket = assign(socket, :cloud_busy, false)
+
+    case result do
+      {:ok, {:ok, account}} -> {:noreply, assign(socket, :cloud_account, account)}
+      _ -> {:noreply, put_flash(socket, :error, "Could not refresh PathGuided workspaces")}
+    end
+  end
+
+  def handle_async(name, {:ok, result}, socket)
+      when name in [:github_user, :credential_statuses] do
+    {:noreply, assign(socket, name, result)}
+  end
+
+  def handle_async(name, {:exit, _reason}, socket)
+      when name in [:github_user, :credential_statuses] do
+    {:noreply, put_flash(socket, :error, "Could not check local accounts. Try Rescan CLIs.")}
+  end
+
+  def handle_async({:search, workspace_id, token}, result, socket) do
+    current? =
+      token == socket.assigns.search_token and
+        socket.assigns.view_mode == :search and
+        socket.assigns.active_workspace != nil and
+        socket.assigns.active_workspace.id == workspace_id
+
+    if current? do
+      socket = assign(socket, :search_active_key, nil)
+
+      case result do
+        {:ok, {:ok, %{mode: mode, results: results} = response}} ->
+          socket =
+            socket
+            |> assign(:repository_notice, response[:notice])
+            |> assign(:search_mode, mode)
+            |> assign(:search_results, results)
+            |> assign(:search_loading, false)
+            |> assign(:search_loading_visible, false)
+            |> assign(:search_error, nil)
+
+          if socket.assigns.search_pending_rerun and is_nil(socket.assigns.search_preview) do
+            socket = assign(socket, :search_pending_rerun, false)
+            {:noreply, start_search_auto_rerun(socket)}
+          else
+            {:noreply, socket}
+          end
+
+        {:ok, {:error, _reason}} ->
+          {:noreply, search_failed(socket)}
+
+        {:ok, _other} ->
+          {:noreply, search_failed(socket)}
+
+        {:exit, _reason} ->
+          {:noreply, search_failed(socket)}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_async({:sync_workspace_prs, _workspace_id}, _result, socket) do
+    socket = refresh_workspace_threads(socket)
+
+    socket =
+      if socket.assigns.active_thread do
+        load_thread_details(socket, socket.assigns.active_thread.id)
+      else
+        socket
+      end
+
+    {:noreply, socket}
+  end
+
+  def handle_async({:synthesize_handoff, token}, result, socket) do
+    if token == socket.assigns.handoff_synthesis_token and socket.assigns.handoff_modal_open do
+      case result do
+        {:ok, {:ok, %{summary: summary}}} ->
+          socket =
+            if socket.assigns.handoff_summary_dirty? do
+              assign(socket, :handoff_pending_summary, summary)
+            else
+              update(socket, :handoff_form, &Map.put(&1, "summary", summary))
+            end
+
+          {:noreply, assign(socket, :handoff_synthesis_status, :ready)}
+
+        {:ok, {:fallback, %{reason: reason}}} ->
+          {:noreply,
+           socket
+           |> assign(:handoff_synthesis_status, :fallback)
+           |> assign(:handoff_synthesis_fallback_reason, reason)
+           |> assign(:handoff_pending_summary, nil)}
+
+        _ ->
+          {:noreply,
+           socket
+           |> assign(:handoff_synthesis_status, :fallback)
+           |> assign(
+             :handoff_synthesis_fallback_reason,
+             "AI synthesis unavailable right now."
+           )
+           |> assign(:handoff_pending_summary, nil)}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_async({:draft_pr_copy, token}, result, socket) do
+    if token == socket.assigns.pr_draft_token and socket.assigns.pr_form_open do
+      socket = assign(socket, :drafting_pr_copy?, false)
+
+      case result do
+        {:ok, {:ok, %{title: title, body: body}, original}} ->
+          pr_form =
+            Map.merge(socket.assigns.pr_form, %{"title" => title, "body" => body}, fn field,
+                                                                                      current,
+                                                                                      draft ->
+              if current == original[field], do: draft, else: current
+            end)
+
+          {:noreply, assign(socket, :pr_form, pr_form)}
+
+        {:ok, {:error, reason}} ->
+          {:noreply, put_flash(socket, :error, format_pr_draft_error(reason))}
+
+        _ ->
+          {:noreply,
+           put_flash(
+             socket,
+             :error,
+             "Could not draft PR copy right now. You can edit and submit manually."
+           )}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  defp start_handoff_synthesis(socket, thread, workspace, target_type, selected_artifacts) do
+    token = socket.assigns.handoff_synthesis_token + 1
+
+    opts =
+      [
+        target_type: target_type,
+        selected_artifacts: selected_artifacts,
+        workspace: workspace
+      ] ++ credentials_opts()
+
+    socket
+    |> assign(:handoff_synthesis_token, token)
+    |> assign(:handoff_synthesis_status, :loading)
+    |> assign(:handoff_synthesis_fallback_reason, nil)
+    |> start_async({:synthesize_handoff, token}, fn ->
+      UtilityModel.synthesize_handoff(thread, opts)
+    end)
+  end
+
+  defp reset_handoff_modal(socket) do
+    socket
+    |> assign(:handoff_modal_open, false)
+    |> assign(:handoff_error, nil)
+    |> assign(:handoff_summary_dirty?, false)
+    |> assign(:handoff_utility_workspace, nil)
+    |> reset_handoff_synthesis()
+  end
+
+  defp reset_handoff_synthesis(socket) do
+    socket
+    |> assign(:handoff_synthesis_status, :idle)
+    |> assign(:handoff_synthesis_fallback_reason, nil)
+    |> assign(:handoff_pending_summary, nil)
+    |> assign(:handoff_synthesis_token, socket.assigns.handoff_synthesis_token + 1)
+  end
+
+  defp reset_pr_draft(socket) do
+    socket
+    |> assign(:drafting_pr_copy?, false)
+    |> assign(:pr_draft_token, socket.assigns.pr_draft_token + 1)
+  end
+
+  defp utility_model_label(nil), do: Helpers.model_display_name(Models.default_utility_model())
+
+  defp utility_model_label(workspace) do
+    workspace
+    |> Workspaces.effective_utility_model()
+    |> Helpers.model_display_name()
+  end
+
+  defp format_pr_draft_error({:missing_api_key, provider}) do
+    name = Credentials.provider_info(provider).name
+    "Could not draft PR copy: connect #{name} in Accounts & Credentials, or edit manually."
+  end
+
+  defp format_pr_draft_error({:http_error, status, detail}) when is_binary(detail) do
+    "Could not draft PR copy (HTTP #{status}: #{detail}). You can edit manually."
+  end
+
+  defp format_pr_draft_error({:request_failed, detail}) when is_binary(detail) do
+    "Could not draft PR copy (#{detail}). You can edit manually."
+  end
+
+  defp format_pr_draft_error(:empty_response) do
+    "Utility model returned an empty PR draft. You can edit and submit manually."
+  end
+
+  defp format_pr_draft_error(:invalid_response) do
+    "Utility model returned an unreadable PR draft. You can edit and submit manually."
+  end
+
+  defp format_pr_draft_error(_reason) do
+    "Could not draft PR copy right now. You can edit and submit manually."
+  end
+
+  defp maybe_sync_workspace_prs(socket, workspace, threads) do
+    has_syncable_pr? =
+      Enum.any?(threads, fn t ->
+        t.status != "merged" and
+          ((is_binary(t.pr_url) and t.pr_url != "") or not is_nil(t.pr_number))
+      end)
+
+    already_synced? = MapSet.member?(socket.assigns.synced_pr_workspace_ids, workspace.id)
+
+    if connected?(socket) and has_syncable_pr? and not already_synced? do
+      socket
+      |> assign(
+        :synced_pr_workspace_ids,
+        MapSet.put(socket.assigns.synced_pr_workspace_ids, workspace.id)
+      )
+      |> start_async({:sync_workspace_prs, workspace.id}, fn ->
+        call_sync_workspace_prs(workspace.id, [])
+      end)
+    else
+      socket
+    end
+  end
+
+  defp call_sync_pr_status(thread, opts) do
+    mod = runtime_mod()
+
+    if function_exported?(mod, :sync_pr_status, 2) do
+      mod.sync_pr_status(thread, opts)
+    else
+      FactoryHarnessUi.Runtime.sync_pr_status(thread, opts)
+    end
+  end
+
+  defp call_sync_workspace_prs(workspace_id, opts) do
+    mod = runtime_mod()
+
+    if function_exported?(mod, :sync_workspace_prs, 2) do
+      mod.sync_workspace_prs(workspace_id, opts)
+    else
+      FactoryHarnessUi.Runtime.sync_workspace_prs(workspace_id, opts)
+    end
+  end
+
+  defp compute_live_working_ids(threads) do
+    mod = runtime_mod()
+
+    threads
+    |> Enum.filter(fn t ->
+      t.status == "working" and
+        (mod.run_active?(t.id) or
+           (function_exported?(mod, :planner_active?, 1) and mod.planner_active?(t.id)))
+    end)
+    |> MapSet.new(& &1.id)
+  end
+
+  defp subscribe_model_catalog(%{assigns: %{model_catalog_subscribed: true}} = socket),
+    do: socket
+
+  defp subscribe_model_catalog(socket) do
+    _ = ModelCatalog.subscribe()
+    assign(socket, :model_catalog_subscribed, true)
+  rescue
+    _ -> socket
+  end
+
+  defp subscribe_model_preferences(socket) do
+    _ = ModelPreferences.subscribe()
+    socket
+  rescue
+    _ -> socket
+  end
+
+  defp role_from_param("planner"), do: :planner
+  defp role_from_param("builder"), do: :builder
+  defp role_from_param("reviewer"), do: :reviewer
+  defp role_from_param(:planner), do: :planner
+  defp role_from_param(:builder), do: :builder
+  defp role_from_param(:reviewer), do: :reviewer
+  defp role_from_param(_), do: nil
+
+  defp reset_model_control(socket) do
+    socket
+    |> assign(:open_role, nil)
+    |> assign(:control_search, "")
+    |> assign(:clamp_notice, nil)
+    |> then(fn s ->
+      if s.assigns.planner_other_location in ["composer", "drawer", "control", "models"] do
+        close_planner_other(s)
+      else
+        s
+      end
+    end)
+  end
+
+  defp close_model_control(socket) do
+    socket = assign(socket, :open_role, nil) |> assign(:control_search, "")
+
+    if socket.assigns.planner_other_location == "control" do
+      close_planner_other(socket)
+    else
+      socket
+    end
+  end
+
+  defp save_thread_models(socket, attrs) do
+    thread = socket.assigns.active_thread
+
+    if is_nil(thread) do
+      {:error, socket}
+    else
+      previous = %{
+        planner: thread.planner_reasoning,
+        builder: thread.builder_reasoning,
+        reviewer: thread.reviewer_reasoning
+      }
+
+      case Threads.update_thread_models(thread, attrs) do
+        {:ok, updated_thread} ->
+          updated_ws = Workspaces.get_workspace!(updated_thread.workspace_id)
+          workspaces = Workspaces.list_workspaces()
+
+          notice =
+            Enum.find_value([:planner, :builder, :reviewer], fn role ->
+              old = Map.get(previous, role)
+              new = Map.get(updated_thread, Reasoning.reasoning_field(role))
+
+              if old != new do
+                %{role: role, from: old, to: new}
+              end
+            end)
+
+          socket =
+            socket
+            |> assign(:active_thread, updated_thread)
+            |> assign(:active_workspace, updated_ws)
+            |> assign(:workspaces, workspaces)
+            |> assign(:clamp_notice, notice)
+            |> put_flash(:info, "Updated channel models")
+
+          {:ok, socket}
+
+        {:error, changeset} ->
+          socket =
+            put_flash(
+              socket,
+              :error,
+              "Could not update models: #{format_changeset_errors(changeset)}"
+            )
+
+          {:error, socket}
+      end
+    end
+  end
+
+  defp changed_default_attrs(workspace, role, params) do
+    model_field = role_default_model_field(role)
+    level_field = role_default_level_field(role)
+
+    current_model =
+      if role == :utility do
+        Workspaces.effective_utility_model(workspace)
+      else
+        Map.get(workspace, model_field)
+      end
+
+    current_level = Map.get(workspace, level_field)
+
+    attrs = %{}
+
+    attrs =
+      case params["model"] do
+        model when is_binary(model) ->
+          if model != (current_model || ""), do: Map.put(attrs, "model", model), else: attrs
+
+        _ ->
+          attrs
+      end
+
+    attrs =
+      case params["reasoning"] do
+        level when is_binary(level) ->
+          normalized = if String.trim(level) == "", do: "", else: level
+
+          if normalized != (current_level || "") and Map.has_key?(params, "reasoning"),
+            do: Map.put(attrs, "reasoning", normalized),
+            else: attrs
+
+        _ ->
+          attrs
+      end
+
+    attrs
+  end
+
+  defp role_default_model_field(:planner), do: :default_planner
+  defp role_default_model_field(:builder), do: :default_builder
+  defp role_default_model_field(:reviewer), do: :default_reviewer
+  defp role_default_model_field(:utility), do: :default_utility
+
+  defp role_default_level_field(:planner), do: :default_planner_reasoning
+  defp role_default_level_field(:builder), do: :default_builder_reasoning
+  defp role_default_level_field(:reviewer), do: :default_reviewer_reasoning
+  defp role_default_level_field(:utility), do: :default_utility_reasoning
+
+  defp new_thread_attrs(ws, title, params, planner) do
+    thread_type =
+      case params["thread_type"] do
+        t when t in ["spec", "research", "design"] -> t
+        _ -> "spec"
+      end
+
+    %{
+      "thread_type" => thread_type,
+      "title" => title,
+      "repo_path" => params["repo_path"] || List.first(ws.repo_paths),
+      "planner" => planner,
+      "builder" => params["builder"] || ws.default_builder,
+      "reviewer" => params["reviewer"] || ws.default_reviewer,
+      "design_package_path" =>
+        if(thread_type == "design", do: params["design_package_path"], else: nil)
+    }
+  end
+
+  defp create_thread_from_attrs(socket, ws, attrs, prompt, mode, params) do
+    case DesignStudio.prepare(ws, attrs, prompt, params) do
+      {:ok, prepared, direction} ->
+        create_prepared_thread(socket, ws, prepared, direction, mode, params)
+
+      {:error, message} ->
+        {:noreply, assign(socket, new_thread_form: params, new_thread_error: message)}
+    end
+  end
+
+  defp create_prepared_thread(socket, ws, attrs, prompt, mode, params) do
+    attrs =
+      case socket.assigns.pending_new_thread_epic_id do
+        epic_id when is_integer(epic_id) -> Map.put(attrs, "epic_id", epic_id)
+        _ -> attrs
+      end
+
+    case Threads.create_thread(ws, attrs) do
+      {:ok, thread} ->
+        socket = assign(socket, :pending_new_thread_epic_id, nil)
+
+        effective_mode =
+          case Helpers.thread_type(thread) do
+            "research" -> :research
+            "design" -> :design
+            _ -> mode
+          end
+
+        socket =
+          if prompt != "" do
+            {:ok, _msg} =
+              Threads.create_message(thread, %{
+                role: "user",
+                author: current_user_author(socket),
+                kind: "chat",
+                body: prompt
+              })
+
+            case runtime_mod().run_planner(thread, prompt, mode: effective_mode) do
+              {:ok, _pid} ->
+                socket
+
+              {:error, reason} ->
+                put_flash(
+                  socket,
+                  :error,
+                  "Thread created, but planner could not start: #{format_runtime_error(reason)}"
+                )
+            end
+          else
+            socket
+          end
+
+        {:noreply,
+         socket
+         |> assign(:view_mode, :thread)
+         |> assign(:new_thread_error, nil)
+         |> close_planner_other()
+         |> push_patch(to: ~p"/workspaces/#{ws.id}/threads/#{thread.id}")}
+
+      {:error, changeset} ->
+        {:noreply,
+         socket
+         |> assign(:new_thread_form, params)
+         |> assign(:new_thread_error, format_changeset_errors(changeset))}
+    end
+  end
+
+  defp planner_other_location(socket) do
+    if socket.assigns.show_compact_models and not is_nil(socket.assigns.sidebar_mode) do
+      "drawer"
+    else
+      "composer"
+    end
+  end
+
+  defp close_planner_other(socket) do
+    socket
+    |> assign(:planner_other_open?, false)
+    |> assign(:planner_other_value, "")
+    |> assign(:planner_other_error, nil)
+    |> assign(:planner_other_location, nil)
+    |> assign(:planner_other_previous, nil)
+  end
+
+  defp open_planner_other(socket, location, previous) do
+    previous =
+      if socket.assigns.planner_other_open? and
+           socket.assigns.planner_other_location == location and
+           socket.assigns.planner_other_previous do
+        socket.assigns.planner_other_previous
+      else
+        previous
+      end
+
+    socket
+    |> assign(:planner_other_open?, true)
+    |> assign(:planner_other_location, location)
+    |> assign(:planner_other_previous, previous)
+    |> assign(:planner_other_error, nil)
+  end
+
+  defp credentials_opts do
+    Application.get_env(:factory_harness_ui, :credentials_opts, [])
+  end
+
+  defp local_env_opts do
+    Application.get_env(:factory_harness_ui, :local_env_opts, [])
+  end
+
+  defp parse_provider("openrouter"), do: {:ok, :openrouter}
+  defp parse_provider("deepseek"), do: {:ok, :deepseek}
+  defp parse_provider("subq"), do: {:ok, :subq}
+  defp parse_provider(p) when p in [:openrouter, :deepseek, :subq], do: {:ok, p}
+  defp parse_provider(_), do: :error
+
+  defp parse_int(val) when is_integer(val), do: val
+
+  defp parse_int(val) when is_binary(val) do
+    case Integer.parse(String.trim(val)) do
+      {num, ""} -> num
+      _ -> nil
+    end
+  end
+
+  defp parse_int(_), do: nil
+
+  defp non_blank(val) when is_binary(val) do
+    trimmed = String.trim(val)
+    if trimmed == "", do: nil, else: trimmed
+  end
+
+  defp non_blank(_), do: nil
+
+  defp maybe_put(map, _key, nil), do: map
+  defp maybe_put(map, key, val), do: Map.put(map, key, val)
+
+  defp format_changeset_errors(changeset) do
+    Ecto.Changeset.traverse_errors(changeset, fn {msg, opts} ->
+      Enum.reduce(opts, msg, fn {k, v}, acc ->
+        String.replace(acc, "%{#{k}}", to_string(v))
+      end)
+    end)
+    |> Enum.map_join("; ", fn {field, errs} ->
+      "#{Phoenix.Naming.humanize(field)} #{Enum.join(errs, ", ")}"
+    end)
+  end
+
+  defp parse_epic_tab("lineage", _fallback), do: :lineage
+  defp parse_epic_tab("list", _fallback), do: :list
+  defp parse_epic_tab("status", _fallback), do: :status
+  defp parse_epic_tab(_other, fallback), do: fallback
+
+  defp refresh_epics_state(socket, workspace_id) do
+    epics = Epics.list_epics(workspace_id)
+    epic_rollups = Epics.list_epics_with_rollups(workspace_id)
+
+    socket =
+      socket
+      |> assign(:epics, epics)
+      |> assign(:epic_rollups, epic_rollups)
+
+    case {socket.assigns.view_mode, socket.assigns.active_epic_view} do
+      {:epic, %{epic: current_epic}} ->
+        unassigned = Epics.list_unassigned_threads(workspace_id)
+
+        case Epics.get_epic(current_epic.id) do
+          nil ->
+            socket
+            |> assign(:active_epic_view, nil)
+            |> assign(:unassigned_threads, unassigned)
+
+          reloaded ->
+            socket
+            |> assign(:active_epic_view, Epics.build_epic_view(reloaded))
+            |> assign(:unassigned_threads, unassigned)
+        end
+
+      _ ->
+        socket
+    end
+  end
+
+  defp reset_spawn_epic_modal(socket) do
+    socket
+    |> assign(:spawn_epic_modal_open, false)
+    |> assign(:spawn_epic_form, %{})
+    |> assign(:spawn_epic_error, nil)
+  end
+
+  defp create_picker_epic(socket, ws, thread, query) do
+    case Epics.create_and_attach_epic(ws, thread, %{"title" => query}) do
+      {:ok, %{epic: epic}} ->
+        {:noreply,
+         socket
+         |> assign(:epic_picker_open?, false)
+         |> assign(:epic_picker_query, "")
+         |> load_thread_details(thread.id)
+         |> refresh_epics_state(ws.id)
+         |> put_flash(:info, "Created and attached epic: #{epic.slug}")}
+
+      {:error, changeset} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Could not create epic: #{format_changeset_errors(changeset)}"
+         )}
+    end
+  end
+
+  defp build_starter_epic_specs(_thread, %{valid?: true, screens: screens})
+       when is_list(screens) and screens != [] do
+    screens
+    |> Enum.take(4)
+    |> Enum.map(fn screen ->
+      %{
+        "selected" => true,
+        "title" => screen.title || screen.id,
+        "summary" => "",
+        "screen_file" => Path.basename(screen.html_rel || "")
+      }
+    end)
+  end
+
+  defp build_starter_epic_specs(thread, _design_package) do
+    [
+      %{
+        "selected" => true,
+        "title" => "#{thread.title} part 1",
+        "summary" => "",
+        "screen_file" => ""
+      },
+      %{
+        "selected" => true,
+        "title" => "#{thread.title} part 2",
+        "summary" => "",
+        "screen_file" => ""
+      }
+    ]
+  end
+
+  defp merge_spawn_epic_rows(prev_rows, specs_param) when is_map(specs_param) do
+    prev_rows
+    |> Enum.with_index()
+    |> Enum.map(fn {prev, idx} ->
+      case Map.get(specs_param, Integer.to_string(idx)) do
+        nil ->
+          prev
+
+        row_params when is_map(row_params) ->
+          selected =
+            case Map.fetch(row_params, "selected") do
+              {:ok, val} -> val in [true, "true", "on", "1"]
+              :error -> false
+            end
+
+          %{
+            "selected" => selected,
+            "title" => Map.get(row_params, "title", prev["title"] || ""),
+            "summary" => Map.get(row_params, "summary", prev["summary"] || ""),
+            "screen_file" => prev["screen_file"] || ""
+          }
+      end
+    end)
+  end
+
+  defp merge_spawn_epic_rows(prev_rows, _other), do: prev_rows
+end

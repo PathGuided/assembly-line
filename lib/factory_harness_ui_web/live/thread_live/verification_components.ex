@@ -1,0 +1,1787 @@
+defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
+  @moduledoc """
+  Phoenix function components for Post-Review Verification Planning:
+  - Stage 1 Verification Plan channel card (`planning`, `planned`)
+  - Stage 2 Live Verification Execution card (`running`)
+  - Stage 2 Signed Verdict & Repair channel cards (`safe`, `unsafe`, `incomplete`, `unavailable`, `error`)
+  - Right-hand Verification Plan drawer (`Claims & Gates` structured view + `Edit JSON` tab)
+  """
+
+  use FactoryHarnessUiWeb, :html
+
+  alias FactoryHarnessUi.Threads.Verification
+
+  # --- Channel Verification Card ---
+
+  attr :message, :map, required: true
+  attr :thread, :map, required: true
+  attr :verification, :map, default: nil
+  attr :latest_verification_id, :integer, default: nil
+  attr :latest_run, :map, default: nil
+  attr :latest_result_id, :integer, default: nil
+  attr :run_active?, :boolean, default: false
+  attr :planner_active?, :boolean, default: false
+  attr :verification_active?, :boolean, default: false
+  attr :primary_cta, :atom, required: true
+  attr :pr_form_open, :boolean, default: false
+  attr :pr_form, :map, default: %{}
+  attr :drafting_pr_copy?, :boolean, default: false
+  attr :utility_model_label, :string, default: "HY4.1 Flash"
+  attr :now, :any, default: nil
+
+  def verification_card(assigns) do
+    v = assigns.verification
+    meta = assigns.message.metadata || %{}
+    status = (v && v.status) || meta["status"] || "planned"
+    plan = (v && v.plan_json) || %{}
+    contract = (v && v.contract_json) || %{}
+    verdict = (v && v.verdict_json) || %{}
+    run_id = (v && v.run_id) || meta["run_id"]
+    verification_id = (v && v.id) || meta["verification_id"]
+
+    pr_already_open? =
+      (is_binary(assigns.thread.pr_url) and assigns.thread.pr_url != "") or
+        assigns.thread.status in ["pr_open", "merged"]
+
+    latest_verification_match? =
+      is_nil(assigns.latest_verification_id) or is_nil(verification_id) or
+        assigns.latest_verification_id == verification_id
+
+    latest_run_match? =
+      latest_verification_match? and not is_nil(assigns.latest_run) and
+        (is_nil(run_id) or assigns.latest_run.id == run_id)
+
+    card_primary_cta =
+      if latest_verification_match?, do: assigns.primary_cta, else: :none
+
+    can_open_pr? =
+      not pr_already_open? and latest_run_match? and not assigns.run_active? and
+        not assigns.planner_active? and
+        match?(%{status: "finished"}, assigns.latest_run)
+
+    merge_gates = extract_merge_gates(plan)
+    exclusions = extract_exclusions(plan, contract)
+    gaps = extract_open_gaps(plan)
+    impact_notices = extract_impact_notices(contract)
+    verdict_gates = extract_verdict_gates(verdict, merge_gates)
+    blockers = Map.get(verdict, "blockers", [])
+    ai_notes = non_blank(contract["ai_notes"])
+    signed? = verdict["signed"] == true or meta["signed"] == true
+
+    passed_count = Enum.count(verdict_gates, &(&1["status"] == "passed"))
+    failed_count = Enum.count(verdict_gates, &(&1["status"] == "failed"))
+    done_count = passed_count + failed_count
+    total_count = length(verdict_gates)
+
+    progress_pct =
+      if total_count > 0, do: min(100, round(done_count * 100 / total_count)), else: 0
+
+    show_inline_pr_form? =
+      assigns.pr_form_open and can_open_pr? and
+        (is_nil(assigns.pr_form["run_id"]) or assigns.pr_form["run_id"] == run_id)
+
+    assigns =
+      assigns
+      |> assign(:v, v)
+      |> assign(:status, status)
+      |> assign(:plan, plan)
+      |> assign(:contract, contract)
+      |> assign(:verdict, verdict)
+      |> assign(:run_id, run_id)
+      |> assign(:verification_id, verification_id)
+      |> assign(:pr_already_open?, pr_already_open?)
+      |> assign(:can_open_pr?, can_open_pr?)
+      |> assign(:show_inline_pr_form?, show_inline_pr_form?)
+      |> assign(:merge_gates, merge_gates)
+      |> assign(:exclusions, exclusions)
+      |> assign(:gaps, gaps)
+      |> assign(:impact_notices, impact_notices)
+      |> assign(:verdict_gates, verdict_gates)
+      |> assign(:blockers, blockers)
+      |> assign(:ai_notes, ai_notes)
+      |> assign(:signed?, signed?)
+      |> assign(:passed_count, passed_count)
+      |> assign(:failed_count, failed_count)
+      |> assign(:done_count, done_count)
+      |> assign(:total_count, total_count)
+      |> assign(:progress_pct, progress_pct)
+      |> assign(:elapsed_label, elapsed_label(v, assigns.now))
+      |> assign(:total_duration_label, total_duration_label(verdict_gates))
+      |> assign(:short_sha, short_sha(verdict["headSha"]))
+      |> assign(:telemetry_summary, telemetry_summary(verdict_gates))
+      |> assign(:has_plan?, is_map(v && v.plan_json) and map_size(v.plan_json) > 0)
+      |> assign(:primary_cta, card_primary_cta)
+
+    ~H"""
+    <div
+      id={"verification-card-#{@verification_id || @message.id}"}
+      data-verification-status={@status}
+      class="mt-1.5"
+    >
+      <%= case @status do %>
+        <% "planning" -> %>
+          <article
+            aria-label="Planning verification gates"
+            class="overflow-hidden rounded-panel border border-pine-border bg-white"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2 bg-pine-bg/60 px-4 py-3">
+              <div class="flex min-w-0 items-center gap-2">
+                <span class="h-2.5 w-2.5 animate-pulse rounded-pill bg-pine" aria-hidden="true"></span>
+                <span class="text-[14px] font-semibold text-ink">
+                  Planning verification gates from diff + spec.md…
+                </span>
+              </div>
+              <span class="font-mono text-[11.5px] text-pine-fg">evidence-plan.json</span>
+            </div>
+            <div class="flex items-center justify-between gap-2 border-t border-border bg-canvas px-4 py-2 text-[12px] text-muted">
+              <span>Inspecting changed files, obligations, and repository test targets.</span>
+              <button
+                :if={@verification_active?}
+                id="stop-verification-btn"
+                type="button"
+                phx-click="stop_verification"
+                class="inline-flex h-7 shrink-0 items-center gap-1 rounded-control border border-error-border bg-white px-2.5 text-[12px] font-semibold text-error-fg hover:bg-error-bg"
+              >
+                <.stop_square_icon />
+                <span>Stop</span>
+              </button>
+            </div>
+          </article>
+        <% "planned" -> %>
+          <article
+            aria-label="Verification plan"
+            class="overflow-hidden rounded-panel border border-border-strong bg-white"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-4 py-2.5">
+              <div class="flex min-w-0 flex-wrap items-center gap-2">
+                <span class="text-pine-fg"><.shield_check_icon /></span>
+                <span class="text-[14px] font-semibold text-ink">Verification Plan</span>
+                <span class="rounded-pill bg-white px-2 py-0.5 font-mono text-[11.5px] font-medium text-ink-2 ring-1 ring-border">
+                  {length(@merge_gates)} merge {if length(@merge_gates) == 1,
+                    do: "gate",
+                    else: "gates"}
+                </span>
+                <span
+                  :if={@impact_notices != []}
+                  class="rounded-pill bg-caution-bg px-2 py-0.5 text-[11.5px] font-semibold text-caution-fg"
+                >
+                  {length(@impact_notices)} impact {if length(@impact_notices) == 1,
+                    do: "notice",
+                    else: "notices"}
+                </span>
+              </div>
+              <button
+                :if={@verification_id}
+                type="button"
+                phx-click="open_verification_plan"
+                phx-value-verification_id={@verification_id}
+                class="rounded-badge bg-white px-2 py-0.5 font-mono text-[11.5px] text-muted ring-1 ring-border hover:bg-canvas hover:text-ink"
+              >
+                evidence-plan.json
+              </button>
+            </div>
+
+            <div
+              :if={@ai_notes}
+              class="border-b border-border bg-canvas px-4 py-2 text-[12.5px] leading-[1.45] text-ink-2"
+            >
+              <span class="font-semibold text-ink">Risk summary:</span> {@ai_notes}
+            </div>
+
+            <div
+              :if={not is_nil(@v) and is_binary(@v.error_message) and @v.error_message != ""}
+              role="status"
+              class="border-b border-caution-border bg-caution-bg/50 px-4 py-2 text-[12.5px] text-caution-fg"
+            >
+              {@v.error_message}
+            </div>
+
+            <div :if={@merge_gates != []} class="divide-y divide-border">
+              <div :for={gate <- @merge_gates} class="flex flex-col gap-1 px-4 py-2.5">
+                <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <span class="shrink-0 font-mono text-[12px] font-semibold text-pine-fg">
+                    {gate["id"] || "EV"}
+                  </span>
+                  <span class="text-[13.5px] font-semibold text-ink">
+                    {gate["title"] || gate["type"] || "Verification gate"}
+                  </span>
+                  <span
+                    :if={gate_claim_line(gate, @plan)}
+                    class="text-[13px] text-ink-2"
+                  >
+                    — {gate_claim_line(gate, @plan)}
+                  </span>
+                </div>
+                <div :if={non_blank(gate["command"])} class="pl-10">
+                  <code class="inline-block max-w-full rounded-badge bg-canvas px-1.5 py-0.5 font-mono text-[11px] text-ink-2 ring-1 ring-border">
+                    <.slash_breakable text={gate["command"]} />
+                  </code>
+                </div>
+              </div>
+            </div>
+
+            <div
+              :if={@merge_gates == []}
+              class="px-4 py-3 text-[13px] text-muted"
+            >
+              No automated merge gates were derived for this diff. Inspect or edit
+              <code class="font-mono text-[12px]">evidence-plan.json</code> to add checks.
+            </div>
+
+            <div
+              :if={@exclusions != [] or @gaps != []}
+              class="flex flex-wrap items-center gap-2 border-t border-border bg-canvas px-4 py-2 text-[12px]"
+            >
+              <span
+                :for={ex <- Enum.take(@exclusions, 3)}
+                class="inline-flex items-center gap-1 rounded-badge bg-white px-2 py-0.5 text-ink-2 ring-1 ring-border"
+              >
+                <b class="font-mono text-muted">{ex.id}</b>
+                <span>Excluded: {ex.label}</span>
+              </span>
+              <span
+                :for={gap <- Enum.take(@gaps, 3)}
+                class="inline-flex items-center gap-1 rounded-badge bg-caution-bg px-2 py-0.5 text-caution-fg"
+              >
+                <b class="font-mono">{gap.id}</b>
+                <span>Capability gap: {gap.label}</span>
+              </span>
+            </div>
+
+            <%= if @show_inline_pr_form? do %>
+              <.inline_pr_form
+                run_id={@run_id}
+                result_id={@latest_result_id}
+                pr_form={@pr_form}
+                primary_cta={@primary_cta}
+                drafting_pr_copy?={@drafting_pr_copy?}
+                utility_model_label={@utility_model_label}
+              />
+            <% else %>
+              <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-3">
+                <div class="flex flex-wrap items-center gap-2">
+                  <button
+                    :if={@verification_id}
+                    id={"run-verification-btn-#{@verification_id}"}
+                    type="button"
+                    phx-click="run_verification"
+                    phx-value-verification_id={@verification_id}
+                    disabled={@verification_active? or @run_active?}
+                    class={[
+                      "inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-control px-4 text-[13px] font-semibold disabled:opacity-50",
+                      @primary_cta == :verification_run && "bg-cta text-white hover:bg-cta-hover",
+                      @primary_cta != :verification_run &&
+                        "border border-border-strong bg-white text-ink hover:bg-surface"
+                    ]}
+                  >
+                    <.play_icon />
+                    <span>Run verification</span>
+                  </button>
+                  <button
+                    :if={@verification_id}
+                    id={"inspect-verification-plan-btn-#{@verification_id}"}
+                    type="button"
+                    phx-click="open_verification_plan"
+                    phx-value-verification_id={@verification_id}
+                    class="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-control border border-border-strong bg-white px-3 text-[13px] font-semibold text-ink hover:bg-surface"
+                  >
+                    <.file_doc_icon />
+                    <span>Inspect plan</span>
+                  </button>
+                  <button
+                    :if={@run_id}
+                    type="button"
+                    phx-click="plan_verification"
+                    phx-value-run_id={@run_id}
+                    disabled={@verification_active?}
+                    class="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-control border border-border-strong bg-white px-3 text-[13px] font-medium text-ink-2 hover:bg-surface disabled:opacity-50"
+                  >
+                    <.refresh_icon />
+                    <span>Regenerate</span>
+                  </button>
+                  <button
+                    :if={@can_open_pr?}
+                    type="button"
+                    phx-click="start_open_pr"
+                    phx-value-run_id={@run_id}
+                    phx-value-result_id={@latest_result_id}
+                    phx-value-location="verification"
+                    class="inline-flex h-9 items-center whitespace-nowrap rounded-control border border-border-strong bg-white px-3 text-[13px] font-medium text-ink-2 hover:bg-surface"
+                  >
+                    Open PR anyway
+                  </button>
+                </div>
+                <span class="inline-flex items-center gap-1 text-[12px] text-muted">
+                  <.key_icon />
+                  <span>Signed locally with Ed25519</span>
+                </span>
+              </div>
+            <% end %>
+          </article>
+        <% "running" -> %>
+          <article
+            aria-label="Running verification"
+            class="overflow-hidden rounded-panel border border-pine-border bg-white"
+          >
+            <div class="border-b border-pine-border bg-pine-bg/60 px-4 py-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span
+                    class="inline-block h-2.5 w-2.5 animate-pulse rounded-pill bg-pine"
+                    aria-hidden="true"
+                  ></span>
+                  <span class="text-[14px] font-semibold text-ink">
+                    Running verification · {@done_count} of {@total_count} {if @total_count == 1,
+                      do: "gate",
+                      else: "gates"} done
+                  </span>
+                </div>
+                <span class="font-mono text-[12px] tabular-nums text-pine-fg">
+                  {@elapsed_label} · isolated snapshot
+                </span>
+              </div>
+              <div class="mt-2 h-1.5 w-full overflow-hidden rounded-pill bg-white">
+                <div
+                  class="h-full rounded-pill bg-pine transition-all duration-300"
+                  style={"width: #{max(@progress_pct, 8)}%"}
+                >
+                </div>
+              </div>
+            </div>
+
+            <ul class="divide-y divide-border text-[13px]">
+              <li
+                :for={gate <- @verdict_gates}
+                class={[
+                  "px-4 py-2.5",
+                  gate["status"] == "running" && "bg-pine-bg/20"
+                ]}
+              >
+                <div class="flex items-center justify-between gap-3">
+                  <div class="flex min-w-0 items-center gap-2.5">
+                    <%= case gate["status"] do %>
+                      <% "passed" -> %>
+                        <span class="flex h-5 w-5 shrink-0 items-center justify-center rounded-pill bg-pine-bg text-pine-fg">
+                          <.check_icon />
+                        </span>
+                      <% "failed" -> %>
+                        <span class="flex h-5 w-5 shrink-0 items-center justify-center rounded-pill bg-error-bg text-error-fg">
+                          <.x_icon />
+                        </span>
+                      <% "running" -> %>
+                        <span class="flex h-5 w-5 shrink-0 items-center justify-center rounded-pill border border-pine bg-white">
+                          <span class="h-2 w-2 animate-pulse rounded-pill bg-pine"></span>
+                        </span>
+                      <% _ -> %>
+                        <span class="flex h-5 w-5 shrink-0 items-center justify-center rounded-pill border border-input-border bg-white">
+                          <span class="h-1.5 w-1.5 rounded-pill bg-muted"></span>
+                        </span>
+                    <% end %>
+                    <span class={[
+                      "shrink-0 font-mono text-[12px] font-semibold",
+                      gate["status"] == "passed" && "text-pine-fg",
+                      gate["status"] == "failed" && "text-error-fg",
+                      gate["status"] == "running" && "text-ink",
+                      gate["status"] not in ["passed", "failed", "running"] && "text-muted"
+                    ]}>
+                      {gate["id"]}
+                    </span>
+                    <span class={[
+                      "truncate",
+                      gate["status"] == "running" && "font-semibold text-ink",
+                      gate["status"] == "passed" && "font-medium text-ink",
+                      gate["status"] == "failed" && "font-semibold text-ink",
+                      gate["status"] not in ["passed", "failed", "running"] &&
+                        "font-medium text-ink-2"
+                    ]}>
+                      {gate["title"]}
+                    </span>
+                    <span
+                      :if={non_blank(gate["command"])}
+                      class="hidden truncate font-mono text-[11.5px] text-muted sm:inline"
+                    >
+                      {gate["command"]}
+                    </span>
+                  </div>
+
+                  <span class={[
+                    "shrink-0 font-mono text-[12px] tabular-nums",
+                    gate["status"] == "passed" && "text-pine-fg",
+                    gate["status"] == "failed" && "font-semibold text-error-fg",
+                    gate["status"] == "running" && "font-semibold text-pine-fg",
+                    gate["status"] not in ["passed", "failed", "running"] && "text-muted"
+                  ]}>
+                    <%= case gate["status"] do %>
+                      <% "passed" -> %>
+                        ✓ passed{format_gate_duration_suffix(gate["duration_ms"])}
+                      <% "failed" -> %>
+                        ✕ failed{format_gate_duration_suffix(gate["duration_ms"])}
+                      <% "running" -> %>
+                        ● running…
+                      <% _ -> %>
+                        ○ queued
+                    <% end %>
+                  </span>
+                </div>
+                <p
+                  :if={gate["status"] == "running" and not is_nil(non_blank(gate["output_tail"]))}
+                  class="mt-1.5 truncate pl-7 font-mono text-[11.5px] text-muted"
+                >
+                  {first_tail_line(gate["output_tail"])}
+                </p>
+              </li>
+            </ul>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-canvas px-4 py-2.5">
+              <span class="text-[12px] text-muted">
+                Switching threads keeps verification running in the background.
+              </span>
+              <button
+                id="stop-verification-btn"
+                type="button"
+                phx-click="stop_verification"
+                class="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-control border border-error-border bg-white px-3 text-[12.5px] font-semibold text-error-fg hover:bg-error-bg"
+              >
+                <.stop_square_icon />
+                <span>Stop verification</span>
+              </button>
+            </div>
+          </article>
+        <% "safe" -> %>
+          <article
+            aria-label="SAFE verification verdict"
+            class="overflow-hidden rounded-panel border border-pine-border bg-white"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-pine-border bg-pine-bg px-4 py-3">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="inline-flex items-center gap-1 rounded-pill bg-pine px-2.5 py-0.5 font-mono text-[12px] font-semibold text-white">
+                  <.check_icon />
+                  <span>SAFE</span>
+                </span>
+                <span class="text-[14.5px] font-semibold text-ink">
+                  Merge ready · {@passed_count}/{@total_count} merge {if @total_count == 1,
+                    do: "gate",
+                    else: "gates"} passed
+                </span>
+              </div>
+              <span
+                :if={@signed?}
+                class="inline-flex items-center gap-1 font-mono text-[11.5px] font-semibold text-pine-fg"
+              >
+                <.key_icon />
+                <span>Signed Ed25519</span>
+              </span>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-canvas px-4 py-2 font-mono text-[11.5px] text-ink-2">
+              <span :if={@short_sha}>
+                Commit <b class="text-ink">{@short_sha}</b> + working tree verified
+              </span>
+              <span :if={@short_sha}>·</span>
+              <span>
+                Telemetry: <b class="text-pine-fg">{@telemetry_summary.error_logs} error logs</b>
+                · <b class="text-pine-fg">{@telemetry_summary.outbound_hosts} stray hosts</b>
+              </span>
+              <span :if={@total_duration_label}>·</span>
+              <span :if={@total_duration_label}>Total {@total_duration_label}</span>
+            </div>
+
+            <ul :if={@verdict_gates != []} class="divide-y divide-border text-[13px]">
+              <li :for={gate <- @verdict_gates} class="px-4 py-2">
+                <%= if non_blank(gate["output_tail"]) do %>
+                  <details class="group">
+                    <summary class="flex cursor-pointer list-none items-center justify-between gap-3">
+                      <div class="flex min-w-0 items-center gap-2">
+                        <span class="text-pine-fg"><.check_icon /></span>
+                        <span class="shrink-0 font-mono text-[12px] font-semibold text-pine-fg">
+                          {gate["id"]}
+                        </span>
+                        <span class="font-medium text-ink">{gate["title"]}</span>
+                        <span
+                          :if={non_blank(gate["proof"])}
+                          class="truncate text-[12.5px] text-muted"
+                        >
+                          — {gate["proof"]}
+                        </span>
+                      </div>
+                      <div class="flex shrink-0 items-center gap-2 font-mono text-[11.5px] tabular-nums text-muted">
+                        <span class="text-pine-fg">exit {gate["exit_code"] || 0}</span>
+                        <span :if={is_integer(gate["duration_ms"])}>
+                          {format_ms(gate["duration_ms"])}
+                        </span>
+                        <span
+                          :if={gate["signed"] == true or @signed?}
+                          class="rounded-badge bg-surface px-1.5 py-0.5 text-[11px] text-ink-2"
+                        >
+                          {receipt_signature_badge(gate)}
+                        </span>
+                      </div>
+                    </summary>
+                    <pre class="mt-2 overflow-x-auto rounded-control border border-border bg-canvas px-3 py-2 font-mono text-[11.5px] leading-[1.5] text-ink-2"><code>{gate["output_tail"]}</code></pre>
+                  </details>
+                <% else %>
+                  <div class="flex items-center justify-between gap-3">
+                    <div class="flex min-w-0 items-center gap-2">
+                      <span class="text-pine-fg"><.check_icon /></span>
+                      <span class="shrink-0 font-mono text-[12px] font-semibold text-pine-fg">
+                        {gate["id"]}
+                      </span>
+                      <span class="font-medium text-ink">{gate["title"]}</span>
+                      <span
+                        :if={non_blank(gate["proof"])}
+                        class="truncate text-[12.5px] text-muted"
+                      >
+                        — {gate["proof"]}
+                      </span>
+                    </div>
+                    <div class="flex shrink-0 items-center gap-2 font-mono text-[11.5px] tabular-nums text-muted">
+                      <span class="text-pine-fg">exit {gate["exit_code"] || 0}</span>
+                      <span :if={is_integer(gate["duration_ms"])}>
+                        {format_ms(gate["duration_ms"])}
+                      </span>
+                      <span
+                        :if={gate["signed"] == true or @signed?}
+                        class="rounded-badge bg-surface px-1.5 py-0.5 text-[11px] text-ink-2"
+                      >
+                        {receipt_signature_badge(gate)}
+                      </span>
+                    </div>
+                  </div>
+                <% end %>
+              </li>
+            </ul>
+
+            <%= if @show_inline_pr_form? do %>
+              <.inline_pr_form
+                run_id={@run_id}
+                result_id={@latest_result_id}
+                pr_form={@pr_form}
+                primary_cta={@primary_cta}
+                drafting_pr_copy?={@drafting_pr_copy?}
+                utility_model_label={@utility_model_label}
+              />
+            <% else %>
+              <div class="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-canvas px-4 py-3">
+                <div class="flex flex-wrap items-center gap-2">
+                  <button
+                    :if={@can_open_pr?}
+                    id={"verification-open-pr-btn-#{@verification_id}"}
+                    type="button"
+                    phx-click="start_open_pr"
+                    phx-value-run_id={@run_id}
+                    phx-value-result_id={@latest_result_id}
+                    phx-value-location="verification"
+                    class={[
+                      "inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-control px-4 text-[13px] font-semibold",
+                      @primary_cta == :verification_open_pr &&
+                        "bg-cta text-white hover:bg-cta-hover",
+                      @primary_cta != :verification_open_pr &&
+                        "border border-border-strong bg-white text-ink hover:bg-surface"
+                    ]}
+                  >
+                    <.pr_icon />
+                    <span>Open pull request</span>
+                  </button>
+                  <button
+                    :if={@verification_id}
+                    type="button"
+                    phx-click="run_verification"
+                    phx-value-verification_id={@verification_id}
+                    disabled={@verification_active? or @run_active?}
+                    class="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-control border border-border-strong bg-white px-3 text-[13px] font-semibold text-ink hover:bg-surface disabled:opacity-50"
+                  >
+                    <.refresh_icon />
+                    <span>Re-run verification</span>
+                  </button>
+                  <button
+                    :if={not is_nil(@verification_id) and @has_plan?}
+                    type="button"
+                    phx-click="open_verification_plan"
+                    phx-value-verification_id={@verification_id}
+                    class="inline-flex h-9 items-center whitespace-nowrap rounded-control border border-border-strong bg-white px-3 text-[13px] font-medium text-ink-2 hover:bg-surface"
+                  >
+                    Inspect plan
+                  </button>
+                </div>
+                <span :if={@can_open_pr?} class="text-[12.5px] font-medium text-pine-fg">
+                  Verification summary will be attached to PR
+                </span>
+              </div>
+            <% end %>
+          </article>
+        <% "unsafe" -> %>
+          <article
+            aria-label="UNSAFE verification verdict"
+            class="overflow-hidden rounded-panel border border-error-border bg-white"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-error-border bg-error-bg px-4 py-3">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="inline-flex items-center gap-1 rounded-pill bg-error px-2.5 py-0.5 font-mono text-[12px] font-semibold text-white">
+                  <.x_icon />
+                  <span>UNSAFE</span>
+                </span>
+                <span class="text-[14.5px] font-semibold text-ink">
+                  {@passed_count}/{@total_count} passed · {@failed_count} failed
+                  <span :if={@impact_notices != []}>
+                    · {length(@impact_notices)} impact {if length(@impact_notices) == 1,
+                      do: "warning",
+                      else: "warnings"}
+                  </span>
+                </span>
+              </div>
+              <span class="font-mono text-[11.5px] font-semibold text-error-fg">
+                Fail-closed{if @signed?, do: " · Signed Ed25519", else: ""}
+              </span>
+            </div>
+
+            <div
+              :for={gate <- Enum.filter(@verdict_gates, &(&1["status"] == "failed"))}
+              class="border-b border-border bg-error-bg/35 px-4 py-3"
+            >
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="text-error-fg"><.x_icon /></span>
+                  <span class="font-mono text-[12px] font-semibold text-error-fg">
+                    {gate["id"]}
+                  </span>
+                  <span class="text-[13.5px] font-semibold text-ink">
+                    {gate["title"]}
+                  </span>
+                </div>
+                <span class="font-mono text-[11.5px] font-semibold tabular-nums text-error-fg">
+                  exit {gate["exit_code"] || 1}{format_gate_duration_suffix(gate["duration_ms"])}
+                </span>
+              </div>
+              <pre
+                :if={non_blank(gate["output_tail"])}
+                class="mt-2 max-h-48 overflow-auto rounded-control border border-error-border bg-white px-3 py-2 font-mono text-[11.5px] leading-[1.55] text-ink-2"
+              ><code>{gate["output_tail"]}</code></pre>
+            </div>
+
+            <div
+              :if={@blockers != [] and @failed_count == 0}
+              class="border-b border-border bg-error-bg/35 px-4 py-3 text-[13px] text-error-fg"
+            >
+              <p :for={b <- @blockers} class="mt-1 first:mt-0">
+                <b class="font-mono">{b["gateId"] || b["code"] || "BLOCKER"}:</b>
+                {b["message"]}
+              </p>
+            </div>
+
+            <div
+              :if={@impact_notices != []}
+              class="border-b border-border bg-caution-bg/40 px-4 py-2 text-[12.5px] text-caution-fg"
+            >
+              <p
+                :for={notice <- Enum.take(@impact_notices, 2)}
+                class="flex items-center gap-1.5"
+              >
+                <span class="shrink-0"><.alert_triangle_icon /></span>
+                <span>
+                  <b class="font-semibold">{notice.kind}:</b> {notice.text}
+                </span>
+              </p>
+            </div>
+
+            <ul
+              :if={Enum.any?(@verdict_gates, &(&1["status"] == "passed"))}
+              class="divide-y divide-border text-[12.5px]"
+            >
+              <li
+                :for={gate <- Enum.filter(@verdict_gates, &(&1["status"] == "passed"))}
+                class="flex items-center justify-between gap-2 px-4 py-2"
+              >
+                <span class="flex min-w-0 items-center gap-2">
+                  <span class="text-pine-fg"><.check_icon /></span>
+                  <span class="font-mono font-semibold text-pine-fg">{gate["id"]}</span>
+                  <span class="truncate text-ink-2">{gate["title"]}</span>
+                </span>
+                <span class="shrink-0 font-mono text-[11.5px] tabular-nums text-muted">
+                  exit {gate["exit_code"] || 0}{format_gate_duration_suffix(gate["duration_ms"])}
+                </span>
+              </li>
+            </ul>
+
+            <%= if @show_inline_pr_form? do %>
+              <.inline_pr_form
+                run_id={@run_id}
+                result_id={@latest_result_id}
+                pr_form={@pr_form}
+                primary_cta={@primary_cta}
+                drafting_pr_copy?={@drafting_pr_copy?}
+                utility_model_label={@utility_model_label}
+              />
+            <% else %>
+              <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-canvas px-4 py-3">
+                <div class="flex flex-wrap items-center gap-2">
+                  <button
+                    :if={@verification_id}
+                    id={"fix-failing-gates-btn-#{@verification_id}"}
+                    type="button"
+                    phx-click="resume_from_verification_failure"
+                    phx-value-verification_id={@verification_id}
+                    disabled={@run_active? or @planner_active? or @verification_active?}
+                    class={[
+                      "inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-control px-4 text-[13px] font-semibold disabled:opacity-50",
+                      @primary_cta == :verification_fix_gates &&
+                        "bg-cta text-white hover:bg-cta-hover",
+                      @primary_cta != :verification_fix_gates &&
+                        "border border-border-strong bg-white text-ink hover:bg-surface"
+                    ]}
+                  >
+                    <.wrench_icon />
+                    <span>Fix failing gates (Resume run)</span>
+                  </button>
+                  <button
+                    :if={@verification_id}
+                    type="button"
+                    phx-click="run_verification"
+                    phx-value-verification_id={@verification_id}
+                    disabled={@verification_active? or @run_active?}
+                    class="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-control border border-border-strong bg-white px-3 text-[13px] font-semibold text-ink hover:bg-surface disabled:opacity-50"
+                  >
+                    <.refresh_icon />
+                    <span>Re-run verification</span>
+                  </button>
+                  <button
+                    :if={@can_open_pr?}
+                    type="button"
+                    phx-click="start_open_pr"
+                    phx-value-run_id={@run_id}
+                    phx-value-result_id={@latest_result_id}
+                    phx-value-location="verification"
+                    class="inline-flex h-9 items-center whitespace-nowrap rounded-control border border-border-strong bg-white px-3 text-[13px] font-medium text-ink-2 hover:bg-surface"
+                  >
+                    Open PR anyway
+                  </button>
+                </div>
+                <span class="text-[12px] text-muted">
+                  Sends failing gate excerpts to Builder
+                </span>
+              </div>
+            <% end %>
+          </article>
+        <% "incomplete" -> %>
+          <article
+            aria-label="INCOMPLETE verification verdict"
+            class="overflow-hidden rounded-panel border border-caution-border bg-white"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-caution-border bg-caution-bg px-4 py-3">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="inline-flex items-center gap-1 rounded-pill bg-caution-fg px-2.5 py-0.5 font-mono text-[12px] font-semibold text-white">
+                  <.alert_triangle_icon />
+                  <span>INCOMPLETE</span>
+                </span>
+                <span class="text-[14px] font-semibold text-ink">
+                  {@passed_count}/{@total_count} automated {if @total_count == 1,
+                    do: "gate",
+                    else: "gates"} passed · pending checks
+                </span>
+              </div>
+              <span
+                :if={@signed?}
+                class="font-mono text-[11.5px] font-semibold text-caution-fg"
+              >
+                Signed Ed25519
+              </span>
+            </div>
+
+            <ul class="divide-y divide-border text-[13px]">
+              <li
+                :if={@passed_count > 0}
+                class="flex items-center justify-between gap-2 px-4 py-2"
+              >
+                <span class="flex items-center gap-2">
+                  <span class="text-pine-fg"><.check_icon /></span>
+                  <span class="text-ink-2">
+                    {@passed_count} automated {if @passed_count == 1, do: "gate", else: "gates"} passed locally
+                  </span>
+                </span>
+                <span class="font-mono text-[11.5px] text-pine-fg">
+                  {@passed_count}/{@passed_count} exit 0
+                </span>
+              </li>
+
+              <li
+                :for={blocker <- @blockers}
+                class="flex items-center justify-between gap-2 bg-caution-bg/35 px-4 py-2.5"
+              >
+                <div class="min-w-0">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="text-caution-fg"><.alert_triangle_icon /></span>
+                    <span class="font-mono text-[12px] font-semibold text-caution-fg">
+                      {blocker["gateId"] || blocker["code"] || "CHECK"}
+                    </span>
+                    <span class="font-semibold text-ink">
+                      {blocker["message"] || "Manual or environment-scoped check pending"}
+                    </span>
+                  </div>
+                </div>
+                <span class="shrink-0 font-mono text-[11.5px] text-caution-fg">
+                  not run locally
+                </span>
+              </li>
+
+              <li
+                :for={gap <- Enum.take(@gaps, 3)}
+                class="flex items-center justify-between gap-2 bg-caution-bg/20 px-4 py-2"
+              >
+                <div class="flex min-w-0 items-center gap-2">
+                  <span class="font-mono text-[12px] font-semibold text-caution-fg">
+                    {gap.id}
+                  </span>
+                  <span class="truncate text-[12.5px] text-ink-2">{gap.label}</span>
+                </div>
+                <span class="shrink-0 font-mono text-[11px] text-caution-fg">capability gap</span>
+              </li>
+            </ul>
+
+            <%= if @show_inline_pr_form? do %>
+              <.inline_pr_form
+                run_id={@run_id}
+                result_id={@latest_result_id}
+                pr_form={@pr_form}
+                primary_cta={@primary_cta}
+                drafting_pr_copy?={@drafting_pr_copy?}
+                utility_model_label={@utility_model_label}
+              />
+            <% else %>
+              <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-canvas px-4 py-3">
+                <div class="flex flex-wrap items-center gap-2">
+                  <button
+                    :if={@can_open_pr?}
+                    id={"verification-open-pr-btn-#{@verification_id}"}
+                    type="button"
+                    phx-click="start_open_pr"
+                    phx-value-run_id={@run_id}
+                    phx-value-result_id={@latest_result_id}
+                    phx-value-location="verification"
+                    class={[
+                      "inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-control px-4 text-[13px] font-semibold",
+                      @primary_cta == :verification_open_pr &&
+                        "bg-cta text-white hover:bg-cta-hover",
+                      @primary_cta != :verification_open_pr &&
+                        "border border-border-strong bg-white text-ink hover:bg-surface"
+                    ]}
+                  >
+                    <.pr_icon />
+                    <span>Open pull request</span>
+                  </button>
+                  <button
+                    :if={@verification_id}
+                    type="button"
+                    phx-click="run_verification"
+                    phx-value-verification_id={@verification_id}
+                    disabled={@verification_active? or @run_active?}
+                    class="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-control border border-border-strong bg-white px-3 text-[13px] font-semibold text-ink hover:bg-surface disabled:opacity-50"
+                  >
+                    <.refresh_icon />
+                    <span>Re-run verification</span>
+                  </button>
+                  <button
+                    :if={not is_nil(@verification_id) and @has_plan?}
+                    type="button"
+                    phx-click="open_verification_plan"
+                    phx-value-verification_id={@verification_id}
+                    class="inline-flex h-9 items-center whitespace-nowrap rounded-control border border-border-strong bg-white px-3 text-[13px] font-medium text-ink-2 hover:bg-surface"
+                  >
+                    Inspect plan
+                  </button>
+                </div>
+                <span class="text-[12px] text-muted">Pending checks noted in PR body</span>
+              </div>
+            <% end %>
+          </article>
+        <% _unavailable_or_error -> %>
+          <article
+            aria-label="Local verification unavailable"
+            class="overflow-hidden rounded-panel border border-border-strong bg-white"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-4 py-2.5">
+              <div class="flex items-center gap-2">
+                <span class="text-muted"><.alert_triangle_icon /></span>
+                <span class="text-[14px] font-semibold text-ink">
+                  {if @status == "unavailable",
+                    do: "Local verification runner unavailable",
+                    else: "Verification could not complete"}
+                </span>
+              </div>
+              <span class="rounded-pill bg-white px-2 py-0.5 font-mono text-[11px] font-medium text-muted ring-1 ring-border">
+                Non-blocking
+              </span>
+            </div>
+
+            <div class="px-4 py-2.5 text-[13px] leading-[1.5] text-ink-2">
+              <p>
+                {(@v && non_blank(@v.error_message)) ||
+                  non_blank(@message.body) ||
+                  "Install Node.js and @pathguided/verification-planning to enable local signed verdicts, or open your pull request directly."}
+              </p>
+            </div>
+
+            <%= if @show_inline_pr_form? do %>
+              <.inline_pr_form
+                run_id={@run_id}
+                result_id={@latest_result_id}
+                pr_form={@pr_form}
+                primary_cta={@primary_cta}
+                drafting_pr_copy?={@drafting_pr_copy?}
+                utility_model_label={@utility_model_label}
+              />
+            <% else %>
+              <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-canvas px-4 py-3">
+                <div class="flex flex-wrap items-center gap-2">
+                  <button
+                    :if={@can_open_pr?}
+                    id={"verification-open-pr-btn-#{@verification_id || @message.id}"}
+                    type="button"
+                    phx-click="start_open_pr"
+                    phx-value-run_id={@run_id}
+                    phx-value-result_id={@latest_result_id}
+                    phx-value-location="verification"
+                    class={[
+                      "inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-control px-4 text-[13px] font-semibold",
+                      @primary_cta == :verification_open_pr &&
+                        "bg-cta text-white hover:bg-cta-hover",
+                      @primary_cta != :verification_open_pr &&
+                        "border border-border-strong bg-white text-ink hover:bg-surface"
+                    ]}
+                  >
+                    <.pr_icon />
+                    <span>Open pull request</span>
+                  </button>
+                  <button
+                    :if={@run_id}
+                    id={"retry-verification-btn-#{@verification_id || @message.id}"}
+                    type="button"
+                    phx-click="plan_verification"
+                    phx-value-run_id={@run_id}
+                    disabled={@verification_active?}
+                    class="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-control border border-border-strong bg-white px-3 text-[13px] font-semibold text-ink hover:bg-surface disabled:opacity-50"
+                  >
+                    <.refresh_icon />
+                    <span>Retry</span>
+                  </button>
+                  <button
+                    :if={not is_nil(@verification_id) and @has_plan?}
+                    type="button"
+                    phx-click="open_verification_plan"
+                    phx-value-verification_id={@verification_id}
+                    class="inline-flex h-9 items-center whitespace-nowrap rounded-control border border-border-strong bg-white px-3 text-[13px] font-medium text-ink-2 hover:bg-surface"
+                  >
+                    Inspect plan
+                  </button>
+                </div>
+                <span class="text-[12px] text-muted">
+                  You can still open a pull request at any time.
+                </span>
+              </div>
+            <% end %>
+          </article>
+      <% end %>
+    </div>
+    """
+  end
+
+  # --- Right-Hand Verification Plan Drawer (02-verification-plan-drawer.html) ---
+
+  attr :verification, :map, required: true
+  attr :tab, :atom, default: :structured
+  attr :plan_json_text, :string, default: ""
+  attr :plan_saved_json_text, :string, default: ""
+  attr :plan_error, :string, default: nil
+  attr :verification_active?, :boolean, default: false
+  attr :primary_cta, :atom, required: true
+
+  def verification_plan_drawer(assigns) do
+    v = assigns.verification
+    plan = (v && v.plan_json) || %{}
+    contract = (v && v.contract_json) || %{}
+    dirty? = assigns.plan_json_text != assigns.plan_saved_json_text
+    json_valid? = is_nil(assigns.plan_error) and json_parseable?(assigns.plan_json_text)
+
+    claims = extract_claims(plan)
+    hypotheses = Map.get(plan, "failureHypotheses", [])
+    merge_gates = extract_merge_gates(plan)
+    exclusions = extract_exclusions(plan, contract)
+    gaps = extract_open_gaps(plan)
+    impact_notices = extract_impact_notices(contract)
+    obligations = Map.get(contract, "obligations", [])
+    ai_notes = non_blank(contract["ai_notes"])
+
+    assigns =
+      assigns
+      |> assign(:plan, plan)
+      |> assign(:contract, contract)
+      |> assign(:dirty?, dirty?)
+      |> assign(:json_valid?, json_valid?)
+      |> assign(:claims, claims)
+      |> assign(:hypotheses, hypotheses)
+      |> assign(:merge_gates, merge_gates)
+      |> assign(:exclusions, exclusions)
+      |> assign(:gaps, gaps)
+      |> assign(:impact_notices, impact_notices)
+      |> assign(:obligations, obligations)
+      |> assign(:ai_notes, ai_notes)
+
+    ~H"""
+    <div id="verification-plan-drawer" class="flex min-h-0 flex-1 flex-col">
+      <div class="flex h-14 shrink-0 items-center justify-between border-b border-border px-4">
+        <div class="flex min-w-0 items-center gap-2">
+          <h2 class="truncate font-mono text-[13.5px] font-semibold text-ink">
+            evidence-plan.json
+          </h2>
+          <%= if @json_valid? do %>
+            <span class="shrink-0 rounded-pill bg-pine-bg px-2 py-0.5 text-[11px] font-semibold text-pine-fg">
+              Schema v2 valid
+            </span>
+          <% else %>
+            <span class="shrink-0 rounded-pill bg-error-bg px-2 py-0.5 text-[11px] font-semibold text-error-fg">
+              Invalid JSON
+            </span>
+          <% end %>
+        </div>
+        <button
+          type="button"
+          phx-click="close_sidebar"
+          aria-label="Close verification plan drawer"
+          class="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:bg-surface hover:text-ink"
+        >
+          <.x_icon />
+        </button>
+      </div>
+
+      <div
+        role="tablist"
+        aria-label="Plan view mode"
+        class="flex h-11 shrink-0 items-center justify-between border-b border-border bg-canvas px-4"
+      >
+        <div class="flex items-center gap-1">
+          <button
+            id="verification-drawer-tab-structured"
+            type="button"
+            role="tab"
+            phx-click="set_verification_drawer_tab"
+            phx-value-tab="structured"
+            aria-selected={to_string(@tab == :structured)}
+            class={[
+              "flex h-8 items-center rounded-control px-2.5 text-[12.5px]",
+              @tab == :structured && "bg-white font-semibold text-ink shadow-xs ring-1 ring-border",
+              @tab != :structured && "font-medium text-muted hover:bg-surface hover:text-ink"
+            ]}
+          >
+            Claims &amp; Gates
+          </button>
+          <button
+            id="verification-drawer-tab-json"
+            type="button"
+            role="tab"
+            phx-click="set_verification_drawer_tab"
+            phx-value-tab="json"
+            aria-selected={to_string(@tab == :json)}
+            class={[
+              "flex h-8 items-center rounded-control px-2.5 text-[12.5px]",
+              @tab == :json && "bg-white font-semibold text-ink shadow-xs ring-1 ring-border",
+              @tab != :json && "font-medium text-muted hover:bg-surface hover:text-ink"
+            ]}
+          >
+            Edit JSON
+          </button>
+        </div>
+        <span class="font-mono text-[11.5px] text-muted">
+          {length(@merge_gates)} {if length(@merge_gates) == 1, do: "gate", else: "gates"} · {length(
+            @exclusions
+          )} {if length(@exclusions) == 1, do: "exclusion", else: "exclusions"}
+        </span>
+      </div>
+
+      <%= if @tab == :json do %>
+        <form
+          id="verification-plan-json-form"
+          phx-change="verification_plan_json_change"
+          phx-submit="save_verification_plan"
+          class="flex min-h-0 flex-1 flex-col p-4"
+        >
+          <div
+            :if={@plan_error}
+            id="verification-plan-error"
+            role="alert"
+            class="mb-3 rounded-control border border-error-border bg-error-bg px-3 py-2 text-[12.5px] text-error-fg"
+          >
+            {@plan_error}
+          </div>
+          <label for="verification-plan-json-input" class="sr-only">
+            Edit evidence-plan.json
+          </label>
+          <textarea
+            id="verification-plan-json-input"
+            name="plan_json"
+            spellcheck="false"
+            class="min-h-0 flex-1 w-full resize-none rounded-control border border-input-border bg-canvas p-3 font-mono text-[12px] leading-[1.55] text-ink focus:border-pine focus:bg-white focus:outline-none"
+          >{@plan_json_text}</textarea>
+        </form>
+      <% else %>
+        <div class="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+          <div
+            :if={@plan_error}
+            id="verification-plan-error"
+            role="alert"
+            class="rounded-control border border-error-border bg-error-bg px-3 py-2 text-[12.5px] text-error-fg"
+          >
+            {@plan_error}
+          </div>
+
+          <section :if={@claims != [] or @hypotheses != []}>
+            <h3 class="mb-2 font-mono text-[11.5px] font-semibold uppercase tracking-wide text-muted">
+              1. Claims → Failure Hypotheses
+            </h3>
+            <div class="divide-y divide-border border-y border-border text-[13px]">
+              <div :for={claim <- @claims} class="py-2.5">
+                <div class="flex items-baseline gap-2">
+                  <span class="shrink-0 font-mono text-[11.5px] font-semibold text-pine-fg">
+                    {claim.id}
+                  </span>
+                  <span class="font-semibold text-ink">{claim.text}</span>
+                </div>
+                <p :if={claim.hypothesis} class="mt-1 text-[12.5px] text-ink-2">
+                  <b class="font-medium text-muted">Failure hypothesis:</b> {claim.hypothesis}
+                </p>
+                <p :if={claim.gate_ids != []} class="mt-1 font-mono text-[11.5px] text-pine-fg">
+                  Verified by → {Enum.join(claim.gate_ids, ", ")}
+                </p>
+              </div>
+              <div
+                :for={fh <- unmatched_hypotheses(@hypotheses, @claims)}
+                class="py-2.5"
+              >
+                <div class="flex items-baseline gap-2">
+                  <span class="shrink-0 font-mono text-[11.5px] font-semibold text-pine-fg">
+                    {fh["id"] || "FH"}
+                  </span>
+                  <span class="font-semibold text-ink">{fh["failureMode"] || fh["hypothesis"]}</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section>
+            <h3 class="mb-2 font-mono text-[11.5px] font-semibold uppercase tracking-wide text-muted">
+              {if @claims != [] or @hypotheses != [], do: "2. ", else: "1. "}Merge Gates ({length(
+                @merge_gates
+              )})
+            </h3>
+            <ul
+              :if={@merge_gates != []}
+              class="divide-y divide-border border-y border-border text-[12.5px]"
+            >
+              <li :for={gate <- @merge_gates} class="py-2">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-semibold text-ink">
+                    <span class="mr-1.5 font-mono text-pine-fg">{gate["id"] || "EV"}</span>
+                    {gate["title"] || gate["type"] || "Gate"}
+                  </span>
+                  <span class="shrink-0 rounded-badge bg-surface px-1.5 py-0.5 font-mono text-[11px] text-muted">
+                    {gate["phase"] || "merge"}{if is_integer(gate["timeoutSeconds"]),
+                      do: " · #{gate["timeoutSeconds"]}s",
+                      else: ""}
+                  </span>
+                </div>
+                <p
+                  :if={non_blank(gate["command"])}
+                  class="mt-1 font-mono text-[11px] leading-snug text-ink-2"
+                >
+                  <.slash_breakable text={gate["command"]} />
+                </p>
+              </li>
+            </ul>
+            <p :if={@merge_gates == []} class="text-[12.5px] text-muted">
+              No merge gates configured yet. Switch to Edit JSON to add a gate.
+            </p>
+          </section>
+
+          <section :if={@impact_notices != [] or @exclusions != [] or @gaps != [] or @ai_notes != nil}>
+            <h3 class="mb-1.5 font-mono text-[11.5px] font-semibold uppercase tracking-wide text-muted">
+              {if @claims != [] or @hypotheses != [], do: "3. ", else: "2. "}Semantic Impact &amp; Exclusions
+            </h3>
+            <div class="space-y-2 text-[12.5px]">
+              <p
+                :if={@ai_notes}
+                class="rounded-control border border-border bg-canvas px-3 py-2 text-ink-2"
+              >
+                <b class="font-semibold text-ink">Utility risk summary:</b> {@ai_notes}
+              </p>
+              <p
+                :for={notice <- @impact_notices}
+                class="rounded-control border border-caution-border bg-caution-bg px-3 py-2 text-caution-fg"
+              >
+                <b class="font-semibold">{notice.kind}:</b> {notice.text}
+              </p>
+              <div
+                :for={ex <- @exclusions}
+                class="rounded-control border border-border bg-canvas px-3 py-2 text-ink-2"
+              >
+                <b class="font-mono text-muted">{ex.id}</b>
+                <span class="ml-1 font-medium text-ink">Excluded:</span> {ex.label}
+              </div>
+              <div
+                :for={gap <- @gaps}
+                class="rounded-control border border-caution-border bg-caution-bg/50 px-3 py-2 text-caution-fg"
+              >
+                <b class="font-mono">{gap.id}</b>
+                <span class="ml-1 font-semibold">Capability gap:</span> {gap.label}
+              </div>
+            </div>
+          </section>
+        </div>
+      <% end %>
+
+      <div class="flex shrink-0 items-center justify-between border-t border-border bg-canvas px-4 py-3">
+        <button
+          :if={@verification && @verification.run_id}
+          type="button"
+          phx-click="plan_verification"
+          phx-value-run_id={@verification.run_id}
+          disabled={@verification_active?}
+          class="inline-flex h-8 items-center gap-1 rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-surface disabled:opacity-50"
+        >
+          <.refresh_icon />
+          <span>Regenerate</span>
+        </button>
+        <div class="flex items-center gap-2">
+          <button
+            id="revert-verification-plan-btn"
+            type="button"
+            phx-click="revert_verification_plan"
+            disabled={not @dirty?}
+            class="inline-flex h-8 items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-surface disabled:opacity-45"
+          >
+            Revert
+          </button>
+          <button
+            id="save-verification-plan-btn"
+            type="button"
+            phx-click="save_verification_plan"
+            class={[
+              "inline-flex h-8 items-center rounded-control px-3.5 text-[12.5px] font-semibold",
+              @primary_cta == :verification_save_plan && "bg-cta text-white hover:bg-cta-hover",
+              @primary_cta != :verification_save_plan &&
+                "border border-border-strong bg-white text-ink hover:bg-surface"
+            ]}
+          >
+            Save plan
+          </button>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  # --- Inline PR Form inside Verification Card ---
+
+  attr :run_id, :integer, default: nil
+  attr :result_id, :integer, default: nil
+  attr :pr_form, :map, required: true
+  attr :primary_cta, :atom, required: true
+  attr :drafting_pr_copy?, :boolean, default: false
+  attr :utility_model_label, :string, default: "HY4.1 Flash"
+
+  defp inline_pr_form(assigns) do
+    ~H"""
+    <form
+      id="open-pr-form"
+      phx-change="pr_form_change"
+      phx-submit="confirm_open_pr"
+      class="space-y-3 border-t border-border bg-canvas p-4"
+    >
+      <div>
+        <input type="hidden" name="pr[run_id]" value={@run_id} />
+        <input type="hidden" name="pr[result_id]" value={@result_id} />
+        <input
+          type="hidden"
+          name="pr[allow_blocked]"
+          value={if @pr_form["allow_blocked"] == true, do: "true", else: "false"}
+        />
+        <div class="flex items-center justify-between gap-2">
+          <label for="pr-title-input" class="block text-[13px] font-semibold text-ink">
+            Pull request title
+          </label>
+          <button
+            id="draft-pr-copy-btn"
+            type="button"
+            phx-click="draft_pr_copy"
+            disabled={@drafting_pr_copy?}
+            class="inline-flex h-7 items-center gap-1 rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-medium text-ink-2 hover:bg-surface disabled:cursor-wait"
+          >
+            {if @drafting_pr_copy?,
+              do: "Drafting with #{@utility_model_label}…",
+              else: "Draft with #{@utility_model_label}"}
+          </button>
+        </div>
+        <input
+          id="pr-title-input"
+          name="pr[title]"
+          type="text"
+          required
+          value={@pr_form["title"]}
+          class="mt-1 h-10 w-full rounded-control border border-input-border bg-white px-3 text-[14px] text-ink focus:border-pine focus:outline-none"
+        />
+      </div>
+
+      <div>
+        <label for="pr-body-input" class="block text-[13px] font-semibold text-ink">
+          Description
+        </label>
+        <textarea
+          id="pr-body-input"
+          name="pr[body]"
+          rows="5"
+          class="mt-1 block w-full rounded-control border border-input-border bg-white px-3 py-2 font-mono text-[12.5px] leading-[1.5] text-ink focus:border-pine focus:outline-none"
+        >{@pr_form["body"]}</textarea>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2 pt-1">
+        <button
+          type="submit"
+          class={[
+            "inline-flex h-9 items-center gap-1.5 rounded-control px-4 text-[13px] font-semibold",
+            @primary_cta == :confirm_open_pr && "bg-cta text-white hover:bg-cta-hover",
+            @primary_cta != :confirm_open_pr &&
+              "border border-border-strong bg-white text-ink hover:bg-surface"
+          ]}
+        >
+          <.pr_icon /> Create pull request
+        </button>
+        <button
+          type="button"
+          phx-click="cancel_open_pr"
+          class="inline-flex h-9 items-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-semibold text-ink hover:bg-surface"
+        >
+          Cancel
+        </button>
+      </div>
+    </form>
+    """
+  end
+
+  # --- Helpers ---
+
+  attr :text, :string, required: true
+
+  defp slash_breakable(assigns) do
+    parts = String.split(assigns.text || "", "/")
+    assigns = assign(assigns, :parts, parts)
+
+    ~H"""
+    <%= for {part, idx} <- Enum.with_index(@parts) do %>
+      {part}
+      <%= if idx < length(@parts) - 1 do %>
+        /<wbr />
+      <% end %>
+    <% end %>
+    """
+  end
+
+  defp extract_merge_gates(%{"gates" => gates}) when is_list(gates) do
+    merge = Enum.filter(gates, &(&1["phase"] in [nil, "merge"]))
+    if merge != [], do: merge, else: gates
+  end
+
+  defp extract_merge_gates(_), do: []
+
+  defp extract_verdict_gates(%{"gates" => gates}, _fallback)
+       when is_list(gates) and gates != [] do
+    gates
+  end
+
+  defp extract_verdict_gates(_, merge_gates) do
+    Enum.map(merge_gates, fn g ->
+      %{
+        "id" => g["id"],
+        "title" => g["title"] || g["type"] || "Gate",
+        "command" => g["command"],
+        "status" => "queued"
+      }
+    end)
+  end
+
+  defp extract_exclusions(plan, contract) do
+    raw =
+      case Map.get(plan, "excludedChecks") do
+        list when is_list(list) and list != [] -> list
+        _ -> Map.get(contract, "verifiedExclusions", [])
+      end
+
+    raw
+    |> Enum.with_index(1)
+    |> Enum.map(fn {item, idx} ->
+      id = item["id"] || "EX-#{idx}"
+      label = item["reason"] || item["title"] || item["check"] || item["name"] || "Excluded check"
+      %{id: id, label: label}
+    end)
+  end
+
+  defp extract_open_gaps(plan) do
+    plan
+    |> Map.get("capabilityGaps", [])
+    |> Enum.filter(fn g -> g["status"] in [nil, "open"] end)
+    |> Enum.with_index(1)
+    |> Enum.map(fn {gap, idx} ->
+      id = gap["id"] || "CG-#{idx}"
+      label = gap["description"] || gap["title"] || gap["reason"] || "Capability gap"
+      %{id: id, label: label}
+    end)
+  end
+
+  defp extract_impact_notices(%{"impact" => %{} = impact}) do
+    callers =
+      impact
+      |> Map.get("unupdatedCallers", [])
+      |> Enum.map(fn c ->
+        label =
+          cond do
+            is_binary(c) -> c
+            is_map(c) -> c["location"] || c["file"] || c["symbol"] || inspect(c)
+            true -> inspect(c)
+          end
+
+        %{kind: "Untouched caller", text: label}
+      end)
+
+    schema_refs =
+      impact
+      |> Map.get("danglingSchemaRefs", [])
+      |> Enum.map(fn s ->
+        label = if is_binary(s), do: s, else: s["ref"] || s["file"] || inspect(s)
+        %{kind: "Schema reference", text: label}
+      end)
+
+    untested =
+      impact
+      |> Map.get("untestedModules", [])
+      |> Enum.map(fn m ->
+        label = if is_binary(m), do: m, else: m["file"] || m["module"] || inspect(m)
+        %{kind: "Untested module", text: label}
+      end)
+
+    callers ++ schema_refs ++ untested
+  end
+
+  defp extract_impact_notices(_), do: []
+
+  defp extract_claims(%{"claims" => claims} = plan) when is_list(claims) do
+    hypotheses = Map.get(plan, "failureHypotheses", [])
+    gates = Map.get(plan, "gates", [])
+
+    claims
+    |> Enum.with_index(1)
+    |> Enum.map(fn {c, idx} ->
+      id = c["id"] || "CLM-#{idx}"
+      text = c["statement"] || c["text"] || c["title"] || "Claim #{idx}"
+
+      fh =
+        Enum.find(hypotheses, fn h ->
+          h["claimId"] == id or id in List.wrap(h["claimIds"])
+        end)
+
+      linked_gates =
+        gates
+        |> Enum.filter(fn g ->
+          id in List.wrap(g["claimIds"]) or
+            (fh && fh["id"] in List.wrap(g["hypothesisIds"]))
+        end)
+        |> Enum.map(& &1["id"])
+        |> Enum.reject(&is_nil/1)
+
+      %{
+        id: id,
+        text: text,
+        hypothesis: fh && (fh["failureMode"] || fh["hypothesis"] || fh["description"]),
+        gate_ids: linked_gates
+      }
+    end)
+  end
+
+  defp extract_claims(_), do: []
+
+  defp unmatched_hypotheses(hypotheses, claims) when is_list(hypotheses) do
+    matched_texts = MapSet.new(claims, & &1.hypothesis)
+
+    Enum.reject(hypotheses, fn h ->
+      text = h["failureMode"] || h["hypothesis"] || h["description"]
+      MapSet.member?(matched_texts, text)
+    end)
+  end
+
+  defp unmatched_hypotheses(_, _), do: []
+
+  defp gate_claim_line(gate, plan) do
+    non_blank(gate["description"]) ||
+      non_blank(gate["claim"]) ||
+      case List.wrap(gate["claimIds"]) do
+        [cid | _] ->
+          plan
+          |> Map.get("claims", [])
+          |> Enum.find_value(fn c ->
+            if c["id"] == cid, do: non_blank(c["statement"] || c["text"] || c["title"])
+          end)
+
+        _ ->
+          nil
+      end
+  end
+
+  defp elapsed_label(%Verification{started_at: %DateTime{} = started}, %DateTime{} = now) do
+    secs = max(0, DateTime.diff(now, started, :second))
+    "#{secs}s elapsed"
+  end
+
+  defp elapsed_label(_, _), do: "running"
+
+  defp total_duration_label(gates) when is_list(gates) do
+    ms =
+      gates
+      |> Enum.map(& &1["duration_ms"])
+      |> Enum.filter(&is_integer/1)
+      |> Enum.sum()
+
+    if ms > 0, do: format_ms(ms), else: nil
+  end
+
+  defp format_gate_duration_suffix(ms) when is_integer(ms) and ms >= 0, do: " · #{format_ms(ms)}"
+  defp format_gate_duration_suffix(_), do: ""
+
+  defp format_ms(ms) when ms >= 1000 do
+    "#{:erlang.float_to_binary(ms / 1000, decimals: 1)}s"
+  end
+
+  defp format_ms(ms), do: "#{ms}ms"
+
+  defp short_sha(sha) when is_binary(sha) and byte_size(sha) >= 7, do: String.slice(sha, 0, 7)
+  defp short_sha(_), do: nil
+
+  defp telemetry_summary(gates) do
+    Enum.reduce(gates, %{error_logs: 0, outbound_hosts: 0}, fn g, acc ->
+      tel = g["telemetry"] || %{}
+      errs = if is_integer(tel["error_logs"]), do: tel["error_logs"], else: 0
+
+      hosts =
+        case tel["outbound_hosts"] do
+          n when is_integer(n) -> n
+          list when is_list(list) -> length(list)
+          _ -> 0
+        end
+
+      %{error_logs: acc.error_logs + errs, outbound_hosts: acc.outbound_hosts + hosts}
+    end)
+  end
+
+  defp receipt_signature_badge(gate) do
+    case gate["digest"] || gate["signature_short"] do
+      sig when is_binary(sig) and sig != "" -> "ed25519:#{String.slice(sig, 0, 6)}"
+      _ -> "ed25519 signed"
+    end
+  end
+
+  defp first_tail_line(text) when is_binary(text) do
+    text
+    |> String.split("\n", trim: true)
+    |> List.last()
+    |> to_string()
+    |> String.trim()
+  end
+
+  defp first_tail_line(_), do: ""
+
+  defp json_parseable?(text) when is_binary(text) do
+    case Jason.decode(text) do
+      {:ok, %{"gates" => gates}} when is_list(gates) -> true
+      {:ok, %{}} -> true
+      _ -> false
+    end
+  end
+
+  defp json_parseable?(_), do: false
+
+  defp non_blank(val) when is_binary(val) do
+    trimmed = String.trim(val)
+    if trimmed == "", do: nil, else: trimmed
+  end
+
+  defp non_blank(_), do: nil
+
+  # --- Inline SVG Icons (matching design prototypes 1:1) ---
+
+  defp shield_check_icon(assigns) do
+    ~H"""
+    <svg
+      class="h-4 w-4 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M8 1.8 13.2 4v3.8c0 3.2-2.2 5.4-5.2 6.4-3-1-5.2-3.2-5.2-6.4V4Z" />
+      <path d="m5.8 8.2 1.5 1.5 3.1-3.3" />
+    </svg>
+    """
+  end
+
+  defp play_icon(assigns) do
+    ~H"""
+    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <path d="M4.5 3.2 12.5 8l-8 4.8Z" />
+    </svg>
+    """
+  end
+
+  defp stop_square_icon(assigns) do
+    ~H"""
+    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <rect x="4" y="4" width="8" height="8" rx="1" />
+    </svg>
+    """
+  end
+
+  defp file_doc_icon(assigns) do
+    ~H"""
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4 2.5h5.5L12 5v8.5H4ZM9.5 2.5V5H12M6 8h4M6 10.5h4" />
+    </svg>
+    """
+  end
+
+  defp refresh_icon(assigns) do
+    ~H"""
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M13 8a5 5 0 1 1-1.3-3.4M13 2.8v2.7h-2.7" />
+    </svg>
+    """
+  end
+
+  defp key_icon(assigns) do
+    ~H"""
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="5.5" cy="8" r="2.7" />
+      <path d="M8.2 8h5.3M11.5 8v2.2M13.5 8v1.5" />
+    </svg>
+    """
+  end
+
+  defp check_icon(assigns) do
+    ~H"""
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="m3.5 8.5 3 3 6-7" />
+    </svg>
+    """
+  end
+
+  defp x_icon(assigns) do
+    ~H"""
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.8"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="m4.5 4.5 7 7M11.5 4.5l-7 7" />
+    </svg>
+    """
+  end
+
+  defp alert_triangle_icon(assigns) do
+    ~H"""
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M8 2.2 14 13H2L8 2.2ZM8 6.2v3.3M8 11.3v.2" />
+    </svg>
+    """
+  end
+
+  defp wrench_icon(assigns) do
+    ~H"""
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M10.4 3.1a3 3 0 0 0-3.6 4.1L3 11a1.4 1.4 0 0 0 2 2l3.8-3.8a3 3 0 0 0 4.1-3.6l-1.7 1.7-1.7-1.7Z" />
+    </svg>
+    """
+  end
+
+  defp pr_icon(assigns) do
+    ~H"""
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="4.5" cy="3.5" r="1.5" />
+      <circle cx="4.5" cy="12.5" r="1.5" />
+      <circle cx="11.5" cy="12.5" r="1.5" />
+      <path d="M4.5 5v6M11.5 11V6.5a2 2 0 0 0-2-2H8M9.5 3 8 4.5 9.5 6" />
+    </svg>
+    """
+  end
+end

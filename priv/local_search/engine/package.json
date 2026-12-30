@@ -1,0 +1,14 @@
+{
+  "name": "factory-local-search",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "bun test test/"
+  },
+  "dependencies": {
+    "@lancedb/lancedb": "0.41.0",
+    "apache-arrow": "21.2.0",
+    "code-chunk": "0.1.14"
+  }
+}

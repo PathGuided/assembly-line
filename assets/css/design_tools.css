@@ -1,0 +1,130 @@
+.ds-preview {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  background: var(--color-surface-2);
+}
+.ds-preview iframe {
+  display: block;
+  position: absolute;
+  top: 0;
+  transform-origin: top left;
+  border: none;
+  background: white;
+  max-width: none;
+}
+.ds-sketch {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  pointer-events: none;
+  visibility: hidden;
+}
+.ds-sketch.is-drawing {
+  visibility: visible;
+  touch-action: none;
+  pointer-events: auto;
+  cursor: crosshair;
+}
+.studio-scroll > .ds-preview:has(.ds-sketch) {
+  min-height: min(100%, 480px);
+}
+.dt-suggestions, .dt-inline, .dt-editor {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.dt-suggestions {
+  position: relative;
+  padding: 6px 12px;
+  font-size: 12px;
+}
+.dt-suggestions details > div {
+  position: absolute;
+  bottom: 100%;
+  left: 10px;
+  z-index: 5;
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  max-height: min(330px, 42vh);
+  overflow: auto;
+  max-width: 90%;
+  background: white;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 6px;
+}
+.dt-suggestions details button { text-align: left; overflow-wrap: anywhere; }
+.dt-tools { min-height: 0; flex: none; font-size: 12px; }
+.dt-tools button, .dt-suggestions button, .dt-tools summary, .dt-suggestions summary {
+  cursor: pointer;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 5px;
+  color: var(--color-ink-2);
+  background: white;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.dt-tools button:hover, .dt-suggestions button:hover, .dt-tools button[aria-pressed="true"],
+.dt-tools summary:hover, .dt-suggestions summary:hover {
+  background: var(--color-pine-bg);
+  color: var(--color-pine-fg);
+  border-color: var(--color-pine-border);
+}
+.dt-editor, .dt-batch {
+  align-items: start;
+  background: white;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--color-border);
+  max-height: min(24vh, 210px);
+  overflow: auto;
+}
+.dt-layers { min-width: 90px; max-width: 38%; }
+.dt-layers button { display: block; text-align: left; border: 0; width: 100%; }
+.dt-inspector { flex: 1; min-width: min(230px, 100%); }
+.dt-inspector > * + * { margin-top: 6px; }
+.dt-tools :is(input:not([type=checkbox]), textarea, select) {
+  border: 1px solid var(--color-input-border);
+  border-radius: 4px;
+  max-width: 100%;
+  background: white;
+  padding: 5px;
+  margin-left: 2px;
+}
+.dt-inspector button[data-scrub] { cursor: ew-resize; touch-action: none; user-select: none; min-width: 42px; }
+.dt-inspector button[data-ve-swatch] { background: var(--ve-swatch); width: 28px; }
+.dt-inspector button[data-ve-swatch]:hover { outline: 2px solid var(--color-pine); }
+.dt-pick { box-shadow: 0 4px 6px #0001; z-index: 1; position: relative; }
+.dt-pick button[data-ink] { border-left-width: 4px; }
+.dt-pick button[data-ink="pine"] { border-left-color: #196456; }
+.dt-pick button[data-ink="steel"] { border-left-color: #225ab1; }
+.dt-pick button[data-ink="terracotta"] { border-left-color: #bb3e19; }
+.dt-pick button[data-ink="plum"] { border-left-color: #783b85; }
+.dt-pick button[data-ink="ochre"] { border-left-color: #ae760c; }
+.dt-panel {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 7;
+  background: white;
+  border-left: 1px solid var(--color-border-strong);
+  width: min(420px, 95%);
+  padding: 14px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  box-shadow: -5px 0 20px #0001;
+}
+.dt-panel header { justify-content: space-between; font-size: 14px; }
+.dt-panel > * + *, .dt-panel form > * + *, .dt-panel article > div { margin-top: 10px; }
+.dt-panel > :is(form, article, div) { border-top: 1px solid var(--color-border); padding-top: 12px; }
+.dt-panel label { display: block; }
+.dt-panel form input:not([type=checkbox]) { display: block; width: 100%; padding: 8px; }
+.dt-panel article .ds-preview { width: calc(50% - 3px); border: 1px solid var(--color-border); }
+.dt-panel pre { font-size: 11px; white-space: pre-wrap; background: var(--color-surface); padding: 8px; }
+.dt-panel .dt-lightbox { position: fixed; inset: 0; background: #000a; z-index: 20; }
+.dt-panel .dt-lightbox img { max-height: 90vh; max-width: 90vw; margin: auto; }
+.dt-batch details { max-width: 100%; }
+.dt-batch pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 6px; }

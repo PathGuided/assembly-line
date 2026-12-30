@@ -1,0 +1,467 @@
+/* See the Tailwind configuration guide for advanced usage
+   https://tailwindcss.com/docs/configuration */
+
+@import "tailwindcss" source(none);
+@import "phoenix-colocated/factory_harness_ui/colocated.css";
+@import "./design_stage.css";
+@import "./design_systems.css";
+@import "./design_tools.css";
+@source "../css";
+@source "../js";
+@source "../../lib/factory_harness_ui_web";
+/* Required for Tailwind to automatically pick up changes in colocated CSS files in dev */
+@source "../../_build/dev/phoenix-colocated/factory_harness_ui/*/";
+
+/* A Tailwind plugin that makes "hero-#{ICON}" classes available.
+   The heroicons installation itself is managed by your mix.exs */
+@plugin "../vendor/heroicons";
+
+/* PathGuided Marketing — Editorial Design System Tokens */
+@theme {
+  --color-white: #FFFFFF;
+  --color-canvas: #FAFAFA;
+  --color-surface: #F4F5F7;
+  --color-surface-2: #ECEEF2;
+
+  --color-border: #E5E7EB;
+  --color-border-strong: #CBD0D8;
+  --color-input-border: #787D87;
+
+  --color-ink: #0F0E0C;
+  --color-ink-2: #2E3138;
+  --color-muted: #5A5753;
+  --color-sublabel: #646361;
+
+  --color-cta: #0F0E0C;
+  --color-cta-hover: #262522;
+
+  --color-pine: #196456;
+  --color-pine-hover: #134E43;
+  --color-pine-fg: #145B4D;
+  --color-pine-bg: #E5F2EE;
+  --color-pine-border: #8CC5B7;
+
+  --color-error: #C8371D;
+  --color-error-fg: #A32812;
+  --color-error-bg: #FEF2EF;
+  --color-error-border: #F2BEB2;
+
+  --color-caution-bg: #FDF8E4;
+  --color-caution-border: #E5D49A;
+  --color-caution-fg: #5C4304;
+
+  --color-dark: #131519;
+  --color-dark-card: #1B1E24;
+  --color-dark-border: #2D323B;
+  --color-dark-ink: #F5F6F8;
+  --color-dark-muted: #A9B0BC;
+  --color-dark-pine-text: #7DD8C4;
+
+  /* Run Stream dark terminal palette */
+  --color-term-bg: #1c1e1c;
+  --color-term-bar: #252725;
+  --color-term-border: #343734;
+  --color-term-surface: #232623;
+  --color-term-hover: #2b2f2b;
+  --color-term-ink: #efece4;
+  --color-term-muted: #bdb9ae;
+  --color-term-dim: #b4b0a5;
+  --color-term-faint: #8e8a80;
+  --color-term-green: #6ad1a3;
+  --color-term-amber: #e8a866;
+  --color-term-blue: #87bdf2;
+  --color-term-coral: #f08a7e;
+  --color-term-add: #182b21;
+  --color-term-del: #321d1d;
+
+  --font-display: "Castoro", Georgia, serif;
+  --font-sans: "Source Sans 3", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "OpenMono", ui-monospace, Menlo, monospace;
+
+  --radius-badge: 4px;
+  --radius-control: 6px;
+  --radius-panel: 10px;
+  --radius-pill: 9999px;
+}
+
+/* Add variants based on LiveView classes */
+@custom-variant phx-click-loading (.phx-click-loading&, .phx-click-loading &);
+@custom-variant phx-submit-loading (.phx-submit-loading&, .phx-submit-loading &);
+@custom-variant phx-change-loading (.phx-change-loading&, .phx-change-loading &);
+
+/* Make LiveView wrapper divs transparent for layout */
+[data-phx-session], [data-phx-teleported-src] { display: contents }
+
+/* Base application typography and focus rings */
+@layer base {
+  body {
+    background-color: var(--color-white);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 14.5px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+/* Resizable workspace sidebars. Limits are declared only here; the client reads
+   the resolved min-width and max-width values from computed style. */
+.left-sidebar {
+  width: var(--left-sidebar-width, 228px);
+  min-width: 200px;
+  max-width: 400px;
+}
+
+.right-sidebar {
+  width: var(--right-sidebar-width, 460px);
+  min-width: 360px;
+  max-width: max(
+    360px,
+    calc(100vw - 56px - clamp(200px, var(--left-sidebar-width, 228px), 400px) - 400px)
+  );
+}
+
+@media (min-width: 1400px) {
+  .right-sidebar {
+    width: var(--right-sidebar-width, 540px);
+  }
+}
+
+/* Zero-width boundary wrappers with an 8px target extending right. */
+.pane-separator {
+  position: relative;
+  z-index: 30;
+  flex: none;
+  align-self: stretch;
+  width: 0;
+  outline: none;
+  touch-action: none;
+}
+
+.pane-separator-hit {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  background: transparent;
+}
+
+.pane-separator-hit::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 2px;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+
+.pane-separator:hover .pane-separator-hit,
+.pane-separator:focus-visible .pane-separator-hit,
+.pane-separator.is-dragging .pane-separator-hit {
+  background: color-mix(in srgb, var(--color-pine) 14%, transparent);
+}
+
+.pane-separator:hover .pane-separator-hit::after,
+.pane-separator:focus-visible .pane-separator-hit::after,
+.pane-separator.is-dragging .pane-separator-hit::after {
+  background: var(--color-pine);
+}
+
+/* While dragging, show the column-resize cursor everywhere and suppress text
+   selection for the whole page. */
+html.pane-resizing,
+html.pane-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+/* Server-rendered Markdown. Sizing and color come from the surrounding caller. */
+.markdown {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.markdown > :first-child {
+  margin-top: 0;
+}
+
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown p,
+.markdown blockquote,
+.markdown pre,
+.markdown table,
+.markdown ul,
+.markdown ol {
+  margin: 0.65em 0;
+}
+
+.markdown h4,
+.markdown h5,
+.markdown h6 {
+  margin: 0.8em 0 0.35em;
+  color: inherit;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.markdown h4 {
+  font-size: 1.05em;
+}
+
+.markdown h5 {
+  font-size: 1em;
+}
+
+.markdown h6 {
+  font-size: 0.95em;
+}
+
+.markdown strong {
+  font-weight: 600;
+}
+
+.markdown em {
+  font-style: italic;
+}
+
+.markdown del {
+  text-decoration: line-through;
+}
+
+.markdown ul {
+  list-style: disc;
+  padding-left: 1.25rem;
+}
+
+.markdown ol {
+  list-style: decimal;
+  padding-left: 1.25rem;
+}
+
+.markdown ul ul {
+  list-style: circle;
+}
+
+.markdown ul ul ul {
+  list-style: square;
+}
+
+.markdown li {
+  margin: 0.2em 0;
+}
+
+.markdown li > input[type="checkbox"] {
+  margin-right: 0.4em;
+  vertical-align: middle;
+}
+
+.markdown blockquote {
+  border-left: 3px solid var(--color-border-strong);
+  padding-left: 0.75rem;
+  color: inherit;
+}
+
+.markdown a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Editor-only styling: the server renderer lowers headings, so the editor
+   styles all six levels, plus protected source blocks/tokens and Tiptap UI. */
+.markdown-document .ProseMirror {
+  min-height: 18rem;
+  outline: none;
+  overflow-wrap: anywhere;
+}
+
+.markdown-document h1,
+.markdown-document h2,
+.markdown-document h3 {
+  margin: 0.85em 0 0.4em;
+  color: var(--color-ink);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.markdown-document h1 {
+  font-size: 1.5em;
+}
+
+.markdown-document h2 {
+  font-size: 1.3em;
+}
+
+.markdown-document h3 {
+  font-size: 1.15em;
+}
+
+.markdown-document .tableWrapper {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.markdown-document table {
+  display: table;
+  width: max-content;
+  max-width: none;
+  overflow: visible;
+}
+
+.markdown-document .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: var(--color-muted);
+  pointer-events: none;
+}
+
+.markdown pre.markdown-source-block {
+  margin: 0.75em 0;
+  overflow-x: auto;
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-control);
+  background: var(--color-canvas);
+  padding: 0.65rem 0.75rem;
+  color: var(--color-ink);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.markdown code.markdown-source-token {
+  display: inline;
+  border: 1px dashed var(--color-caution-border);
+  border-radius: 4px;
+  background: var(--color-caution-bg);
+  padding: 0.05em 0.25em;
+  color: var(--color-caution-fg);
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  white-space: pre-wrap;
+}
+
+.markdown-toolbar {
+  max-width: 100%;
+}
+
+.markdown-document .collaboration-carets__caret {
+  position: relative;
+  margin-inline: -1px;
+  border-inline: 1px solid;
+  pointer-events: none;
+}
+
+.markdown-document .collaboration-carets__label {
+  position: absolute;
+  z-index: 5;
+  inset-block-end: 100%;
+  inset-inline-start: -1px;
+  padding: 2px 5px;
+  border-radius: 4px 4px 4px 0;
+  color: white;
+  font: 600 11px/1.1 var(--font-sans);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.markdown-document a {
+  cursor: text;
+}
+
+.markdown a:focus-visible {
+  border-radius: 2px;
+  outline: 2px solid var(--color-pine);
+  outline-offset: 2px;
+}
+
+.markdown code {
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  padding: 0.1em 0.3em;
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+
+.markdown pre {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-wrap: normal;
+  word-break: normal;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-canvas);
+  padding: 0.75rem;
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  line-height: 1.55;
+}
+
+.markdown pre code {
+  background: transparent;
+  padding: 0;
+  font-size: inherit;
+}
+
+.markdown table {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 0.95em;
+}
+
+.markdown th,
+.markdown td {
+  border: 1px solid var(--color-border);
+  padding: 0.35rem 0.55rem;
+  vertical-align: top;
+}
+
+.markdown th {
+  background: var(--color-surface);
+  font-weight: 600;
+}
+
+.markdown hr {
+  margin: 0.9em 0;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+}
+
+@layer components {
+  .wb-btn, .wb-primary {
+    @apply inline-flex min-h-8 shrink-0 items-center justify-center gap-1.5 rounded-control px-2.5 text-[13px] font-semibold disabled:opacity-50;
+  }
+  .wb-btn { @apply text-ink-2 enabled:hover:bg-surface; }
+  .wb-primary { @apply bg-pine px-3 text-white enabled:hover:bg-pine-hover; }
+  .wb-row {
+    @apply flex min-h-8 w-full items-center gap-2 rounded-control px-2 py-1 text-left text-[13px] enabled:hover:bg-surface;
+  }
+  .wb-row[aria-current="true"] {
+    @apply bg-pine-bg font-semibold text-pine-fg enabled:hover:bg-pine-bg;
+  }
+  .wb-panel { width: clamp(14rem, 22vw, 20rem); }
+  @media (max-width: 660px) {
+    .workspace-browser > div { flex-direction: column; }
+    .wb-panel { width: 100%; height: 60%; border-bottom: 1px solid var(--color-border); }
+    .wb-selected { height: 34%; overflow: auto; }
+    .wb-selected nav { min-height: 7rem; }
+  }
+}
+
+@media (max-width: 940px) {
+  #thread-live-shell:has(.workspace-browser) :is(#left-sidebar, #left-sidebar-separator) {
+    display: none;
+  }
+}

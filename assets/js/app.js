@@ -1,0 +1,223 @@
+// If you want to use Phoenix channels, run `mix help phx.gen.channel`
+// to get started and then uncomment the line below.
+// import "./user_socket.js"
+
+// You can include dependencies in two ways.
+//
+// The simplest option is to put them in assets/vendor and
+// import them using relative paths:
+//
+//     import "../vendor/some-package.js"
+//
+// Alternatively, you can `npm install some-package --prefix assets` and import
+// them using a path starting with the package name:
+//
+//     import "some-package"
+//
+// If you have dependencies that try to import CSS, esbuild will generate a separate `app.css` file.
+// To load it, simply add a second `<link>` to your `root.html.heex` file.
+
+// Include phoenix_html to handle method=PUT/DELETE in forms and buttons.
+import "phoenix_html"
+import {DesignCanvas} from "./design_canvas.js"
+import DesignSwatches from "./design_swatches.js"
+import {DesignPreviewFrame, DesignTools} from "./design_preview_frame.js"
+// Establish Phoenix Socket and LiveView configuration.
+import {Socket} from "phoenix"
+import {LiveSocket} from "phoenix_live_view"
+import {hooks as colocatedHooks} from "phoenix-colocated/factory_harness_ui"
+import {WorkspaceFile} from "./workspace_file.mjs"
+import {WorkspaceGuard} from "./workspace_guard"
+import {PaneResizer} from "./pane_resizer"
+import {RunStream} from "./run_stream"
+import {Dictation} from "./dictation.mjs"
+import {Readback} from "./readback.mjs"
+import {DiscardDialog, MarkdownEditor} from "./markdown_editor"
+import topbar from "../vendor/topbar"
+
+function safeStorage(getStorage) {
+  const fallback = {
+    getItem: () => null,
+    setItem: () => {},
+    removeItem: () => {},
+    clear: () => {},
+    key: () => null,
+    get length() {
+      return 0
+    },
+  }
+
+  let storage
+  try {
+    storage = getStorage()
+  } catch (_error) {
+    return fallback
+  }
+
+  if (!storage) return fallback
+
+  return {
+    getItem(key) {
+      try {
+        return storage.getItem(key)
+      } catch (_error) {
+        return null
+      }
+    },
+    setItem(key, value) {
+      try {
+        storage.setItem(key, value)
+      } catch (_error) {}
+    },
+    removeItem(key) {
+      try {
+        storage.removeItem(key)
+      } catch (_error) {}
+    },
+    clear() {
+      try {
+        storage.clear()
+      } catch (_error) {}
+    },
+    key(index) {
+      try {
+        return storage.key(index)
+      } catch (_error) {
+        return null
+      }
+    },
+    get length() {
+      try {
+        return storage.length
+      } catch (_error) {
+        return 0
+      }
+    },
+  }
+}
+
+const SearchInput = {
+  mounted() {
+    this.el.focus()
+    this.view = this.el.closest("#search-view")
+    this.navigate = event => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+      const rows = [...this.view.querySelectorAll("#search-results button")]
+      const current = rows.indexOf(event.target)
+      if (event.target !== this.el && current === -1) return
+      if (event.key === "ArrowDown" && rows[current + 1]) {
+        event.preventDefault()
+        rows[current + 1].focus()
+      } else if (event.key === "ArrowUp" && current >= 0) {
+        event.preventDefault()
+        ;(rows[current - 1] || this.el).focus()
+      }
+    }
+    this.view.addEventListener("keydown", this.navigate)
+  },
+  destroyed() {
+    this.view.removeEventListener("keydown", this.navigate)
+  },
+}
+
+const MessageScroller = {
+  mounted() {
+    this.handleEvent("scroll_to_message", ({id}) => this.scrollToMessage(id))
+  },
+  scrollToMessage(id) {
+    if (!id) return
+    // Run Thread stream messages are owned by the RunStream hook, which
+    // centers within the stream log without moving the surrounding channel.
+    if (id.startsWith("thread-message-")) return
+    requestAnimationFrame(() => {
+      const el = document.getElementById(id)
+      if (el) el.scrollIntoView({block: "center"})
+    })
+  },
+}
+
+const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
+const liveSocket = new LiveSocket("/live", Socket, {
+  longPollFallbackMs: 2500,
+  params: {_csrf_token: csrfToken},
+  hooks: {
+    ...colocatedHooks,
+    DesignCanvas, DesignSwatches, DesignPreviewFrame, DesignTools,
+    PaneResizer,
+    WorkspaceFile,
+    WorkspaceGuard,
+    DiscardDialog,
+    MarkdownEditor,
+    SearchInput,
+    MessageScroller,
+    RunStream,
+    Dictation,
+    Readback,
+  },
+  localStorage: safeStorage(() => window.localStorage),
+  sessionStorage: safeStorage(() => window.sessionStorage),
+})
+
+// Show progress bar on live navigation and form submits
+topbar.config({barColors: {0: "#29d"}, shadowColor: "rgba(0, 0, 0, .3)"})
+window.addEventListener("phx:page-loading-start", _info => topbar.show(300))
+window.addEventListener("phx:page-loading-stop", _info => topbar.hide())
+
+// Browser exit warning while the file buffer has changes or the editor holds
+// unsent edits (including when hidden by Search or another view).
+window.addEventListener("beforeunload", event => {
+  const shell = document.getElementById("thread-live-shell")
+  const dirty =
+    (shell && shell.dataset.fileDirty === "true") ||
+    window.__factoryHarnessMarkdownUnsent === true
+  if (dirty) {
+    event.preventDefault()
+    event.returnValue = ""
+    return ""
+  }
+})
+
+// connect if there are any LiveViews on the page
+liveSocket.connect()
+
+// expose liveSocket on window for web console debug logs and latency simulation:
+// >> liveSocket.enableDebug()
+// >> liveSocket.enableLatencySim(1000)  // enabled for duration of browser session
+// >> liveSocket.disableLatencySim()
+window.liveSocket = liveSocket
+
+// The lines below enable quality of life phoenix_live_reload
+// development features:
+//
+//     1. stream server logs to the browser console
+//     2. click on elements to jump to their definitions in your code editor
+//
+if (process.env.NODE_ENV === "development") {
+  window.addEventListener("phx:live_reload:attached", ({detail: reloader}) => {
+    // Enable server log streaming to client.
+    // Disable with reloader.disableServerLogs()
+    reloader.enableServerLogs()
+
+    // Open configured PLUG_EDITOR at file:line of the clicked element's HEEx component
+    //
+    //   * click with "c" key pressed to open at caller location
+    //   * click with "d" key pressed to open at function component definition location
+    let keyDown
+    window.addEventListener("keydown", e => keyDown = e.key)
+    window.addEventListener("keyup", _e => keyDown = null)
+    window.addEventListener("click", e => {
+      if(keyDown === "c"){
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        reloader.openEditorAtCaller(e.target)
+      } else if(keyDown === "d"){
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        reloader.openEditorAtDef(e.target)
+      }
+    }, true)
+
+    window.liveReloader = reloader
+  })
+}
+

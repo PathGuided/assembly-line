@@ -1,0 +1,35 @@
+// Regenerate from the repository root with npm ci --ignore-scripts --prefix assets
+// followed by mix esbuild codemirror_vendor. See codemirror.LICENSES.txt.
+export {Compartment, EditorState} from "@codemirror/state"
+export {
+  EditorView, Decoration, keymap, lineNumbers, placeholder, highlightActiveLine, highlightActiveLineGutter,
+} from "@codemirror/view"
+export {history, historyKeymap, defaultKeymap} from "@codemirror/commands"
+export {searchKeymap} from "@codemirror/search"
+export {
+  StreamLanguage, bracketMatching, defaultHighlightStyle, syntaxHighlighting,
+} from "@codemirror/language"
+export {javascript} from "@codemirror/lang-javascript"
+export {json} from "@codemirror/lang-json"
+export {yaml} from "@codemirror/lang-yaml"
+export {css} from "@codemirror/lang-css"
+export {html} from "@codemirror/lang-html"
+export {xml} from "@codemirror/lang-xml"
+export {markdown} from "@codemirror/lang-markdown"
+export {python} from "@codemirror/lang-python"
+export {rust} from "@codemirror/lang-rust"
+export {go} from "@codemirror/lang-go"
+export {java} from "@codemirror/lang-java"
+export {cpp} from "@codemirror/lang-cpp"
+export {php} from "@codemirror/lang-php"
+export {sql} from "@codemirror/lang-sql"
+export {elixir} from "codemirror-lang-elixir"
+export {toml} from "@codemirror/legacy-modes/mode/toml"
+export {shell} from "@codemirror/legacy-modes/mode/shell"
+export {ruby} from "@codemirror/legacy-modes/mode/ruby"
+export {dockerFile} from "@codemirror/legacy-modes/mode/dockerfile"
+export {swift} from "@codemirror/legacy-modes/mode/swift"
+export {csharp, kotlin, scala, dart, objectiveC} from "@codemirror/legacy-modes/mode/clike"
+export {erlang} from "@codemirror/legacy-modes/mode/erlang"
+export {lua} from "@codemirror/legacy-modes/mode/lua"
+export {diff} from "@codemirror/legacy-modes/mode/diff"

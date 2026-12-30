@@ -1,0 +1,798 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Smart local restart & conditional rebuild script for Factory Harness UI.
+# Rebuilds factory-harness (Rust) and assembly-line (Elixir/assets/release)
+# only when source inputs are newer than existing build outputs (or with --force).
+
+ROOT_DIR="$(CDPATH="" cd -- "$(dirname -- "$0")/.." && pwd)"
+STATE_DIR="${FACTORY_HARNESS_UI_STATE_DIR:-${HOME:-/tmp}/.local/state/factory-harness-ui}"
+PID_FILE="$STATE_DIR/factory-ui.pid"
+LOG_FILE="$STATE_DIR/factory-ui.log"
+LAUNCHER="${FACTORY_UI_LAUNCHER:-$ROOT_DIR/bin/factory-ui}"
+
+FORCE=0
+DO_PULL=0
+SKIP_HARNESS=0
+SKIP_MODULATOR=0
+BACKGROUND=0
+DRY_RUN=0
+MODULATOR_UPDATED=0
+
+usage() {
+  cat <<'EOF'
+Usage: bin/factory-ui-restart [options]
+
+Restart Factory Harness UI locally, updating the bundled Modulator engine and
+rebuilding factory-harness (Rust) and assembly-line (Elixir/assets/release)
+only when necessary.
+
+Options:
+  --force            Force Modulator bundle refresh and rebuild of factory-harness and assembly-line
+  --pull             Run `git pull --ff-only` in assembly-line (requires clean tree) and clean sibling repos
+  --no-harness       Skip checking/updating the Modulator bundle and rebuilding factory-harness
+  --no-modulator     Skip checking/updating the bundled Modulator engine in factory-harness
+  -d, --background   Start detached, log to $STATE_DIR/factory-ui.log, and wait for readiness
+  --dry-run, --check Show what would be updated/rebuilt/stopped without executing changes
+  -h, --help         Show this help message
+
+Environment overrides:
+  FACTORY_HARNESS_REPO          Path to local factory-harness Rust repo
+  PI_MODULATOR_REPO             Path to local pi-modulator repo
+  DECISION_REQUESTS_REPO        Path to local decision-requests repo
+  FACTORY_HARNESS_UI_STATE_DIR  State directory (default: ~/.local/state/factory-harness-ui)
+  PORT                          Explicit loopback port (default: auto 4000..4020)
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --force)
+      FORCE=1
+      ;;
+    --pull)
+      DO_PULL=1
+      ;;
+    --no-harness)
+      SKIP_HARNESS=1
+      ;;
+    --no-modulator)
+      SKIP_MODULATOR=1
+      ;;
+    -d|--background)
+      BACKGROUND=1
+      ;;
+    --dry-run|--check)
+      DRY_RUN=1
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      echo "Run '$0 --help' for usage." >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
+
+cd "$ROOT_DIR"
+
+# Ensure Mix can locate Hex/Rebar even when invoked under an isolated HOME.
+ensure_mix_home() {
+  if [ -z "${MIX_HOME:-}" ]; then
+    if ! ls "${HOME:-/nonexistent}/.mix/archives"/hex-* >/dev/null 2>&1; then
+      local login_user real_home
+      login_user="$(id -un 2>/dev/null || true)"
+      real_home=""
+      if [ -n "$login_user" ]; then
+        real_home="$(eval echo "~$login_user" 2>/dev/null || true)"
+      fi
+      if [ -n "$real_home" ] && ls "$real_home/.mix/archives"/hex-* >/dev/null 2>&1; then
+        export MIX_HOME="$real_home/.mix"
+        export HEX_HOME="${HEX_HOME:-$real_home/.hex}"
+      fi
+    fi
+  fi
+}
+
+# Build a space-padded list of our own ancestor PIDs so fallback scans never kill our caller.
+collect_ancestor_pids() {
+  local cur="$$"
+  local ancestors=" "
+  local depth=0
+  while [ -n "$cur" ] && [ "$cur" -gt 1 ] 2>/dev/null && [ "$depth" -lt 64 ]; do
+    ancestors="${ancestors}${cur} "
+    cur="$(ps -o ppid= -p "$cur" 2>/dev/null | tr -d '[:space:]' || true)"
+    depth=$((depth + 1))
+  done
+  printf '%s' "$ancestors"
+}
+
+is_ancestor_pid() {
+  local pid="$1"
+  local ancestors="$2"
+  case "$ancestors" in
+    *" $pid "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# --- Repo discovery helpers ---
+find_harness_repo() {
+  if [ -n "${FACTORY_HARNESS_REPO:-}" ]; then
+    if [ -f "$FACTORY_HARNESS_REPO/Cargo.toml" ]; then
+      (CDPATH="" cd -- "$FACTORY_HARNESS_REPO" && pwd)
+      return 0
+    fi
+    return 1
+  fi
+
+  local candidate
+  for candidate in "$ROOT_DIR/../factory-harness" "${HOME:-}/Documents/factory-harness"; do
+    if [ -n "$candidate" ] && [ -f "$candidate/Cargo.toml" ]; then
+      (CDPATH="" cd -- "$candidate" && pwd)
+      return 0
+    fi
+  done
+
+  return 1
+}
+
+find_git_sibling_repo() {
+  local override="$1"
+  local harness_repo="$2"
+  local dir_name="$3"
+
+  if [ -n "$override" ]; then
+    if [ -e "$override/.git" ]; then
+      (CDPATH="" cd -- "$override" && pwd)
+      return 0
+    fi
+    return 1
+  fi
+
+  local candidate
+  if [ -n "$harness_repo" ]; then
+    candidate="$harness_repo/../$dir_name"
+    if [ -e "$candidate/.git" ]; then
+      (CDPATH="" cd -- "$candidate" && pwd)
+      return 0
+    fi
+  fi
+
+  if [ -n "${HOME:-}" ]; then
+    candidate="$HOME/Documents/$dir_name"
+    if [ -e "$candidate/.git" ]; then
+      (CDPATH="" cd -- "$candidate" && pwd)
+      return 0
+    fi
+  fi
+
+  return 1
+}
+
+find_modulator_repo() {
+  find_git_sibling_repo "${PI_MODULATOR_REPO:-}" "${1:-}" "pi-modulator"
+}
+
+find_decisions_repo() {
+  find_git_sibling_repo "${DECISION_REQUESTS_REPO:-}" "${1:-}" "decision-requests"
+}
+
+read_json_string_field() {
+  local file="$1"
+  local key="$2"
+  [ -f "$file" ] || return 1
+  sed -nE "s/^[[:space:]]*\"${key}\"[[:space:]]*:[[:space:]]*\"([^\"]*)\".*/\1/p" "$file" | head -n 1
+}
+
+pull_sibling_repo() {
+  local label="$1"
+  local repo_dir="$2"
+
+  if [ -z "$repo_dir" ] || [ ! -e "$repo_dir/.git" ]; then
+    return 0
+  fi
+
+  local branch
+  branch="$(git -C "$repo_dir" symbolic-ref --short -q HEAD 2>/dev/null || true)"
+  if [ -z "$branch" ]; then
+    echo "[git] Skipping pull in $repo_dir (detached HEAD)."
+    return 0
+  fi
+
+  local dirty
+  dirty="$(git -C "$repo_dir" status --porcelain --untracked-files=no 2>/dev/null || true)"
+  if [ -n "$dirty" ]; then
+    echo "[git] Skipping pull in $repo_dir (tracked uncommitted changes)."
+    return 0
+  fi
+
+  if [ "$DRY_RUN" -eq 1 ]; then
+    echo "[git] [dry-run] Would run: git -C \"$repo_dir\" pull --ff-only"
+  else
+    echo "[git] Pulling $label ($repo_dir, branch $branch)..."
+    if ! git -C "$repo_dir" pull --ff-only; then
+      echo "[git] Skipping pull in $repo_dir (fast-forward failed)."
+    fi
+  fi
+}
+
+# --- Step 1: Optional git pull ---
+run_git_pull() {
+  if [ "$DO_PULL" -ne 1 ]; then
+    return 0
+  fi
+
+  local dirty
+  dirty="$(git -C "$ROOT_DIR" status --porcelain)"
+  if [ -n "$dirty" ]; then
+    echo "[git] Error: working tree in $ROOT_DIR is dirty; commit or stash changes before using --pull." >&2
+    exit 1
+  fi
+
+  if [ "$DRY_RUN" -eq 1 ]; then
+    echo "[git] [dry-run] Would run: git -C \"$ROOT_DIR\" pull --ff-only"
+  else
+    echo "[git] Pulling latest changes (fast-forward only)..."
+    git -C "$ROOT_DIR" pull --ff-only
+  fi
+
+  if [ "$SKIP_HARNESS" -eq 0 ]; then
+    local harness_repo=""
+    if harness_repo="$(find_harness_repo)"; then
+      pull_sibling_repo "factory-harness" "$harness_repo"
+      if [ "$SKIP_MODULATOR" -eq 0 ]; then
+        local modulator_repo="" decisions_repo=""
+        if modulator_repo="$(find_modulator_repo "$harness_repo")"; then
+          pull_sibling_repo "pi-modulator" "$modulator_repo"
+        fi
+        if decisions_repo="$(find_decisions_repo "$harness_repo")"; then
+          pull_sibling_repo "decision-requests" "$decisions_repo"
+        fi
+      fi
+    fi
+  fi
+}
+
+# --- Step 2: Conditional Modulator bundle update & factory-harness Rust rebuild ---
+can_advance_bundle() {
+  local repo="$1" pinned="$2" current="$3"
+  if [[ "$pinned" =~ ^[[:xdigit:]]+$ ]] &&
+    GIT_NO_LAZY_FETCH=1 git -C "$repo" merge-base --is-ancestor "$pinned" "$current" 2>/dev/null; then
+    return 0
+  fi
+
+  echo "[modulator] Warning: cannot verify that $repo advances bundled commit ${pinned:-unknown}. Keeping the existing bundle."
+  return 1
+}
+
+maybe_update_modulator() {
+  local harness_repo="$1"
+
+  if [ "$SKIP_MODULATOR" -eq 1 ]; then
+    echo "[modulator] Skipped (--no-modulator)."
+    return 0
+  fi
+
+  local update_script="$harness_repo/scripts/update-engine.sh"
+  if [ ! -f "$update_script" ]; then
+    echo "[modulator] Skipped: scripts/update-engine.sh not found in $harness_repo."
+    return 0
+  fi
+
+  local modulator_repo=""
+  if ! modulator_repo="$(find_modulator_repo "$harness_repo")"; then
+    if [ -n "${PI_MODULATOR_REPO:-}" ]; then
+      echo "[modulator] Skipped: PI_MODULATOR_REPO ($PI_MODULATOR_REPO) is not a git repo."
+    else
+      echo "[modulator] Skipped: no local pi-modulator repository found."
+    fi
+    return 0
+  fi
+
+  local decisions_repo=""
+  if ! decisions_repo="$(find_decisions_repo "$harness_repo")"; then
+    if [ -n "${DECISION_REQUESTS_REPO:-}" ]; then
+      echo "[modulator] Skipped: DECISION_REQUESTS_REPO ($DECISION_REQUESTS_REPO) is not a git repo."
+    else
+      echo "[modulator] Skipped: no local decision-requests repository found."
+    fi
+    return 0
+  fi
+
+  local modulator_head="" decisions_head=""
+  modulator_head="$(git -C "$modulator_repo" rev-parse HEAD 2>/dev/null || true)"
+  decisions_head="$(git -C "$decisions_repo" rev-parse HEAD 2>/dev/null || true)"
+  if [ -z "$modulator_head" ] || [ -z "$decisions_head" ]; then
+    echo "[modulator] Skipped: could not resolve HEAD commit in sibling repositories."
+    return 0
+  fi
+
+  local versions_file="$harness_repo/engine/versions.json"
+  local bundle_file="$harness_repo/engine/modulator.mjs"
+  local bundled_modulator="" bundled_decisions=""
+  if [ -f "$versions_file" ]; then
+    bundled_modulator="$(read_json_string_field "$versions_file" "modulator" || true)"
+    bundled_decisions="$(read_json_string_field "$versions_file" "decision_requests" || true)"
+  fi
+
+  local reason=""
+  if [ "$FORCE" -eq 1 ]; then
+    reason="--force"
+  elif [ ! -f "$versions_file" ] || [ ! -f "$bundle_file" ]; then
+    reason="engine bundle missing"
+  else
+    # The updater replaces both inputs together. Neither may move backwards.
+    local parts=()
+    if [ "$modulator_head" != "$bundled_modulator" ]; then
+      can_advance_bundle "$modulator_repo" "$bundled_modulator" "$modulator_head" || return 0
+      local old_mod="${bundled_modulator:0:8}"
+      parts+=("modulator ${old_mod:-none}->${modulator_head:0:8}")
+    fi
+    if [ "$decisions_head" != "$bundled_decisions" ]; then
+      can_advance_bundle "$decisions_repo" "$bundled_decisions" "$decisions_head" || return 0
+      local old_dec="${bundled_decisions:0:8}"
+      parts+=("decision-requests ${old_dec:-none}->${decisions_head:0:8}")
+    fi
+    if [ "${#parts[@]}" -eq 1 ]; then
+      reason="${parts[0]}"
+    elif [ "${#parts[@]}" -gt 1 ]; then
+      reason="${parts[0]}, ${parts[1]}"
+    fi
+  fi
+
+  if [ -z "$reason" ]; then
+    echo "[modulator] Bundled Modulator up to date (${modulator_head:0:8})."
+    return 0
+  fi
+
+  if ! command -v bun >/dev/null 2>&1 && [ -x "${HOME:-}/.bun/bin/bun" ]; then
+    export PATH="$HOME/.bun/bin:$PATH"
+  fi
+
+  if [ "$DRY_RUN" -eq 1 ]; then
+    if ! command -v bun >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1; then
+      echo "[modulator] Warning: bun and node are required to run scripts/update-engine.sh; would skip update ($reason)."
+    else
+      echo "[modulator] [dry-run] Would run scripts/update-engine.sh ($reason)"
+      MODULATOR_UPDATED=1
+    fi
+    return 0
+  fi
+
+  if ! command -v bun >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1; then
+    echo "[modulator] Warning: bun and node are required to run scripts/update-engine.sh; skipping update ($reason)."
+    return 0
+  fi
+
+  echo "[modulator] Updating bundled Modulator via scripts/update-engine.sh ($reason)..."
+  (cd "$harness_repo" && bash "$update_script" "$modulator_repo" "$decisions_repo")
+  MODULATOR_UPDATED=1
+  echo "[modulator] Updated bundled Modulator (${modulator_head:0:8})."
+}
+
+harness_inputs_newer_than() {
+  local repo="$1"
+  local target_bin="$2"
+  local paths=()
+  local p
+
+  for p in src Cargo.toml Cargo.lock build.rs engine .git/HEAD .git/logs/HEAD; do
+    if [ -e "$repo/$p" ]; then
+      paths+=("$repo/$p")
+    fi
+  done
+
+  if [ "${#paths[@]}" -eq 0 ]; then
+    return 1
+  fi
+
+  local newer
+  newer="$(find "${paths[@]}" -type f -newer "$target_bin" 2>/dev/null | head -n 1 || true)"
+  if [ -n "$newer" ]; then
+    printf '%s' "$newer"
+    return 0
+  fi
+  return 1
+}
+
+maybe_rebuild_harness() {
+  if [ "$SKIP_HARNESS" -eq 1 ]; then
+    echo "[harness] Skipped (--no-harness)."
+    return 0
+  fi
+
+  local harness_repo=""
+  if ! harness_repo="$(find_harness_repo)"; then
+    if [ -n "${FACTORY_HARNESS_REPO:-}" ]; then
+      echo "[harness] Skipped: FACTORY_HARNESS_REPO ($FACTORY_HARNESS_REPO) has no Cargo.toml."
+    else
+      echo "[harness] Skipped: no local factory-harness repository found."
+    fi
+    return 0
+  fi
+
+  maybe_update_modulator "$harness_repo"
+
+  local harness_bin="$harness_repo/target/release/factory-harness"
+  if ! command -v cargo >/dev/null 2>&1 && [ -x "${HOME:-}/.cargo/bin/cargo" ]; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+  fi
+
+  local reason=""
+
+  if [ "$FORCE" -eq 1 ]; then
+    reason="--force"
+  elif [ ! -x "$harness_bin" ]; then
+    reason="release binary missing"
+  else
+    local newer_file=""
+    if newer_file="$(harness_inputs_newer_than "$harness_repo" "$harness_bin")"; then
+      reason="newer input: ${newer_file#"$harness_repo/"}"
+    elif [ "$MODULATOR_UPDATED" -eq 1 ]; then
+      reason="modulator bundle updated"
+    fi
+  fi
+
+  if [ -n "$reason" ]; then
+    if ! command -v cargo >/dev/null 2>&1; then
+      echo "[harness] Skipped: cargo not found on PATH (repo: $harness_repo)."
+    elif [ "$DRY_RUN" -eq 1 ]; then
+      echo "[harness] [dry-run] Would rebuild $harness_bin ($reason)"
+    else
+      echo "[harness] Rebuilding factory-harness ($reason)..."
+      (cd "$harness_repo" && cargo build --release)
+      echo "[harness] Built: $harness_bin"
+    fi
+  else
+    echo "[harness] Up to date: $harness_bin"
+  fi
+
+  if [ -x "$harness_bin" ] && [ -z "${FACTORY_HARNESS_BIN:-}" ]; then
+    export FACTORY_HARNESS_BIN="$harness_bin"
+  fi
+}
+
+# --- Step 3: Conditional assembly-line rebuild ---
+ui_sources_newer_than() {
+  local ref="$1"
+  local newer=""
+
+  # Check root manifests + lib/config/assets
+  local direct_paths=()
+  local p
+  for p in lib config assets mix.exs mix.lock; do
+    if [ -e "$ROOT_DIR/$p" ]; then
+      direct_paths+=("$ROOT_DIR/$p")
+    fi
+  done
+
+  if [ "${#direct_paths[@]}" -gt 0 ]; then
+    newer="$(find "${direct_paths[@]}" -type f -newer "$ref" 2>/dev/null | head -n 1 || true)"
+    if [ -n "$newer" ]; then
+      printf '%s' "${newer#"$ROOT_DIR/"}"
+      return 0
+    fi
+  fi
+
+  # Check priv/ excluding cache_manifest.json, priv/static/assets, .gz, and digested files
+  if [ -d "$ROOT_DIR/priv" ]; then
+    newer="$(
+      find "$ROOT_DIR/priv" \
+        \( -path "$ROOT_DIR/priv/static/assets" -o -path "$ROOT_DIR/priv/static/cache_manifest.json" \) -prune -o \
+        -type f \
+        ! -name '*.gz' \
+        ! -regex '.*-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f].*' \
+        -newer "$ref" -print 2>/dev/null | head -n 1 || true
+    )"
+    if [ -n "$newer" ]; then
+      printf '%s' "${newer#"$ROOT_DIR/"}"
+      return 0
+    fi
+  fi
+
+  return 1
+}
+
+ui_assets_newer_than() {
+  local ref="$1"
+  local asset_paths=()
+  local p
+  # Tailwind also scans web templates and components for utility classes.
+  for p in assets priv/static/fonts lib/factory_harness_ui_web; do
+    if [ -d "$ROOT_DIR/$p" ]; then
+      asset_paths+=("$ROOT_DIR/$p")
+    fi
+  done
+
+  if [ "${#asset_paths[@]}" -eq 0 ]; then
+    return 1
+  fi
+
+  local newer=""
+  newer="$(
+    find "${asset_paths[@]}" -type f \
+      ! -name '*.gz' \
+      ! -regex '.*-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f].*' \
+      -newer "$ref" 2>/dev/null | head -n 1 || true
+  )"
+  if [ -n "$newer" ]; then
+    printf '%s' "${newer#"$ROOT_DIR/"}"
+    return 0
+  fi
+  return 1
+}
+
+maybe_rebuild_ui() {
+  ensure_mix_home
+  export MIX_ENV=prod
+
+  local need_deps=""
+  if [ ! -d "$ROOT_DIR/deps" ]; then
+    need_deps="deps/ missing"
+  elif [ ! -d "$ROOT_DIR/_build/prod" ]; then
+    need_deps="_build/prod missing"
+  elif [ "$ROOT_DIR/mix.exs" -nt "$ROOT_DIR/_build/prod" ]; then
+    need_deps="mix.exs newer than _build/prod"
+  elif [ -f "$ROOT_DIR/mix.lock" ] && [ "$ROOT_DIR/mix.lock" -nt "$ROOT_DIR/_build/prod" ]; then
+    need_deps="mix.lock newer than _build/prod"
+  fi
+
+  if [ -n "$need_deps" ]; then
+    if [ "$DRY_RUN" -eq 1 ]; then
+      echo "[ui] [dry-run] Would fetch prod deps: MIX_ENV=prod mix deps.get --only prod ($need_deps)"
+    else
+      echo "[ui] Fetching prod deps ($need_deps)..."
+      MIX_ENV=prod mix deps.get --only prod
+    fi
+  fi
+
+  local manifest="$ROOT_DIR/priv/static/cache_manifest.json"
+  local need_assets=""
+  local newer_asset=""
+  if [ "$FORCE" -eq 1 ]; then
+    need_assets="--force"
+  elif [ ! -f "$manifest" ]; then
+    need_assets="cache_manifest.json missing"
+  elif newer_asset="$(ui_assets_newer_than "$manifest")"; then
+    need_assets="newer asset: $newer_asset"
+  fi
+
+  if [ -n "$need_assets" ]; then
+    if [ "$DRY_RUN" -eq 1 ]; then
+      echo "[ui] [dry-run] Would rebuild assets: MIX_ENV=prod mix assets.setup && MIX_ENV=prod mix assets.deploy ($need_assets)"
+    else
+      echo "[ui] Rebuilding production assets ($need_assets)..."
+      MIX_ENV=prod mix assets.setup
+      MIX_ENV=prod mix assets.deploy
+    fi
+  else
+    echo "[ui] Assets up to date."
+  fi
+
+  local release_bin="$ROOT_DIR/_build/prod/rel/factory_harness_ui/bin/factory_harness_ui"
+  local app_marker="$ROOT_DIR/_build/prod/lib/factory_harness_ui/ebin/factory_harness_ui.app"
+  local newer_src=""
+
+  if [ -x "$release_bin" ]; then
+    local need_release=""
+    if [ "$FORCE" -eq 1 ]; then
+      need_release="--force"
+    elif [ -n "$need_assets" ]; then
+      need_release="assets updated"
+    elif newer_src="$(ui_sources_newer_than "$release_bin")"; then
+      need_release="newer source: $newer_src"
+    fi
+
+    if [ -n "$need_release" ]; then
+      if [ "$DRY_RUN" -eq 1 ]; then
+        echo "[ui] [dry-run] Would rebuild release: MIX_ENV=prod mix release --overwrite ($need_release)"
+      else
+        echo "[ui] Rebuilding release ($need_release)..."
+        MIX_ENV=prod mix release --overwrite
+      fi
+    else
+      echo "[ui] Release up to date: $release_bin"
+    fi
+  else
+    local need_compile=""
+    if [ "$FORCE" -eq 1 ]; then
+      need_compile="--force"
+    elif [ ! -f "$app_marker" ]; then
+      need_compile="prod build missing"
+    elif newer_src="$(ui_sources_newer_than "$app_marker")"; then
+      need_compile="newer source: $newer_src"
+    fi
+
+    if [ -n "$need_compile" ]; then
+      if [ "$DRY_RUN" -eq 1 ]; then
+        echo "[ui] [dry-run] Would compile: MIX_ENV=prod mix compile ($need_compile)"
+      else
+        echo "[ui] Compiling Factory Harness UI ($need_compile)..."
+        if [ "$FORCE" -eq 1 ]; then
+          MIX_ENV=prod mix compile --force
+        else
+          MIX_ENV=prod mix compile
+        fi
+      fi
+    else
+      echo "[ui] Elixir prod build up to date."
+    fi
+  fi
+}
+
+# --- Step 4: Graceful stop of existing factory-harness-ui ---
+pid_matches_factory_ui() {
+  local pid="$1" process cmd cwd
+  local release="$physical_root/_build/prod/rel/factory_harness_ui/releases"
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] && [ "$pid" -gt 1 ] || return 1
+  read -r process cmd < <(ps -ww -p "$pid" -o ucomm=,command= 2>/dev/null) || return 1
+  [ "$process" = beam.smp ] || return 1
+
+  # A tagged server belongs to exactly one launcher root and state directory.
+  # Older launchers have no tag, so only discover them for the default state.
+  case " $cmd " in
+    *" -factory_ui_instance $instance "*) ;;
+    *" -factory_ui_instance "*) return 1 ;;
+    *) [ "$STATE_DIR" = "${HOME:-/tmp}/.local/state/factory-harness-ui" ] || return 1 ;;
+  esac
+
+  case " $cmd " in
+    *" -boot $release/"*"/start "*) return 0 ;;
+    *" -extra "*"/mix phx.server "|*" -extra mix phx.server ")
+      # Mix's argv does not normally include its project directory.
+      if [ -d "/proc/$pid/cwd" ]; then
+        cwd="$(readlink "/proc/$pid/cwd")" || return 1
+      else
+        cwd="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')" || return 1
+      fi
+      [ "$cwd" = "$physical_root" ]
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+stop_pid_gracefully() {
+  local pid="$1"
+  local label="$2"
+
+  if [ "$DRY_RUN" -eq 1 ]; then
+    echo "[stop] [dry-run] Would send SIGTERM to PID $pid ($label)"
+    return 0
+  fi
+
+  echo "[stop] Sending SIGTERM to PID $pid ($label)..."
+  kill -TERM "$pid" 2>/dev/null || true
+
+  local waited=0
+  while [ "$waited" -lt 50 ]; do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      echo "[stop] PID $pid exited cleanly."
+      return 0
+    fi
+    sleep 0.2
+    waited=$((waited + 1))
+  done
+
+  if kill -0 "$pid" 2>/dev/null && pid_matches_factory_ui "$pid"; then
+    echo "[stop] PID $pid still running after 10s; sending SIGKILL..."
+    kill -KILL "$pid" 2>/dev/null || true
+    sleep 0.2
+  fi
+}
+
+stop_existing_server() {
+  local ancestors physical_root instance
+  physical_root="$(pwd -P)"
+  instance="$(printf '%s\0%s' "$physical_root" "$STATE_DIR" | base64 | tr -d '[:space:]')"
+  ancestors="$(collect_ancestor_pids)"
+  local stopped_pids=" "
+  local any_found=0
+
+  if [ -f "$PID_FILE" ]; then
+    local raw_pid
+    raw_pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+
+    if [[ "$raw_pid" =~ ^[1-9][0-9]*$ ]] && [ "$raw_pid" -gt 1 ]; then
+      if kill -0 "$raw_pid" 2>/dev/null; then
+        if is_ancestor_pid "$raw_pid" "$ancestors"; then
+          echo "[stop] Skipping PID $raw_pid from PID file (ancestor process)."
+        elif pid_matches_factory_ui "$raw_pid"; then
+          any_found=1
+          stopped_pids="${stopped_pids}${raw_pid} "
+          stop_pid_gracefully "$raw_pid" "from $PID_FILE"
+        else
+          echo "[stop] Ignoring PID $raw_pid in $PID_FILE (does not belong to factory-harness-ui)."
+        fi
+      else
+        echo "[stop] Stale PID file found ($PID_FILE -> PID $raw_pid not running)."
+      fi
+    else
+      echo "[stop] Invalid PID file found ($PID_FILE)."
+    fi
+
+    if [ "$DRY_RUN" -eq 0 ]; then
+      rm -f "$PID_FILE"
+    fi
+  fi
+
+  # Strictly-scoped fallback scan: only running Phoenix server or release processes rooted in $ROOT_DIR.
+  local pid process
+  while read -r pid process; do
+    [ "$process" = beam.smp ] || continue
+    case "$stopped_pids" in
+      *" $pid "*) continue ;;
+    esac
+    if ! is_ancestor_pid "$pid" "$ancestors" && pid_matches_factory_ui "$pid"; then
+      any_found=1
+      stop_pid_gracefully "$pid" "fallback match in $ROOT_DIR"
+    fi
+  done < <(ps -A -o pid=,ucomm= 2>/dev/null || true)
+
+  if [ "$any_found" -eq 0 ]; then
+    echo "[stop] No running factory-harness-ui server found."
+  fi
+}
+
+# --- Step 5: Start fresh ---
+start_server() {
+  if [ "$DRY_RUN" -eq 1 ]; then
+    if [ "$BACKGROUND" -eq 1 ]; then
+      echo "[start] [dry-run] Would start detached: $LAUNCHER (logging to $LOG_FILE)"
+    else
+      echo "[start] [dry-run] Would exec: $LAUNCHER"
+    fi
+    return 0
+  fi
+
+  mkdir -p "$STATE_DIR"
+  chmod 700 "$STATE_DIR" 2>/dev/null || true
+
+  if [ "$BACKGROUND" -eq 1 ]; then
+    local start_line=0
+    if [ -f "$LOG_FILE" ]; then
+      start_line="$(wc -l < "$LOG_FILE" | tr -d '[:space:]')"
+    fi
+
+    echo "[start] Starting Factory Harness UI in background..."
+    nohup "$LAUNCHER" >> "$LOG_FILE" 2>&1 < /dev/null &
+    local child_pid=$!
+
+    local waited=0
+    local url=""
+    while [ "$waited" -lt 75 ]; do
+      if ! kill -0 "$child_pid" 2>/dev/null; then
+        echo "[start] Error: Factory Harness UI exited early. Recent log output:" >&2
+        tail -n 25 "$LOG_FILE" >&2 || true
+        exit 1
+      fi
+      # Phoenix reports the bound listener after the endpoint starts. Ignore
+      # URLs from earlier launches and unrelated log messages.
+      url="$(tail -n +"$((start_line + 1))" "$LOG_FILE" 2>/dev/null |
+        sed -nE 's/.*Running FactoryHarnessUiWeb\.Endpoint .* at (127\.0\.0\.1:[0-9]+) .*/http:\/\/\1/p' |
+        head -n 1 || true)"
+      if [ -n "$url" ] && kill -0 "$child_pid" 2>/dev/null; then
+        echo "[start] Factory Harness UI running at $url (PID $child_pid)"
+        echo "[start] Log: $LOG_FILE"
+        return 0
+      fi
+      sleep 0.2
+      waited=$((waited + 1))
+    done
+    echo "[start] Error: timed out waiting for the endpoint (PID $child_pid). See $LOG_FILE" >&2
+    exit 1
+  else
+    echo "[start] Launching $LAUNCHER..."
+    exec "$LAUNCHER"
+  fi
+}
+
+run_git_pull
+maybe_rebuild_harness
+maybe_rebuild_ui
+stop_existing_server
+start_server

@@ -1,0 +1,1469 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Factory local search contract v1",
+  "$defs": {
+    "contract_version": {
+      "const": 1
+    },
+    "workspace_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "repo_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "worktree_id": {
+      "type": "string",
+      "pattern": "^(?!main$)(?!local-)[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "portable_path": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?![A-Za-z]:)(?!~)(?!.*\\\\)(?!.*[\\u0000-\\u001f\\u007f\\u0080-\\u009f\\ud800-\\udfff])(?!.*//)(?!\\.\\.?(?:/|$))(?!.*/\\.\\.?(?:/|$))[^/]+(?:/[^/]+)*$"
+    },
+    "path_prefix": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?![A-Za-z]:)(?!~)(?!.*\\\\)(?!.*[\\u0000-\\u001f\\u007f\\u0080-\\u009f\\ud800-\\udfff])(?!.*//)(?!\\.\\.?(?:/|$))(?!.*/\\.\\.?(?:/|$))[^/]+(?:/[^/]+)*/?$"
+    },
+    "content_hash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "git_hash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "digest_hex": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "index_revision": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,128}$"
+    },
+    "doc_kind": {
+      "enum": [
+        "project_context",
+        "plan",
+        "spec",
+        "epic",
+        "research",
+        "note",
+        "brief",
+        "request",
+        "journey"
+      ]
+    },
+    "embedding": {
+      "type": "object",
+      "required": [
+        "model",
+        "dimensions",
+        "instruction_version"
+      ],
+      "properties": {
+        "model": {
+          "const": "BAAI/bge-small-en-v1.5"
+        },
+        "dimensions": {
+          "const": 384
+        },
+        "instruction_version": {
+          "const": "bge-small-v1"
+        }
+      },
+      "additionalProperties": false
+    },
+    "observed_embedding": {
+      "type": "object",
+      "required": [
+        "model",
+        "dimensions",
+        "instruction_version"
+      ],
+      "properties": {
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dimensions": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "instruction_version": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "state_embedding": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/embedding"
+        },
+        {
+          "$ref": "#/$defs/observed_embedding"
+        }
+      ]
+    },
+    "source_revision": {
+      "type": "object",
+      "required": [
+        "kind",
+        "value"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "git",
+            "digest"
+          ]
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "git"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "$ref": "#/$defs/git_hash"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "digest"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "$ref": "#/$defs/digest_hex"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "indexed_at": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "state": {
+      "type": "object",
+      "required": [
+        "status",
+        "index_revision",
+        "source_revision",
+        "indexed_at",
+        "embedding"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "not_indexed",
+            "updating",
+            "ready",
+            "incompatible"
+          ]
+        },
+        "index_revision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/index_revision"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_revision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/source_revision"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "indexed_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/indexed_at"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "embedding": {
+          "$ref": "#/$defs/state_embedding"
+        },
+        "keyword_only": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "not_indexed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "index_revision": {
+                "type": "null"
+              },
+              "source_revision": {
+                "type": "null"
+              },
+              "indexed_at": {
+                "type": "null"
+              },
+              "embedding": {
+                "$ref": "#/$defs/embedding"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "ready",
+                  "updating"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "embedding": {
+                "$ref": "#/$defs/embedding"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "updating"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "index_revision": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "ready"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "index_revision": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              "source_revision": {
+                "$ref": "#/$defs/source_revision"
+              },
+              "indexed_at": {
+                "$ref": "#/$defs/indexed_at"
+              },
+              "embedding": {
+                "$ref": "#/$defs/embedding"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "corpus": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "workspace_id",
+            "corpus_id",
+            "corpus_kind",
+            "repo_id",
+            "checkout_id"
+          ],
+          "properties": {
+            "workspace_id": {
+              "$ref": "#/$defs/workspace_id"
+            },
+            "corpus_id": {
+              "type": "string",
+              "pattern": "^code~[a-z0-9][a-z0-9-]{0,63}~main$"
+            },
+            "corpus_kind": {
+              "const": "code"
+            },
+            "repo_id": {
+              "$ref": "#/$defs/repo_id"
+            },
+            "checkout_id": {
+              "const": "main"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "workspace_id",
+            "corpus_id",
+            "corpus_kind",
+            "repo_id",
+            "checkout_id"
+          ],
+          "properties": {
+            "workspace_id": {
+              "$ref": "#/$defs/workspace_id"
+            },
+            "corpus_id": {
+              "type": "string",
+              "pattern": "^architecture~[a-z0-9][a-z0-9-]{0,63}~main$"
+            },
+            "corpus_kind": {
+              "const": "architecture"
+            },
+            "repo_id": {
+              "$ref": "#/$defs/repo_id"
+            },
+            "checkout_id": {
+              "const": "main"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "workspace_id",
+            "corpus_id",
+            "corpus_kind",
+            "repo_id",
+            "checkout_id"
+          ],
+          "properties": {
+            "workspace_id": {
+              "$ref": "#/$defs/workspace_id"
+            },
+            "corpus_id": {
+              "const": "workspace_docs"
+            },
+            "corpus_kind": {
+              "const": "workspace_docs"
+            },
+            "repo_id": {
+              "type": "null"
+            },
+            "checkout_id": {
+              "type": "null"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "file_entry": {
+      "type": "object",
+      "required": [
+        "content_hash",
+        "mtime_ms",
+        "size_bytes",
+        "chunk_count"
+      ],
+      "properties": {
+        "pending_embedding": {
+          "type": "boolean"
+        },
+        "content_hash": {
+          "$ref": "#/$defs/content_hash"
+        },
+        "mtime_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "chunk_count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "manifest_files": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/portable_path"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/file_entry"
+      }
+    },
+    "code_chunk": {
+      "type": "object",
+      "required": [
+        "content",
+        "contextualizedText",
+        "path",
+        "startLine",
+        "endLine",
+        "symbol",
+        "scope",
+        "language",
+        "chunkIndex"
+      ],
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "contextualizedText": {
+          "type": "string"
+        },
+        "path": {
+          "$ref": "#/$defs/portable_path"
+        },
+        "startLine": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "endLine": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "symbol": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "chunkIndex": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "file_replace": {
+      "type": "object",
+      "required": [
+        "path",
+        "if_content_hash",
+        "content_hash",
+        "mtime_ms",
+        "size_bytes",
+        "doc_kind",
+        "chunks"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/portable_path"
+        },
+        "if_content_hash": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/content_hash"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "content_hash": {
+          "$ref": "#/$defs/content_hash"
+        },
+        "mtime_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "doc_kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/doc_kind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "chunks": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/code_chunk"
+          }
+        },
+        "part": {
+          "$ref": "#/$defs/file_part"
+        }
+      },
+      "additionalProperties": false
+    },
+    "file_part": {
+      "type": "object",
+      "required": [
+        "index",
+        "count"
+      ],
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1023
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 1024
+        }
+      },
+      "additionalProperties": false
+    },
+    "incomplete_entry": {
+      "type": "object",
+      "required": [
+        "content_hash",
+        "part_count",
+        "parts_received"
+      ],
+      "properties": {
+        "content_hash": {
+          "$ref": "#/$defs/content_hash"
+        },
+        "part_count": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 1024
+        },
+        "parts_received": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1023
+        }
+      },
+      "additionalProperties": false
+    },
+    "incomplete_files": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/portable_path"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/incomplete_entry"
+      }
+    },
+    "file_delete": {
+      "type": "object",
+      "required": [
+        "path",
+        "if_content_hash"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/portable_path"
+        },
+        "if_content_hash": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/content_hash"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "view_digest": {
+      "type": "object",
+      "required": [
+        "algorithm",
+        "value"
+      ],
+      "properties": {
+        "algorithm": {
+          "const": "view_digest_v1"
+        },
+        "value": {
+          "$ref": "#/$defs/digest_hex"
+        }
+      },
+      "additionalProperties": false
+    },
+    "base_upsert_request": {
+      "type": "object",
+      "required": [
+        "contract_version",
+        "embedding",
+        "files"
+      ],
+      "properties": {
+        "keyword_only": {
+          "type": "boolean"
+        },
+        "contract_version": {
+          "$ref": "#/$defs/contract_version"
+        },
+        "embedding": {
+          "$ref": "#/$defs/embedding"
+        },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/file_replace"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "base_delete_request": {
+      "type": "object",
+      "required": [
+        "contract_version",
+        "files"
+      ],
+      "properties": {
+        "contract_version": {
+          "$ref": "#/$defs/contract_version"
+        },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/file_delete"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "base_checkpoint_request": {
+      "type": "object",
+      "required": [
+        "contract_version",
+        "embedding",
+        "if_index_revision",
+        "source_revision",
+        "view_digest"
+      ],
+      "properties": {
+        "contract_version": {
+          "$ref": "#/$defs/contract_version"
+        },
+        "embedding": {
+          "$ref": "#/$defs/embedding"
+        },
+        "if_index_revision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/index_revision"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_revision": {
+          "$ref": "#/$defs/source_revision"
+        },
+        "view_digest": {
+          "$ref": "#/$defs/view_digest"
+        }
+      },
+      "additionalProperties": false
+    },
+    "mutation_response": {
+      "type": "object",
+      "required": [
+        "contract_version",
+        "corpus",
+        "state",
+        "changed_files",
+        "unchanged_files"
+      ],
+      "properties": {
+        "contract_version": {
+          "$ref": "#/$defs/contract_version"
+        },
+        "corpus": {
+          "$ref": "#/$defs/corpus"
+        },
+        "state": {
+          "$ref": "#/$defs/state"
+        },
+        "changed_files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/portable_path"
+          }
+        },
+        "unchanged_files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/portable_path"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "corpus_manifest_response": {
+      "type": "object",
+      "required": [
+        "contract_version",
+        "corpus",
+        "state",
+        "files"
+      ],
+      "properties": {
+        "contract_version": {
+          "$ref": "#/$defs/contract_version"
+        },
+        "corpus": {
+          "$ref": "#/$defs/corpus"
+        },
+        "state": {
+          "$ref": "#/$defs/state"
+        },
+        "files": {
+          "$ref": "#/$defs/manifest_files"
+        },
+        "incomplete_files": {
+          "$ref": "#/$defs/incomplete_files"
+        }
+      },
+      "additionalProperties": false
+    },
+    "corpus_status_response": {
+      "type": "object",
+      "required": [
+        "contract_version",
+        "corpus",
+        "state",
+        "file_count",
+        "chunk_count"
+      ],
+      "properties": {
+        "contract_version": {
+          "$ref": "#/$defs/contract_version"
+        },
+        "corpus": {
+          "$ref": "#/$defs/corpus"
+        },
+        "state": {
+          "$ref": "#/$defs/state"
+        },
+        "file_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "chunk_count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "checkpoint_response": {
+      "type": "object",
+      "required": [
+        "contract_version",
+        "corpus",
+        "state"
+      ],
+      "properties": {
+        "contract_version": {
+          "$ref": "#/$defs/contract_version"
+        },
+        "corpus": {
+          "$ref": "#/$defs/corpus"
+        },
+        "state": {
+          "$ref": "#/$defs/state"
+        }
+      },
+      "additionalProperties": false
+    },
+    "selector": {
+      "type": "object",
+      "required": [
+        "corpus_kind"
+      ],
+      "properties": {
+        "corpus_kind": {
+          "enum": [
+            "code",
+            "architecture",
+            "workspace_docs"
+          ]
+        },
+        "repo_id": {
+          "$ref": "#/$defs/repo_id"
+        },
+        "doc_kind": {
+          "$ref": "#/$defs/doc_kind"
+        },
+        "path_prefix": {
+          "$ref": "#/$defs/path_prefix"
+        },
+        "expected_source_revision": {
+          "$ref": "#/$defs/source_revision"
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "corpus_kind": {
+                "const": "workspace_docs"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "repo_id"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "corpus_kind": {
+                "enum": [
+                  "code",
+                  "architecture"
+                ]
+              }
+            },
+            "required": [
+              "corpus_kind"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "doc_kind"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "private_selection": {
+      "type": "object",
+      "required": [
+        "corpus_id"
+      ],
+      "properties": {
+        "corpus_id": {
+          "type": "string",
+          "pattern": "^(workspace_docs|(code|architecture)~[a-z0-9][a-z0-9-]{0,63}~main)$"
+        },
+        "doc_kind": {
+          "$ref": "#/$defs/doc_kind"
+        },
+        "path_prefix": {
+          "$ref": "#/$defs/path_prefix"
+        },
+        "expected_source_revision": {
+          "$ref": "#/$defs/source_revision"
+        }
+      },
+      "additionalProperties": false
+    },
+    "public_search_request": {
+      "type": "object",
+      "required": [
+        "contract_version",
+        "query",
+        "selectors"
+      ],
+      "properties": {
+        "contract_version": {
+          "$ref": "#/$defs/contract_version"
+        },
+        "query": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "hybrid",
+            "vector",
+            "bm25"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "embedding": {
+          "$ref": "#/$defs/embedding"
+        },
+        "degraded_ok": {
+          "type": "boolean"
+        },
+        "selectors": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/selector"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "private_search_request": {
+      "type": "object",
+      "required": [
+        "contract_version",
+        "query",
+        "selections"
+      ],
+      "properties": {
+        "contract_version": {
+          "$ref": "#/$defs/contract_version"
+        },
+        "query": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "hybrid",
+            "vector",
+            "bm25"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "embedding": {
+          "$ref": "#/$defs/embedding"
+        },
+        "degraded_ok": {
+          "type": "boolean"
+        },
+        "selections": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/private_selection"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "corpus_search_request": {
+      "type": "object",
+      "required": [
+        "contract_version",
+        "query"
+      ],
+      "properties": {
+        "contract_version": {
+          "$ref": "#/$defs/contract_version"
+        },
+        "query": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "hybrid",
+            "vector",
+            "bm25"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "embedding": {
+          "$ref": "#/$defs/embedding"
+        },
+        "degraded_ok": {
+          "type": "boolean"
+        },
+        "doc_kind": {
+          "$ref": "#/$defs/doc_kind"
+        },
+        "path_prefix": {
+          "$ref": "#/$defs/path_prefix"
+        },
+        "expected_source_revision": {
+          "$ref": "#/$defs/source_revision"
+        }
+      },
+      "additionalProperties": false
+    },
+    "hit": {
+      "type": "object",
+      "required": [
+        "corpus_id",
+        "doc_kind",
+        "path",
+        "start_line",
+        "end_line",
+        "snippet",
+        "snippet_start_line",
+        "snippet_end_line",
+        "snippet_truncated",
+        "content_hash",
+        "symbol",
+        "language",
+        "chunk_index",
+        "score",
+        "origin",
+        "checkout_id"
+      ],
+      "properties": {
+        "corpus_id": {
+          "type": "string",
+          "pattern": "^(workspace_docs|(code|architecture)~[a-z0-9][a-z0-9-]{0,63}~main)$"
+        },
+        "doc_kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/doc_kind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "$ref": "#/$defs/portable_path"
+        },
+        "start_line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "end_line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "snippet": {
+          "type": "string",
+          "maxLength": 1200,
+          "description": "Normative bound is 1,200 UTF-16 code units without splitting a surrogate pair. JSON Schema maxLength counts Unicode code points, so this is a structural upper bound; the semantic validator is authoritative when they differ."
+        },
+        "snippet_start_line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "snippet_end_line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "snippet_truncated": {
+          "type": "boolean"
+        },
+        "content_hash": {
+          "$ref": "#/$defs/content_hash"
+        },
+        "symbol": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "chunk_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "score": {
+          "type": "number"
+        },
+        "origin": {
+          "enum": [
+            "base",
+            "worktree"
+          ]
+        },
+        "checkout_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "corpus_id": {
+                "const": "workspace_docs"
+              }
+            },
+            "required": [
+              "corpus_id"
+            ]
+          },
+          "then": {
+            "properties": {
+              "origin": {
+                "const": "base"
+              },
+              "checkout_id": {
+                "type": "null"
+              },
+              "doc_kind": {
+                "$ref": "#/$defs/doc_kind"
+              }
+            }
+          },
+          "else": {
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "origin": {
+                      "const": "base"
+                    }
+                  },
+                  "required": [
+                    "origin"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "checkout_id": {
+                      "const": "main"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "origin": {
+                      "const": "worktree"
+                    }
+                  },
+                  "required": [
+                    "origin"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "checkout_id": {
+                      "$ref": "#/$defs/worktree_id"
+                    }
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "doc_kind": {
+                    "type": "null"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "corpus_view": {
+      "type": "object",
+      "required": [
+        "corpus",
+        "state",
+        "freshness",
+        "worktree_overlay",
+        "worktree_id",
+        "overlay_state"
+      ],
+      "properties": {
+        "corpus": {
+          "$ref": "#/$defs/corpus"
+        },
+        "state": {
+          "$ref": "#/$defs/state"
+        },
+        "freshness": {
+          "enum": [
+            "fresh",
+            "stale",
+            "partial",
+            "unknown"
+          ]
+        },
+        "worktree_overlay": {
+          "enum": [
+            "not_requested",
+            "applied",
+            "missing"
+          ]
+        },
+        "worktree_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/worktree_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "overlay_state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/state"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "worktree_overlay": {
+                "const": "not_requested"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "worktree_id": {
+                "type": "null"
+              },
+              "overlay_state": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "worktree_overlay": {
+                "const": "missing"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "overlay_state": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "worktree_overlay": {
+                "const": "applied"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "worktree_id": {
+                "$ref": "#/$defs/worktree_id"
+              },
+              "overlay_state": {
+                "$ref": "#/$defs/state"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "search_degradation": {
+      "type": "object",
+      "required": [
+        "reason",
+        "served_mode"
+      ],
+      "properties": {
+        "reason": {
+          "enum": [
+            "embedding_timeout",
+            "embedding_unavailable"
+          ]
+        },
+        "served_mode": {
+          "const": "bm25"
+        }
+      },
+      "additionalProperties": false
+    },
+    "search_response": {
+      "type": "object",
+      "required": [
+        "contract_version",
+        "workspace_id",
+        "mode",
+        "limit",
+        "status",
+        "embedding",
+        "corpus_freshness",
+        "hits"
+      ],
+      "properties": {
+        "contract_version": {
+          "$ref": "#/$defs/contract_version"
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/workspace_id"
+        },
+        "mode": {
+          "enum": [
+            "hybrid",
+            "vector",
+            "bm25"
+          ]
+        },
+        "degraded": {
+          "$ref": "#/$defs/search_degradation"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "status": {
+          "const": "ok"
+        },
+        "embedding": {
+          "$ref": "#/$defs/embedding"
+        },
+        "corpus_freshness": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/corpus_view"
+          }
+        },
+        "hits": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/hit"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "error": {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "object",
+          "required": [
+            "reason",
+            "message"
+          ],
+          "properties": {
+            "reason": {
+              "enum": [
+                "invalid_json",
+                "unsupported_contract_version",
+                "unauthorized",
+                "internal_auth_invalid",
+                "forbidden",
+                "internal_scope_forbidden",
+                "not_found",
+                "repository_not_linked",
+                "write_conflict",
+                "overlay_base_mismatch",
+                "embedding_incompatible",
+                "payload_too_large",
+                "unsupported_media_type",
+                "invalid_request",
+                "ineligible_path",
+                "rate_limited",
+                "embedding_provider_mismatch",
+                "upstream_bad_response",
+                "corpus_not_ready",
+                "overlay_not_ready",
+                "embedding_unavailable",
+                "service_unavailable",
+                "internal_error"
+              ]
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

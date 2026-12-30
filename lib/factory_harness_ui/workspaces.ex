@@ -1,0 +1,307 @@
+defmodule FactoryHarnessUi.Workspaces do
+  @moduledoc """
+  Context for managing workspaces, tracked local repositories, and sticky model defaults.
+  """
+
+  import Ecto.Query, warn: false
+
+  alias FactoryHarnessUi.{ModelCatalog, Models, PlannerSelection, Reasoning}
+  alias FactoryHarnessUi.Repo
+  alias FactoryHarnessUi.Workspaces.Workspace
+
+  @pubsub FactoryHarnessUi.PubSub
+
+  def workspace_topic(workspace_id), do: "workspace:#{workspace_id}"
+
+  def subscribe(workspace_id) do
+    Phoenix.PubSub.subscribe(@pubsub, workspace_topic(workspace_id))
+  end
+
+  def broadcast(workspace_id, message) do
+    Phoenix.PubSub.broadcast(@pubsub, workspace_topic(workspace_id), message)
+  end
+
+  def list_workspaces do
+    user_id =
+      case FactoryHarnessUi.CloudAuth.identity() do
+        %{user: %{"id" => id}} -> id
+        _ -> ""
+      end
+
+    Workspace
+    |> where([w], w.sync_mode == "local" or w.cloud_user_id == ^user_id)
+    |> order_by([w], asc: w.inserted_at, asc: w.id)
+    |> Repo.all()
+  end
+
+  def get_workspace(id), do: Repo.get(Workspace, id)
+
+  def get_workspace!(id), do: Repo.get!(Workspace, id)
+
+  @doc """
+  Returns the workspace's configured General / Utility model ID, falling back
+  to `Models.default_utility_model/0` when unset.
+  """
+  @spec effective_utility_model(Workspace.t() | nil) :: String.t()
+  def effective_utility_model(%Workspace{default_utility: model})
+      when is_binary(model) do
+    trimmed = String.trim(model)
+    if trimmed == "", do: Models.default_utility_model(), else: trimmed
+  end
+
+  def effective_utility_model(_), do: Models.default_utility_model()
+
+  @doc """
+  Returns the workspace's configured General / Utility reasoning level, or `nil`.
+  """
+  @spec effective_utility_reasoning(Workspace.t() | nil) :: String.t() | nil
+  def effective_utility_reasoning(%Workspace{default_utility_reasoning: level})
+      when is_binary(level) do
+    trimmed = String.trim(level)
+    if trimmed == "", do: nil, else: trimmed
+  end
+
+  def effective_utility_reasoning(_), do: nil
+
+  def create_workspace(attrs) do
+    %Workspace{}
+    |> Workspace.changeset(attrs)
+    |> Repo.insert()
+  end
+
+  def update_workspace(%Workspace{} = workspace, attrs) do
+    with {:ok, updated} <- workspace |> Workspace.changeset(attrs) |> Repo.update() do
+      broadcast(updated.id, {:workspace_updated, updated.id})
+      {:ok, updated}
+    end
+  end
+
+  @doc """
+  Persists the latest planner/builder/reviewer/utility defaults on the workspace
+  so newly created threads and utility tasks inherit them automatically.
+  A workhorse planner is an explicit choice for one thread and never replaces
+  the local default.
+  """
+  def update_model_defaults(%Workspace{} = workspace, attrs) when is_map(attrs) do
+    planner =
+      fetch_non_blank(attrs, [:default_planner, "default_planner", :planner, "planner"]) ||
+        workspace.default_planner
+
+    builder =
+      fetch_non_blank(attrs, [:default_builder, "default_builder", :builder, "builder"]) ||
+        workspace.default_builder
+
+    reviewer =
+      fetch_non_blank(attrs, [:default_reviewer, "default_reviewer", :reviewer, "reviewer"]) ||
+        workspace.default_reviewer
+
+    utility_keys = [:default_utility, "default_utility", :utility, "utility"]
+
+    utility =
+      if has_any_key?(attrs, utility_keys) do
+        fetch_non_blank(attrs, utility_keys)
+      else
+        workspace.default_utility
+      end
+
+    with {:ok, planner_reasoning} <- resolve_workspace_level(workspace, :planner, attrs),
+         {:ok, builder_reasoning} <- resolve_workspace_level(workspace, :builder, attrs),
+         {:ok, reviewer_reasoning} <- resolve_workspace_level(workspace, :reviewer, attrs),
+         {:ok, utility_reasoning} <- resolve_workspace_level(workspace, :utility, attrs) do
+      pi_planner? = PlannerSelection.harness(planner) == "pi"
+
+      normalized = %{
+        default_planner: if(pi_planner?, do: workspace.default_planner, else: planner),
+        default_planner_reasoning:
+          if(pi_planner?, do: workspace.default_planner_reasoning, else: planner_reasoning),
+        default_builder: builder,
+        default_builder_reasoning: builder_reasoning,
+        default_reviewer: reviewer,
+        default_reviewer_reasoning: reviewer_reasoning,
+        default_utility: utility,
+        default_utility_reasoning: utility_reasoning
+      }
+
+      unchanged? =
+        normalized.default_planner == workspace.default_planner and
+          normalized.default_planner_reasoning == workspace.default_planner_reasoning and
+          normalized.default_builder == workspace.default_builder and
+          normalized.default_builder_reasoning == workspace.default_builder_reasoning and
+          normalized.default_reviewer == workspace.default_reviewer and
+          normalized.default_reviewer_reasoning == workspace.default_reviewer_reasoning and
+          normalized.default_utility == workspace.default_utility and
+          normalized.default_utility_reasoning == workspace.default_utility_reasoning
+
+      if unchanged? do
+        {:ok, workspace}
+      else
+        with {:ok, updated} <-
+               workspace |> Workspace.model_defaults_changeset(normalized) |> Repo.update() do
+          broadcast(updated.id, {:workspace_updated, updated.id})
+          {:ok, updated}
+        end
+      end
+    end
+  end
+
+  @doc """
+  Alias for `update_model_defaults/2`.
+  """
+  def update_workspace_defaults(%Workspace{} = workspace, attrs) when is_map(attrs) do
+    update_model_defaults(workspace, attrs)
+  end
+
+  @doc """
+  Sets one role's default model and/or reasoning level on `/models`,
+  applying the reasoning write rules. Stores a Pi planner default and
+  refuses an unsupported Builder or Reviewer.
+  """
+  def set_role_default(%Workspace{} = workspace, role, attrs)
+      when role in [:planner, :builder, :reviewer, :utility] and is_map(attrs) do
+    supplied_model =
+      if has_any_key?(attrs, [:model, "model"]),
+        do: fetch_raw(attrs, [:model, "model"]),
+        else: :absent
+
+    supplied_level =
+      if has_any_key?(attrs, [:reasoning, "reasoning"]),
+        do: fetch_raw(attrs, [:reasoning, "reasoning"]),
+        else: :absent
+
+    if supplied_model == :absent and supplied_level == :absent do
+      {:ok, workspace}
+    else
+      stored_model =
+        if role == :utility do
+          effective_utility_model(workspace)
+        else
+          Map.get(workspace, model_field(role))
+        end
+
+      stored_level = Map.get(workspace, reasoning_field(role))
+      catalog = ModelCatalog.snapshot()
+
+      case Reasoning.resolve_write(
+             role,
+             stored_model,
+             stored_level,
+             supplied_model,
+             supplied_level,
+             catalog
+           ) do
+        {:ok, model, level} ->
+          if role in [:builder, :reviewer] and not Models.harness_supported?(model) do
+            error_changeset = changeset_error(workspace, model_field(role), "is not supported")
+            {:error, error_changeset}
+          else
+            persist_role_default(workspace, role, model, level)
+          end
+
+        {:error, field, message} ->
+          ws_field = workspace_field(field)
+          {:error, changeset_error(workspace, ws_field, message)}
+      end
+    end
+  end
+
+  defp persist_role_default(workspace, role, model, level) do
+    model_field = model_field(role)
+    reasoning_field = reasoning_field(role)
+
+    if Map.get(workspace, model_field) == model and
+         Map.get(workspace, reasoning_field) == level do
+      {:ok, workspace}
+    else
+      attrs = %{model_field => model, reasoning_field => level}
+
+      with {:ok, updated} <-
+             workspace |> Workspace.model_defaults_changeset(attrs) |> Repo.update() do
+        broadcast(updated.id, {:workspace_updated, updated.id})
+        {:ok, updated}
+      end
+    end
+  end
+
+  defp resolve_workspace_level(workspace, role, attrs) do
+    keys = [
+      String.to_atom("default_#{role}_reasoning"),
+      "default_#{role}_reasoning",
+      String.to_atom("#{role}_reasoning"),
+      "#{role}_reasoning"
+    ]
+
+    if has_any_key?(attrs, keys) do
+      value = fetch_raw(attrs, keys)
+
+      case Reasoning.parse_level(value) do
+        {:ok, level} ->
+          {:ok, level}
+
+        :error ->
+          field = String.to_atom("default_#{role}_reasoning")
+          {:error, changeset_error(workspace, field, "is invalid")}
+      end
+    else
+      {:ok, Map.get(workspace, reasoning_field(role))}
+    end
+  end
+
+  defp model_field(:planner), do: :default_planner
+  defp model_field(:builder), do: :default_builder
+  defp model_field(:reviewer), do: :default_reviewer
+  defp model_field(:utility), do: :default_utility
+
+  defp reasoning_field(:planner), do: :default_planner_reasoning
+  defp reasoning_field(:builder), do: :default_builder_reasoning
+  defp reasoning_field(:reviewer), do: :default_reviewer_reasoning
+  defp reasoning_field(:utility), do: :default_utility_reasoning
+
+  defp workspace_field(:planner), do: :default_planner
+  defp workspace_field(:builder), do: :default_builder
+  defp workspace_field(:reviewer), do: :default_reviewer
+  defp workspace_field(:utility), do: :default_utility
+  defp workspace_field(:planner_reasoning), do: :default_planner_reasoning
+  defp workspace_field(:builder_reasoning), do: :default_builder_reasoning
+  defp workspace_field(:reviewer_reasoning), do: :default_reviewer_reasoning
+  defp workspace_field(:utility_reasoning), do: :default_utility_reasoning
+  defp workspace_field(other), do: other
+
+  defp changeset_error(workspace, field, message) do
+    workspace
+    |> Workspace.model_defaults_changeset(%{})
+    |> Ecto.Changeset.add_error(field, message)
+  end
+
+  defp has_any_key?(map, keys), do: Enum.any?(keys, &Map.has_key?(map, &1))
+
+  defp fetch_raw(map, keys) do
+    Enum.find_value(keys, fn key ->
+      if Map.has_key?(map, key), do: {:ok, Map.get(map, key)}
+    end)
+    |> case do
+      {:ok, value} -> value
+      _ -> nil
+    end
+  end
+
+  def delete_workspace(%Workspace{} = workspace) do
+    Repo.delete(workspace)
+  end
+
+  def change_workspace(%Workspace{} = workspace, attrs \\ %{}) do
+    Workspace.changeset(workspace, attrs)
+  end
+
+  defp fetch_non_blank(map, keys) do
+    Enum.find_value(keys, fn key ->
+      case Map.get(map, key) do
+        val when is_binary(val) ->
+          trimmed = String.trim(val)
+          if trimmed != "", do: trimmed, else: nil
+
+        _ ->
+          nil
+      end
+    end)
+  end
+end

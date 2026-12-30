@@ -1,0 +1,335 @@
+{
+  "kit_version": "1.0.0",
+  "contract_version": 1,
+  "wire_major": 1,
+  "package": "factory-local-search",
+  "schema": "schema.json",
+  "prefixes": {
+    "public": "/api/v1/workspaces/:workspace_id",
+    "private": "/internal/search/v1/workspaces/:workspace_id"
+  },
+  "limits": {
+    "max_request_bytes": 1048576,
+    "max_mutation_files": 100,
+    "max_mutation_chunks": 100,
+    "max_file_parts": 1024,
+    "max_search_selectors": 32,
+    "max_hits": 20,
+    "default_hits": 5,
+    "max_query_utf8_bytes": 8192,
+    "max_snippet_lines": 12,
+    "max_snippet_utf16_units": 1200,
+    "assertion_ttl_seconds": 60
+  },
+  "embedding": {
+    "model": "BAAI/bge-small-en-v1.5",
+    "dimensions": 384,
+    "instruction_version": "bge-small-v1",
+    "normalization": "l2",
+    "document_input": "contextualizedText"
+  },
+  "corpora": {
+    "code": {
+      "corpus_id_pattern": "^code~[a-z0-9][a-z0-9-]{0,63}~main$",
+      "repo_id": "required",
+      "checkout_id": "main"
+    },
+    "architecture": {
+      "corpus_id_pattern": "^architecture~[a-z0-9][a-z0-9-]{0,63}~main$",
+      "repo_id": "required",
+      "checkout_id": "main"
+    },
+    "workspace_docs": {
+      "corpus_id": "workspace_docs",
+      "repo_id": null,
+      "checkout_id": null
+    }
+  },
+  "auth": {
+    "capabilities": [
+      "read",
+      "manifest",
+      "base_write"
+    ]
+  },
+  "assertion": {
+    "header_name": "X-Search-Auth",
+    "version": "v1",
+    "claims": [
+      "workspace_id",
+      "scope",
+      "exp"
+    ],
+    "encoding": "base64url-unpadded",
+    "mac": "hmac-sha256",
+    "mac_input": "v1\\n<P>\\n<METHOD>\\n<PATH>\\n<BODY_SHA256>",
+    "body_hash": "lowercase hex sha256 of exact forwarded bytes; empty bytes for GET",
+    "expiry": "issuer exp=floor(now)+60; receiver accepts now < exp <= now+60",
+    "path": "canonical queryless internal origin-form path under the private prefix; no trailing slash or percent-encoded aliases"
+  },
+  "digest": {
+    "algorithm": "view_digest_v1",
+    "hash": "sha256",
+    "row_format": "path<TAB>content_hash<LF>",
+    "order": "path UTF-8 bytes ascending",
+    "empty": "sha256 of the empty byte string"
+  },
+  "snippet": {
+    "max_lines": 12,
+    "max_utf16_units": 1200,
+    "start": "chunk.start_line",
+    "end": "min(chunk.end_line, chunk.start_line + LF_count(snippet))",
+    "truncated": "snippet content is shorter than the complete chunk content",
+    "surrogate": "never split a UTF-16 surrogate pair"
+  },
+  "policy": {
+    "doc_kind_by_root": {
+      "project-context.md": "project_context",
+      "plans": "plan",
+      "specs": "spec",
+      "epics": "epic",
+      "research": "research",
+      "notes": "note",
+      "briefs": "brief",
+      "requests": "request",
+      "journeys": "journey"
+    },
+    "doc_kinds": [
+      "project_context",
+      "plan",
+      "spec",
+      "epic",
+      "research",
+      "note",
+      "brief",
+      "request",
+      "journey"
+    ],
+    "allowed_roots": [
+      "plans",
+      "specs",
+      "epics",
+      "research",
+      "notes",
+      "briefs",
+      "requests",
+      "journeys"
+    ],
+    "excluded_segments": [
+      ".git",
+      ".ssh"
+    ],
+    "secret_basenames": [
+      ".env*",
+      ".npmrc",
+      ".netrc",
+      ".pypirc",
+      "credentials",
+      "credentials.*",
+      "id_rsa",
+      "id_ed25519"
+    ],
+    "secret_extensions": [
+      ".pem",
+      ".key",
+      ".p12",
+      ".pfx"
+    ],
+    "markdown_extensions": [
+      ".md"
+    ]
+  },
+  "errors": {
+    "reasons": [
+      "invalid_json",
+      "unsupported_contract_version",
+      "unauthorized",
+      "internal_auth_invalid",
+      "forbidden",
+      "internal_scope_forbidden",
+      "not_found",
+      "repository_not_linked",
+      "write_conflict",
+      "overlay_base_mismatch",
+      "embedding_incompatible",
+      "payload_too_large",
+      "unsupported_media_type",
+      "invalid_request",
+      "ineligible_path",
+      "rate_limited",
+      "embedding_provider_mismatch",
+      "upstream_bad_response",
+      "corpus_not_ready",
+      "overlay_not_ready",
+      "embedding_unavailable",
+      "service_unavailable",
+      "internal_error"
+    ],
+    "status_by_reason": {
+      "invalid_json": 400,
+      "unsupported_contract_version": 400,
+      "unauthorized": 401,
+      "internal_auth_invalid": 401,
+      "forbidden": 403,
+      "internal_scope_forbidden": 403,
+      "not_found": 404,
+      "repository_not_linked": 404,
+      "write_conflict": 409,
+      "overlay_base_mismatch": 409,
+      "embedding_incompatible": 409,
+      "payload_too_large": 413,
+      "unsupported_media_type": 415,
+      "invalid_request": 422,
+      "ineligible_path": 422,
+      "rate_limited": 429,
+      "embedding_provider_mismatch": 502,
+      "upstream_bad_response": 502,
+      "corpus_not_ready": 503,
+      "overlay_not_ready": 503,
+      "embedding_unavailable": 503,
+      "service_unavailable": 503,
+      "internal_error": 500
+    },
+    "message_by_reason": {
+      "invalid_json": "Request body is not valid JSON.",
+      "unsupported_contract_version": "Unsupported contract version.",
+      "unauthorized": "Authentication is required.",
+      "internal_auth_invalid": "Internal authentication failed.",
+      "forbidden": "Operation is not permitted.",
+      "internal_scope_forbidden": "Internal operation is not permitted.",
+      "not_found": "Resource not found.",
+      "repository_not_linked": "The repository is not linked to this workspace.",
+      "write_conflict": "The request conflicts with current state.",
+      "overlay_base_mismatch": "The worktree overlay does not match the base revision.",
+      "embedding_incompatible": "Embedding metadata is incompatible.",
+      "payload_too_large": "Request body or batch exceeds the allowed size.",
+      "unsupported_media_type": "Unsupported media type.",
+      "invalid_request": "Request does not match the contract.",
+      "ineligible_path": "Path is not eligible.",
+      "rate_limited": "Too many requests.",
+      "embedding_provider_mismatch": "Embedding provider returned an unexpected response.",
+      "upstream_bad_response": "Upstream service returned an invalid response.",
+      "corpus_not_ready": "Corpus is not ready.",
+      "overlay_not_ready": "Worktree overlay is not ready.",
+      "embedding_unavailable": "Embedding provider is unavailable.",
+      "service_unavailable": "Service is unavailable.",
+      "internal_error": "Internal error."
+    }
+  },
+  "operations": {
+    "get_corpus_manifest": {
+      "method": "GET",
+      "suffix": "/corpora/:corpus_id/manifest",
+      "visibility": "both",
+      "capability": "manifest",
+      "request": null,
+      "response": "#/$defs/corpus_manifest_response",
+      "error": "#/$defs/error"
+    },
+    "get_corpus_status": {
+      "method": "GET",
+      "suffix": "/corpora/:corpus_id/status",
+      "visibility": "both",
+      "capability": "read",
+      "request": null,
+      "response": "#/$defs/corpus_status_response",
+      "error": "#/$defs/error"
+    },
+    "post_corpus_chunks_upsert": {
+      "method": "POST",
+      "suffix": "/corpora/:corpus_id/chunks:upsert",
+      "visibility": "both",
+      "capability": "base_write",
+      "request": "#/$defs/base_upsert_request",
+      "response": "#/$defs/mutation_response",
+      "error": "#/$defs/error"
+    },
+    "post_corpus_chunks_delete": {
+      "method": "POST",
+      "suffix": "/corpora/:corpus_id/chunks:delete",
+      "visibility": "both",
+      "capability": "base_write",
+      "request": "#/$defs/base_delete_request",
+      "response": "#/$defs/mutation_response",
+      "error": "#/$defs/error"
+    },
+    "post_corpus_checkpoint": {
+      "method": "POST",
+      "suffix": "/corpora/:corpus_id/checkpoint",
+      "visibility": "both",
+      "capability": "base_write",
+      "request": "#/$defs/base_checkpoint_request",
+      "response": "#/$defs/checkpoint_response",
+      "error": "#/$defs/error"
+    },
+    "post_corpus_search": {
+      "method": "POST",
+      "suffix": "/corpora/:corpus_id/search",
+      "visibility": "both",
+      "capability": "read",
+      "request": "#/$defs/corpus_search_request",
+      "response": "#/$defs/search_response",
+      "error": "#/$defs/error"
+    },
+    "post_public_search": {
+      "method": "POST",
+      "suffix": "/search",
+      "visibility": "public",
+      "capability": "read",
+      "request": "#/$defs/public_search_request",
+      "response": "#/$defs/search_response",
+      "error": "#/$defs/error"
+    },
+    "post_private_search": {
+      "method": "POST",
+      "suffix": "/search",
+      "visibility": "private",
+      "capability": "read",
+      "request": "#/$defs/private_search_request",
+      "response": "#/$defs/search_response",
+      "error": "#/$defs/error"
+    }
+  },
+  "routes": [
+    {
+      "operation": "get_corpus_manifest",
+      "visibility": "both",
+      "suffix": "/corpora/:corpus_id/manifest"
+    },
+    {
+      "operation": "get_corpus_status",
+      "visibility": "both",
+      "suffix": "/corpora/:corpus_id/status"
+    },
+    {
+      "operation": "post_corpus_chunks_upsert",
+      "visibility": "both",
+      "suffix": "/corpora/:corpus_id/chunks:upsert"
+    },
+    {
+      "operation": "post_corpus_chunks_delete",
+      "visibility": "both",
+      "suffix": "/corpora/:corpus_id/chunks:delete"
+    },
+    {
+      "operation": "post_corpus_checkpoint",
+      "visibility": "both",
+      "suffix": "/corpora/:corpus_id/checkpoint"
+    },
+    {
+      "operation": "post_corpus_search",
+      "visibility": "both",
+      "suffix": "/corpora/:corpus_id/search"
+    },
+    {
+      "operation": "post_public_search",
+      "visibility": "public",
+      "suffix": "/search"
+    },
+    {
+      "operation": "post_private_search",
+      "visibility": "private",
+      "suffix": "/search"
+    }
+  ]
+}
