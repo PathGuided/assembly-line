@@ -1044,19 +1044,30 @@ defmodule FactoryHarnessUi.Threads do
       {:error, :blank_body}
     else
       now = DateTime.utc_now() |> DateTime.truncate(:second)
-      update_message(message, %{body: trimmed, edited_at: now})
+
+      with {:ok, updated} <- update_message(message, %{body: trimmed, edited_at: now}) do
+        _ = FactoryHarnessUi.Threads.Compaction.mark_stale_if_affected(updated.thread_id, updated.id)
+        {:ok, updated}
+      end
     end
   end
 
   @doc "Soft-deletes a message by setting `deleted_at` (preserves sync_id tombstone and allows Undo)."
   def soft_delete_message(%Message{} = message) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
-    update_message(message, %{deleted_at: now})
+
+    with {:ok, deleted} <- update_message(message, %{deleted_at: now}) do
+      _ = FactoryHarnessUi.Threads.Compaction.mark_stale_if_affected(deleted.thread_id, deleted.id)
+      {:ok, deleted}
+    end
   end
 
   @doc "Restores a soft-deleted message (Undo)."
   def restore_message(%Message{} = message) do
-    update_message(message, %{deleted_at: nil})
+    with {:ok, restored} <- update_message(message, %{deleted_at: nil}) do
+      _ = FactoryHarnessUi.Threads.Compaction.mark_stale_if_affected(restored.thread_id, restored.id)
+      {:ok, restored}
+    end
   end
 
   # --- Runs ---

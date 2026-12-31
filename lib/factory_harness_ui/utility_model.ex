@@ -78,7 +78,19 @@ defmodule FactoryHarnessUi.UtilityModel do
     end
   end
 
-  @doc "The provider that would receive an explicit utility request."
+  @doc """
+  Executes a chat completion and returns the full choice message map
+  (`content`, `tool_calls`, `model`) for tool-calling conversation loops.
+  """
+  def complete_message(workspace_or_model, system_prompt, user_prompt, opts \\ [])
+      when is_binary(system_prompt) and is_binary(user_prompt) do
+    {model, reasoning} = resolve_model_and_reasoning(workspace_or_model, opts)
+
+    with :ok <- Policy.permit_model_use(workspace_or_model),
+         {:ok, route} <- resolve_route(model, opts) do
+      request_completion(route, reasoning, system_prompt, user_prompt, Keyword.put(opts, :raw_message, true))
+    end
+  end
   def provider_for(model) do
     case resolve_route(model, []) do
       {:ok, route} -> route.provider
@@ -119,12 +131,19 @@ defmodule FactoryHarnessUi.UtilityModel do
 
         case perform_http(route.url, headers, payload, req_opts, opts) do
           {:ok, status, resp_body} when status in 200..299 ->
-            case extract_completion_text(resp_body) do
-              {:ok, content} ->
-                {:ok, %{content: content, model: route.api_model}}
+            if Keyword.get(opts, :raw_message, false) do
+              case extract_completion_message(resp_body) do
+                {:ok, msg} -> {:ok, Map.put(msg, :model, route.api_model)}
+                {:error, reason} -> {:error, reason}
+              end
+            else
+              case extract_completion_text(resp_body) do
+                {:ok, content} ->
+                  {:ok, %{content: content, model: route.api_model}}
 
-              {:error, reason} ->
-                {:error, reason}
+                {:error, reason} ->
+                  {:error, reason}
+              end
             end
 
           {:ok, status, resp_body} ->
@@ -506,6 +525,26 @@ defmodule FactoryHarnessUi.UtilityModel do
         {:error, reason}
     end
   end
+
+  defp extract_completion_message(body) when is_binary(body) do
+    case Jason.decode(body) do
+      {:ok, %{} = decoded} -> extract_completion_message(decoded)
+      _ -> {:error, :invalid_response}
+    end
+  end
+
+  defp extract_completion_message(%{"choices" => [%{"message" => %{} = msg} | _]}) do
+    text = extract_message_content(msg["content"]) |> String.trim()
+    tool_calls = if is_list(msg["tool_calls"]), do: msg["tool_calls"], else: []
+
+    if text == "" and tool_calls == [] do
+      {:error, :empty_response}
+    else
+      {:ok, %{content: text, tool_calls: tool_calls}}
+    end
+  end
+
+  defp extract_completion_message(_), do: {:error, :invalid_response}
 
   defp extract_completion_text(body) when is_map(body), do: extract_from_decoded(body)
 

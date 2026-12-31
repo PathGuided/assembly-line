@@ -1,0 +1,202 @@
+defmodule FactoryHarnessUi.Runtime.DecisionRouter do
+  @moduledoc """
+  Fast, low-cost Decision Router that inspects a newly posted chat message and
+  determines whether the AI should:
+  - `:summon_model` — run a one-off opinion from an explicitly tagged `@model`
+  - `:invoke_skill` — dispatch an explicitly tagged `/skill`
+  - `:propose_action` — render an in-channel interactive card / pre-populated modal (Create Spec / Design / Epic / Todo / Containerfile)
+  - `:stay_quiet` — remain silent for standalone comments or human-to-human discussion (recoverable via 1-click "Ask AI to reply")
+  - `:reply` — answer with the thread's Conversation model
+  """
+
+  alias FactoryHarnessUi.{Threads, Toolbox, UtilityModel, Workspaces}
+  alias FactoryHarnessUi.Threads.Thread
+
+  @system_prompt """
+  You are the fast Decision Router for PathGuided Assembly Line, a Slack-like developer workspace.
+  Classify the user's latest message into strict JSON with NO markdown fences:
+  {
+    "disposition": "reply" | "stay_quiet" | "propose_action",
+    "confidence": 0.0-1.0,
+    "reason": "short explanation",
+    "action": null | {
+      "kind": "create_spec" | "create_design" | "create_epic" | "edit_todo" | "edit_containerfile",
+      "title": "concise title",
+      "repo_alias": "optional repo basename or null",
+      "summary": "1-3 sentence seed description"
+    }
+  }
+
+  Rules:
+  - Choose "propose_action" when the user asks to create/start a spec, design, or epic (e.g. "create a spec about...", "make a design for...", "let's start an epic for..."), or explicitly asks to edit the workspace todo list or Containerfile.
+  - Choose "stay_quiet" ONLY when the message is clearly addressed to another human teammate (e.g., "@alex can you review?", "fyi I pushed a fix", "brb") or is a pure side comment not expecting an AI answer.
+  - Choose "reply" whenever the user asks a question, requests analysis, gives feedback to the AI, or is unclear.
+  """
+
+  @doc """
+  Routes `body` using deterministic chip fast-paths first, falling back to the
+  workspace's configured Decision model.
+  """
+  def route(%Thread{} = thread, body, directives \\ nil, opts \\ []) when is_binary(body) do
+    workspace = Keyword.get(opts, :workspace) || Workspaces.get_workspace!(thread.workspace_id)
+
+    directives =
+      directives ||
+        Toolbox.parse_composer_directives(body, Keyword.get(opts, :metadata, %{}), workspace)
+
+    cond do
+      Keyword.get(opts, :force_reply, false) ->
+        {:reply, %{reason: "explicit_ask", directives: directives}}
+
+      directives.target_model_override != nil ->
+        first = hd(directives.model_mentions)
+        {:summon_model, %{model: first.resolved_key, alias: first.alias, directives: directives}}
+
+      proposal_skill = find_proposal_skill(directives.skill_directives) ->
+        {:propose_action, build_skill_proposal(proposal_skill, body, directives, workspace)}
+
+      heavy_skill = Enum.find(directives.skill_directives, &(&1.tier == :heavy_skill)) ->
+        {:invoke_skill, %{skill: heavy_skill, directives: directives}}
+
+      true ->
+        classify_with_decision_model(workspace, thread, body, directives, opts)
+    end
+  end
+
+  defp find_proposal_skill(skills) do
+    Enum.find(skills, &(&1.id in ["create-spec", "create-design", "create-epic", "update-todo", "update-containerfile"]))
+  end
+
+  defp build_skill_proposal(skill, body, directives, workspace) do
+    kind =
+      case skill.id do
+        "create-spec" -> "create_spec"
+        "create-design" -> "create_design"
+        "create-epic" -> "create_epic"
+        "update-todo" -> "edit_todo"
+        "update-containerfile" -> "edit_containerfile"
+      end
+
+    repo_alias =
+      case directives.repo_mentions do
+        [first | _] -> first.alias
+        [] -> workspace.repo_paths |> List.first() |> then(&if(&1, do: Path.basename(&1)))
+      end
+
+    clean_title =
+      body
+      |> String.replace(~r/(?:^|\s)[@#\/][a-zA-Z0-9._-]+/, "")
+      |> String.trim()
+      |> String.slice(0, 72)
+
+    %{
+      kind: kind,
+      title: if(clean_title == "", do: "New #{String.replace(kind, "create_", "")}", else: clean_title),
+      repo_alias: repo_alias,
+      summary: String.trim(body),
+      reason: "Triggered via /#{skill.id}",
+      directives: directives
+    }
+  end
+
+  defp classify_with_decision_model(workspace, thread, body, directives, opts) do
+    decision_model = Keyword.get(opts, :model) || Workspaces.effective_decision_model(workspace)
+
+    recent_context =
+      thread.id
+      |> Threads.list_messages()
+      |> Enum.reject(&(&1.deleted_at != nil))
+      |> Enum.take(-4)
+      |> Enum.map_join("\n", fn m -> "#{m.author} (#{m.role}): #{String.slice(m.body || "", 0, 200)}" end)
+
+    user_prompt =
+      """
+      Channel: ##{thread.slug} (type: #{thread.thread_type})
+      Workspace repos: #{Enum.map_join(workspace.repo_paths, ", ", &Path.basename/1)}
+      Person mentions in message: #{Enum.map_join(directives.person_mentions, ", ", & &1.label)}
+      Recent context:
+      #{recent_context}
+
+      Latest message to classify:
+      #{body}
+      """
+      |> String.trim()
+
+    case UtilityModel.complete(
+           decision_model,
+           String.trim(@system_prompt),
+           user_prompt,
+           opts
+           |> Keyword.put_new(:temperature, 0)
+           |> Keyword.put_new(:max_tokens, 350)
+           |> Keyword.put_new(:response_format, %{"type" => "json_object"})
+         ) do
+      {:ok, %{content: content}} ->
+        parse_decision_json(content, directives)
+
+      {:error, _} ->
+        # Offline / missing-key deterministic fallback for obvious create intents or safe reply
+        heuristic_fallback(body, directives, workspace)
+    end
+  end
+
+  defp parse_decision_json(content, directives) do
+    cleaned =
+      content
+      |> String.trim()
+      |> String.replace(~r/\A```json\s*/i, "")
+      |> String.replace(~r/\s*```\z/, "")
+
+    case Jason.decode(cleaned) do
+      {:ok, %{"disposition" => "stay_quiet"} = data} ->
+        {:stay_quiet, %{reason: data["reason"] || "Not addressed to AI", confidence: data["confidence"], directives: directives}}
+
+      {:ok, %{"disposition" => "propose_action", "action" => %{"kind" => kind} = action} = data}
+      when kind in ~w(create_spec create_design create_epic edit_todo edit_containerfile) ->
+        {:propose_action,
+         %{
+           kind: kind,
+           title: action["title"] || "Untitled",
+           repo_alias: action["repo_alias"],
+           summary: action["summary"] || "",
+           reason: data["reason"] || "Detected creation intent",
+           directives: directives
+         }}
+
+      _ ->
+        {:reply, %{reason: "default_reply", directives: directives}}
+    end
+  end
+
+  defp heuristic_fallback(body, directives, workspace) do
+    lower = String.downcase(body)
+    default_repo = workspace.repo_paths |> List.first() |> then(&if(&1, do: Path.basename(&1)))
+
+    repo_alias =
+      case directives.repo_mentions do
+        [first | _] -> first.alias
+        [] -> default_repo
+      end
+
+    cond do
+      Regex.match?(~r/\b(create|start|draft|make)\s+(a\s+)?spec\b/, lower) ->
+        {:propose_action, %{kind: "create_spec", title: extract_title(body, "New spec"), repo_alias: repo_alias, summary: body, reason: "Detected spec request", directives: directives}}
+
+      Regex.match?(~r/\b(create|start|draft|make)\s+(a\s+)?design\b/, lower) ->
+        {:propose_action, %{kind: "create_design", title: extract_title(body, "New design"), repo_alias: repo_alias, summary: body, reason: "Detected design request", directives: directives}}
+
+      Regex.match?(~r/\b(create|start|draft|make)\s+(an?\s+)?epic\b/, lower) ->
+        {:propose_action, %{kind: "create_epic", title: extract_title(body, "New epic"), repo_alias: repo_alias, summary: body, reason: "Detected epic request", directives: directives}}
+
+      true ->
+        {:reply, %{reason: "fallback_reply", directives: directives}}
+    end
+  end
+
+  defp extract_title(body, fallback) do
+    case Regex.run(~r/(?:about|for)\s+(.{3,64})/i, body) do
+      [_, rest] -> rest |> String.trim() |> String.trim_trailing(".") |> String.slice(0, 64)
+      _ -> fallback
+    end
+  end
+end
