@@ -236,6 +236,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:preferred_models, ModelPreferences.list())
       |> assign(:models_search, "")
       |> assign(:models_filter, "all")
+      |> assign(:models_system_roles_open?, false)
       |> assign(:open_role, nil)
       |> assign(:control_view, "preferred")
       |> assign(:control_search, "")
@@ -830,6 +831,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 credential_statuses={@credential_statuses}
                 search={@models_search}
                 models_filter={@models_filter}
+                system_roles_open?={@models_system_roles_open?}
                 primary_cta={@primary_cta}
                 planner_other_open?={@planner_other_open?}
                 planner_other_value={@planner_other_value}
@@ -2863,9 +2865,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply, assign(socket, :models_search, "")}
   end
 
-  def handle_event("models_filter", %{"filter" => filter}, socket)
-      when filter in ~w(all preferred premium workhorse vision openrouter opencode_go cli) do
-    {:noreply, assign(socket, :models_filter, filter)}
+  def handle_event("toggle_models_system_roles", _params, socket) do
+    {:noreply, assign(socket, :models_system_roles_open?, not socket.assigns.models_system_roles_open?)}
+  end
+
+  def handle_event("models_filter", %{"filter" => filter}, socket) when is_binary(filter) do
+    trimmed = String.trim(filter)
+
+    if trimmed in ~w(all preferred premium workhorse vision decisions openrouter opencode_go cli) or
+         Regex.match?(~r/^[a-z][a-z0-9_-]{0,63}$/, trimmed) do
+      {:noreply, assign(socket, :models_filter, trimmed)}
+    else
+      {:noreply, socket}
+    end
   end
 
   def handle_event("models_filter", _params, socket), do: {:noreply, socket}

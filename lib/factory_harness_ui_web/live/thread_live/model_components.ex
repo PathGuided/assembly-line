@@ -20,7 +20,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
   alias FactoryHarnessUiWeb.ThreadLive.{Components, Helpers}
 
   @work_roles [:conversation, :planner, :builder, :reviewer]
-  @system_roles [:decision, :vision, :judgement, :utility]
+  @system_roles [:decision, :vision, :utility]
   @roles @work_roles ++ @system_roles
 
   # --- Public view-model helpers (also used by ThreadLive) ---
@@ -194,7 +194,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
       {"Reviewer", workspace.default_reviewer},
       {"Decision", Workspaces.effective_decision_model(workspace)},
       {"Vision", Workspaces.effective_vision_model(workspace)},
-      {"Judgement", Workspaces.effective_judgement_model(workspace)},
       {"Utility", Workspaces.effective_utility_model(workspace)}
     ]
 
@@ -460,6 +459,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
         "premium" -> Enum.filter(rows, &(&1.tier == :premium))
         "workhorse" -> Enum.filter(rows, &(&1.tier != :premium))
         "vision" -> Enum.filter(rows, &(get_in(&1, [:capabilities, :vision]) == true))
+        "decisions" -> Enum.filter(rows, &(get_in(&1, [:capabilities, :decisions]) == true))
         "cli" -> Enum.filter(rows, &(&1.kind == :cli))
         provider_id -> Enum.filter(rows, &(&1.harness_id == provider_id))
       end
@@ -993,6 +993,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
   attr :credential_statuses, :list, default: []
   attr :search, :string, default: ""
   attr :models_filter, :string, default: "all"
+  attr :system_roles_open?, :boolean, default: false
   attr :primary_cta, :atom, default: :models_none
   attr :planner_other_open?, :boolean, default: false
   attr :planner_other_value, :string, default: ""
@@ -1023,6 +1024,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
         model: model,
         tier: tier,
         vision_warning?: role == :vision and not Models.supports_vision?(model, catalog),
+        decision_warning?: role == :decision and not Models.decision_model?(model, catalog),
         level: level,
         support: support,
         model_options:
@@ -1043,6 +1045,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
       {"premium", "Premium"},
       {"workhorse", "Workhorse"},
       {"vision", "Vision"},
+      {"decisions", "Decision"},
       {"openrouter", "OpenRouter"},
       {"opencode_go", "OpenCode Go"},
       {"cli", "Local CLIs"}
@@ -1331,11 +1334,37 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
               </form>
             </div>
 
-            <details id="models-system-roles" class="mt-3 rounded-panel border border-border bg-canvas">
-              <summary class="cursor-pointer select-none px-4 py-2.5 text-[13.5px] font-semibold text-ink hover:text-pine">
-                System &amp; background roles (Decision, Image analysis, Judgement, Utility)
-              </summary>
-              <div class="divide-y divide-border border-t border-border bg-white">
+            <div id="models-system-roles" class="mt-3 rounded-panel border border-border bg-canvas">
+              <button
+                id="models-system-roles-toggle"
+                type="button"
+                phx-click="toggle_models_system_roles"
+                aria-expanded={to_string(@system_roles_open?)}
+                aria-controls="models-system-roles-panel"
+                class="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left text-[13.5px] font-semibold text-ink hover:text-pine"
+              >
+                <span>System &amp; background roles (Decision, Image analysis, Utility)</span>
+                <svg
+                  class={[
+                    "h-4 w-4 shrink-0 text-muted transition-transform",
+                    @system_roles_open? && "rotate-180"
+                  ]}
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M4.5 6.5 8 10l3.5-3.5" />
+                </svg>
+              </button>
+              <div
+                :if={@system_roles_open?}
+                id="models-system-roles-panel"
+                class="divide-y divide-border border-t border-border bg-white"
+              >
                 <form
                   :for={state <- @system_states}
                   id={"models-default-#{state.role}-form"}
@@ -1390,6 +1419,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                     >
                       Selected model is not marked Vision-capable — choose a Vision model for screenshot analysis.
                     </p>
+                    <p
+                      :if={state.decision_warning?}
+                      class="mt-1 text-[12px] font-medium text-caution-fg"
+                    >
+                      Selected model is not a dedicated Decision model — routing will fall back to slower chat JSON.
+                    </p>
                   </div>
                   <div>
                     <%= if state.role == :utility do %>
@@ -1414,13 +1449,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                       <% end %>
                     <% else %>
                       <span class="block text-[12.5px] font-mono text-muted">
-                        {if state.role == :vision, do: "Vision", else: "Low-cost JSON"}
+                        {if state.role == :vision, do: "Vision", else: "Decision API"}
                       </span>
                     <% end %>
                   </div>
                 </form>
               </div>
-            </details>
+            </div>
           </section>
 
           <section aria-labelledby="catalog-heading">
@@ -1554,6 +1589,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                         >
                           Vision
                         </span>
+                        <span
+                          :if={get_in(row, [:capabilities, :decisions]) == true}
+                          class="rounded-badge bg-pine-bg px-1.5 py-0.5 text-[10.5px] font-medium text-pine-fg"
+                        >
+                          Decision
+                        </span>
                       </div>
                     </th>
                     <td class="px-2.5 py-2 font-mono text-[12px] text-ink-2 whitespace-nowrap">
@@ -1576,6 +1617,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                             >
                               Needs API key → Accounts
                             </button>
+                          <% get_in(row, [:capabilities, :decisions]) == true -> %>
+                            <span
+                              title="Dedicated System One Decision model (OpenRouter Decisions API)"
+                              class="inline-flex items-center whitespace-nowrap rounded-badge bg-pine-bg px-2 py-0.5 text-[12px] font-medium text-pine-fg"
+                            >
+                              Decision API
+                            </span>
                           <% row.unavailable? -> %>
                             <span
                               title={
@@ -1683,19 +1731,63 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
   defp role_label(:planner), do: "Planner"
   defp role_label(:builder), do: "Builder"
   defp role_label(:reviewer), do: "Reviewer"
-  defp role_label(:decision), do: "Decision / Router"
+  defp role_label(:decision), do: "Decision"
   defp role_label(:vision), do: "Image analysis"
-  defp role_label(:judgement), do: "Judgement"
+  defp role_label(:judgement), do: "Decision"
   defp role_label(:utility), do: "General / Utility"
 
   defp role_sublabel(:conversation), do: "Daily chat · RAG & read-only tools"
   defp role_sublabel(:planner), do: "Specs, design & deep scouting"
   defp role_sublabel(:builder), do: "Code implementation & PRs"
   defp role_sublabel(:reviewer), do: "Isolated diff & spec review"
-  defp role_sublabel(:decision), do: "Reply vs. quiet & action routing"
+  defp role_sublabel(:decision), do: "Fast routing & judgment (reply vs. quiet, proposals, triage)"
   defp role_sublabel(:vision), do: "Attachment & screenshot analysis"
-  defp role_sublabel(:judgement), do: "Verification & eval scoring"
+  defp role_sublabel(:judgement), do: "Fast routing & judgment (reply vs. quiet, proposals, triage)"
   defp role_sublabel(:utility), do: "Handoff briefs & PR copy"
+
+  defp default_workhorse_options(:decision, current_value, catalog, preferred_models) do
+    pref_set = MapSet.new(preferred_models)
+    current_opt = option_for_value(:decision, current_value, catalog, pref_set, [], current_value)
+
+    curated_decisions =
+      Models.recommended_decision_models()
+      |> Enum.map(fn key ->
+        opt = option_for_value(:decision, key, catalog, pref_set, [], current_value)
+
+        case ModelCatalog.find_remote_model(key, catalog) do
+          %{display_name: name} when is_binary(name) and name != "" -> %{opt | label: name}
+          _ -> %{opt | label: key}
+        end
+      end)
+
+    catalog_decisions =
+      catalog
+      |> ModelCatalog.all_remote_models()
+      |> Enum.filter(fn m ->
+        get_in(m, [:capabilities, :decisions]) == true and
+          not String.starts_with?(m.key, "~")
+      end)
+      |> Enum.map(fn m ->
+        option_for_value(:decision, m.key, catalog, pref_set, [], current_value)
+        |> Map.put(:label, m.display_name)
+      end)
+
+    starred_fallbacks =
+      preferred_models
+      |> Enum.reject(&ModelPreferences.cli_key?/1)
+      |> Enum.filter(&UtilityModel.supported_model?/1)
+      |> Enum.map(fn key ->
+        option_for_value(:decision, key, catalog, pref_set, [], current_value)
+      end)
+
+    options = Enum.uniq_by(curated_decisions ++ catalog_decisions ++ starred_fallbacks, & &1.value)
+
+    if current_value != nil and not Enum.any?(options, &(&1.value == current_value)) do
+      options ++ [current_opt]
+    else
+      options
+    end
+  end
 
   defp default_workhorse_options(role, current_value, catalog, preferred_models) do
     pref_set = MapSet.new(preferred_models)
@@ -1712,8 +1804,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     starred =
       preferred_models
       |> Enum.reject(&ModelPreferences.cli_key?/1)
+      |> Enum.reject(&Models.decision_model?(&1, catalog))
       |> Enum.reject(fn key ->
-        role in [:utility, :decision, :vision, :judgement] and not UtilityModel.supported_model?(key)
+        role in [:utility, :vision, :judgement] and not UtilityModel.supported_model?(key)
       end)
       |> Enum.reject(fn key -> Enum.any?(standard, &(&1.value == key)) end)
       |> Enum.map(fn key ->

@@ -376,17 +376,98 @@ defmodule FactoryHarnessUi.ModelsPageFixesTest do
     end
   end
 
-  describe "/models scrolling layout and provider filter chips" do
-    test "renders min-h-0 flex scroll chain and dynamic provider filter chips", %{
+  describe "/models scrolling layout, system roles disclosure, and Decision models" do
+    test "renders min-h-0 flex scroll chain, dynamic provider filter chips, and Decision chip", %{
       conn: conn,
       workspace: workspace
     } do
-      {:ok, _view, html} = live(conn, ~p"/models?workspace_id=#{workspace.id}")
+      {:ok, view, html} = live(conn, ~p"/models?workspace_id=#{workspace.id}")
 
       assert html =~ ~r/<main[^>]*min-h-0[^>]*overflow-hidden/
       assert html =~ ~s(id="models-page-scroll")
       assert html =~ "Recommendations #{ModelRecommendations.current().updated_at}"
       assert html =~ "SubQ ("
+      assert html =~ "Decision"
+
+      # Clicking dynamic provider chip and Decision chip updates filter cleanly
+      subq_html = render_click(view, "models_filter", %{"filter" => "subq"})
+      assert subq_html =~ "SubQ Savant 1.5"
+
+      dec_html = render_click(view, "models_filter", %{"filter" => "decisions"})
+      assert dec_html =~ ~s(phx-value-filter="decisions")
+    end
+
+    test "System & background roles disclosure stays open across :clock_tick and defaults to liquid/d1.3",
+         %{conn: conn, workspace: workspace} do
+      assert Models.default_decision_model() == "liquid/d1.3"
+      assert Models.decision_model?("liquid/d1.3")
+      refute Models.harness_supported?("liquid/d1.3")
+
+      {:ok, view, html} = live(conn, ~p"/models?workspace_id=#{workspace.id}")
+      refute html =~ ~s(id="models-system-roles-panel")
+
+      expanded = view |> element("#models-system-roles-toggle") |> render_click()
+      assert expanded =~ ~s(id="models-system-roles-panel")
+      assert expanded =~ "liquid/d1.3"
+      assert expanded =~ "Decision API"
+      refute expanded =~ "Verification &amp; eval scoring"
+
+      # Simulate the 1-second :clock_tick timer firing while expanded
+      send(view.pid, :clock_tick)
+      after_tick = render(view)
+      assert after_tick =~ ~s(id="models-system-roles-panel")
+
+      # Selecting a non-decision chat model for Decision shows a clear caution hint
+      {:ok, _} = Workspaces.set_role_default(workspace, :decision, %{model: "tencent/hy4.1-flash"})
+      send(view.pid, {:workspace_updated, workspace.id})
+      caution_html = render(view)
+      assert caution_html =~ "not a dedicated Decision model"
+    end
+
+    test "DecisionRouter calibrated thresholds only silence or propose when clearly confident", %{
+      workspace: workspace
+    } do
+      directives = %{
+        model_mentions: [],
+        person_mentions: [],
+        repo_mentions: [],
+        skill_directives: [],
+        thread_mentions: [],
+        target_model_override: nil,
+        requires_retrieval_prepass?: false
+      }
+
+      # Ambiguous stay_quiet (0.55 < 0.7) safely replies rather than staying silent
+      ambiguous = %{
+        "stay_quiet" => %{"type" => "noul", "noul" => 0.55},
+        "propose_action" => %{"type" => "noul", "noul" => 0.1},
+        "run_planner" => %{"type" => "noul", "noul" => 0.1},
+        "action_kind" => %{"type" => "choice", "choice" => "none", "confidence" => 0.9}
+      }
+
+      assert {:ok, {:reply, _}, _} =
+               FactoryHarnessUi.Runtime.DecisionRouter.classify_decisions_answers(
+                 ambiguous,
+                 "maybe we should check logs",
+                 directives,
+                 workspace
+               )
+
+      # High-confidence plan gate routes to :plan
+      plan_answers = %{
+        "stay_quiet" => %{"type" => "noul", "noul" => 0.02},
+        "propose_action" => %{"type" => "noul", "noul" => 0.1},
+        "run_planner" => %{"type" => "noul", "noul" => 0.88},
+        "action_kind" => %{"type" => "choice", "choice" => "none", "confidence" => 0.95}
+      }
+
+      assert {:ok, {:plan, %{confidence: 0.88}}, _} =
+               FactoryHarnessUi.Runtime.DecisionRouter.classify_decisions_answers(
+                 plan_answers,
+                 "revise the current spec to cover edge cases",
+                 directives,
+                 workspace
+               )
     end
   end
 

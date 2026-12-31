@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated_at": "2026-12-31",
+  "updated_at": "2026-12-31T09:20:00Z",
   "notes": "Curated PathGuided Assembly Line model recommendations. Edit this file in PathGuided/assembly-line to update defaults, starter models, and upgrade paths; local apps periodically pull it from main.",
   "standard_workhorses": [
     {
@@ -91,16 +91,25 @@
   ],
   "role_defaults": {
     "conversation": "tencent/hy4.1-flash",
-    "decision": "tencent/hy4.1-flash",
+    "decision": "liquid/d1.3",
     "vision": "google/gemini-3.8-flash",
-    "judgement": "deepseek/deepseek-v4.1-flash-1214",
+    "judgement": "liquid/d1.3",
     "utility": "tencent/hy4.1-flash"
   },
+  "recommended_decision_models": [
+    "liquid/d1.3",
+    "liquid/d1.3-ultra",
+    "subquadratic/subq-snap-1.3",
+    "typesafe/jev-1.16",
+    "google/gemini-decision-2",
+    "openai/gpt-6-luna-decisions"
+  ],
   "starter_preferred": [
     "tencent/hy4.1-flash",
     "deepseek/deepseek-v4.1-flash-1214",
     "mistralai/mistral-5-nano",
     "meta/muse-ember-1.1",
+    "liquid/d1.3",
     "google/gemini-3.8-flash",
     "anthropic/claude-opus-5.6",
     "anthropic/claude-sonnet-5.6",
@@ -143,6 +152,11 @@
     "deepseek/deepseek-v4.1-flash": "deepseek/deepseek-v4.1-flash-1214",
     "deepseek/deepseek-v4.1-flash-1017": "deepseek/deepseek-v4.1-flash-1214",
     "subq/subq-savant-1.4": "subq/subq-savant-1.5",
+    "liquid/d1.2": "liquid/d1.3",
+    "liquid/d1-ultra": "liquid/d1.3-ultra",
+    "typesafe/jev-1.13": "typesafe/jev-1.16",
+    "typesafe/jev-1.14": "typesafe/jev-1.16",
+    "google/gemini-decision-1": "google/gemini-decision-2",
     "opencode-go/gpt-5.6-luna": "opencode-go/gpt-6-luna",
     "opencode-go/kimi-k3": "opencode-go/kimi-k3.1-pro",
     "opencode-go/minimax-m3": "opencode-go/minimax-m3.1-flash"
@@ -219,6 +233,26 @@
     "subq-savant": [
       "subq/subq-savant-1.5",
       "subq/subq-savant-1.4"
+    ],
+    "liquid-d1": [
+      "liquid/d1.3",
+      "liquid/d1.2"
+    ],
+    "liquid-d1-ultra": [
+      "liquid/d1.3-ultra",
+      "liquid/d1-ultra"
+    ],
+    "typesafe-jev": [
+      "typesafe/jev-1.16",
+      "typesafe/jev-1.14",
+      "typesafe/jev-1.13"
+    ],
+    "gemini-decision": [
+      "google/gemini-decision-2",
+      "google/gemini-decision-1"
+    ],
+    "subq-snap": [
+      "subquadratic/subq-snap-1.3"
     ]
   },
   "fallback_replacements": {

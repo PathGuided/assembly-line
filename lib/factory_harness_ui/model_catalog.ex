@@ -36,6 +36,7 @@ defmodule FactoryHarnessUi.ModelCatalog do
   @harnesses ["claude", "codex", "agy"]
   @remote_providers ["openrouter", "opencode_go"]
   @openrouter_models_url "https://openrouter.ai/api/v1/models"
+  @openrouter_decision_models_url "https://openrouter.ai/api/v1/models?output_modalities=decisions"
   @opencode_go_models_url "https://opencode.ai/inference/go/v1/models"
   @default_timeout_ms 15_000
   @default_interval_ms 6 * 60 * 60 * 1000
@@ -968,8 +969,7 @@ defmodule FactoryHarnessUi.ModelCatalog do
         {:error, :offline}
 
       provider == "openrouter" ->
-        fetch_remote_json(@openrouter_models_url, nil, ctx.timeout_ms)
-        |> normalize_remote_result("openrouter")
+        fetch_openrouter_catalog(ctx.timeout_ms)
 
       provider == "opencode_go" ->
         case FactoryHarnessUi.Credentials.get_key(:opencode_go) do
@@ -988,6 +988,40 @@ defmodule FactoryHarnessUi.ModelCatalog do
     e -> {:error, sanitize_reason(Exception.message(e))}
   catch
     _, _ -> {:error, :remote_failed}
+  end
+
+  defp fetch_openrouter_catalog(timeout_ms) do
+    urls = [@openrouter_models_url, @openrouter_decision_models_url]
+
+    results =
+      Task.async_stream(
+        urls,
+        fn url ->
+          fetch_remote_json(url, nil, timeout_ms)
+          |> normalize_remote_result("openrouter")
+        end,
+        timeout: timeout_ms + 1_000,
+        max_concurrency: 2,
+        on_timeout: :kill_task
+      )
+      |> Enum.map(fn
+        {:ok, res} -> res
+        _ -> {:error, :timeout}
+      end)
+
+    models =
+      results
+      |> Enum.flat_map(fn
+        {:ok, list} when is_list(list) -> list
+        _ -> []
+      end)
+      |> Enum.uniq_by(& &1.key)
+
+    if models != [] do
+      {:ok, models}
+    else
+      Enum.find(results, {:error, :remote_failed}, &match?({:error, _}, &1))
+    end
   end
 
   defp fetch_remote_json(url, bearer_token, timeout_ms) do
@@ -1124,9 +1158,25 @@ defmodule FactoryHarnessUi.ModelCatalog do
   defp parse_remote_capabilities(entry, id) do
     arch = field(entry, ["architecture"]) || %{}
     input_mods = field(arch, ["input_modalities", "inputModalities"]) || []
+    output_mods = field(arch, ["output_modalities", "outputModalities"]) || []
     modality_str = to_string(field(arch, ["modality"]) || "")
     supported_params = field(entry, ["supported_parameters", "supportedParameters"]) || []
     explicit_caps = field(entry, ["capabilities"]) || %{}
+
+    decisions? =
+      cond do
+        is_boolean(field(explicit_caps, ["decisions"])) ->
+          field(explicit_caps, ["decisions"])
+
+        is_list(output_mods) and output_mods != [] ->
+          Enum.any?(output_mods, &(to_string(&1) == "decisions"))
+
+        modality_str != "" ->
+          String.ends_with?(String.downcase(modality_str), "->decisions")
+
+        true ->
+          Models.decision_model_slug?(id)
+      end
 
     vision? =
       cond do
@@ -1138,6 +1188,7 @@ defmodule FactoryHarnessUi.ModelCatalog do
 
     tools? =
       cond do
+        decisions? -> false
         is_boolean(field(explicit_caps, ["tools"])) -> field(explicit_caps, ["tools"])
         is_list(supported_params) and supported_params != [] -> Enum.any?(supported_params, &(to_string(&1) in ["tools", "tool_choice"]))
         true -> true
@@ -1145,12 +1196,13 @@ defmodule FactoryHarnessUi.ModelCatalog do
 
     structured? =
       cond do
+        decisions? -> false
         is_boolean(field(explicit_caps, ["structured_output"])) -> field(explicit_caps, ["structured_output"])
         is_list(supported_params) and supported_params != [] -> Enum.any?(supported_params, &(to_string(&1) in ["response_format", "structured_outputs"]))
         true -> true
       end
 
-    %{vision: vision?, tools: tools?, structured_output: structured?}
+    %{vision: vision?, tools: tools?, structured_output: structured?, decisions: decisions?}
   end
 
   defp parse_remote_reasoning(entry, id) do
@@ -2019,7 +2071,8 @@ defmodule FactoryHarnessUi.ModelCatalog do
       "capabilities" => %{
         "vision" => m.capabilities.vision,
         "tools" => m.capabilities.tools,
-        "structured_output" => m.capabilities.structured_output
+        "structured_output" => m.capabilities.structured_output,
+        "decisions" => Map.get(m.capabilities, :decisions, false)
       },
       "reasoning_levels" => m.reasoning_levels
     }

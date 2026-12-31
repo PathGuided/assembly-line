@@ -70,25 +70,23 @@ defmodule FactoryHarnessUi.Wave3RouterConversationRagTest do
            thread: thread,
            cred_opts: cred_opts
          } do
-      quiet_http = fn _url, _headers, _payload, _opts ->
+      quiet_http = fn url, _headers, payload, _opts ->
+        assert url == "https://openrouter.ai/api/v1/decisions"
+        assert payload["model"] == "liquid/d1.3"
+        assert payload["state"]["latest_message"] =~ "Hey Alex"
+
         {:ok, 200,
          %{
-           "choices" => [
-             %{
-               "message" => %{
-                 "content" =>
-                   Jason.encode!(%{
-                     "disposition" => "stay_quiet",
-                     "confidence" => 0.95,
-                     "reason" => "Human teammate handoff"
-                   })
-               }
-             }
-           ]
+           "answers" => %{
+             "stay_quiet" => %{"type" => "noul", "noul" => 0.95},
+             "propose_action" => %{"type" => "noul", "noul" => 0.04},
+             "run_planner" => %{"type" => "noul", "noul" => 0.02},
+             "action_kind" => %{"type" => "choice", "choice" => "none", "confidence" => 0.98}
+           }
          }}
       end
 
-      assert {:stay_quiet, %{reason: "Human teammate handoff"}} =
+      assert {:stay_quiet, %{reason: "Not addressed to AI"}} =
                DecisionRouter.route(
                  thread,
                  "Hey Alex, can you check my PR after lunch?",
@@ -96,31 +94,34 @@ defmodule FactoryHarnessUi.Wave3RouterConversationRagTest do
                  Keyword.merge(cred_opts, workspace: workspace, http_fun: quiet_http)
                )
 
-      proposal_http = fn _url, _headers, _payload, _opts ->
+      proposal_http = fn url, _headers, payload, _opts ->
+        assert url == "https://openrouter.ai/api/v1/decisions"
+        assert payload["model"] == "liquid/d1.3"
+
         {:ok, 200,
          %{
-           "choices" => [
-             %{
-               "message" => %{
-                 "content" =>
-                   Jason.encode!(%{
-                     "disposition" => "propose_action",
-                     "confidence" => 0.93,
-                     "reason" => "User requested a spec",
-                     "action" => %{
-                       "kind" => "create_spec",
-                       "title" => "Webhook idempotency ledger",
-                       "repo_alias" => "billing-api",
-                       "summary" => "Store processed Stripe event IDs in SQLite."
-                     }
-                   })
-               }
+           "answers" => %{
+             "stay_quiet" => %{"type" => "noul", "noul" => 0.02},
+             "propose_action" => %{"type" => "noul", "noul" => 0.93},
+             "run_planner" => %{"type" => "noul", "noul" => 0.15},
+             "action_kind" => %{
+               "type" => "choice",
+               "choice" => "create_spec",
+               "probabilities" => %{
+                 "none" => 0.02,
+                 "create_spec" => 0.94,
+                 "create_design" => 0.01,
+                 "create_epic" => 0.01,
+                 "edit_todo" => 0.01,
+                 "edit_containerfile" => 0.01
+               },
+               "confidence" => 0.94
              }
-           ]
+           }
          }}
       end
 
-      assert {:propose_action, %{kind: "create_spec", title: "Webhook idempotency ledger"}} =
+      assert {:propose_action, %{kind: "create_spec", title: "webhook idempotency ledger for billing-api"}} =
                DecisionRouter.route(
                  thread,
                  "Create a spec about webhook idempotency ledger for billing-api",
@@ -138,12 +139,17 @@ defmodule FactoryHarnessUi.Wave3RouterConversationRagTest do
         )
       end
 
+      # Generative chat-JSON fallback remains supported when a chat model is chosen for Decision
       assert {:propose_action, %{kind: "edit_todo", summary: "Add billing tests"}} =
                DecisionRouter.route(
                  ctx.thread,
                  "Track billing tests in our checklist",
                  nil,
-                 Keyword.merge(ctx.cred_opts, workspace: ctx.workspace, http_fun: http)
+                 Keyword.merge(ctx.cred_opts,
+                   workspace: ctx.workspace,
+                   model: "tencent/hy4.1-flash",
+                   http_fun: http
+                 )
                )
     end
 
@@ -359,26 +365,46 @@ defmodule FactoryHarnessUi.Wave3RouterConversationRagTest do
   # mix test --only chat_routing test/factory_harness_ui/wave3_router_conversation_rag_test.exs
   @tag :chat_routing
   test "chat classifies notes, replies on demand and proposes natural-language actions", ctx do
-    stub_chat(ctx, fn _, _, payload, _ ->
-      body =
-        List.last(payload["messages"])["content"]
-        |> String.split("Latest message to classify:")
-        |> List.last()
+    stub_chat(ctx, fn url, _, payload, _ ->
+      if url == "https://openrouter.ai/api/v1/decisions" do
+        body = payload["state"]["latest_message"]
 
-      cond do
-        not Map.has_key?(payload, "response_format") ->
-          completion("A conversation reply")
+        cond do
+          body =~ "Please draft" ->
+            {:ok, 200,
+             %{
+               "answers" => %{
+                 "stay_quiet" => %{"type" => "noul", "noul" => 0.03},
+                 "propose_action" => %{"type" => "noul", "noul" => 0.92},
+                 "run_planner" => %{"type" => "noul", "noul" => 0.1},
+                 "action_kind" => %{"type" => "choice", "choice" => "create_spec", "confidence" => 0.94}
+               }
+             }}
 
-        body =~ "Please draft" ->
-          completion(
-            ~s({"disposition":"propose_action","action":{"kind":"create_spec","title":"Billing"}})
-          )
+          body =~ "FYI" ->
+            {:ok, 200,
+             %{
+               "answers" => %{
+                 "stay_quiet" => %{"type" => "noul", "noul" => 0.94},
+                 "propose_action" => %{"type" => "noul", "noul" => 0.02},
+                 "run_planner" => %{"type" => "noul", "noul" => 0.01},
+                 "action_kind" => %{"type" => "choice", "choice" => "none", "confidence" => 0.99}
+               }
+             }}
 
-        body =~ "FYI" ->
-          completion(~s({"disposition":"stay_quiet","reason":"Note"}))
-
-        true ->
-          completion(~s({"disposition":"reply"}))
+          true ->
+            {:ok, 200,
+             %{
+               "answers" => %{
+                 "stay_quiet" => %{"type" => "noul", "noul" => 0.05},
+                 "propose_action" => %{"type" => "noul", "noul" => 0.05},
+                 "run_planner" => %{"type" => "noul", "noul" => 0.05},
+                 "action_kind" => %{"type" => "choice", "choice" => "none", "confidence" => 0.95}
+               }
+             }}
+        end
+      else
+        completion("A conversation reply")
       end
     end)
 
