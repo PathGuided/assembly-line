@@ -258,7 +258,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
       |> assign(:meta, meta)
 
     ~H"""
-    <div class="flex min-w-0 flex-1 flex-col bg-white">
+    <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
       <header class="shrink-0 border-b border-border">
         <div class="flex h-14 items-center justify-between gap-4 px-6">
           <div class="flex min-w-0 items-baseline gap-2.5">

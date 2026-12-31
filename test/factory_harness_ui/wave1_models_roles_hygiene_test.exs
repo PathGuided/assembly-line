@@ -335,7 +335,9 @@ defmodule FactoryHarnessUi.Wave1ModelsRolesHygieneTest do
 
       {:ok, seeded} = ModelPreferences.seed_defaults_if_empty()
       assert length(seeded) >= 5
-      assert "google/gemini-2.5-flash" in seeded
+      assert "google/gemini-3.8-flash" in seeded
+      assert "anthropic/claude-opus-5.6" in seeded
+      assert "openai/gpt-6.3-astra" in seeded
     end
   end
 

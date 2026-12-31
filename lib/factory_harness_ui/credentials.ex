@@ -54,6 +54,100 @@ defmodule FactoryHarnessUi.Credentials do
     }
   }
 
+  @known_external_providers %{
+    "anthropic" => %{
+      name: "Anthropic",
+      env_var: "ANTHROPIC_API_KEY",
+      models_url: "https://api.anthropic.com/v1/models",
+      api: "anthropic",
+      base_url: "https://api.anthropic.com/v1"
+    },
+    "openai" => %{
+      name: "OpenAI",
+      env_var: "OPENAI_API_KEY",
+      models_url: "https://api.openai.com/v1/models",
+      api: "openai-completions",
+      base_url: "https://api.openai.com/v1"
+    },
+    "google" => %{
+      name: "Google Gemini",
+      env_var: "GEMINI_API_KEY",
+      models_url: "https://generativelanguage.googleapis.com/v1beta/models",
+      api: "google",
+      base_url: "https://generativelanguage.googleapis.com/v1beta"
+    },
+    "deepseek" => %{
+      name: "DeepSeek",
+      env_var: "DEEPSEEK_API_KEY",
+      models_url: "https://api.deepseek.com/models",
+      api: "openai-completions",
+      base_url: "https://api.deepseek.com"
+    },
+    "subq" => %{
+      name: "SubQ",
+      env_var: "SUBQ_API_KEY",
+      models_url: "https://api.subq.ai/v1/models",
+      api: "openai-completions",
+      base_url: "https://api.subq.ai/v1"
+    },
+    "fireworks" => %{
+      name: "Fireworks",
+      env_var: "FIREWORKS_API_KEY",
+      models_url: "https://api.fireworks.ai/inference/v1/models",
+      api: "openai-completions",
+      base_url: "https://api.fireworks.ai/inference/v1"
+    },
+    "moonshotai" => %{
+      name: "Moonshot AI",
+      env_var: "MOONSHOT_API_KEY",
+      models_url: "https://api.moonshot.ai/v1/models",
+      api: "openai-completions",
+      base_url: "https://api.moonshot.ai/v1"
+    },
+    "zai" => %{
+      name: "Z.ai",
+      env_var: "ZAI_API_KEY",
+      models_url: "https://api.z.ai/api/paas/v4/models",
+      api: "openai-completions",
+      base_url: "https://api.z.ai/api/paas/v4"
+    },
+    "xai" => %{
+      name: "xAI",
+      env_var: "XAI_API_KEY",
+      models_url: "https://api.x.ai/v1/models",
+      api: "openai-completions",
+      base_url: "https://api.x.ai/v1"
+    },
+    "groq" => %{
+      name: "Groq",
+      env_var: "GROQ_API_KEY",
+      models_url: "https://api.groq.com/openai/v1/models",
+      api: "openai-completions",
+      base_url: "https://api.groq.com/openai/v1"
+    },
+    "isoquant" => %{
+      name: "Isoquant",
+      env_var: "ISOQUANT_API_KEY",
+      models_url: "https://api.isoquant.ai/v1/models",
+      api: "openai-completions",
+      base_url: "https://api.isoquant.ai/v1"
+    },
+    "xiaomi" => %{
+      name: "Xiaomi MiMo",
+      env_var: "XIAOMI_API_KEY",
+      models_url: nil,
+      api: "openai-completions",
+      base_url: "https://api.xiaomimimo.com/v1"
+    },
+    "minimax" => %{
+      name: "MiniMax",
+      env_var: "MINIMAX_API_KEY",
+      models_url: nil,
+      api: "openai-completions",
+      base_url: "https://api.minimax.io/v1"
+    }
+  }
+
   @type provider :: atom() | String.t()
   @type source ::
           :keychain
@@ -77,7 +171,7 @@ defmodule FactoryHarnessUi.Credentials do
   def providers, do: @default_providers
 
   @spec provider_info(provider()) :: %{
-          id: atom(),
+          id: atom() | String.t(),
           name: String.t(),
           env_var: String.t(),
           pi_auth_key: String.t(),
@@ -85,19 +179,301 @@ defmodule FactoryHarnessUi.Credentials do
           account_name: String.t()
         }
   def provider_info(provider) do
-    id = normalize_provider!(provider)
+    id = normalize_provider_key!(provider)
+    id_str = provider_id_string(id)
 
     base =
-      Map.get(@provider_meta, id) ||
-        %{
-          id: id,
-          name: id |> Atom.to_string() |> String.capitalize(),
-          env_var: "#{id |> Atom.to_string() |> String.upcase()}_API_KEY",
-          pi_auth_key: Atom.to_string(id),
-          pi_model_prefix: Atom.to_string(id)
-        }
+      case id do
+        atom when is_atom(atom) -> Map.get(@provider_meta, atom)
+        _ -> nil
+      end ||
+        case Map.get(@known_external_providers, id_str) do
+          %{name: name, env_var: env_var} ->
+            %{
+              id: id,
+              name: name,
+              env_var: env_var,
+              pi_auth_key: id_str,
+              pi_model_prefix: id_str
+            }
 
-    Map.put(base, :account_name, "#{Atom.to_string(id)}_api_key")
+          nil ->
+            %{
+              id: id,
+              name: humanize_provider_name(id_str),
+              env_var:
+                "#{id_str |> String.replace("-", "_") |> String.upcase()}_API_KEY",
+              pi_auth_key: id_str,
+              pi_model_prefix: id_str
+            }
+        end
+
+    Map.put(base, :account_name, "#{String.replace(id_str, "-", "_")}_api_key")
+  end
+
+  @doc """
+  Returns metadata for all known built-in external provider definitions.
+  """
+  @spec known_external_providers() :: map()
+  def known_external_providers, do: @known_external_providers
+
+  @doc """
+  Discovers all providers registered on this machine across:
+  1. App-managed credential store (OpenRouter, OpenCode Go, DeepSeek, SubQ, and any saved custom providers)
+  2. Local Pi settings (`~/.pi/agent/auth.json` and `~/.pi/agent/models.json`)
+  3. Passive environment variables for known providers
+
+  Never exposes raw API keys or tokens — returns only provider metadata,
+  connection status, `base_url`, `api`, custom `headers`, and static `models`
+  declared in `models.json`.
+  """
+  @spec discover_registered_providers(keyword()) :: [map()]
+  def discover_registered_providers(opts \\ []) do
+    get_env = Keyword.get(opts, :get_env, &System.get_env/1)
+    auth_map = read_pi_auth_map(opts, get_env)
+    models_providers = read_pi_models_providers(opts)
+
+    known_ids =
+      Enum.map(@default_providers, &provider_id_string/1) ++
+        Map.keys(@known_external_providers)
+
+    auth_ids = Map.keys(auth_map)
+    models_ids = Map.keys(models_providers)
+
+    all_ids =
+      (known_ids ++ auth_ids ++ models_ids)
+      |> Enum.map(&canonical_discovered_id/1)
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq()
+
+    all_ids
+    |> Enum.map(fn id ->
+      build_discovered_provider(id, auth_map, models_providers, opts)
+    end)
+    |> Enum.filter(fn entry ->
+      entry.connected or entry.static_models != [] or entry.builtin?
+    end)
+  end
+
+  @doc """
+  Returns routing configuration (`base_url`, `api`, `headers`, `name`, `models`)
+  for a registered provider from `~/.pi/agent/models.json` or known defaults.
+  Never exposes API keys.
+  """
+  @spec provider_route_config(provider(), keyword()) :: {:ok, map()} | :error
+  def provider_route_config(provider, opts \\ []) do
+    id_str =
+      case provider do
+        :opencode_go -> "opencode-go"
+        atom when is_atom(atom) -> Atom.to_string(atom)
+        bin when is_binary(bin) -> bin |> String.trim() |> String.downcase()
+        _ -> ""
+      end
+
+    cond do
+      id_str == "" ->
+        :error
+
+      true ->
+        pi_providers = read_pi_models_providers(opts)
+        pi_cfg = Map.get(pi_providers, id_str) || Map.get(pi_providers, String.replace(id_str, "_", "-"))
+        known = Map.get(@known_external_providers, id_str)
+
+        base_url = non_blank(pi_cfg && pi_cfg["baseUrl"]) || (known && known.base_url)
+        api = non_blank(pi_cfg && pi_cfg["api"]) || (known && known.api)
+        name = non_blank(pi_cfg && pi_cfg["name"]) || (known && known.name) || humanize_provider_name(id_str)
+        headers = sanitize_provider_headers(pi_cfg && pi_cfg["headers"])
+        models = if is_map(pi_cfg) and is_list(pi_cfg["models"]), do: pi_cfg["models"], else: []
+
+        if is_binary(base_url) or known != nil or is_map(pi_cfg) do
+          {:ok,
+           %{
+             id: id_str,
+             name: name,
+             base_url: base_url,
+             api: api,
+             headers: headers,
+             models: models,
+             models_url: known && known.models_url
+           }}
+        else
+          :error
+        end
+    end
+  end
+
+  defp canonical_discovered_id(raw) when is_binary(raw) do
+    id = raw |> String.trim() |> String.downcase()
+
+    cond do
+      id == "" -> nil
+      id in ["opencode-go", "opencode_go"] -> "opencode_go"
+      # Skip OpenRouter single-provider pin wrappers (e.g. openrouter-tencent, openrouter-pareto)
+      # because those models already belong to the openrouter catalog.
+      String.starts_with?(id, "openrouter-") -> nil
+      Regex.match?(~r/^[a-z][a-z0-9_-]*$/, id) -> id
+      true -> nil
+    end
+  end
+
+  defp canonical_discovered_id(_), do: nil
+
+  defp build_discovered_provider(id, auth_map, models_providers, opts) do
+    pi_key = if id == "opencode_go", do: "opencode-go", else: id
+    pi_cfg = Map.get(models_providers, pi_key) || Map.get(models_providers, id) || %{}
+    known = Map.get(@known_external_providers, id)
+    auth_entry = Map.get(auth_map, pi_key) || Map.get(auth_map, id)
+
+    builtin? = id in ["openrouter", "opencode_go", "deepseek", "subq"]
+    lookup_id = if builtin?, do: String.to_existing_atom(id), else: id
+    get_env = Keyword.get(opts, :get_env, &System.get_env/1)
+
+    key_result =
+      if builtin? do
+        get_key(lookup_id, opts)
+      else
+        discover_external_provider_key(id, auth_entry, pi_cfg, known, get_env)
+      end
+    has_api_key? = match?({:ok, _, _}, key_result)
+    oauth_connected? = is_map(auth_entry) and auth_entry["type"] == "oauth" and non_blank(auth_entry["access"]) != nil
+    connected? = has_api_key? or oauth_connected?
+
+    source =
+      case key_result do
+        {:ok, _, src} -> src
+        :error -> if oauth_connected?, do: :pi_auth_json, else: nil
+      end
+
+    base_url = non_blank(pi_cfg["baseUrl"]) || (known && known.base_url)
+    api = non_blank(pi_cfg["api"]) || (known && known.api)
+    name =
+      cond do
+        builtin? -> provider_info(lookup_id).name
+        is_binary(non_blank(pi_cfg["name"])) -> non_blank(pi_cfg["name"])
+        known != nil -> known.name
+        true -> humanize_provider_name(id)
+      end
+
+    static_models =
+      cond do
+        is_list(pi_cfg["models"]) and pi_cfg["models"] != [] ->
+          pi_cfg["models"]
+
+        is_map(auth_entry) and is_list(auth_entry["availableModelIds"]) ->
+          Enum.map(auth_entry["availableModelIds"], &%{"id" => &1, "name" => &1})
+
+        true ->
+          []
+      end
+
+    %{
+      id: id,
+      name: name,
+      builtin?: builtin?,
+      connected: connected?,
+      has_api_key?: has_api_key?,
+      auth_type: if(has_api_key?, do: :api_key, else: if(oauth_connected?, do: :oauth, else: nil)),
+      source: source,
+      base_url: base_url,
+      api: api,
+      models_url: known && known.models_url,
+      headers: sanitize_provider_headers(pi_cfg["headers"]),
+      static_models: static_models
+    }
+  end
+
+  defp discover_external_provider_key(id, auth_entry, pi_cfg, known, get_env) do
+    auth_secret = extract_auth_key(auth_entry)
+
+    models_secret =
+      if is_map(pi_cfg),
+        do: resolve_models_api_key(pi_cfg["apiKey"] || pi_cfg["api_key"], get_env),
+        else: nil
+
+    known_env_secret =
+      if known != nil, do: safe_get_env(get_env, known.env_var), else: nil
+
+    fallback_env_secret =
+      safe_get_env(
+        get_env,
+        "#{id |> String.replace("-", "_") |> String.upcase()}_API_KEY"
+      )
+
+    cond do
+      is_binary(auth_secret) -> {:ok, auth_secret, :pi_auth_json}
+      is_binary(models_secret) -> {:ok, models_secret, :pi_models_json}
+      is_binary(known_env_secret) -> {:ok, known_env_secret, :env}
+      is_binary(fallback_env_secret) -> {:ok, fallback_env_secret, :env}
+      true -> :error
+    end
+  end
+
+  defp read_pi_auth_map(opts, get_env) do
+    auth_path =
+      Keyword.get_lazy(opts, :pi_auth_path, fn ->
+        Path.join(resolve_home(opts, get_env), ".pi/agent/auth.json")
+      end)
+
+    with path when is_binary(path) <- auth_path,
+         {:ok, raw} <- File.read(path),
+         {:ok, data} when is_map(data) <- Jason.decode(raw) do
+      data
+    else
+      _ -> %{}
+    end
+  end
+
+  defp read_pi_models_providers(opts) do
+    get_env = Keyword.get(opts, :get_env, &System.get_env/1)
+
+    models_path =
+      Keyword.get_lazy(opts, :pi_models_path, fn ->
+        Path.join(resolve_home(opts, get_env), ".pi/agent/models.json")
+      end)
+
+    with path when is_binary(path) <- models_path,
+         {:ok, raw} <- File.read(path),
+         {:ok, %{"providers" => providers}} when is_map(providers) <- Jason.decode(raw) do
+      providers
+    else
+      _ -> %{}
+    end
+  end
+
+  defp sanitize_provider_headers(%{} = headers) do
+    headers
+    |> Enum.reduce([], fn {k, v}, acc ->
+      ks = k |> to_string() |> String.trim()
+      vs = v |> to_string() |> String.trim()
+      lower = String.downcase(ks)
+
+      if ks != "" and vs != "" and lower not in ["authorization", "content-type", "accept"] do
+        [{ks, vs} | acc]
+      else
+        acc
+      end
+    end)
+    |> Enum.reverse()
+  end
+
+  defp sanitize_provider_headers(_), do: []
+
+  defp provider_id_string(atom) when is_atom(atom), do: Atom.to_string(atom)
+  defp provider_id_string(bin) when is_binary(bin), do: bin
+
+  defp humanize_provider_name(id) when is_binary(id) do
+    id
+    |> String.split(~r/[-_]+/, trim: true)
+    |> Enum.map_join(" ", fn
+      "ai" -> "AI"
+      "sgp" -> "SGP"
+      "api" -> "API"
+      "zai" -> "Z.ai"
+      "github" -> "GitHub"
+      "openai" -> "OpenAI"
+      "longcat" -> "LongCat"
+      word -> String.capitalize(word)
+    end)
   end
 
   @spec storage_backend(keyword()) :: :keychain | :secret_service | :local_file
@@ -132,10 +508,18 @@ defmodule FactoryHarnessUi.Credentials do
   def get_key(provider, opts \\ []) do
     info = provider_info(provider)
 
-    with :error <- read_app_store(info, opts),
-         :error <- read_pi_settings(info, opts),
-         :error <- read_env(info, opts) do
-      :error
+    if info.id in @default_providers or match?({:local_file, _}, resolve_backend(opts)) do
+      with :error <- read_app_store(info, opts),
+           :error <- read_pi_settings(info, opts),
+           :error <- read_env(info, opts) do
+        :error
+      end
+    else
+      with :error <- read_pi_settings(info, opts),
+           :error <- read_env(info, opts),
+           :error <- read_app_store(info, opts) do
+        :error
+      end
     end
   end
 
@@ -463,7 +847,7 @@ defmodule FactoryHarnessUi.Credentials do
 
   defp read_local_file(path, info) do
     with {:ok, data} <- load_local_store(path),
-         secret when is_binary(secret) <- non_blank(Map.get(data, Atom.to_string(info.id))) do
+         secret when is_binary(secret) <- non_blank(Map.get(data, provider_id_string(info.id))) do
       {:ok, secret, :local_file}
     else
       _ -> :error
@@ -472,7 +856,7 @@ defmodule FactoryHarnessUi.Credentials do
 
   defp write_local_file(path, info, secret) do
     with {:ok, existing} <- load_local_store(path) do
-      updated = Map.put(existing, Atom.to_string(info.id), secret)
+      updated = Map.put(existing, provider_id_string(info.id), secret)
       save_local_store!(path, updated)
       {:ok, :local_file}
     end
@@ -482,7 +866,7 @@ defmodule FactoryHarnessUi.Credentials do
 
   defp delete_local_file(path, info) do
     with {:ok, existing} <- load_local_store(path) do
-      key = Atom.to_string(info.id)
+      key = provider_id_string(info.id)
 
       if Map.has_key?(existing, key) do
         save_local_store!(path, Map.delete(existing, key))
@@ -676,7 +1060,7 @@ defmodule FactoryHarnessUi.Credentials do
   defp format_source_label(:pi_models_json, _info), do: "Pi settings (~/.pi/agent/models.json)"
   defp format_source_label(:env, info), do: "Environment (#{info.env_var})"
 
-  defp normalize_provider!(provider) when is_atom(provider) do
+  defp normalize_provider_key!(provider) when is_atom(provider) do
     if provider == nil do
       raise ArgumentError, "provider cannot be nil"
     else
@@ -684,14 +1068,15 @@ defmodule FactoryHarnessUi.Credentials do
     end
   end
 
-  defp normalize_provider!(provider) when is_binary(provider) do
+  defp normalize_provider_key!(provider) when is_binary(provider) do
     normalized = provider |> String.trim() |> String.downcase()
 
     cond do
       normalized == "openrouter" -> :openrouter
+      normalized in ["opencode_go", "opencode-go"] -> :opencode_go
       normalized == "deepseek" -> :deepseek
       normalized == "subq" -> :subq
-      Regex.match?(~r/^[a-z][a-z0-9_-]*$/, normalized) -> String.to_atom(normalized)
+      Regex.match?(~r/^[a-z][a-z0-9_-]*$/, normalized) -> normalized
       true -> raise ArgumentError, "invalid provider name: #{inspect(provider)}"
     end
   end

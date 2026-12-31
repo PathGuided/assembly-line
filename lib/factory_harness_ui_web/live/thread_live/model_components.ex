@@ -5,9 +5,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
   use FactoryHarnessUiWeb, :html
 
   alias FactoryHarnessUi.{
+    Credentials,
     ModelCatalog,
     ModelFreshness,
     ModelPreferences,
+    ModelRecommendations,
     Models,
     PlannerSelection,
     Reasoning,
@@ -233,6 +235,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     remote_gateway =
       ModelCatalog.all_remote_models(catalog)
       |> Enum.map(fn m ->
+        prov_id = normalize_provider_id(m.provider)
+        prov_name = provider_display_name(prov_id, Map.get(m, :provider_name))
+
         %{
           key: m.key,
           value: m.key,
@@ -241,11 +246,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
           tier: m.tier,
           family: m.family,
           capabilities: m.capabilities,
+          reasoning_levels: Map.get(m, :reasoning_levels, []),
           context_length: m.context_length,
           pricing_per_1m: m.pricing_per_1m,
-          harness: if(m.provider == :opencode_go, do: :opencode_go, else: :workhorse),
-          harness_name: if(m.provider == :opencode_go, do: "OpenCode Go", else: "OpenRouter"),
-          harness_id: Atom.to_string(m.provider),
+          harness: if(prov_id == "opencode_go", do: :opencode_go, else: :workhorse),
+          harness_name: prov_name,
+          harness_id: prov_id,
           kind: :workhorse,
           group: :remote
         }
@@ -300,22 +306,26 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
             group: :starred_cli
           }
         else
+          {prov_id, prov_name, model_id} = parse_workhorse_provider(key, catalog)
+
           %{
             key: key,
             value: key,
-            id: key,
+            id: model_id,
             label: Models.display_name(key),
             tier: Models.tier(key, catalog),
             family: Models.family(key),
             capabilities: Models.capabilities(key, catalog),
-            harness: if(String.starts_with?(key, "opencode-go/"), do: :opencode_go, else: :workhorse),
-            harness_name: if(String.starts_with?(key, "opencode-go/"), do: "OpenCode Go", else: "OpenRouter"),
-            harness_id: if(String.starts_with?(key, "opencode-go/"), do: "opencode_go", else: "openrouter"),
+            harness: if(prov_id == "opencode_go", do: :opencode_go, else: :workhorse),
+            harness_name: prov_name,
+            harness_id: prov_id,
             kind: :workhorse,
             group: :starred_workhorse
           }
         end
       end)
+
+    connected_providers = connected_provider_set(credential_statuses, catalog)
 
     (standard ++ cli ++ extra_starred ++ remote_gateway)
     |> Enum.uniq_by(& &1.key)
@@ -340,15 +350,95 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
 
         :workhorse ->
           unsupported? = not Models.harness_supported?(row.value)
+          utility_ok? = UtilityModel.supported_model?(row.value)
+
+          row_missing_key? =
+            cond do
+              row.harness_id == "openrouter" ->
+                missing_key?
+
+              MapSet.member?(connected_providers, row.harness_id) ->
+                false
+
+              row.harness_id in ["opencode_go", "deepseek", "subq"] ->
+                provider_status_missing?(credential_statuses, row.harness_id)
+
+              true ->
+                false
+            end
 
           row
           |> Map.put(:not_installed?, false)
           |> Map.put(:unavailable?, unsupported?)
+          |> Map.put(:utility_supported?, utility_ok?)
           |> Map.put(:not_in_list?, false)
-          |> Map.put(:missing_key?, missing_key? and row.harness_id == "openrouter")
+          |> Map.put(:missing_key?, row_missing_key?)
       end
     end)
   end
+
+  defp normalize_provider_id(:opencode_go), do: "opencode_go"
+  defp normalize_provider_id("opencode-go"), do: "opencode_go"
+  defp normalize_provider_id(p) when is_atom(p), do: Atom.to_string(p)
+  defp normalize_provider_id(p) when is_binary(p), do: String.downcase(p)
+  defp normalize_provider_id(_), do: "openrouter"
+
+  defp provider_display_name(_prov_id, name) when is_binary(name) and name != "", do: name
+  defp provider_display_name("openrouter", _), do: "OpenRouter"
+  defp provider_display_name("opencode_go", _), do: "OpenCode Go"
+  defp provider_display_name("deepseek", _), do: "DeepSeek"
+  defp provider_display_name("subq", _), do: "SubQ"
+
+  defp provider_display_name(prov_id, _) do
+    Credentials.provider_info(prov_id).name
+  rescue
+    _ -> prov_id
+  end
+
+  defp parse_workhorse_provider(key, catalog) do
+    cond do
+      String.starts_with?(key, "opencode-go/") ->
+        {"opencode_go", "OpenCode Go", String.replace_prefix(key, "opencode-go/", "")}
+
+      String.starts_with?(key, "subq/") ->
+        {"subq", "SubQ", key}
+
+      Models.direct_provider_key?(key) ->
+        [prov_id, model_id] = String.split(key, ":", parts: 2)
+        reg = Map.get(ModelCatalog.registered_providers(catalog), prov_id)
+        prov_name = provider_display_name(prov_id, reg && Map.get(reg, :name))
+        {prov_id, prov_name, model_id}
+
+      true ->
+        {"openrouter", "OpenRouter", key}
+    end
+  end
+
+  defp connected_provider_set(credential_statuses, catalog) do
+    from_creds =
+      (credential_statuses || [])
+      |> Enum.filter(fn s -> Map.get(s, :connected) == true or Map.get(s, "connected") == true end)
+      |> Enum.map(fn s -> normalize_provider_id(Map.get(s, :provider) || Map.get(s, "provider")) end)
+
+    from_catalog =
+      catalog
+      |> ModelCatalog.registered_providers()
+      |> Enum.filter(fn {_id, entry} -> Map.get(entry, :connected) == true end)
+      |> Enum.map(fn {id, _} -> normalize_provider_id(id) end)
+
+    MapSet.new(from_creds ++ from_catalog)
+  end
+
+  defp provider_status_missing?(statuses, prov_id) when is_list(statuses) and statuses != [] do
+    case Enum.find(statuses, fn s ->
+           normalize_provider_id(Map.get(s, :provider) || Map.get(s, "provider")) == prov_id
+         end) do
+      nil -> false
+      s -> not (Map.get(s, :connected) == true or Map.get(s, "connected") == true)
+    end
+  end
+
+  defp provider_status_missing?(_, _), do: false
 
   defp row_search_text(row) do
     [row.label, row.id, row.value, row.harness_name, row.harness_id]
@@ -360,14 +450,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
   def filter_rows(rows, query, filter \\ "all") do
     by_chip =
       case filter do
+        "all" -> rows
+        "" -> rows
+        nil -> rows
         "preferred" -> Enum.filter(rows, &(&1.preferred? == true))
         "premium" -> Enum.filter(rows, &(&1.tier == :premium))
         "workhorse" -> Enum.filter(rows, &(&1.tier != :premium))
         "vision" -> Enum.filter(rows, &(get_in(&1, [:capabilities, :vision]) == true))
-        "openrouter" -> Enum.filter(rows, &(&1.harness_id == "openrouter"))
-        "opencode_go" -> Enum.filter(rows, &(&1.harness_id == "opencode_go"))
         "cli" -> Enum.filter(rows, &(&1.kind == :cli))
-        _ -> rows
+        provider_id -> Enum.filter(rows, &(&1.harness_id == provider_id))
       end
 
     trimmed = query |> to_string() |> String.trim() |> String.downcase()
@@ -396,8 +487,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     case row.kind do
       :workhorse ->
         case Models.find(row.value) do
-          %{reasoning_levels: levels} -> range_label(level_choices_from(levels))
-          _ -> "Unknown"
+          %{reasoning_levels: levels} ->
+            range_label(level_choices_from(levels))
+
+          _ ->
+            case Map.get(row, :reasoning_levels, []) do
+              levels when is_list(levels) and levels != [] ->
+                range_label(level_choices_from(levels))
+
+              _ ->
+                "Unknown"
+            end
         end
 
       :cli ->
@@ -934,7 +1034,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     work_states = Enum.map(@work_roles, build_role_state)
     system_states = Enum.map(@system_roles, build_role_state)
 
-    filter_chips = [
+    base_filter_chips = [
       {"all", "All"},
       {"preferred", "Preferred"},
       {"premium", "Premium"},
@@ -945,11 +1045,25 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
       {"cli", "Local CLIs"}
     ]
 
+    dynamic_provider_chips =
+      rows
+      |> Enum.filter(&(&1.kind == :workhorse and &1.harness_id not in ["openrouter", "opencode_go"]))
+      |> Enum.group_by(& &1.harness_id)
+      |> Enum.map(fn {prov_id, prov_rows} ->
+        first = hd(prov_rows)
+        {prov_id, "#{first.harness_name} (#{length(prov_rows)})"}
+      end)
+      |> Enum.sort_by(fn {_id, label} -> String.downcase(label) end)
+
+    filter_chips = base_filter_chips ++ dynamic_provider_chips
+    recommendations = ModelRecommendations.current()
+
     assigns =
       assigns
       |> assign(:rows, rows)
       |> assign(:filtered_rows, filtered_rows)
       |> assign(:filter_chips, filter_chips)
+      |> assign(:recommendations_updated_at, recommendations.updated_at)
       |> assign(:default_roles, default_roles)
       |> assign(:work_states, work_states)
       |> assign(:system_states, system_states)
@@ -958,13 +1072,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
       |> assign(:trimmed_search, String.trim(assigns.search || ""))
 
     ~H"""
-    <div class="flex min-w-0 flex-1 flex-col bg-white">
+    <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
       <header class="shrink-0 border-b border-border">
         <div class="flex h-14 items-center justify-between gap-4 px-6">
           <div class="flex min-w-0 items-baseline gap-3">
             <h1 class="text-[17.5px] font-semibold text-ink">Models</h1>
             <span class="truncate text-[13.5px] text-muted">
-              OpenRouter-first catalog, Preferred list &amp; universal roles
+              Registered providers, Preferred list &amp; universal roles · Recommendations {@recommendations_updated_at}
             </span>
           </div>
           <div class="flex shrink-0 items-center gap-2">
@@ -995,7 +1109,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
         </div>
       </header>
 
-      <div class="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+      <div id="models-page-scroll" class="min-h-0 flex-1 overflow-y-auto px-6 py-6">
         <div class="max-w-[960px]">
           <section
             :if={@missing_openrouter?}
@@ -1451,9 +1565,21 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                     <td class="px-2.5 py-2">
                       <div class="flex flex-wrap items-center gap-1.5">
                         <%= cond do %>
+                          <% row.missing_key? -> %>
+                            <button
+                              type="button"
+                              phx-click="open_accounts"
+                              class="inline-flex items-center whitespace-nowrap rounded-badge bg-caution-bg px-2 py-0.5 text-[12px] font-medium text-caution-fg hover:underline"
+                            >
+                              Needs API key → Accounts
+                            </button>
                           <% row.unavailable? -> %>
                             <span
-                              title="Unavailable for Builder/Reviewer"
+                              title={
+                                if Map.get(row, :utility_supported?, false),
+                                  do: "Ready for Chat, Utility & System roles (Builder/Reviewer uses OpenRouter)",
+                                  else: "Unavailable for Builder/Reviewer"
+                              }
                               class="inline-flex items-center whitespace-nowrap rounded-badge bg-surface px-2 py-0.5 text-[12px] font-medium text-muted"
                             >
                               Chat / Plan only
@@ -1466,14 +1592,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                             <span class="inline-flex items-center whitespace-nowrap rounded-badge bg-caution-bg px-2 py-0.5 text-[12px] font-medium text-caution-fg">
                               Not in current list
                             </span>
-                          <% row.missing_key? -> %>
-                            <button
-                              type="button"
-                              phx-click="open_accounts"
-                              class="inline-flex items-center whitespace-nowrap rounded-badge bg-caution-bg px-2 py-0.5 text-[12px] font-medium text-caution-fg hover:underline"
-                            >
-                              Needs API key → Accounts
-                            </button>
                           <% true -> %>
                             <span class="inline-flex items-center whitespace-nowrap rounded-badge bg-pine-bg px-2 py-0.5 text-[12px] font-medium text-pine-fg">
                               Ready
@@ -1591,13 +1709,28 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     starred =
       preferred_models
       |> Enum.reject(&ModelPreferences.cli_key?/1)
-      |> Enum.reject(fn key -> role == :utility and not UtilityModel.supported_model?(key) end)
+      |> Enum.reject(fn key ->
+        role in [:utility, :decision, :vision, :judgement] and not UtilityModel.supported_model?(key)
+      end)
       |> Enum.reject(fn key -> Enum.any?(standard, &(&1.value == key)) end)
       |> Enum.map(fn key ->
         option_for_value(role, key, catalog, pref_set, [], current_value)
       end)
 
-    options = Enum.uniq_by(standard ++ starred, & &1.value)
+    role_curated =
+      if role == :vision do
+        vision_default = Models.default_vision_model()
+
+        if Enum.any?(standard ++ starred, &(&1.value == vision_default)) do
+          []
+        else
+          [option_for_value(role, vision_default, catalog, pref_set, [], current_value)]
+        end
+      else
+        []
+      end
+
+    options = Enum.uniq_by(standard ++ role_curated ++ starred, & &1.value)
 
     if current_value != nil and not Enum.any?(options, &(&1.value == current_value)) do
       options ++ [current_opt]
