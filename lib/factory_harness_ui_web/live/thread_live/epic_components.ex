@@ -26,10 +26,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
     <nav
       id="left-sidebar"
       aria-label="Workspace epics"
-      class="left-sidebar flex shrink-0 flex-col overflow-y-auto bg-dark-card pb-4 text-[14px] text-dark-ink [&_:focus-visible]:outline-dark-pine-text"
+      class="left-sidebar flex shrink-0 flex-col overflow-y-auto border-r border-border bg-canvas pb-4 text-[14px] text-ink"
     >
-      <div class="flex h-14 shrink-0 items-center justify-between border-b border-dark-border pl-4 pr-2">
-        <span class="truncate text-[15px] font-semibold text-dark-ink" title={@workspace.name}>
+      <div class="flex h-14 shrink-0 items-center justify-between border-b border-border pl-4 pr-2">
+        <span
+          class="truncate font-display text-[15.5px] font-semibold tracking-[-0.02em] text-ink"
+          title={@workspace.name}
+        >
           {@workspace.name}
         </span>
         <button
@@ -37,7 +40,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
           phx-click="open_new_epic_modal"
           aria-label="New epic"
           title="New epic"
-          class="flex h-8 w-8 shrink-0 items-center justify-center rounded-control hover:bg-dark-border"
+          class="flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-border bg-white text-ink shadow-xs transition-colors hover:bg-surface-2"
         >
           <.plus_icon />
         </button>
@@ -47,10 +50,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
         <li>
           <.link
             patch={~p"/workspaces/#{@workspace.id}"}
-            class="flex h-8 items-center justify-between rounded-control px-2.5 text-[13.5px] font-medium text-dark-muted hover:bg-dark-border hover:text-dark-ink"
+            class="flex h-8 items-center justify-between rounded-control px-2.5 text-[13.5px] font-medium text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
           >
             <span>All threads</span>
-            <span class="font-mono text-[11.5px]">{length(@threads)}</span>
+            <span class="font-mono text-[11.5px] text-muted">{length(@threads)}</span>
           </.link>
         </li>
         <li>
@@ -58,16 +61,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
             patch={~p"/workspaces/#{@workspace.id}/epics"}
             aria-current={if @view_mode == :epics, do: "page", else: nil}
             class={[
-              "flex h-8 items-center justify-between rounded-control px-2.5 text-[13.5px]",
-              @view_mode == :epics && "bg-pine font-semibold text-white",
-              @view_mode != :epics && "font-medium text-dark-ink hover:bg-dark-border"
+              "flex h-8 items-center justify-between rounded-control px-2.5 text-[13.5px] transition-colors",
+              @view_mode == :epics &&
+                "border border-pine-border bg-pine-bg font-semibold text-pine-fg",
+              @view_mode != :epics && "font-medium text-ink-2 hover:bg-surface-2 hover:text-ink"
             ]}
           >
             <span>Epics</span>
             <span class={[
               "rounded-pill px-1.5 font-mono text-[11.5px]",
-              @view_mode == :epics && "bg-white/15 text-white",
-              @view_mode != :epics && "text-dark-muted"
+              @view_mode == :epics && "bg-white text-pine-fg",
+              @view_mode != :epics && "text-muted"
             ]}>
               {length(@epic_rollups)}
             </span>
@@ -75,7 +79,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
         </li>
         <li
           :if={@needs_count > 0}
-          class="flex h-8 items-center justify-between rounded-control px-2.5 text-[13.5px] font-medium text-dark-muted"
+          class="flex h-8 items-center justify-between rounded-control px-2.5 text-[13.5px] font-medium text-muted"
         >
           <span>Needs you</span>
           <span class="rounded-pill bg-caution-bg px-2 text-[11.5px] font-semibold leading-5 text-caution-fg">
@@ -85,7 +89,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
       </ul>
 
       <section :if={@epic_rollups != []} class="mt-5">
-        <h2 class="px-4 pb-1.5 font-mono text-[11.5px] text-dark-muted">Epic labels</h2>
+        <h2 class="px-4 pb-1.5 text-[12px] font-semibold text-muted">Epic labels</h2>
         <ul class="space-y-1 px-2">
           <li :for={r <- @epic_rollups}>
             <% active? = @view_mode == :epic and @active_epic_slug == r.epic.slug %>
@@ -95,9 +99,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
               aria-current={if active?, do: "page", else: nil}
               class={[
                 "flex flex-col rounded-control px-2.5 py-1.5 transition-colors",
-                active? && "bg-pine text-white",
-                !active? && shipped? && "text-dark-muted hover:bg-dark-border hover:text-dark-ink",
-                !active? && !shipped? && "text-dark-ink hover:bg-dark-border"
+                active? && "border border-pine-border bg-pine-bg text-pine-fg",
+                !active? && shipped? && "text-muted hover:bg-surface-2 hover:text-ink",
+                !active? && !shipped? && "text-ink-2 hover:bg-surface-2 hover:text-ink"
               ]}
             >
               <span class="flex items-center justify-between gap-2 text-[13.5px] font-semibold leading-snug">
@@ -110,16 +114,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
                   <% shipped? -> %>
                     <span class={[
                       "shrink-0 rounded-pill px-1.5 text-[11px] font-medium leading-5",
-                      active? && "bg-white/20 text-white",
-                      !active? && "bg-[#162F2A] text-dark-pine-text"
+                      active? && "bg-white text-pine-fg",
+                      !active? && "bg-pine-bg text-pine-fg"
                     ]}>
                       Shipped
                     </span>
                   <% r.specs_total_count > 0 -> %>
                     <span class={[
                       "shrink-0 font-mono text-[11px]",
-                      active? && "text-white/90",
-                      !active? && "text-dark-pine-text"
+                      active? && "text-pine-fg",
+                      !active? && "text-pine-fg"
                     ]}>
                       {r.specs_merged_count}/{r.specs_total_count}
                     </span>
@@ -128,8 +132,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
               </span>
               <span class={[
                 "mt-0.5 font-mono text-[11px]",
-                active? && "text-white/85",
-                !active? && "text-dark-muted"
+                active? && "text-pine-fg/75",
+                !active? && "text-muted"
               ]}>
                 {r.specs_merged_count}/{r.specs_total_count} specs · {r.total_threads} {if r.total_threads ==
                                                                                              1,

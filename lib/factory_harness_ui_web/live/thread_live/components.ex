@@ -455,7 +455,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     """
   end
 
-  # --- Left Dark-Graphite Workspace Rail (w-14 bg-dark) ---
+  # --- Left Borderless Cool Mist Workspace Rail (w-14 bg-surface) ---
 
   attr :workspaces, :list, required: true
   attr :active_workspace, :map, default: nil
@@ -469,18 +469,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     ~H"""
     <nav
       aria-label="Workspaces"
-      class="flex w-14 shrink-0 flex-col items-center bg-dark py-3 text-dark-ink [&_:focus-visible]:outline-dark-pine-text"
+      class="flex w-14 shrink-0 flex-col items-center border-r border-border bg-surface py-3 text-ink"
     >
       <.link
         patch={~p"/"}
         aria-label="PathGuided Assembly Line (PAL) home"
         title="PathGuided Assembly Line (PAL)"
-        class="mb-4 rounded-[8px] transition-opacity hover:opacity-90"
+        class="mb-4 rounded-[9px] shadow-[0_2px_6px_rgba(25,100,86,0.18)] transition-opacity hover:opacity-90"
       >
         <.brand_mark />
       </.link>
 
-      <ul class="flex flex-col gap-2.5">
+      <ul class="flex flex-col gap-2">
         <li :for={ws <- @workspaces} class="relative">
           <% active? =
             (@view_mode != :accounts and @active_workspace) && @active_workspace.id == ws.id %>
@@ -490,10 +490,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             aria-current={if active?, do: "true", else: nil}
             title={ws.name}
             class={[
-              "flex h-10 w-10 items-center justify-center rounded-control font-mono text-[13.5px] font-semibold transition-colors",
-              active? && "bg-white text-ink",
+              "flex h-9 w-9 items-center justify-center rounded-control font-mono text-[13px] font-semibold transition-colors",
+              active? && "border border-pine-border bg-white text-pine-fg shadow-xs",
               !active? &&
-                "border border-dark-border bg-dark-card text-dark-muted hover:text-dark-ink"
+                "border border-border bg-white/70 text-muted hover:bg-surface-2 hover:text-ink"
             ]}
           >
             {Helpers.monogram(ws.name)}
@@ -506,7 +506,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         phx-click="open_workspace_modal"
         aria-label="Add workspace"
         title="Add workspace"
-        class="mt-2.5 flex h-10 w-10 items-center justify-center rounded-control text-dark-muted hover:bg-dark-card hover:text-dark-ink"
+        class="mt-2 flex h-9 w-9 items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-ink"
       >
         <.plus_icon />
       </button>
@@ -518,7 +518,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           navigate={~p"/workspaces/#{@active_workspace.id}/design-systems"}
           aria-label="Design systems"
           title="Design systems"
-          class="flex h-10 w-10 items-center justify-center rounded-control text-dark-muted hover:bg-dark-card hover:text-dark-ink"
+          class="flex h-9 w-9 items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-ink"
         >
           <.icon name="hero-swatch" class="size-5" />
         </.link>
@@ -530,16 +530,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           aria-current={if @view_mode in [:epics, :epic], do: "page", else: nil}
           title="Epics"
           class={[
-            "relative flex h-10 w-10 items-center justify-center rounded-control transition-colors",
-            @view_mode in [:epics, :epic] && "bg-pine text-white",
+            "relative flex h-9 w-9 items-center justify-center rounded-control transition-colors",
+            @view_mode in [:epics, :epic] && "border border-border bg-white text-pine-fg shadow-xs",
             @view_mode not in [:epics, :epic] &&
-              "text-dark-muted hover:bg-dark-card hover:text-dark-ink"
+              "text-muted hover:bg-surface-2 hover:text-ink"
           ]}
         >
           <.epics_icon />
           <span
             :if={@epics_count > 0}
-            class="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-pill bg-dark-card px-1 font-mono text-[10px] font-semibold text-dark-pine-text ring-1 ring-dark-border"
+            class="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-pill bg-white px-1 font-mono text-[10px] font-semibold text-pine-fg ring-1 ring-border"
           >
             {@epics_count}
           </span>
@@ -548,14 +548,22 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         <.link
           :if={@active_workspace}
           patch={Helpers.models_path(@active_workspace, @active_thread)}
-          aria-label={if @freshness_count > 0, do: "Models (#{@freshness_count} updates available)", else: "Models"}
+          aria-label={
+            if @freshness_count > 0,
+              do: "Models (#{@freshness_count} updates available)",
+              else: "Models"
+          }
           aria-current={if @view_mode == :models, do: "page", else: nil}
-          title={if @freshness_count > 0, do: "Models · #{@freshness_count} model update(s) available", else: "Models"}
+          title={
+            if @freshness_count > 0,
+              do: "Models · #{@freshness_count} model update(s) available",
+              else: "Models"
+          }
           class={[
-            "relative flex h-10 w-10 items-center justify-center rounded-control transition-colors",
-            @view_mode == :models && "bg-pine text-white",
+            "relative flex h-9 w-9 items-center justify-center rounded-control transition-colors",
+            @view_mode == :models && "border border-border bg-white text-pine-fg shadow-xs",
             @view_mode != :models &&
-              "text-dark-muted hover:bg-dark-card hover:text-dark-ink"
+              "text-muted hover:bg-surface-2 hover:text-ink"
           ]}
         >
           <.models_icon />
@@ -575,10 +583,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           aria-current={if @view_mode == :accounts, do: "page", else: nil}
           title="Accounts & credentials"
           class={[
-            "flex h-10 w-10 items-center justify-center rounded-control transition-colors",
-            @view_mode == :accounts && "bg-pine text-white",
+            "flex h-9 w-9 items-center justify-center rounded-control transition-colors",
+            @view_mode == :accounts && "border border-border bg-white text-pine-fg shadow-xs",
             @view_mode != :accounts &&
-              "text-dark-muted hover:bg-dark-card hover:text-dark-ink"
+              "text-muted hover:bg-surface-2 hover:text-ink"
           ]}
         >
           <.gear_icon />
@@ -588,7 +596,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           <span
             aria-label={"Signed in via local GitHub as @#{@github_user.login}"}
             title={"@#{@github_user.login}"}
-            class="flex h-9 w-9 items-center justify-center rounded-control border border-dark-border bg-dark-card font-mono text-[12px] font-semibold text-dark-pine-text"
+            class="flex h-9 w-9 items-center justify-center rounded-control border border-border bg-white font-display text-[12.5px] font-semibold text-pine-fg shadow-xs"
           >
             {Helpers.monogram(@github_user.login)}
           </span>
@@ -596,7 +604,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           <span
             aria-label="Local mode (GitHub CLI not signed in)"
             title="Local mode"
-            class="flex h-9 w-9 items-center justify-center rounded-control border border-dark-border bg-dark-card font-mono text-[11.5px] font-semibold text-dark-muted"
+            class="flex h-9 w-9 items-center justify-center rounded-control border border-border bg-white font-mono text-[11.5px] font-semibold text-muted shadow-xs"
           >
             LO
           </span>
@@ -669,7 +677,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     """
   end
 
-  # --- Dark-Graphite Flat Thread Sidebar (resizable bg-dark-card) ---
+  # --- Borderless Cool Mist Thread Sidebar (resizable bg-canvas) ---
 
   attr :workspace, :map, required: true
   attr :threads, :list, required: true
@@ -732,10 +740,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     <nav
       id="left-sidebar"
       aria-label="Threads"
-      class="left-sidebar flex shrink-0 flex-col overflow-y-auto bg-dark-card pb-4 text-[14.5px] text-dark-ink [&_:focus-visible]:outline-dark-pine-text"
+      class="left-sidebar flex shrink-0 flex-col overflow-y-auto border-r border-border bg-canvas pb-4 text-[14px] text-ink"
     >
-      <div class="flex h-14 shrink-0 items-center justify-between border-b border-dark-border pl-4 pr-2">
-        <span class="truncate text-[15.5px] font-semibold text-dark-ink" title={@workspace.name}>
+      <div class="flex h-14 shrink-0 items-center justify-between border-b border-border pl-4 pr-2">
+        <span
+          class="truncate font-display text-[15.5px] font-semibold tracking-[-0.02em] text-ink"
+          title={@workspace.name}
+        >
           {@workspace.name}
         </span>
         <button
@@ -744,8 +755,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           aria-label="New spec thread"
           title="New thread"
           class={[
-            "flex h-8 w-8 shrink-0 items-center justify-center rounded-control hover:bg-dark-border",
-            @view_mode == :new_thread && "bg-dark-border text-white"
+            "flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-border bg-white text-ink shadow-xs transition-colors hover:bg-surface-2",
+            @view_mode == :new_thread && "border-pine-border bg-pine-bg text-pine-fg"
           ]}
         >
           <.plus_icon />
@@ -757,24 +768,31 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           <.link
             id="sidebar-general-link"
             patch={~p"/workspaces/#{@workspace.id}/general"}
-            aria-current={if @active_thread && @active_thread.thread_type == "general" && @view_mode == :thread, do: "page", else: nil}
+            aria-current={
+              if @active_thread && @active_thread.thread_type == "general" && @view_mode == :thread,
+                do: "page",
+                else: nil
+            }
             class={[
-              "mx-2 flex h-8 w-[calc(100%-1rem)] items-center justify-between rounded-control px-2.5 text-[14px] font-semibold hover:bg-dark-border",
-              @active_thread && @active_thread.thread_type == "general" && @view_mode == :thread && "bg-pine text-white"
+              "mx-2 flex h-8 w-[calc(100%-1rem)] items-center justify-between rounded-control px-2.5 text-[13.5px] font-medium transition-colors",
+              @active_thread && @active_thread.thread_type == "general" && @view_mode == :thread &&
+                "border border-pine-border bg-pine-bg font-semibold text-pine-fg",
+              !(@active_thread && @active_thread.thread_type == "general" && @view_mode == :thread) &&
+                "text-ink-2 hover:bg-surface-2 hover:text-ink"
             ]}
           >
-            <span class="font-mono text-[13.5px]"># general</span>
-            <span class="font-mono text-[11px] opacity-80">Plan</span>
+            <span class="font-mono text-[13px]"># general</span>
+            <span class="font-mono text-[11px] text-muted">Plan</span>
           </.link>
         </li>
         <li>
           <.link
             id="sidebar-epics-link"
             patch={~p"/workspaces/#{@workspace.id}/epics"}
-            class="mx-2 flex h-8 w-[calc(100%-1rem)] items-center justify-between rounded-control px-2.5 text-[14px] font-medium hover:bg-dark-border"
+            class="mx-2 flex h-8 w-[calc(100%-1rem)] items-center justify-between rounded-control px-2.5 text-[13.5px] font-medium text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
           >
             <span>Epics</span>
-            <span class="font-mono text-[12px] text-dark-muted">{@epics_count}</span>
+            <span class="font-mono text-[12px] text-muted">{@epics_count}</span>
           </.link>
         </li>
         <li>
@@ -783,12 +801,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             patch={~p"/workspaces/#{@workspace.id}/environment"}
             aria-current={if @view_mode == :environment, do: "page", else: nil}
             class={[
-              "mx-2 flex h-8 w-[calc(100%-1rem)] items-center justify-between rounded-control px-2.5 text-[14px] font-medium hover:bg-dark-border",
-              @view_mode == :environment && "bg-dark-border text-white"
+              "mx-2 flex h-8 w-[calc(100%-1rem)] items-center justify-between rounded-control px-2.5 text-[13.5px] font-medium transition-colors",
+              @view_mode == :environment &&
+                "border border-pine-border bg-pine-bg font-semibold text-pine-fg",
+              @view_mode != :environment && "text-ink-2 hover:bg-surface-2 hover:text-ink"
             ]}
           >
             <span>Environment</span>
-            <span class="font-mono text-[11px] text-dark-muted">Container</span>
+            <span class="font-mono text-[11px] text-muted">Container</span>
           </.link>
         </li>
         <li>
@@ -797,8 +817,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             phx-click="open_search"
             aria-current={if @view_mode == :search, do: "page", else: nil}
             class={[
-              "mx-2 flex h-8 w-[calc(100%-1rem)] items-center justify-between rounded-control px-2.5 text-[14px] font-medium hover:bg-dark-border",
-              @view_mode == :search && "bg-dark-border text-white"
+              "mx-2 flex h-8 w-[calc(100%-1rem)] items-center justify-between rounded-control px-2.5 text-[13.5px] font-medium transition-colors",
+              @view_mode == :search &&
+                "border border-pine-border bg-pine-bg font-semibold text-pine-fg",
+              @view_mode != :search && "text-ink-2 hover:bg-surface-2 hover:text-ink"
             ]}
           >
             <span>Search</span>
@@ -811,8 +833,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             phx-value-view={mode}
             aria-current={if @view_mode == mode, do: "page", else: nil}
             class={[
-              "mx-2 flex h-8 w-[calc(100%-1rem)] items-center justify-between rounded-control px-2.5 text-[14px] font-medium hover:bg-dark-border",
-              @view_mode == mode && "bg-dark-border text-white"
+              "mx-2 flex h-8 w-[calc(100%-1rem)] items-center justify-between rounded-control px-2.5 text-[13.5px] font-medium transition-colors",
+              @view_mode == mode && "border border-pine-border bg-pine-bg font-semibold text-pine-fg",
+              @view_mode != mode && "text-ink-2 hover:bg-surface-2 hover:text-ink"
             ]}
           >
             <span>{label}</span>
@@ -824,40 +847,41 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             phx-click="toggle_needs_filter"
             aria-pressed={to_string(@needs_filter)}
             class={[
-              "mx-2 flex h-8 w-[calc(100%-1rem)] items-center justify-between rounded-control px-2.5 text-[14px] font-medium hover:bg-dark-border",
-              @needs_filter && "bg-dark-border text-white"
+              "mx-2 flex h-8 w-[calc(100%-1rem)] items-center justify-between rounded-control px-2.5 text-[13.5px] font-medium transition-colors",
+              @needs_filter && "border border-pine-border bg-pine-bg font-semibold text-pine-fg",
+              !@needs_filter && "text-ink-2 hover:bg-surface-2 hover:text-ink"
             ]}
           >
             <span>Needs you</span>
             <span
               :if={@needs_count > 0}
               id="sidebar-needs-count"
-              class="rounded-pill bg-caution-bg px-2 text-[12.5px] font-semibold leading-5 text-caution-fg"
+              class="rounded-pill bg-caution-bg px-2 text-[12px] font-semibold leading-5 text-caution-fg"
             >
               {@needs_count}
             </span>
             <span
               :if={@needs_count == 0}
               id="sidebar-needs-count"
-              class="font-mono text-[12.5px] text-dark-muted"
+              class="font-mono text-[12px] text-muted"
             >
               0
             </span>
           </button>
         </li>
-        <li class="mx-2 flex h-8 w-[calc(100%-1rem)] items-center justify-between rounded-control px-2.5 text-[14px] font-medium text-dark-muted">
+        <li class="mx-2 flex h-8 w-[calc(100%-1rem)] items-center justify-between rounded-control px-2.5 text-[13.5px] font-medium text-muted">
           <span>Working</span>
           <span
             :if={@working_count > 0}
             id="sidebar-working-count"
-            class="rounded-pill bg-[#162F2A] px-2 text-[12.5px] font-semibold leading-5 text-dark-pine-text"
+            class="rounded-pill bg-pine-bg px-2 text-[12px] font-semibold leading-5 text-pine-fg"
           >
             {@working_count}
           </span>
           <span
             :if={@working_count == 0}
             id="sidebar-working-count"
-            class="font-mono text-[12.5px] text-dark-muted"
+            class="font-mono text-[12px] text-muted"
           >
             0
           </span>
@@ -869,7 +893,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         id="thread-type-filter-bar"
         role="group"
         aria-label="Filter threads by type"
-        class="mx-2 mt-3 flex items-center gap-0.5 rounded-control bg-dark p-0.5"
+        class="mx-2 mt-3 flex items-center gap-0.5 rounded-control border border-border bg-surface p-0.5"
       >
         <button
           :for={
@@ -885,9 +909,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           phx-value-type={val}
           aria-pressed={to_string(@type_filter == val)}
           class={[
-            "flex-1 whitespace-nowrap rounded-control px-1.5 py-1 text-center text-[11.5px] font-medium",
-            @type_filter == val && "bg-dark-border text-white",
-            @type_filter != val && "text-dark-muted hover:bg-dark-border/60 hover:text-dark-ink"
+            "flex-1 whitespace-nowrap rounded-[6px] px-1.5 py-1 text-center text-[11.5px] font-medium transition-colors",
+            @type_filter == val && "bg-white font-semibold text-ink shadow-xs",
+            @type_filter != val && "text-muted hover:text-ink"
           ]}
         >
           {label}
@@ -896,19 +920,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
 
       <%= if @threads == [] do %>
         <section class="mt-5 px-4">
-          <h3 class="pb-1.5 font-mono text-[12px] text-dark-muted">Active threads</h3>
-          <p class="text-[13.5px] leading-snug text-dark-muted">
+          <h3 class="pb-1.5 text-[12px] font-semibold text-muted">Active threads</h3>
+          <p class="text-[13px] leading-snug text-muted">
             No threads yet. Start one with the plus button above.
           </p>
         </section>
       <% else %>
         <section class="mt-4">
-          <h3 class="px-4 pb-1.5 font-mono text-[12px] text-dark-muted">
+          <h3 class="px-4 pb-1.5 text-[12px] font-semibold text-muted">
             {@section_heading}
           </h3>
           <p
             :if={@visible_active == []}
-            class="px-4 text-[13px] text-dark-muted"
+            class="px-4 text-[13px] text-muted"
           >
             {if @needs_filter,
               do: "Nothing waiting on you right now.",
@@ -924,18 +948,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 patch={~p"/workspaces/#{@workspace.id}/threads/#{t.id}"}
                 aria-current={if current?, do: "page", else: nil}
                 class={[
-                  "mx-2 flex flex-col rounded-control px-2.5 py-1.5 -outline-offset-2",
-                  current? && "bg-pine text-white",
-                  !current? && "text-dark-ink hover:bg-dark-border"
+                  "mx-2 flex flex-col rounded-control px-2.5 py-1.5 -outline-offset-2 transition-colors",
+                  current? && "border border-pine-border bg-pine-bg text-pine-fg",
+                  !current? && "text-ink-2 hover:bg-surface-2 hover:text-ink"
                 ]}
               >
-                <span class="flex items-center gap-1.5 text-[14px] font-semibold leading-snug">
+                <span class="flex items-center gap-1.5 text-[13.5px] font-semibold leading-snug">
                   <span
                     class={[
                       "shrink-0",
-                      current? && "text-white/90",
-                      !current? && t_type == "research" && "text-dark-pine-text",
-                      !current? && t_type != "research" && "text-dark-muted"
+                      current? && "text-pine-fg/80",
+                      !current? && t_type == "research" && "text-pine-fg",
+                      !current? && t_type != "research" && "text-muted"
                     ]}
                     title={"#{Helpers.thread_type_label(t_type)} thread"}
                   >
@@ -952,8 +976,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                   <% else %>
                     <span class={[
                       "ml-auto shrink-0 whitespace-nowrap text-[11.5px]",
-                      current? && "text-white/90",
-                      !current? && "text-dark-muted"
+                      current? && "text-pine-fg/80",
+                      !current? && "text-muted"
                     ]}>
                       {Helpers.thread_type_label(t_type)}
                     </span>
@@ -961,8 +985,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 </span>
                 <span class={[
                   "mt-0.5 truncate pl-5 font-mono text-[11.5px]",
-                  current? && "text-white/85",
-                  !current? && "text-dark-muted"
+                  current? && "text-pine-fg/75",
+                  !current? && "text-muted"
                 ]}>
                   <%= if source_slug do %>
                     ← {source_slug}
@@ -981,7 +1005,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           :if={@finished_threads != [] and not @needs_filter and @type_filter in ["all", "spec"]}
           class="mt-5"
         >
-          <h3 class="px-4 pb-1.5 font-mono text-[12px] text-dark-muted">Finished</h3>
+          <h3 class="px-4 pb-1.5 text-[12px] font-semibold text-muted">Finished</h3>
           <ul class="space-y-1">
             <li :for={t <- @finished_threads}>
               <% current? = (@view_mode == :thread and @active_thread) && @active_thread.id == t.id %>
@@ -989,12 +1013,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 patch={~p"/workspaces/#{@workspace.id}/threads/#{t.id}"}
                 aria-current={if current?, do: "page", else: nil}
                 class={[
-                  "mx-2 flex flex-col rounded-control px-2.5 py-1.5 -outline-offset-2",
-                  current? && "bg-pine text-white",
-                  !current? && "text-dark-muted hover:bg-dark-border hover:text-dark-ink"
+                  "mx-2 flex flex-col rounded-control px-2.5 py-1.5 -outline-offset-2 transition-colors",
+                  current? && "border border-pine-border bg-pine-bg text-pine-fg",
+                  !current? && "text-muted hover:bg-surface-2 hover:text-ink"
                 ]}
               >
-                <span class="flex items-center gap-1.5 text-[14px] font-medium leading-snug">
+                <span class="flex items-center gap-1.5 text-[13.5px] font-medium leading-snug">
                   <span class="shrink-0 opacity-80" title="Spec thread">
                     <ThreadTypeComponents.thread_type_icon type="spec" />
                   </span>
@@ -1005,8 +1029,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 </span>
                 <span class={[
                   "mt-0.5 truncate pl-5 font-mono text-[11.5px]",
-                  current? && "text-white/85",
-                  !current? && "text-dark-muted"
+                  current? && "text-pine-fg/75",
+                  !current? && "text-muted"
                 ]}>
                   {Helpers.repo_basename(t.repo_path)}{if t.pr_number,
                     do: " · ##{t.pr_number}",
@@ -1018,22 +1042,25 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         </section>
       <% end %>
 
-      <section :if={@archived_threads != []} class="mt-5 border-t border-dark-border/70 pt-3">
+      <section :if={@archived_threads != []} class="mt-5 border-t border-border pt-3">
         <button
           id="toggle-archived-threads"
           type="button"
           phx-click="toggle_archived_threads"
           aria-expanded={to_string(@show_archived_threads)}
-          class="flex w-full items-center justify-between px-4 pb-1.5 font-mono text-[12px] text-dark-muted hover:text-dark-ink"
+          class="flex w-full items-center justify-between px-4 pb-1.5 text-[12px] font-medium text-muted hover:text-ink"
         >
           <span>Archived ({length(@archived_threads)})</span>
           <span>{if @show_archived_threads, do: "Hide", else: "Show"}</span>
         </button>
         <ul :if={@show_archived_threads} id="archived-threads-list" class="space-y-1">
-          <li :for={t <- @archived_threads} class="mx-2 flex items-center gap-1 rounded-control px-2 py-1 text-dark-muted hover:bg-dark-border">
+          <li
+            :for={t <- @archived_threads}
+            class="mx-2 flex items-center gap-1 rounded-control px-2 py-1 text-muted hover:bg-surface-2"
+          >
             <.link
               patch={~p"/workspaces/#{@workspace.id}/threads/#{t.id}"}
-              class="min-w-0 flex-1 truncate text-[13.5px] hover:text-dark-ink"
+              class="min-w-0 flex-1 truncate text-[13px] hover:text-ink"
             >
               #{t.slug}
             </.link>
@@ -1041,7 +1068,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               type="button"
               phx-click="unarchive_thread"
               phx-value-id={t.id}
-              class="shrink-0 rounded-badge px-1.5 py-0.5 text-[11.5px] font-medium text-dark-pine-text hover:underline"
+              class="shrink-0 rounded-badge px-1.5 py-0.5 text-[11.5px] font-medium text-pine-fg hover:underline"
             >
               Restore
             </button>
@@ -2699,7 +2726,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           <time class="text-[12.5px] font-normal tabular-nums text-muted">
             {Helpers.format_time(@message.inserted_at)}
           </time>
-          <span :if={@message.edited_at != nil and is_nil(@message.deleted_at)} class="text-[12px] font-normal text-muted">
+          <span
+            :if={@message.edited_at != nil and is_nil(@message.deleted_at)}
+            class="text-[12px] font-normal text-muted"
+          >
             (edited)
           </span>
           <span
@@ -2777,283 +2807,314 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             </form>
           <% else %>
             <%= case @message.kind do %>
-          <% "spec_card" -> %>
-            <p :if={@message.body != ""} class="mt-0.5 text-[14.5px] leading-[1.5] text-ink-2">
-              {@message.body}
-            </p>
-            <.spec_document_card
-              thread={@thread}
-              spec_content={@spec_content}
-              spec_files={@spec_files}
-              spec_ready?={@spec_ready?}
-              planner_active?={@planner_active?}
-              sidebar_mode={@sidebar_mode}
-              sidebar_file={@sidebar_file}
-              primary_cta={@primary_cta}
-            />
-          <% "decision" -> %>
-            <.decision_card
-              message={@message}
-              latest_run={@latest_run}
-              thread={@thread}
-              primary_cta={@primary_cta}
-            />
-          <% "result" -> %>
-            <.result_card
-              message={@message}
-              thread={@thread}
-              latest_run={@latest_run}
-              latest_result_id={@latest_result_id}
-              checkout_info={@checkout_info}
-              run_active?={@run_active?}
-              planner_active?={@planner_active?}
-              verification_active?={@verification_active?}
-              has_verification?={Map.has_key?(@verifications_by_run_id, @message.metadata["run_id"])}
-              primary_cta={@primary_cta}
-              pr_form_open={@pr_form_open}
-              pr_form={@pr_form}
-              drafting_pr_copy?={@drafting_pr_copy?}
-              utility_model_label={@utility_model_label}
-            />
-          <% "verification" -> %>
-            <VerificationComponents.verification_card
-              message={@message}
-              thread={@thread}
-              verification={
-                Map.get(@verifications_by_id, (@message.metadata || %{})["verification_id"])
-              }
-              latest_verification_id={@latest_verification_id}
-              latest_run={@latest_run}
-              latest_result_id={@latest_result_id}
-              run_active?={@run_active?}
-              planner_active?={@planner_active?}
-              verification_active?={@verification_active?}
-              primary_cta={@primary_cta}
-              pr_form_open={@verification_pr_form_open}
-              pr_form={@pr_form}
-              drafting_pr_copy?={@drafting_pr_copy?}
-              utility_model_label={@utility_model_label}
-              now={@now}
-            />
-          <% "pr" -> %>
-            <.pr_opened_card message={@message} thread={@thread} />
-          <% "action_proposal" -> %>
-            <% proposal = @message.metadata || %{} %>
-            <% status = proposal["proposal_status"] || "pending" %>
-            <% plan = @latest_run && @verifications_by_run_id[@latest_run.id] %>
-            <div
-              id={"action-proposal-#{@message.id}"}
-              class="mt-1.5 max-w-[640px] rounded-panel border border-pine-border bg-canvas p-3.5"
-            >
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="font-mono text-[11.5px] font-semibold uppercase tracking-wide text-pine-fg">
-                  Decision Router · {proposal["kind"] || "action"}
-                </span>
-                <span
-                  :if={proposal["repo_alias"]}
-                  class="rounded-badge bg-surface-2 px-1.5 py-0.5 font-mono text-[11.5px] text-ink-2"
+              <% "spec_card" -> %>
+                <p :if={@message.body != ""} class="mt-0.5 text-[14.5px] leading-[1.5] text-ink-2">
+                  {@message.body}
+                </p>
+                <.spec_document_card
+                  thread={@thread}
+                  spec_content={@spec_content}
+                  spec_files={@spec_files}
+                  spec_ready?={@spec_ready?}
+                  planner_active?={@planner_active?}
+                  sidebar_mode={@sidebar_mode}
+                  sidebar_file={@sidebar_file}
+                  primary_cta={@primary_cta}
+                />
+              <% "decision" -> %>
+                <.decision_card
+                  message={@message}
+                  latest_run={@latest_run}
+                  thread={@thread}
+                  primary_cta={@primary_cta}
+                />
+              <% "result" -> %>
+                <.result_card
+                  message={@message}
+                  thread={@thread}
+                  latest_run={@latest_run}
+                  latest_result_id={@latest_result_id}
+                  checkout_info={@checkout_info}
+                  run_active?={@run_active?}
+                  planner_active?={@planner_active?}
+                  verification_active?={@verification_active?}
+                  has_verification?={
+                    Map.has_key?(@verifications_by_run_id, @message.metadata["run_id"])
+                  }
+                  primary_cta={@primary_cta}
+                  pr_form_open={@pr_form_open}
+                  pr_form={@pr_form}
+                  drafting_pr_copy?={@drafting_pr_copy?}
+                  utility_model_label={@utility_model_label}
+                />
+              <% "verification" -> %>
+                <VerificationComponents.verification_card
+                  message={@message}
+                  thread={@thread}
+                  verification={
+                    Map.get(@verifications_by_id, (@message.metadata || %{})["verification_id"])
+                  }
+                  latest_verification_id={@latest_verification_id}
+                  latest_run={@latest_run}
+                  latest_result_id={@latest_result_id}
+                  run_active?={@run_active?}
+                  planner_active?={@planner_active?}
+                  verification_active?={@verification_active?}
+                  primary_cta={@primary_cta}
+                  pr_form_open={@verification_pr_form_open}
+                  pr_form={@pr_form}
+                  drafting_pr_copy?={@drafting_pr_copy?}
+                  utility_model_label={@utility_model_label}
+                  now={@now}
+                />
+              <% "pr" -> %>
+                <.pr_opened_card message={@message} thread={@thread} />
+              <% "action_proposal" -> %>
+                <% proposal = @message.metadata || %{} %>
+                <% status = proposal["proposal_status"] || "pending" %>
+                <% plan = @latest_run && @verifications_by_run_id[@latest_run.id] %>
+                <div
+                  id={"action-proposal-#{@message.id}"}
+                  class="mt-1.5 max-w-[640px] rounded-panel border border-pine-border bg-canvas p-3.5"
                 >
-                  @{proposal["repo_alias"]}
-                </span>
-              </div>
-              <p class="mt-1 text-[14.5px] font-semibold text-ink">{proposal["title"] || @message.body}</p>
-              <p :if={is_binary(proposal["summary"]) and proposal["summary"] != ""} class="mt-0.5 text-[13.5px] text-ink-2">
-                {proposal["summary"]}
-              </p>
-              <%= cond do %>
-                <% status == "accepted" -> %>
-                  <div class="mt-2.5 flex items-center gap-2 text-[13px] text-pine-fg">
-                    <span class="font-semibold">
-                      {case proposal["started_action"] || proposal["kind"] do
-                        "start_run" -> "Build started"
-                        "plan_verification" -> "Verification planning started"
-                        "run_verification" -> "Verification started"
-                        "archive_thread" -> "Channel archived"
-                        _ -> "Created"
-                      end}
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="font-mono text-[11.5px] font-semibold uppercase tracking-wide text-pine-fg">
+                      Decision Router · {proposal["kind"] || "action"}
                     </span>
-                    <.link
-                      :if={is_integer(proposal["created_thread_id"])}
-                      patch={~p"/workspaces/#{@thread.workspace_id}/threads/#{proposal["created_thread_id"]}"}
-                      class="font-mono font-semibold underline"
+                    <span
+                      :if={proposal["repo_alias"]}
+                      class="rounded-badge bg-surface-2 px-1.5 py-0.5 font-mono text-[11.5px] text-ink-2"
                     >
-                      Open #{proposal["created_slug"]} →
-                    </.link>
-                    <.link
-                      :if={is_binary(proposal["created_epic_slug"])}
-                      patch={~p"/workspaces/#{@thread.workspace_id}/epics/#{proposal["created_epic_slug"]}"}
-                      class="font-mono font-semibold underline"
-                    >
-                      Open epic →
-                    </.link>
+                      @{proposal["repo_alias"]}
+                    </span>
                   </div>
-                <% status == "dispatching" -> %>
-                  <p class="mt-2 text-[12.5px] text-muted">Starting…</p>
-                <% status == "dismissed" -> %>
-                  <p class="mt-2 text-[12.5px] italic text-muted">Dismissed</p>
-                <% true -> %>
-                  <div class="mt-3 flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      phx-click="accept_action_proposal"
-                      phx-value-run_id={@latest_run && @latest_run.id}
-                      phx-value-verification_id={plan && plan.id}
-                      phx-value-id={@message.id}
-                      class="inline-flex h-8 items-center rounded-control bg-cta px-3 text-[13px] font-semibold text-white hover:bg-cta-hover"
-                    >
-                      {case proposal["kind"] do
-                        "create_design" -> "Create design thread"
-                        "create_epic" -> "Create epic"
-                        "edit_todo" -> "Stage todo.md update"
-                        "edit_containerfile" -> "Stage Containerfile update"
-                        "start_run" -> "Start build run"
-                        "run_verification" -> if(plan, do: "Run verification", else: "Plan verification")
-                        "archive_thread" -> "Archive channel"
-                        _ -> "Create spec thread"
-                      end}
-                    </button>
-                    <button
+                  <p class="mt-1 text-[14.5px] font-semibold text-ink">
+                    {proposal["title"] || @message.body}
+                  </p>
+                  <p
+                    :if={is_binary(proposal["summary"]) and proposal["summary"] != ""}
+                    class="mt-0.5 text-[13.5px] text-ink-2"
+                  >
+                    {proposal["summary"]}
+                  </p>
+                  <%= cond do %>
+                    <% status == "accepted" -> %>
+                      <div class="mt-2.5 flex items-center gap-2 text-[13px] text-pine-fg">
+                        <span class="font-semibold">
+                          {case proposal["started_action"] || proposal["kind"] do
+                            "start_run" -> "Build started"
+                            "plan_verification" -> "Verification planning started"
+                            "run_verification" -> "Verification started"
+                            "archive_thread" -> "Channel archived"
+                            _ -> "Created"
+                          end}
+                        </span>
+                        <.link
+                          :if={is_integer(proposal["created_thread_id"])}
+                          patch={
+                            ~p"/workspaces/#{@thread.workspace_id}/threads/#{proposal["created_thread_id"]}"
+                          }
+                          class="font-mono font-semibold underline"
+                        >
+                          Open #{proposal["created_slug"]} →
+                        </.link>
+                        <.link
+                          :if={is_binary(proposal["created_epic_slug"])}
+                          patch={
+                            ~p"/workspaces/#{@thread.workspace_id}/epics/#{proposal["created_epic_slug"]}"
+                          }
+                          class="font-mono font-semibold underline"
+                        >
+                          Open epic →
+                        </.link>
+                      </div>
+                    <% status == "dispatching" -> %>
+                      <p class="mt-2 text-[12.5px] text-muted">Starting…</p>
+                    <% status == "dismissed" -> %>
+                      <p class="mt-2 text-[12.5px] italic text-muted">Dismissed</p>
+                    <% true -> %>
+                      <div class="mt-3 flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          phx-click="accept_action_proposal"
+                          phx-value-run_id={@latest_run && @latest_run.id}
+                          phx-value-verification_id={plan && plan.id}
+                          phx-value-id={@message.id}
+                          class="inline-flex h-8 items-center rounded-control bg-cta px-3 text-[13px] font-semibold text-white hover:bg-cta-hover"
+                        >
+                          {case proposal["kind"] do
+                            "create_design" ->
+                              "Create design thread"
+
+                            "create_epic" ->
+                              "Create epic"
+
+                            "edit_todo" ->
+                              "Stage todo.md update"
+
+                            "edit_containerfile" ->
+                              "Stage Containerfile update"
+
+                            "start_run" ->
+                              "Start build run"
+
+                            "run_verification" ->
+                              if(plan, do: "Run verification", else: "Plan verification")
+
+                            "archive_thread" ->
+                              "Archive channel"
+
+                            _ ->
+                              "Create spec thread"
+                          end}
+                        </button>
+                        <button
+                          :if={
+                            proposal["kind"] not in [
+                              "edit_todo",
+                              "edit_containerfile",
+                              "start_run",
+                              "run_verification",
+                              "archive_thread"
+                            ]
+                          }
+                          type="button"
+                          phx-click="customize_action_proposal"
+                          phx-value-id={@message.id}
+                          class="inline-flex h-8 items-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-medium text-ink hover:bg-surface"
+                        >
+                          Customize…
+                        </button>
+                        <button
+                          type="button"
+                          phx-click="dismiss_action_proposal"
+                          phx-value-id={@message.id}
+                          class="inline-flex h-8 items-center rounded-control px-2.5 text-[13px] font-medium text-muted hover:bg-surface hover:text-ink"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                  <% end %>
+                </div>
+              <% "error" -> %>
+                <div
+                  role="alert"
+                  class="mt-1.5 max-w-[640px] rounded-control border border-error-border bg-error-bg px-3.5 py-2.5 text-[14px] text-error-fg"
+                >
+                  {@message.body}
+                </div>
+              <% "progress" -> %>
+                <%= if Helpers.spec_lifecycle_card?(@message) do %>
+                  <.spec_lifecycle_card message={@message} spec_files={@spec_files} />
+                <% else %>
+                  <div class="mt-0.5 text-[14px] leading-[1.5] text-ink-2">
+                    <p>{@message.body}</p>
+                    <details
                       :if={
-                        proposal["kind"] not in [
-                          "edit_todo",
-                          "edit_containerfile",
-                          "start_run",
-                          "run_verification",
-                          "archive_thread"
-                        ]
+                        is_binary(@message.metadata["details"]) and @message.metadata["details"] != ""
                       }
-                      type="button"
-                      phx-click="customize_action_proposal"
-                      phx-value-id={@message.id}
-                      class="inline-flex h-8 items-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-medium text-ink hover:bg-surface"
+                      class="mt-1 text-[13px] text-muted"
                     >
-                      Customize…
-                    </button>
+                      <summary class="cursor-pointer font-semibold text-pine hover:underline">
+                        View step details
+                      </summary>
+                      <pre class="mt-1.5 overflow-x-auto rounded-control border border-border bg-canvas p-2.5 font-mono text-[12px] text-ink-2">{@message.metadata["details"]}</pre>
+                    </details>
+                  </div>
+                <% end %>
+              <% _ -> %>
+                <%= if @message.kind == "chat" do %>
+                  <div class="mt-0.5 text-[14.5px] leading-[1.5] text-ink-2">
+                    <RunThreadComponents.chat_body message={@message} />
+                  </div>
+                  <% refs =
+                    case (@message.metadata || %{})["references"] do
+                      map when is_map(map) -> map
+                      _ -> %{}
+                    end %>
+                  <div
+                    :if={
+                      Enum.any?(
+                        [refs["repos"] || [], refs["threads"] || [], refs["skills"] || []],
+                        &(&1 != [])
+                      )
+                    }
+                    class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px]"
+                  >
+                    <span
+                      :for={repo <- refs["repos"] || []}
+                      class="inline-flex items-center rounded-badge border border-border bg-surface px-1.5 py-0.5 font-mono text-ink-2"
+                    >
+                      @{repo}
+                    </span>
+                    <span
+                      :for={slug <- refs["threads"] || []}
+                      class="inline-flex items-center rounded-badge border border-pine-border bg-pine-bg px-1.5 py-0.5 font-mono text-pine-fg"
+                    >
+                      #{slug}
+                    </span>
+                    <span
+                      :for={skill <- refs["skills"] || []}
+                      class="inline-flex items-center rounded-badge border border-caution-border bg-caution-bg px-1.5 py-0.5 font-mono text-caution-fg"
+                    >
+                      /{skill}
+                    </span>
+                  </div>
+                  <div
+                    :if={
+                      is_list((@message.metadata || %{})["recalled_sources"]) and
+                        @message.metadata["recalled_sources"] != []
+                    }
+                    class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-muted"
+                  >
+                    <span class="font-medium">Recalled via RAG:</span>
+                    <span
+                      :for={src <- Enum.take(@message.metadata["recalled_sources"], 4)}
+                      class="rounded-badge bg-surface px-1.5 py-0.5 font-mono text-ink-2"
+                    >
+                      {src}
+                    </span>
+                  </div>
+                  <div
+                    :if={(@message.metadata || %{})["router_disposition"] == "stay_quiet"}
+                    class="mt-1.5 flex items-center gap-2 text-[12px] text-muted"
+                  >
+                    <span>AI stayed quiet ({@message.metadata["router_reason"] || "comment/discussion"}).</span>
                     <button
                       type="button"
-                      phx-click="dismiss_action_proposal"
+                      phx-click="ask_ai_reply"
                       phx-value-id={@message.id}
-                      class="inline-flex h-8 items-center rounded-control px-2.5 text-[13px] font-medium text-muted hover:bg-surface hover:text-ink"
+                      class="font-semibold text-pine hover:underline"
                     >
-                      Dismiss
+                      Ask AI to reply
                     </button>
                   </div>
-              <% end %>
-            </div>
-          <% "error" -> %>
-            <div
-              role="alert"
-              class="mt-1.5 max-w-[640px] rounded-control border border-error-border bg-error-bg px-3.5 py-2.5 text-[14px] text-error-fg"
-            >
-              {@message.body}
-            </div>
-          <% "progress" -> %>
-            <%= if Helpers.spec_lifecycle_card?(@message) do %>
-              <.spec_lifecycle_card message={@message} spec_files={@spec_files} />
-            <% else %>
-              <div class="mt-0.5 text-[14px] leading-[1.5] text-ink-2">
-                <p>{@message.body}</p>
-                <details
-                  :if={is_binary(@message.metadata["details"]) and @message.metadata["details"] != ""}
-                  class="mt-1 text-[13px] text-muted"
-                >
-                  <summary class="cursor-pointer font-semibold text-pine hover:underline">
-                    View step details
-                  </summary>
-                  <pre class="mt-1.5 overflow-x-auto rounded-control border border-border bg-canvas p-2.5 font-mono text-[12px] text-ink-2">{@message.metadata["details"]}</pre>
-                </details>
-              </div>
-            <% end %>
-          <% _ -> %>
-            <%= if @message.kind == "chat" do %>
-              <div class="mt-0.5 text-[14.5px] leading-[1.5] text-ink-2">
-                <RunThreadComponents.chat_body message={@message} />
-              </div>
-              <% refs =
-                case (@message.metadata || %{})["references"] do
-                  map when is_map(map) -> map
-                  _ -> %{}
-                end %>
-              <div
-                :if={
-                  Enum.any?(
-                    [refs["repos"] || [], refs["threads"] || [], refs["skills"] || []],
-                    &(&1 != [])
-                  )
-                }
-                class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px]"
-              >
-                <span
-                  :for={repo <- refs["repos"] || []}
-                  class="inline-flex items-center rounded-badge border border-border bg-surface px-1.5 py-0.5 font-mono text-ink-2"
-                >
-                  @{repo}
-                </span>
-                <span
-                  :for={slug <- refs["threads"] || []}
-                  class="inline-flex items-center rounded-badge border border-pine-border bg-pine-bg px-1.5 py-0.5 font-mono text-pine-fg"
-                >
-                  #{slug}
-                </span>
-                <span
-                  :for={skill <- refs["skills"] || []}
-                  class="inline-flex items-center rounded-badge border border-caution-border bg-caution-bg px-1.5 py-0.5 font-mono text-caution-fg"
-                >
-                  /{skill}
-                </span>
-              </div>
-              <div
-                :if={is_list((@message.metadata || %{})["recalled_sources"]) and @message.metadata["recalled_sources"] != []}
-                class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-muted"
-              >
-                <span class="font-medium">Recalled via RAG:</span>
-                <span
-                  :for={src <- Enum.take(@message.metadata["recalled_sources"], 4)}
-                  class="rounded-badge bg-surface px-1.5 py-0.5 font-mono text-ink-2"
-                >
-                  {src}
-                </span>
-              </div>
-              <div
-                :if={(@message.metadata || %{})["router_disposition"] == "stay_quiet"}
-                class="mt-1.5 flex items-center gap-2 text-[12px] text-muted"
-              >
-                <span>AI stayed quiet ({@message.metadata["router_reason"] || "comment/discussion"}).</span>
-                <button
-                  type="button"
-                  phx-click="ask_ai_reply"
-                  phx-value-id={@message.id}
-                  class="font-semibold text-pine hover:underline"
-                >
-                  Ask AI to reply
-                </button>
-              </div>
-              <.readback message={@message} />
-              <.link
-                :if={
-                  is_map(@message.metadata) and @message.metadata["event"] == "handoff" and
-                    is_integer(@message.metadata["spawned_thread_id"])
-                }
-                patch={
-                  ~p"/workspaces/#{@thread.workspace_id}/threads/#{@message.metadata["spawned_thread_id"]}"
-                }
-                class="mt-2 inline-flex h-7 items-center gap-1.5 rounded-pill border border-pine-border bg-pine-bg px-2.5 text-[12px] font-semibold text-pine-fg hover:underline"
-              >
-                Open #{@message.metadata["spawned_slug"]} →
-              </.link>
-              <ThreadTypeComponents.research_message_actions
-                :if={Helpers.research_thread?(@thread) and @message.role == "planner"}
-                message={@message}
-                thread={@thread}
-              />
-            <% else %>
-              <div
-                class="mt-0.5 whitespace-pre-wrap text-[14.5px] leading-[1.5] text-ink-2"
-                phx-no-format
-              >{@message.body}</div>
+                  <.readback message={@message} />
+                  <.link
+                    :if={
+                      is_map(@message.metadata) and @message.metadata["event"] == "handoff" and
+                        is_integer(@message.metadata["spawned_thread_id"])
+                    }
+                    patch={
+                      ~p"/workspaces/#{@thread.workspace_id}/threads/#{@message.metadata["spawned_thread_id"]}"
+                    }
+                    class="mt-2 inline-flex h-7 items-center gap-1.5 rounded-pill border border-pine-border bg-pine-bg px-2.5 text-[12px] font-semibold text-pine-fg hover:underline"
+                  >
+                    Open #{@message.metadata["spawned_slug"]} →
+                  </.link>
+                  <ThreadTypeComponents.research_message_actions
+                    :if={Helpers.research_thread?(@thread) and @message.role == "planner"}
+                    message={@message}
+                    thread={@thread}
+                  />
+                <% else %>
+                  <div
+                    class="mt-0.5 whitespace-pre-wrap text-[14.5px] leading-[1.5] text-ink-2"
+                    phx-no-format
+                  >{@message.body}</div>
+                <% end %>
             <% end %>
           <% end %>
-        <% end %>
         <% end %>
         <div
           :if={@attachments != [] and is_nil(@message.deleted_at)}
@@ -3940,7 +4001,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               <% @composer_mode == :build -> %>
                 Start Factory Harness build
               <% true -> %>
-                Message ##{@thread.slug} · <span class="font-mono text-[11.5px]">@</span> models/repos/people · <span class="font-mono text-[11.5px]">#</span> channels · <span class="font-mono text-[11.5px]">/</span> skills
+                Message ##{@thread.slug} · <span class="font-mono text-[11.5px]">@</span>
+                models/repos/people · <span class="font-mono text-[11.5px]">#</span>
+                channels · <span class="font-mono text-[11.5px]">/</span> skills
             <% end %>
           </label>
           <div class="flex items-center gap-1">
@@ -4004,7 +4067,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           data-catalog={@composer_catalog_json}
           class="relative"
         >
-          <div id={"chat-composer-tiptap-mount-#{@thread.id}"} data-tiptap-mount phx-update="ignore"></div>
+          <div id={"chat-composer-tiptap-mount-#{@thread.id}"} data-tiptap-mount phx-update="ignore">
+          </div>
           <input id="thread-composer-entities" type="hidden" name="composer[entities]" value="[]" />
           <textarea
             id="thread-composer"
@@ -4023,7 +4087,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 Routes to <b class="font-semibold text-ink">Conversation</b>
                 <span class="text-muted">
                   ({Helpers.model_display_name(
-                    @thread.conversation_model || FactoryHarnessUi.Workspaces.effective_conversation_model(@workspace)
+                    @thread.conversation_model ||
+                      FactoryHarnessUi.Workspaces.effective_conversation_model(@workspace)
                   )})
                 </span>
               </span>

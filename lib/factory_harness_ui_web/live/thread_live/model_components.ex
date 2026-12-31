@@ -66,7 +66,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
 
   def offered_value(:conversation, key), do: key
 
-  def offered_value(role, key) when role in [:builder, :reviewer, :utility, :decision, :vision, :judgement] do
+  def offered_value(role, key)
+      when role in [:builder, :reviewer, :utility, :decision, :vision, :judgement] do
     if ModelPreferences.cli_key?(key), do: nil, else: key
   end
 
@@ -78,7 +79,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
       role in [:builder, :reviewer] and not Models.harness_supported?(value, catalog) ->
         %{available?: false, reason: :unavailable}
 
-      role in [:utility, :decision, :vision, :judgement] and not UtilityModel.supported_model?(value) ->
+      role in [:utility, :decision, :vision, :judgement] and
+          not UtilityModel.supported_model?(value) ->
         %{available?: false, reason: :unavailable}
 
       role == :conversation ->
@@ -422,13 +424,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
   defp connected_provider_set(credential_statuses, catalog) do
     from_creds =
       (credential_statuses || [])
-      |> Enum.filter(fn s -> Map.get(s, :connected) == true or Map.get(s, "connected") == true end)
-      |> Enum.map(fn s -> normalize_provider_id(Map.get(s, :provider) || Map.get(s, "provider")) end)
+      |> Enum.filter(fn s ->
+        Map.get(s, :connected) == true or Map.get(s, "connected") == true
+      end)
+      |> Enum.map(fn s ->
+        normalize_provider_id(Map.get(s, :provider) || Map.get(s, "provider"))
+      end)
 
     from_catalog =
       catalog
       |> ModelCatalog.registered_providers()
-      |> Enum.filter(fn {_id, entry} -> entry.connected and Map.get(entry, :has_api_key?, true) end)
+      |> Enum.filter(fn {_id, entry} ->
+        entry.connected and Map.get(entry, :has_api_key?, true)
+      end)
       |> Enum.map(fn {id, _} -> normalize_provider_id(id) end)
 
     MapSet.new(from_creds ++ from_catalog)
@@ -476,7 +484,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     end
   end
 
-  defp format_context(n) when is_integer(n) and n >= 1_000_000, do: "#{Float.round(n / 1_000_000, 1)}M ctx"
+  defp format_context(n) when is_integer(n) and n >= 1_000_000,
+    do: "#{Float.round(n / 1_000_000, 1)}M ctx"
+
   defp format_context(n) when is_integer(n) and n >= 1_000, do: "#{div(n, 1_000)}k ctx"
   defp format_context(_), do: nil
 
@@ -920,11 +930,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     <nav
       id="left-sidebar"
       aria-label="Local configuration"
-      class="left-sidebar flex shrink-0 flex-col overflow-y-auto bg-dark-card pb-4 text-[14.5px] text-dark-ink [&_:focus-visible]:outline-dark-pine-text"
+      class="left-sidebar flex shrink-0 flex-col overflow-y-auto border-r border-border bg-canvas pb-4 text-[14px] text-ink"
     >
-      <div class="flex h-14 shrink-0 items-center justify-between border-b border-dark-border pl-4 pr-3">
-        <h2 class="text-[16px] font-semibold">Local setup</h2>
-        <.link patch={@back_path} class="text-[13px] font-medium text-dark-pine-text hover:underline">
+      <div class="flex h-14 shrink-0 items-center justify-between border-b border-border pl-4 pr-3">
+        <h2 class="font-display text-[15.5px] font-semibold tracking-[-0.02em] text-ink">
+          Local setup
+        </h2>
+        <.link patch={@back_path} class="text-[13px] font-medium text-pine-fg hover:underline">
           Back
         </.link>
       </div>
@@ -933,10 +945,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
           <.link
             patch={models_path(@workspace, @active_thread)}
             aria-current="page"
-            class="mx-2 flex min-h-9 flex-col justify-center rounded-control bg-pine px-2.5 py-1.5 font-semibold text-white"
+            class="mx-2 flex min-h-9 flex-col justify-center rounded-control border border-pine-border bg-pine-bg px-2.5 py-1.5 font-semibold text-pine-fg"
           >
             <span class="text-[14px] leading-tight">Models</span>
-            <span class="text-[12px] font-normal text-white/85">
+            <span class="text-[12px] font-normal text-pine-fg/80">
               {length(@preferred_models)} preferred · 4 defaults
             </span>
           </.link>
@@ -945,27 +957,27 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
           <button
             type="button"
             phx-click="open_accounts"
-            class="mx-2 flex min-h-9 w-[calc(100%-1rem)] flex-col justify-center rounded-control px-2.5 py-1.5 text-left text-dark-ink hover:bg-dark-border"
+            class="mx-2 flex min-h-9 w-[calc(100%-1rem)] flex-col justify-center rounded-control px-2.5 py-1.5 text-left text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
           >
             <span class="text-[14px] leading-tight">Accounts &amp; keys</span>
-            <span class="text-[12px] text-dark-muted">OpenRouter, SubQ, CLIs</span>
+            <span class="text-[12px] text-muted">OpenRouter, SubQ, CLIs</span>
           </button>
         </li>
         <li>
           <.link
             patch={@back_path}
-            class="mx-2 flex min-h-9 flex-col justify-center rounded-control px-2.5 py-1.5 text-dark-ink hover:bg-dark-border"
+            class="mx-2 flex min-h-9 flex-col justify-center rounded-control px-2.5 py-1.5 text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
           >
             <span class="text-[14px] leading-tight">Workspace</span>
-            <span class="text-[12px] text-dark-muted">
+            <span class="text-[12px] text-muted">
               {@workspace.name} · {length(@workspace.repo_paths)} repos
             </span>
           </.link>
         </li>
         <li>
           <span class="mx-2 flex min-h-9 flex-col justify-center px-2.5 py-1.5">
-            <span class="text-[14px] leading-tight">GitHub identity</span>
-            <span class="text-[12px] text-dark-muted">
+            <span class="text-[14px] leading-tight text-ink">GitHub identity</span>
+            <span class="text-[12px] text-muted">
               {if @github_user.authenticated and @github_user.login,
                 do: "@" <> @github_user.login <> " · local gh",
                 else: "Local mode"}
@@ -1057,7 +1069,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
 
     dynamic_provider_chips =
       rows
-      |> Enum.filter(&(&1.kind == :workhorse and &1.harness_id not in ["openrouter", "opencode_go"]))
+      |> Enum.filter(
+        &(&1.kind == :workhorse and &1.harness_id not in ["openrouter", "opencode_go"])
+      )
       |> Enum.group_by(& &1.harness_id)
       |> Enum.map(fn {prov_id, prov_rows} ->
         first = hd(prov_rows)
@@ -1128,7 +1142,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
           >
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p class="font-semibold text-ink">Connect an OpenRouter account to unlock the full workflow</p>
+                <p class="font-semibold text-ink">
+                  Connect an OpenRouter account to unlock the full workflow
+                </p>
                 <p class="mt-0.5 text-ink-2">
                   Assembly Line routes conversations, decision checks, image analysis, and workhorse builds through OpenRouter (or low-cost flat-rate gateways like OpenCode Go).
                 </p>
@@ -1151,7 +1167,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p class="font-semibold text-ink">
-                  {length(@freshness_alerts)} preferred or default {if length(@freshness_alerts) == 1, do: "model needs", else: "models need"} attention
+                  {length(@freshness_alerts)} preferred or default {if length(@freshness_alerts) == 1,
+                    do: "model needs",
+                    else: "models need"} attention
                 </p>
                 <p class="mt-0.5 text-ink-2">
                   Background freshness checks detected outdated or delisted models in your catalog.
@@ -1509,7 +1527,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                 aria-pressed={to_string(@models_filter == value)}
                 class={[
                   "inline-flex h-8 items-center rounded-control border px-2.5 text-[12.5px] font-medium transition-colors",
-                  @models_filter == value && "border-pine-border bg-pine-bg font-semibold text-pine-fg",
+                  @models_filter == value &&
+                    "border-pine-border bg-pine-bg font-semibold text-pine-fg",
                   @models_filter != value && "border-border bg-white text-ink-2 hover:bg-surface"
                 ]}
               >
@@ -1584,7 +1603,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                       </div>
                       <div class="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[11.5px] text-muted">
                         <span class="max-w-[220px] truncate" title={row.id}>{row.id}</span>
-                        <span :if={ctx = format_context(Map.get(row, :context_length))} class="whitespace-nowrap text-ink-2">
+                        <span
+                          :if={ctx = format_context(Map.get(row, :context_length))}
+                          class="whitespace-nowrap text-ink-2"
+                        >
                           · {ctx}
                         </span>
                         <span
@@ -1603,7 +1625,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                     </th>
                     <td class="px-2.5 py-2 font-mono text-[12px] text-ink-2 whitespace-nowrap">
                       <div>{row.harness_name}</div>
-                      <div :if={price = format_price(Map.get(row, :pricing_per_1m))} class="text-[11px] text-muted tabular-nums">
+                      <div
+                        :if={price = format_price(Map.get(row, :pricing_per_1m))}
+                        class="text-[11px] text-muted tabular-nums"
+                      >
                         {price} / 1M
                       </div>
                     </td>
@@ -1632,12 +1657,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                             <span
                               title={
                                 if Map.get(row, :utility_supported?, false),
-                                  do: "Ready for Chat, Utility & System roles (Builder/Reviewer uses OpenRouter)",
+                                  do:
+                                    "Ready for Chat, Utility & System roles (Builder/Reviewer uses OpenRouter)",
                                   else: "Unavailable for Builder/Reviewer"
                               }
                               class="inline-flex items-center whitespace-nowrap rounded-badge bg-surface px-2 py-0.5 text-[12px] font-medium text-muted"
                             >
-                              {if row.utility_supported?, do: "Chat / Utility only", else: "Unavailable"}
+                              {if row.utility_supported?,
+                                do: "Chat / Utility only",
+                                else: "Unavailable"}
                             </span>
                           <% row.not_installed? -> %>
                             <span class="inline-flex items-center whitespace-nowrap rounded-badge bg-surface px-2 py-0.5 text-[12px] font-medium text-muted">
@@ -1715,7 +1743,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     """
   end
 
-  defp workspace_model(workspace, :conversation), do: Workspaces.effective_conversation_model(workspace)
+  defp workspace_model(workspace, :conversation),
+    do: Workspaces.effective_conversation_model(workspace)
+
   defp workspace_model(workspace, :planner), do: workspace.default_planner
   defp workspace_model(workspace, :builder), do: workspace.default_builder
   defp workspace_model(workspace, :reviewer), do: workspace.default_reviewer
@@ -1724,7 +1754,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
   defp workspace_model(workspace, :judgement), do: Workspaces.effective_judgement_model(workspace)
   defp workspace_model(workspace, :utility), do: Workspaces.effective_utility_model(workspace)
 
-  defp workspace_level(workspace, :conversation), do: Workspaces.effective_conversation_reasoning(workspace)
+  defp workspace_level(workspace, :conversation),
+    do: Workspaces.effective_conversation_reasoning(workspace)
+
   defp workspace_level(workspace, :planner), do: workspace.default_planner_reasoning
   defp workspace_level(workspace, :builder), do: workspace.default_builder_reasoning
   defp workspace_level(workspace, :reviewer), do: workspace.default_reviewer_reasoning
@@ -1744,9 +1776,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
   defp role_sublabel(:planner), do: "Specs, design & deep scouting"
   defp role_sublabel(:builder), do: "Code implementation & PRs"
   defp role_sublabel(:reviewer), do: "Isolated diff & spec review"
-  defp role_sublabel(:decision), do: "Fast routing & judgment (reply vs. quiet, proposals, triage)"
+
+  defp role_sublabel(:decision),
+    do: "Fast routing & judgment (reply vs. quiet, proposals, triage)"
+
   defp role_sublabel(:vision), do: "Attachment & screenshot analysis"
-  defp role_sublabel(:judgement), do: "Fast routing & judgment (reply vs. quiet, proposals, triage)"
+
+  defp role_sublabel(:judgement),
+    do: "Fast routing & judgment (reply vs. quiet, proposals, triage)"
+
   defp role_sublabel(:utility), do: "Handoff briefs & PR copy"
 
   defp default_workhorse_options(:decision, current_value, catalog, preferred_models) do
@@ -1784,7 +1822,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
         option_for_value(:decision, key, catalog, pref_set, [], current_value)
       end)
 
-    options = Enum.uniq_by(curated_decisions ++ catalog_decisions ++ starred_fallbacks, & &1.value)
+    options =
+      Enum.uniq_by(curated_decisions ++ catalog_decisions ++ starred_fallbacks, & &1.value)
 
     if current_value != nil and not Enum.any?(options, &(&1.value == current_value)) do
       options ++ [current_opt]
@@ -1879,7 +1918,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
 
     current_value =
       if role == :conversation,
-        do: thread.conversation_model || Workspaces.effective_conversation_model(assigns.workspace),
+        do:
+          thread.conversation_model || Workspaces.effective_conversation_model(assigns.workspace),
         else: Map.get(thread, role)
 
     level_field = Reasoning.reasoning_field(role)
