@@ -4,7 +4,7 @@ defmodule FactoryHarnessUi.Threads.Proposal do
   alias FactoryHarnessUi.Sync.DocBridge
   alias FactoryHarnessUi.Threads.{Message, Thread}
 
-  @supported_kinds ~w(create_design create_spec create_epic edit_todo edit_containerfile)
+  @supported_kinds ~w(create_design create_spec create_epic edit_todo edit_containerfile start_run run_verification archive_thread)
 
   def pending(%Thread{} = thread, id) do
     with true <- DocBridge.writable?(Workspaces.get_workspace(thread.workspace_id)),
@@ -38,6 +38,30 @@ defmodule FactoryHarnessUi.Threads.Proposal do
         kind when kind in ["edit_todo", "edit_containerfile"] ->
           instruction = present(meta["summary"]) || present(meta["title"])
           stage_document(thread, id, workspace, meta, instruction)
+
+        "archive_thread" ->
+          transact(thread, id, fn msg ->
+            with true <- msg.metadata == meta,
+                 {:ok, archived} <- Threads.archive_thread(thread),
+                 {:ok, _} <- update(msg, %{"proposal_status" => "accepted"}) do
+              {:ok, %{kind: :archive_thread, thread: archived, title: archived.title}}
+            else
+              false -> {:error, :invalid_proposal}
+              error -> error
+            end
+          end)
+
+        kind when kind in ["start_run", "run_verification"] ->
+          transact(thread, id, fn msg ->
+            with true <- msg.metadata == meta,
+                 true <- thread.thread_type == "spec",
+                 {:ok, _} <- update(msg, %{"proposal_status" => "accepted"}) do
+              {:ok, %{kind: String.to_existing_atom(kind), title: thread.title}}
+            else
+              false -> {:error, :invalid_proposal}
+              error -> error
+            end
+          end)
 
         kind ->
           transact(thread, id, fn msg ->

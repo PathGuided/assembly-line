@@ -468,6 +468,111 @@ defmodule FactoryHarnessUi.ModelsPageFixesTest do
                  directives,
                  workspace
                )
+
+      # Thread-type guard: start_run is proposed in a spec thread, never in #general
+      start_run_answers = %{
+        "stay_quiet" => %{"type" => "noul", "noul" => 0.05},
+        "propose_action" => %{"type" => "noul", "noul" => 0.96},
+        "run_planner" => %{"type" => "noul", "noul" => 0.02},
+        "action_kind" => %{"type" => "choice", "choice" => "start_run", "confidence" => 0.98},
+        "needs_code_search" => %{"type" => "noul", "noul" => 0.04},
+        "needs_workspace_docs" => %{"type" => "noul", "noul" => 0.01},
+        "needs_thread_history" => %{"type" => "noul", "noul" => 0.1}
+      }
+
+      spec_thread = %{slug: "oauth-pkce", thread_type: "spec"}
+      general_thread = %{slug: "general", thread_type: "general"}
+
+      assert {:ok, {:propose_action, %{kind: "start_run"}}, _} =
+               FactoryHarnessUi.Runtime.DecisionRouter.classify_decisions_answers(
+                 start_run_answers,
+                 "kick off the build run",
+                 directives,
+                 workspace,
+                 spec_thread
+               )
+
+      assert {:ok, {:reply, _}, _} =
+               FactoryHarnessUi.Runtime.DecisionRouter.classify_decisions_answers(
+                 start_run_answers,
+                 "kick off the build run",
+                 directives,
+                 workspace,
+                 general_thread
+               )
+    end
+
+    test "ConversationRunner honors DecisionRouter context & tool gates and archive_thread proposal executes only on click",
+         %{conn: conn, workspace: workspace, tmp: tmp} do
+      creds_file = Path.join(tmp, "conv_creds.json")
+
+      cred_opts = [
+        credential_store: {:local_file, creds_file},
+        pi_auth_path: nil,
+        pi_models_path: nil,
+        get_env: fn _ -> nil end
+      ]
+
+      {:ok, :local_file} = Credentials.put_key(:openrouter, "sk-or-test-9999", cred_opts)
+
+      ws_doc_dir = FactoryHarnessUi.WorkspaceDocs.workspace_dir(workspace)
+      on_exit(fn -> File.rm_rf(ws_doc_dir) end)
+      {:ok, _} = FactoryHarnessUi.WorkspaceDocs.write_todo(workspace, "# Todo\n\n- [ ] Ship D1.3 routing\n")
+
+      {:ok, thread} =
+        FactoryHarnessUi.Threads.create_thread(workspace, %{
+          title: "Decision Routing Spec",
+          repo_path: hd(workspace.repo_paths),
+          thread_type: "spec"
+        })
+
+      test_pid = self()
+
+      http_fun = fn _url, _headers, payload, _opts ->
+        send(test_pid, {:conv_payload, payload})
+        {:ok, 200, %{"choices" => [%{"message" => %{"content" => "Found it in todo.md"}}]}}
+      end
+
+      gates = %{enable_tools?: false, include_workspace_docs?: true, include_rag?: false}
+
+      assert {:ok, _msg} =
+               FactoryHarnessUi.Runtime.ConversationRunner.run_turn(
+                 thread,
+                 "What is in our todo.md?",
+                 Keyword.merge(cred_opts,
+                   workspace: workspace,
+                   routing_gates: gates,
+                   http_fun: http_fun,
+                   auto_compact: false
+                 )
+               )
+
+      assert_received {:conv_payload, payload}
+      refute Map.has_key?(payload, "tools")
+      system_msg = hd(payload["messages"])["content"]
+      assert system_msg =~ "Ship D1.3 routing"
+
+      # Proposal-only archive_thread card only archives when explicitly accepted
+      {:ok, prop} =
+        FactoryHarnessUi.Threads.create_message(thread, %{
+          role: "system",
+          author: "Decision Router",
+          kind: "action_proposal",
+          body: "Archive channel",
+          metadata: %{
+            "kind" => "archive_thread",
+            "title" => "Archive channel",
+            "summary" => "PR merged",
+            "proposal_status" => "pending"
+          }
+        })
+
+      {:ok, view, html} = live(conn, ~p"/workspaces/#{workspace.id}/threads/#{thread.id}")
+      assert html =~ "Archive channel"
+      assert is_nil(FactoryHarnessUi.Threads.get_thread!(thread.id).archived_at)
+
+      render_click(view, "accept_action_proposal", %{"id" => to_string(prop.id)})
+      assert FactoryHarnessUi.Threads.get_thread!(thread.id).archived_at != nil
     end
   end
 

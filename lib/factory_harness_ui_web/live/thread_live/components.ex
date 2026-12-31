@@ -2893,11 +2893,22 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                         "create_epic" -> "Create epic"
                         "edit_todo" -> "Stage todo.md update"
                         "edit_containerfile" -> "Stage Containerfile update"
+                        "start_run" -> "Start build run"
+                        "run_verification" -> "Run verification"
+                        "archive_thread" -> "Archive channel"
                         _ -> "Create spec thread"
                       end}
                     </button>
                     <button
-                      :if={proposal["kind"] not in ["edit_todo", "edit_containerfile"]}
+                      :if={
+                        proposal["kind"] not in [
+                          "edit_todo",
+                          "edit_containerfile",
+                          "start_run",
+                          "run_verification",
+                          "archive_thread"
+                        ]
+                      }
                       type="button"
                       phx-click="customize_action_proposal"
                       phx-value-id={@message.id}

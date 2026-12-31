@@ -3585,6 +3585,27 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
           {:noreply, socket}
 
+        %{kind: :archive_thread, thread: archived} ->
+          socket =
+            socket
+            |> assign(:threads, Threads.list_threads(archived.workspace_id))
+            |> assign(
+              :archived_threads,
+              Threads.list_threads(archived.workspace_id, archived: :archived)
+            )
+            |> load_thread_details(archived.id)
+            |> put_flash(:info, "Archived ##{archived.slug}")
+
+          {:noreply, socket}
+
+        %{kind: :start_run} ->
+          socket = load_thread_details(socket, thread.id)
+          do_start_run(socket, [])
+
+        %{kind: :run_verification} ->
+          socket = load_thread_details(socket, thread.id)
+          handle_event("plan_verification", %{}, socket)
+
         _ ->
           socket =
             socket
@@ -6131,7 +6152,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   defp apply_chat_decision(socket, thread, msg, {:reply, data}, _) do
-    start_reply(socket, thread, msg, data.directives, [])
+    opts =
+      case Map.get(data, :routing_gates) do
+        %{} = gates -> [routing_gates: gates]
+        _ -> []
+      end
+
+    start_reply(socket, thread, msg, data.directives, opts)
   end
 
   defp apply_chat_decision(socket, _thread, msg, {:stay_quiet, data}, _) do

@@ -240,7 +240,12 @@ defmodule FactoryHarnessUi.Threads.Compaction do
     recent_ids = MapSet.new(Enum.map(recent_messages, & &1.id))
 
     older_messages = Enum.reject(messages, &MapSet.member?(recent_ids, &1.id))
-    recalled_older = recall_older_messages(thread, older_messages, prompt, opts)
+
+    recalled_older =
+      if Keyword.get(opts, :include_rag, true),
+        do: recall_older_messages(thread, older_messages, prompt, opts),
+        else: []
+
     referenced_threads = recall_referenced_threads(Map.get(directives, :thread_mentions, []))
 
     %{
