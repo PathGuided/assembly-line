@@ -52,6 +52,7 @@ defmodule FactoryHarnessUiWeb.Router do
     post "/auth/pathguided", CloudAuthController, :start, log: false
     get "/auth/callback", CloudAuthController, :callback, log: false
     get "/shared-attachments/:id", SharedAttachmentController, :show, log: false
+    get "/chat-attachments/:id", ChatAttachmentController, :show, log: false
 
     live "/", ThreadLive, :index
     live "/accounts", ThreadLive, :accounts

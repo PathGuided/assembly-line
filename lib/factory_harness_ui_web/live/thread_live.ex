@@ -10,6 +10,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   use FactoryHarnessUiWeb, :live_view
 
   alias FactoryHarnessUi.{
+    ChatAttachments,
     CloudAuth,
     Credentials,
     DesignArtifacts,
@@ -24,7 +25,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     Search,
     SpecFiles,
     Threads,
+    Toolbox,
     UtilityModel,
+    VisionAnalyzer,
     Workspaces
   }
 
@@ -76,6 +79,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:show_archived_threads, false)
       |> assign(:editing_message_id, nil)
       |> assign(:editing_message_body, "")
+      |> assign(:message_attachments, %{})
+      |> assign(:staged_attachments, [])
+      |> allow_upload(:chat_attachments,
+        accept: :any,
+        max_entries: 6,
+        max_file_size: ChatAttachments.max_bytes(),
+        auto_upload: true
+      )
       |> assign(:active_thread, nil)
       |> assign(:messages, [])
       |> assign(:runs, [])
@@ -281,6 +292,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             end
           )
           |> assign(:workspaces, [])
+          |> reset_chat_draft()
           |> assign(:active_workspace, nil)
           |> assign(:threads, [])
           |> assign(:active_thread, nil)
@@ -349,6 +361,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         prev_thread_id = socket.assigns.active_thread && socket.assigns.active_thread.id
         next_thread_id = thread && thread.id
         thread_changed? = prev_thread_id != next_thread_id
+        socket = if thread_changed?, do: reset_chat_draft(socket), else: socket
 
         {view_mode, active_epic_view, epic_tab, epic_not_found?} =
           cond do
@@ -1000,6 +1013,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                               }
                               editing_message_id={@editing_message_id}
                               editing_message_body={@editing_message_body}
+                              attachments={Map.get(@message_attachments, msg.id, [])}
                               latest_verification_id={@latest_verification && @latest_verification.id}
                               verification_active?={@verification_active?}
                               now={@now}
@@ -1096,6 +1110,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                       control_search={@control_search}
                       clamp_notice={@clamp_notice}
                       latest_run={@latest_run}
+                      composer_catalog_json={
+                        Jason.encode!(
+                          Toolbox.autocomplete_catalog(@active_workspace,
+                            preferred_models: @preferred_models,
+                            model_catalog: @model_catalog,
+                            people: composer_people(@active_workspace, @shared_presence, @cloud_account),
+                            threads: @threads ++ @archived_threads
+                          )
+                        )
+                      }
+                      chat_uploads={@uploads.chat_attachments}
+                      staged_attachments={@staged_attachments}
                     />
                   <% else %>
                     <%= if @design_package do %>
@@ -2311,7 +2337,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
     with true <- workspace_writable?(thread),
          {:ok, goal} <- spec_plan_goal(socket, thread) do
-      socket = assign(socket, :composer_body, "")
+      socket = clear_composer(socket)
 
       case runtime_mod().run_planner(thread, goal, mode: mode) do
         {:ok, _pid} ->
@@ -3149,45 +3175,58 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply, assign(socket, :composer_mode, next_mode)}
   end
 
+  def handle_event("cancel_chat_upload", %{"ref" => ref}, socket) do
+    {:noreply, cancel_upload(socket, :chat_attachments, ref)}
+  end
+
+  def handle_event("remove_staged_attachment", %{"id" => id}, socket) do
+    with %Thread{} = thread <- socket.assigns.active_thread,
+         true <- workspace_writable?(thread),
+         {att_id, ""} <- Integer.parse(to_string(id)),
+         %ChatAttachments{thread_id: tid} = att when tid == thread.id <- ChatAttachments.get(att_id),
+         {:ok, _} <- ChatAttachments.delete_staged(att) do
+      staged = ChatAttachments.list_staged_for_thread(thread.id)
+      {:noreply, assign(socket, :staged_attachments, staged)}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
   def handle_event("composer_change", %{"composer" => %{"body" => body}}, socket) do
     {:noreply, socket |> assign(:composer_body, body) |> maybe_share_typing(body)}
   end
 
-  def handle_event("send_message", %{"composer" => %{"body" => raw_body}}, socket) do
-    body = String.trim(raw_body || "")
+  def handle_event("send_message", %{"composer" => composer_params}, socket) do
+    body = String.trim(composer_params["body"] || "")
     thread = socket.assigns.active_thread
+    uploads = socket.assigns.uploads.chat_attachments
+    files? = uploads.entries != [] or socket.assigns.staged_attachments != []
 
     cond do
-      body == "" or is_nil(thread) ->
+      is_nil(thread) or (body == "" and not files?) ->
         {:noreply, socket}
 
       not workspace_writable?(thread) ->
         {:noreply, read_only_notice(socket)}
 
       Helpers.spec_thread?(thread) and socket.assigns.composer_mode == :build ->
-        case start_run_from_composer(socket, thread, body) do
-          {:ok, socket} -> {:noreply, assign(socket, :composer_body, "")}
-          {:error, socket} -> {:noreply, socket}
+        if files? do
+          {:noreply, put_flash(socket, :error, "Remove attachments or switch to Plan to send them.")}
+        else
+          case start_run_from_composer(socket, thread, body) do
+            {:ok, socket} -> {:noreply, clear_composer(socket)}
+            {:error, socket} -> {:noreply, socket}
+          end
         end
+
+      uploads.errors != [] ->
+        {:noreply, put_flash(socket, :error, "Attach up to six files of 24 MB each.")}
+
+      Enum.any?(uploads.entries, &(&1.cancelled? or not &1.done?)) ->
+        {:noreply, put_flash(socket, :error, "Wait for uploads to finish before sending.")}
 
       true ->
-        case save_composer_message(socket, thread, body) do
-          {:ok, _message} ->
-            socket =
-              socket
-              |> assign(:composer_body, "")
-              |> assign(:design_chips, [])
-              |> dispatch_planner_message(
-                thread,
-                DesignStudio.prompt(body, socket.assigns.design_chips)
-              )
-              |> load_thread_details(thread.id)
-
-            {:noreply, socket}
-
-          {:error, _changeset} ->
-            {:noreply, put_flash(socket, :error, "Could not send your message.")}
-        end
+        send_chat_message(socket, thread, body, composer_params)
     end
   end
 
@@ -4607,6 +4646,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply, socket}
   end
 
+  def handle_info({:attachment_analyzed, thread_id, _attachment}, socket) do
+    if match?(%Thread{id: ^thread_id}, socket.assigns.active_thread) do
+      {:noreply, assign(socket, :message_attachments, ChatAttachments.grouped_by_message(thread_id))}
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_info({:thread_deleted, thread_id}, socket) do
     socket = refresh_workspace_threads(socket)
 
@@ -5050,12 +5097,102 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
   defp maybe_scroll_to_pending_target(socket, _thread), do: socket
 
-  defp save_composer_message(socket, thread, body) do
+  defp reset_chat_draft(socket) do
+    socket.assigns.uploads.chat_attachments.entries
+    |> Enum.reject(& &1.cancelled?)
+    |> Enum.reduce(socket, fn entry, acc -> cancel_upload(acc, :chat_attachments, entry.ref) end)
+    |> assign(composer_body: "", staged_attachments: [])
+  end
+
+  defp clear_composer(socket) do
+    socket
+    |> assign(:composer_body, "")
+    |> push_event("composer:clear", %{thread_id: socket.assigns.active_thread.id})
+  end
+
+  defp send_chat_message(socket, thread, body, params) do
+    workspace = socket.assigns.active_workspace
+
+    entities =
+      case Jason.decode(params["entities"] || "[]") do
+        {:ok, list} when is_list(list) -> Enum.filter(list, &is_map/1)
+        _ -> []
+      end
+
+    directives =
+      Toolbox.parse_composer_directives(body, %{"entities" => entities}, workspace,
+        preferred_models: socket.assigns.preferred_models,
+        model_catalog: socket.assigns.model_catalog
+      )
+
+    uploads =
+      consume_uploaded_entries(socket, :chat_attachments, fn %{path: path}, entry ->
+        with {:ok, bytes} <- File.read(path),
+             {:ok, attachment} <-
+               ChatAttachments.store_bytes(workspace, thread, entry.client_name, bytes,
+                 content_type: entry.client_type
+               ) do
+          {:ok, attachment}
+        else
+          _ -> {:postpone, {:failed, entry.client_name}}
+        end
+      end)
+
+    {failed, saved} = Enum.split_with(uploads, &match?({:failed, _}, &1))
+    staged = socket.assigns.staged_attachments ++ saved
+    socket = assign(socket, :staged_attachments, staged)
+
+    with [] <- failed,
+         {:ok, message} <- save_composer_message(socket, thread, body, entities, directives) do
+      {:ok, attached} = ChatAttachments.attach_to_message(Enum.map(staged, & &1.id), message)
+      Enum.each(attached, &VisionAnalyzer.analyze_async/1)
+
+      prompt = DesignStudio.prompt(body, socket.assigns.design_chips)
+
+      {:noreply,
+       socket
+       |> clear_composer()
+       |> assign(:design_chips, [])
+       |> assign(:staged_attachments, [])
+       |> dispatch_planner_message(thread, prompt)
+       |> load_thread_details(thread.id)}
+    else
+      [{:failed, name} | _] ->
+        {:noreply, put_flash(socket, :error, "Could not attach #{name}. Remove it or try again.")}
+
+      {:error, _changeset} ->
+        {:noreply, put_flash(socket, :error, "Could not send your message.")}
+    end
+  end
+
+  defp save_composer_message(socket, thread, body, entities \\ [], directives \\ nil) do
+    metadata =
+      %{}
+      |> then(fn m -> if entities != [], do: Map.put(m, "entities", entities), else: m end)
+      |> then(fn m ->
+        if is_map(directives) do
+          refs =
+            %{
+              "models" => Enum.map(directives.model_mentions, & &1.resolved_key),
+              "repos" => Enum.map(directives.repo_mentions, & &1.alias),
+              "threads" => Enum.map(directives.thread_mentions, & &1.slug),
+              "skills" => Enum.map(directives.skill_directives, & &1.id)
+            }
+
+          if Enum.any?(Map.values(refs), &(&1 != [])),
+            do: Map.put(m, "references", refs),
+            else: m
+        else
+          m
+        end
+      end)
+
     Threads.create_message(thread, %{
       role: "user",
       author: current_user_author(socket),
       kind: "chat",
-      body: body
+      body: body,
+      metadata: metadata
     })
   end
 
@@ -5333,6 +5470,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> DesignStudio.load(thread, design_package)
       |> assign(:design_path_input, thread.design_package_path || "")
       |> assign(:messages, thread.messages)
+      |> assign(:message_attachments, ChatAttachments.grouped_by_message(thread.id))
+      |> assign(:staged_attachments, ChatAttachments.list_staged_for_thread(thread.id))
       |> assign(:runs, thread.runs)
       |> assign(:latest_run, latest_run)
       |> assign(:verifications, verifications)
@@ -6001,6 +6140,23 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
   defp typing_teammates(typing),
     do: typing |> Map.values() |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+
+  defp composer_people(%{sync_mode: "linked"}, presence, account) do
+    current_id = get_in(account, ["user", "id"])
+
+    presence
+    |> Map.values()
+    |> Enum.flat_map(& &1["metas"])
+    |> Enum.filter(fn meta ->
+      meta["user_id"] && meta["user_id"] != current_id && is_binary(meta["name"]) &&
+        meta["name"] != ""
+    end)
+    |> Enum.uniq_by(& &1["user_id"])
+    |> Enum.map(&%{id: &1["user_id"], name: &1["name"]})
+    |> Enum.sort_by(& &1.name)
+  end
+
+  defp composer_people(_, _, _), do: []
 
   defp viewing_teammates(presence, thread, account) do
     user_id = account["user"]["id"]
