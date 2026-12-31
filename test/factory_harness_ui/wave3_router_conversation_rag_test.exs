@@ -128,6 +128,68 @@ defmodule FactoryHarnessUi.Wave3RouterConversationRagTest do
                  Keyword.merge(cred_opts, workspace: workspace, http_fun: proposal_http)
                )
     end
+
+    # mix test --only workspace_edits test/factory_harness_ui/wave3_router_conversation_rag_test.exs
+    @tag :workspace_edits
+    test "the classifier accepts a workspace document action with its edit instructions", ctx do
+      http = fn _, _, _, _ ->
+        completion(
+          ~s({"disposition":"propose_action","action":{"kind":"edit_todo","title":"Billing","summary":"Add billing tests"}})
+        )
+      end
+
+      assert {:propose_action, %{kind: "edit_todo", summary: "Add billing tests"}} =
+               DecisionRouter.route(
+                 ctx.thread,
+                 "Track billing tests in our checklist",
+                 nil,
+                 Keyword.merge(ctx.cred_opts, workspace: ctx.workspace, http_fun: http)
+               )
+    end
+
+    # mix test --only workspace_edits test/factory_harness_ui/wave3_router_conversation_rag_test.exs
+    @tag :workspace_edits
+    test "a dismissal during generation wins before the document card is claimed", ctx do
+      {:ok, card} =
+        Threads.create_message(ctx.thread, %{
+          role: "system",
+          author: "Decision Router",
+          kind: "action_proposal",
+          body: "Edit Containerfile",
+          metadata: %{
+            "kind" => "edit_containerfile",
+            "title" => "Install jq",
+            "proposal_status" => "pending"
+          }
+        })
+
+      workspace = %{ctx.workspace | default_conversation: "openai/gpt-4o-mini"}
+      dir = FactoryHarnessUi.WorkspaceDocs.workspace_dir(workspace)
+      on_exit(fn -> File.rm_rf(dir) end)
+      {:ok, _} = FactoryHarnessUi.WorkspaceDocs.write_containerfile(workspace, "FROM scratch\n")
+
+      previous = Application.fetch_env!(:factory_harness_ui, :credential_store)
+
+      Application.put_env(
+        :factory_harness_ui,
+        :credential_store,
+        ctx.cred_opts[:credential_store]
+      )
+
+      on_exit(fn -> Application.put_env(:factory_harness_ui, :credential_store, previous) end)
+
+      stub_chat(ctx, fn _, _, _, _ ->
+        refute FactoryHarnessUi.Repo.in_transaction?()
+        {:ok, _} = Threads.Proposal.dismiss(ctx.thread, card.id)
+        completion("FROM alpine")
+      end)
+
+      assert {:error, :invalid_proposal} =
+               Threads.Proposal.accept(ctx.thread, card.id, workspace, %{})
+
+      [updated] = Threads.list_messages(ctx.thread.id)
+      assert updated.metadata["proposal_status"] == "dismissed"
+    end
   end
 
   describe "Compaction, Lightweight Thread RAG, and ConversationRunner" do

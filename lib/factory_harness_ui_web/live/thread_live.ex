@@ -811,10 +811,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 containerfile_content={@workspace_containerfile}
                 container_prompt={@workspace_container_prompt}
                 container_proposal={@workspace_container_proposal}
-                container_undo_content={@workspace_container_undo}
+                container_undo_available={not is_nil(@workspace_container_undo)}
                 container_build_status={@workspace_container_build_status}
                 container_build_log={@workspace_container_build_log}
-                cloud_runner_org_id={runner_images_org_id(@cloud_account)}
+                cloud_runner_orgs={runner_images_orgs(@cloud_account)}
+                cloud_user_id={get_in(@cloud_account, ["user", "id"])}
               />
             <% @view_mode == :models -> %>
               <ModelComponents.models_page
@@ -1310,7 +1311,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           todo_tab={@workspace_todo_tab}
           todo_ai_prompt={@workspace_todo_ai_prompt}
           todo_ai_proposal={@workspace_todo_ai_proposal}
-          todo_undo_content={@workspace_todo_undo}
+          todo_undo_available={not is_nil(@workspace_todo_undo)}
           threads_by_slug={
             (@threads ++ @archived_threads)
             |> Enum.reject(&Helpers.general_thread?/1)
@@ -3391,10 +3392,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         %{kind: :todo, proposal: proposal} ->
           socket =
             socket
-            |> assign(
-              workspace_todo_content: WorkspaceDocs.read_todo(workspace),
-              workspace_todo_ai_proposal: proposal
-            )
+            |> set_todo(proposal.previous)
+            |> assign(:workspace_todo_ai_proposal, proposal)
             |> refresh_workspace_threads()
             |> load_thread_details(thread.id)
             |> put_flash(:info, "Staged todo.md update in #general for review")
@@ -3403,18 +3402,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           {:noreply, socket}
 
         %{kind: :containerfile, proposal: proposal} ->
-          current_recipe =
-            case WorkspaceDocs.read_containerfile(workspace) do
-              {:ok, content} -> content
-              _ -> nil
-            end
-
           socket =
             socket
-            |> assign(
-              workspace_containerfile: current_recipe,
-              workspace_container_proposal: proposal
-            )
+            |> set_recipe(proposal.previous)
+            |> assign(:workspace_container_proposal, proposal)
             |> load_thread_details(thread.id)
             |> put_flash(:info, "Staged Containerfile update in Environment for review")
             |> push_patch(to: ~p"/workspaces/#{workspace.id}/environment")
@@ -3431,6 +3422,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           {:noreply, put_flash(socket, :info, "Created #{destination.title}")}
       end
     else
+      {:error, :containerfile_missing} ->
+        {:noreply,
+         put_flash(socket, :error, "Generate a Containerfile in Environment, then retry this proposal.")}
+
+      {:error, :stale} ->
+        {:noreply, document_error(socket, {:error, :stale})}
+
       _ ->
         {:noreply,
          put_flash(
@@ -4833,12 +4831,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   defp set_todo(socket, content) do
-    assign(socket, workspace_todo_content: content, workspace_todo_ai_proposal: nil)
+    assign(socket,
+      workspace_todo_content: content,
+      workspace_todo_ai_proposal: nil,
+      workspace_todo_undo: nil
+    )
   end
 
   defp set_recipe(socket, content) do
     assign(socket,
       workspace_containerfile: content,
+      workspace_container_undo: nil,
       workspace_container_proposal: nil,
       workspace_container_build_status: :idle,
       workspace_container_build_log: nil,
@@ -4899,7 +4902,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           {:ok, saved} ->
             socket
             |> set_todo(saved)
-            |> assign(:workspace_todo_undo, previous)
+            |> assign(:workspace_todo_undo, %{previous: previous, applied: saved})
             |> put_flash(:info, "Applied AI update to todo.md")
 
           error ->
@@ -4913,12 +4916,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
   defp todo_event("undo_workspace_todo", _, socket, ws) do
     case socket.assigns.workspace_todo_undo do
-      previous when is_binary(previous) ->
-        case WorkspaceDocs.write_todo(ws, previous, expected: socket.assigns.workspace_todo_content) do
+      %{previous: previous, applied: applied} ->
+        case WorkspaceDocs.write_todo(ws, previous, expected: applied) do
           {:ok, saved} ->
             socket
             |> set_todo(saved)
-            |> assign(:workspace_todo_undo, nil)
             |> put_flash(:info, "Reverted todo.md update")
 
           error ->
@@ -5021,7 +5023,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           {:ok, saved} ->
             socket
             |> set_recipe(saved)
-            |> assign(:workspace_container_undo, previous)
+            |> assign(:workspace_container_undo, %{previous: previous, applied: saved})
             |> put_flash(:info, "Applied AI refinement to Containerfile")
 
           error ->
@@ -5035,14 +5037,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
   defp container_event("undo_workspace_containerfile", _, socket, ws) do
     case socket.assigns.workspace_container_undo do
-      previous when is_binary(previous) ->
-        case WorkspaceDocs.write_containerfile(ws, previous,
-               expected: socket.assigns.workspace_containerfile
-             ) do
+      %{previous: previous, applied: applied} ->
+        case WorkspaceDocs.write_containerfile(ws, previous, expected: applied) do
           {:ok, saved} ->
             socket
             |> set_recipe(saved)
-            |> assign(:workspace_container_undo, nil)
             |> put_flash(:info, "Reverted Containerfile update")
 
           error ->
@@ -5057,14 +5056,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   defp container_event("discard_containerfile_proposal", _, socket, _),
     do: assign(socket, :workspace_container_proposal, nil)
 
-  defp container_event("publish_workspace_containerfile", _, socket, ws) do
-    org_id = runner_images_org_id(socket.assigns.cloud_account)
+  defp container_event("publish_workspace_containerfile", params, socket, ws) do
+    account = socket.assigns.cloud_account
+    org_id = params["org_id"]
+    user_id = get_in(account, ["user", "id"])
     content = socket.assigns.workspace_containerfile
     token = make_ref()
 
     cond do
-      is_nil(org_id) ->
-        put_flash(socket, :error, "Connect a PathGuided org with runner images enabled to publish.")
+      not is_binary(user_id) or params["user_id"] != user_id or
+          not Enum.any?(runner_images_orgs(account), &(&1["id"] == org_id)) ->
+        put_flash(socket, :error, "Select an organization with runner images enabled.")
 
       socket.assigns.workspace_container_build_status == :building ->
         socket
@@ -5080,7 +5082,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           workspace_build_token: token
         )
         |> start_async({:workspace_publish, ws.id, token}, fn ->
-          RunnerImages.publish_workspace(org_id, ws)
+          RunnerImages.publish_workspace(org_id, ws, user_id: user_id, expected: content)
         end)
     end
   end
@@ -6047,14 +6049,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
   defp clear_chat_thinking(socket, _tid), do: socket
 
-  defp runner_images_org_id(%{"orgs" => orgs}) when is_list(orgs) do
-    case Enum.find(orgs, &(&1["runner_images_enabled"] == true and is_binary(&1["id"]))) do
-      %{"id" => id} -> id
-      _ -> nil
-    end
-  end
+  defp runner_images_orgs(%{"orgs" => orgs}) when is_list(orgs),
+    do: Enum.filter(orgs, &(&1["runner_images_enabled"] == true and is_binary(&1["id"])))
 
-  defp runner_images_org_id(_), do: nil
+  defp runner_images_orgs(_), do: []
 
   defp dispatch_planner_message(socket, thread, body) do
     mode =

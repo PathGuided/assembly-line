@@ -28,18 +28,22 @@ defmodule FactoryHarnessUi.RunnerImages do
   """
   def publish_workspace(org_id, %Workspace{} = workspace, opts \\ []) do
     configured = Keyword.get(opts, :podman, System.find_executable("podman"))
-    recipe = WorkspaceDocs.containerfile_path(workspace, opts)
 
     with {:ok, access} <- access(org_id),
          true <- Keyword.get(opts, :user_id, access.user_id) == access.user_id,
          podman when is_binary(podman) <- configured,
-         true <- File.regular?(recipe) do
-      context_dir = Path.join(WorkspaceDocs.workspace_dir(workspace, opts), "build-context")
-      File.mkdir_p!(context_dir)
-      build_and_upload(org_id, access.user_id, context_dir, recipe, podman, opts)
+         {:ok, content} <- WorkspaceDocs.read_containerfile(workspace, opts) do
+      if content == Keyword.get(opts, :expected, content) do
+        with_recipe_snapshot(workspace, content, opts, fn recipe, context_dir ->
+          build_and_upload(org_id, access.user_id, context_dir, recipe, podman, opts)
+        end)
+      else
+        {:error, :stale}
+      end
     else
       nil -> {:error, :podman_missing}
-      false -> {:error, :containerfile_missing}
+      false -> {:error, :organization_unavailable}
+      {:error, :not_found} -> {:error, :containerfile_missing}
       error -> error
     end
   end
@@ -76,15 +80,9 @@ defmodule FactoryHarnessUi.RunnerImages do
   end
 
   defp build_snapshot(workspace, content, configured, run_with_log, opts) do
-    directory = Path.join(WorkspaceDocs.workspace_dir(workspace, opts), Id.generate())
-    context_dir = Path.join(directory, "context")
-    recipe = Path.join(directory, "Containerfile")
     tag = "localhost/pal-workspace-#{workspace.id}:latest"
 
-    try do
-      File.mkdir_p!(context_dir)
-      File.write!(recipe, content)
-
+    with_recipe_snapshot(workspace, content, opts, fn recipe, context_dir ->
       case run_with_log.(
              configured,
              ["build", "--file", recipe, "--tag", tag, "--", context_dir],
@@ -96,6 +94,18 @@ defmodule FactoryHarnessUi.RunnerImages do
         {:error, reason, log} ->
           {:error, %{reason: reason, output: String.replace_invalid(log_tail(log))}}
       end
+    end)
+  end
+
+  defp with_recipe_snapshot(workspace, content, opts, build) do
+    directory = Path.join(WorkspaceDocs.workspace_dir(workspace, opts), Id.generate())
+    context_dir = Path.join(directory, "context")
+    recipe = Path.join(directory, "Containerfile")
+
+    try do
+      File.mkdir_p!(context_dir)
+      File.write!(recipe, content)
+      build.(recipe, context_dir)
     after
       File.rm_rf(directory)
     end

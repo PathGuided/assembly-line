@@ -215,63 +215,70 @@ defmodule FactoryHarnessUi.UxPolishTest do
       assert compacted =~ "Refresh summary"
     end
 
-    test "accepting edit_todo and edit_containerfile proposal cards stages diffs on their surfaces",
+    # mix test --only workspace_edits test/factory_harness_ui/ux_polish_test.exs
+    @tag :workspace_edits
+    test "chat stages document edits for review and retries a missing recipe without losing the card",
          %{conn: conn, workspace: ws} do
-      {:ok, _} = WorkspaceDocs.write_todo(ws, "# Todo\n\n- [ ] Baseline\n")
-      {:ok, _} = WorkspaceDocs.write_containerfile(ws, "FROM debian:bookworm-slim\n")
+      todo = "# Todo\n\n- [ ] Baseline\n"
+      recipe = "FROM debian:bookworm-slim\n"
+      {:ok, _} = WorkspaceDocs.write_todo(ws, todo)
+      {:ok, thread} = Threads.create_thread(ws, %{title: "Infra planning", thread_type: "spec"})
+      path = ~p"/workspaces/#{ws.id}/threads/#{thread.id}"
+      {:ok, view, _} = live(conn, path)
 
-      {:ok, thread} =
-        Threads.create_thread(ws, %{
-          title: "Infra planning",
-          repo_path: hd(ws.repo_paths),
-          thread_type: "spec"
-        })
+      render_submit(view, "send_message", %{
+        "composer" => %{"body" => "Add Redis migration to todo.md"}
+      })
 
-      {:ok, todo_prop} =
-        Threads.create_message(thread, %{
-          role: "system",
-          author: "Decision Router",
-          kind: "action_proposal",
-          body: "Add Redis migration to workspace todo",
-          metadata: %{
-            "kind" => "edit_todo",
-            "title" => "Add Redis migration to workspace todo",
-            "summary" => "Add Redis migration checklist item",
-            "proposal_status" => "pending"
-          }
-        })
-
-      {:ok, view, html} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
-      assert html =~ "Stage todo.md update"
-
-      render_click(view, "accept_action_proposal", %{"id" => to_string(todo_prop.id)})
+      [_, card] = Threads.list_messages(thread.id)
+      assert card.metadata["kind"] == "edit_todo"
+      render_click(view, "accept_action_proposal", %{"id" => to_string(card.id)})
       assert_patch(view, ~p"/workspaces/#{ws.id}/general")
-      general_html = render(view)
-      assert general_html =~ "todo-ai-proposal-card"
-      assert general_html =~ "Add Redis migration checklist item"
+      assert WorkspaceDocs.read_todo(ws) == todo
+      render_click(view, "apply_todo_ai_proposal")
+      assert WorkspaceDocs.read_todo(ws) =~ "Redis migration"
 
-      {:ok, container_prop} =
-        Threads.create_message(thread, %{
-          role: "system",
-          author: "Decision Router",
-          kind: "action_proposal",
-          body: "Install ffmpeg in workspace Containerfile",
-          metadata: %{
-            "kind" => "edit_containerfile",
-            "title" => "Install ffmpeg in workspace Containerfile",
-            "summary" => "Install ffmpeg for media tests",
-            "proposal_status" => "pending"
-          }
-        })
+      {:ok, env_view, _} = live(conn, path)
 
-      {:ok, view2, html2} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
-      assert html2 =~ "Stage Containerfile update"
+      render_submit(env_view, "send_message", %{
+        "composer" => %{"body" => "Install ffmpeg in the Containerfile"}
+      })
 
-      render_click(view2, "accept_action_proposal", %{"id" => to_string(container_prop.id)})
-      assert_patch(view2, ~p"/workspaces/#{ws.id}/environment")
-      env_html = render(view2)
-      assert env_html =~ "container-ai-proposal-card"
-      assert env_html =~ "Install ffmpeg for media tests"
+      card = List.last(Threads.list_messages(thread.id))
+      assert card.metadata["kind"] == "edit_containerfile"
+      params = %{"id" => to_string(card.id)}
+      render_click(env_view, "accept_action_proposal", params)
+      assert Threads.Proposal.pending(thread, card.id)
+      assert {:error, :not_found} = WorkspaceDocs.read_containerfile(ws)
+
+      {:ok, _} = WorkspaceDocs.write_containerfile(ws, recipe)
+      render_click(env_view, "accept_action_proposal", params)
+      assert_patch(env_view, ~p"/workspaces/#{ws.id}/environment")
+      refute Threads.Proposal.pending(thread, card.id)
+      assert {:ok, ^recipe} = WorkspaceDocs.read_containerfile(ws)
+      render_click(env_view, "apply_containerfile_proposal")
+      assert {:ok, updated} = WorkspaceDocs.read_containerfile(ws)
+      assert updated =~ "ffmpeg"
+    end
+
+    # mix test --only workspace_edits test/factory_harness_ui/ux_polish_test.exs
+    @tag :workspace_edits
+    test "old undo events preserve later checklist and recipe edits", %{conn: conn, workspace: ws} do
+      {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/general")
+      render_submit(view, "ai_edit_workspace_todo", %{"instruction" => "Test billing"})
+      render_click(view, "apply_todo_ai_proposal")
+      render_submit(view, "quick_add_workspace_todo", %{"text" => "Ship billing"})
+      render_click(view, "undo_workspace_todo")
+      assert WorkspaceDocs.read_todo(ws) =~ "Ship billing"
+
+      {:ok, _} = WorkspaceDocs.write_containerfile(ws, "FROM scratch\n")
+      {:ok, env, _} = live(conn, ~p"/workspaces/#{ws.id}/environment")
+      render_submit(env, "refine_workspace_containerfile", %{"instruction" => "Install jq"})
+      render_click(env, "apply_containerfile_proposal")
+      saved = "FROM alpine\n"
+      render_submit(env, "save_workspace_containerfile", %{"content" => saved})
+      render_click(env, "undo_workspace_containerfile")
+      assert {:ok, ^saved} = WorkspaceDocs.read_containerfile(ws)
     end
   end
 

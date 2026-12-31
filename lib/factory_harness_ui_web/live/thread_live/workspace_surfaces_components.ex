@@ -13,7 +13,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
   attr :todo_tab, :string, default: "checklist"
   attr :todo_ai_prompt, :string, default: ""
   attr :todo_ai_proposal, :map, default: nil
-  attr :todo_undo_content, :string, default: nil
+  attr :todo_undo_available, :boolean, default: false
   attr :threads_by_slug, :map, default: %{}
 
   def general_todo_panel(assigns) do
@@ -73,7 +73,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
 
       <div class="min-h-0 flex-1 overflow-y-auto p-4 space-y-4">
         <div
-          :if={is_binary(@todo_undo_content)}
+          :if={@todo_undo_available}
           id="todo-undo-banner"
           class="flex items-center justify-between gap-2 rounded-control border border-border-strong bg-white px-3 py-2 text-[12.5px] text-ink-2"
         >
@@ -240,10 +240,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
   attr :containerfile_content, :string, default: nil
   attr :container_prompt, :string, default: ""
   attr :container_proposal, :map, default: nil
-  attr :container_undo_content, :string, default: nil
+  attr :container_undo_available, :boolean, default: false
   attr :container_build_status, :atom, default: :idle
   attr :container_build_log, :string, default: nil
-  attr :cloud_runner_org_id, :string, default: nil
+  attr :cloud_runner_orgs, :list, default: []
+  attr :cloud_user_id, :string, default: nil
 
   def workspace_environment_view(assigns) do
     scan = ContainerGenerator.scan_workspace_manifests(assigns.workspace)
@@ -277,16 +278,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
               class="inline-flex h-8 items-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-medium text-ink hover:bg-surface"
             >
               Regenerate from repos
-            </button>
-            <button
-              :if={is_binary(@containerfile_content) and is_binary(@cloud_runner_org_id)}
-              id="publish-workspace-container-btn"
-              type="button"
-              phx-click="publish_workspace_containerfile"
-              disabled={@container_build_status == :building}
-              class="inline-flex h-8 items-center rounded-control border border-pine-border bg-pine-bg px-3 text-[13px] font-semibold text-pine-fg hover:underline disabled:opacity-60"
-            >
-              Publish to PathGuided
             </button>
             <button
               :if={is_binary(@containerfile_content)}
@@ -333,8 +324,40 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
             </div>
           </section>
 
+          <form
+            :if={is_binary(@containerfile_content) and @cloud_runner_orgs != []}
+            id="workspace-publish-form"
+            phx-submit="publish_workspace_containerfile"
+            class="flex flex-wrap items-center gap-2"
+          >
+            <input type="hidden" name="user_id" value={@cloud_user_id} />
+            <label for="workspace-publish-org" class="text-[13px] font-medium text-ink">
+              Organization
+            </label>
+            <select
+              id="workspace-publish-org"
+              name="org_id"
+              required
+              disabled={@container_build_status == :building}
+              class="h-9 max-w-full rounded-control border border-input-border px-2 text-[13px]"
+            >
+              <option :if={length(@cloud_runner_orgs) > 1} value="">Select an organization</option>
+              <option :for={org <- @cloud_runner_orgs} value={org["id"]}>
+                {org["name"] || org["id"]}
+              </option>
+            </select>
+            <button
+              id="publish-workspace-container-btn"
+              type="submit"
+              disabled={@container_build_status == :building}
+              class="inline-flex h-9 items-center rounded-control border border-pine-border bg-pine-bg px-3 text-[13px] font-semibold text-pine-fg hover:underline disabled:opacity-60"
+            >
+              Publish to PathGuided
+            </button>
+          </form>
+
           <div
-            :if={is_binary(@container_undo_content)}
+            :if={@container_undo_available}
             id="container-undo-banner"
             class="flex items-center justify-between gap-2 rounded-control border border-border-strong bg-white px-3.5 py-2 text-[13px] text-ink-2"
           >
