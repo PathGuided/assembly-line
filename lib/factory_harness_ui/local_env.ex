@@ -7,7 +7,7 @@ defmodule FactoryHarnessUi.LocalEnv do
   - Inference provider credentials delegated to `FactoryHarnessUi.Credentials`
   """
 
-  alias FactoryHarnessUi.Credentials
+  alias FactoryHarnessUi.{Credentials, LocalConfig}
 
   @default_timeout_ms 2_000
 
@@ -176,6 +176,7 @@ defmodule FactoryHarnessUi.LocalEnv do
     candidates = [
       Keyword.get(opts, :factory_harness_bin),
       Application.get_env(:factory_harness_ui, :factory_harness_bin),
+      LocalConfig.get(:harness_bin, opts),
       get_env.("FACTORY_HARNESS_BIN"),
       find_exec.("factory-harness"),
       local_checkout_fallback,

@@ -4,7 +4,7 @@ defmodule FactoryHarnessUi.Sync.RunMirror do
 
   import Ecto.Query
 
-  alias FactoryHarnessUi.{Repo, SpecFiles, Threads, Workspaces}
+  alias FactoryHarnessUi.{Repo, SpecFiles, Threads, WorkspaceSecrets, Workspaces}
   alias FactoryHarnessUi.Runtime.RunServer
   alias FactoryHarnessUi.Sync.{Connection, Crypto, Id, Outbox, Transport, WorkspaceWorker}
 
@@ -173,6 +173,7 @@ defmodule FactoryHarnessUi.Sync.RunMirror do
     {:ok,
      %{
        workspace: workspace,
+       key_pattern: WorkspaceSecrets.redaction_pattern(workspace),
        thread: thread,
        run_id: run.id,
        sync_id: run.sync_id,
@@ -264,7 +265,7 @@ defmodule FactoryHarnessUi.Sync.RunMirror do
 
     case File.open(path, [:read, :binary], fn file ->
            {:ok, _} = :file.position(file, state.offset)
-           read_lines(file, state.offset, state.last_seq, [], 0)
+           read_lines(file, state.offset, state.last_seq, [], 0, state.key_pattern)
          end) do
       {:ok, {:ok, [_ | _] = frames, offset, last_seq}} ->
         {:ok, Enum.reverse(frames), offset, last_seq}
@@ -282,10 +283,10 @@ defmodule FactoryHarnessUi.Sync.RunMirror do
 
   defp read_chunk(_, _), do: {:ok, []}
 
-  defp read_lines(_file, offset, last_seq, frames, size) when size >= @chunk_bytes,
+  defp read_lines(_file, offset, last_seq, frames, size, _pattern) when size >= @chunk_bytes,
     do: {:ok, frames, offset, last_seq}
 
-  defp read_lines(file, offset, last_seq, frames, size) do
+  defp read_lines(file, offset, last_seq, frames, size, pattern) do
     case IO.binread(file, :line) do
       line when is_binary(line) ->
         if String.ends_with?(line, "\n") do
@@ -293,11 +294,11 @@ defmodule FactoryHarnessUi.Sync.RunMirror do
 
           case Jason.decode(line) do
             {:ok, %{"seq" => seq} = event} when is_integer(seq) and seq > last_seq ->
-              rows = [safe_frame(event) | frames]
-              read_lines(file, offset, seq, rows, size + min(byte_size(line), 8192))
+              rows = [safe_frame(RunServer.redact_decoded_event(event, pattern)) | frames]
+              read_lines(file, offset, seq, rows, size + min(byte_size(line), 8192), pattern)
 
             _ ->
-              read_lines(file, offset, last_seq, frames, size)
+              read_lines(file, offset, last_seq, frames, size, pattern)
           end
         else
           {:ok, frames, offset, last_seq}

@@ -18,9 +18,10 @@ defmodule FactoryHarnessUi.Credentials do
   3. Passive environment variables (`OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `SUBQ_API_KEY`)
   """
 
-  alias FactoryHarnessUi.RuntimeConfig
+  alias FactoryHarnessUi.{LocalConfig, RuntimeConfig, Secret}
 
-  @service_name "com.pathguided.factory-harness-ui"
+  @service_name "com.pathguided.assembly-line"
+  @legacy_service_name "com.pathguided.factory-harness-ui"
   @default_providers [:openrouter, :opencode_go, :deepseek, :subq]
 
   @provider_meta %{
@@ -145,6 +146,31 @@ defmodule FactoryHarnessUi.Credentials do
   end
 
   @doc """
+  Resolves the credential for `provider` wrapped in an opaque `FactoryHarnessUi.Secret`
+  so callers can pass it safely without accidental `Inspect` or JSON leaks.
+  """
+  @spec get_secret(provider(), keyword()) :: {:ok, Secret.t(), source()} | :error
+  def get_secret(provider, opts \\ []) do
+    with {:ok, raw, source} <- get_key(provider, opts),
+         {:ok, secret} <- Secret.new(raw) do
+      {:ok, secret, source}
+    else
+      _ -> :error
+    end
+  end
+
+  @doc "Reads an app-managed credential wrapped in an opaque `FactoryHarnessUi.Secret`."
+  @spec get_stored_secret(provider(), keyword()) :: {:ok, Secret.t(), source()} | :error
+  def get_stored_secret(provider, opts \\ []) do
+    with {:ok, raw, source} <- get_stored_key(provider, opts),
+         {:ok, secret} <- Secret.new(raw) do
+      {:ok, secret, source}
+    else
+      _ -> :error
+    end
+  end
+
+  @doc """
   Saves `secret` for `provider` in the configured app-managed secure store.
   Never writes to SQLite or Pi config files.
   """
@@ -186,16 +212,36 @@ defmodule FactoryHarnessUi.Credentials do
   def delete_key(provider, opts \\ []) do
     info = provider_info(provider)
 
-    case resolve_backend(opts) do
-      :keychain ->
-        delete_keychain(info, opts)
+    backend = resolve_backend(opts)
 
-      :secret_service ->
-        delete_secret_service(info, opts)
-
-      {:local_file, path} ->
-        delete_local_file(path, info)
+    with :ok <- disable_legacy_fallback(backend, info, opts) do
+      case backend do
+        :keychain -> delete_keychain(info, @service_name, opts)
+        :secret_service -> delete_secret_service(info, @service_name, opts)
+        {:local_file, path} -> delete_local_file(path, info)
+      end
     end
+  end
+
+  # A disconnect belongs to this installation. The archived app may still use its own key.
+  defp disable_legacy_fallback({:local_file, path}, info, opts) do
+    if local_store_paths(path, opts) == [path],
+      do: :ok,
+      else: disable_legacy_fallback(:default, info, opts)
+  end
+
+  defp disable_legacy_fallback(_, info, opts) do
+    RuntimeConfig.atomic_write_private!(disconnect_marker(info, opts), "")
+  rescue
+    _ in [ArgumentError, File.Error] -> {:error, :invalid_credentials_file}
+  end
+
+  defp disconnect_marker(info, opts) do
+    Path.join(RuntimeConfig.default_credentials_dir(opts), "disconnected-" <> info.account_name)
+  end
+
+  defp legacy_read(info, opts, read) do
+    if File.exists?(disconnect_marker(info, opts)), do: :error, else: read.()
   end
 
   @doc """
@@ -305,12 +351,23 @@ defmodule FactoryHarnessUi.Credentials do
     find_exec = Keyword.get(opts, :find_executable, &System.find_executable/1)
     file_exists? = Keyword.get(opts, :file_exists?, &File.exists?/1)
     security_bin = Keyword.get(opts, :security_bin, "/usr/bin/security")
+    get_env = Keyword.get(opts, :get_env, &System.get_env/1)
+
+    creds_dir_override? =
+      is_binary(safe_get_env(get_env, "CREDENTIALS_DIRECTORY")) or
+        is_binary(LocalConfig.get(:credentials_dir, opts))
+
+    headless_ssh? =
+      is_binary(safe_get_env(get_env, "SSH_CONNECTION")) and
+        is_nil(safe_get_env(get_env, "DBUS_SESSION_BUS_ADDRESS"))
 
     cond do
-      os_type == {:unix, :darwin} and file_exists?.(security_bin) ->
+      os_type == {:unix, :darwin} and not creds_dir_override? and file_exists?.(security_bin) ->
         :keychain
 
-      os_type == {:unix, :linux} and is_binary(find_exec.("secret-tool")) ->
+      os_type == {:unix, :linux} and not creds_dir_override? and not headless_ssh? and
+        Keyword.get(opts, :headless, false) != true and
+          is_binary(find_exec.("secret-tool")) ->
         :secret_service
 
       true ->
@@ -324,19 +381,53 @@ defmodule FactoryHarnessUi.Credentials do
         Path.expand(path)
 
       _ ->
-        get_env = Keyword.get(opts, :get_env, &System.get_env/1)
-        home = Keyword.get(opts, :home) || non_blank(get_env.("HOME")) || System.user_home!()
-        Path.join(home, ".config/factory-harness-ui/credentials.json")
+        Path.join(RuntimeConfig.default_credentials_dir(opts), "providers.json")
     end
+  end
+
+  defp local_store_paths(path, opts) do
+    store = Keyword.get(opts, :credential_store, Application.get_env(:factory_harness_ui, :credential_store))
+
+    if Keyword.has_key?(opts, :credentials_file) or match?({:local_file, _}, store) do
+      [path]
+    else
+      Enum.uniq([path | legacy_credentials_paths(opts)])
+    end
+  end
+
+  defp legacy_credentials_paths(opts) do
+    get_env = Keyword.get(opts, :get_env, &System.get_env/1)
+    home = resolve_home(opts, get_env)
+
+    [
+      Path.join(RuntimeConfig.legacy_credentials_dir(opts), "providers.json"),
+      Path.join(home, ".config/factory-harness-ui/credentials.json")
+    ]
   end
 
   # --- App store read/write/delete ---
 
   defp read_app_store(info, opts) do
     case resolve_backend(opts) do
-      :keychain -> read_keychain(info, opts)
-      :secret_service -> read_secret_service(info, opts)
-      {:local_file, path} -> read_local_file(path, info)
+      :keychain ->
+        read_keychain(info, opts)
+
+      :secret_service ->
+        read_secret_service(info, opts)
+
+      {:local_file, path} ->
+        case read_local_file(path, info) do
+          {:ok, _, _} = ok -> ok
+          :error ->
+            legacy_read(info, opts, fn ->
+              Enum.find_value(tl(local_store_paths(path, opts)), :error, fn file ->
+                case read_local_file(file, info) do
+                  {:ok, _, _} = ok -> ok
+                  :error -> nil
+                end
+              end)
+            end)
+        end
     end
   end
 
@@ -344,9 +435,19 @@ defmodule FactoryHarnessUi.Credentials do
     security_bin = Keyword.get(opts, :security_bin, "/usr/bin/security")
     cmd_runner = Keyword.get(opts, :cmd_runner, &default_cmd_runner/3)
 
+    case read_keychain_service(cmd_runner, security_bin, @service_name, info.account_name) do
+      {:ok, _, _} = ok ->
+        ok
+
+      :error ->
+        legacy_read(info, opts, fn -> read_keychain_service(cmd_runner, security_bin, @legacy_service_name, info.account_name) end)
+    end
+  end
+
+  defp read_keychain_service(cmd_runner, security_bin, service, account) do
     case cmd_runner.(
            security_bin,
-           ["find-generic-password", "-s", @service_name, "-a", info.account_name, "-w"],
+           ["find-generic-password", "-s", service, "-a", account, "-w"],
            stderr_to_stdout: true
          ) do
       {output, 0} ->
@@ -371,13 +472,13 @@ defmodule FactoryHarnessUi.Credentials do
     end
   end
 
-  defp delete_keychain(info, opts) do
+  defp delete_keychain(info, service, opts) do
     security_bin = Keyword.get(opts, :security_bin, "/usr/bin/security")
     cmd_runner = Keyword.get(opts, :cmd_runner, &default_cmd_runner/3)
 
     case cmd_runner.(
            security_bin,
-           ["delete-generic-password", "-s", @service_name, "-a", info.account_name],
+           ["delete-generic-password", "-s", service, "-a", info.account_name],
            stderr_to_stdout: true
          ) do
       {_output, 0} -> :ok
@@ -393,19 +494,26 @@ defmodule FactoryHarnessUi.Credentials do
 
     case Keyword.get(opts, :secret_tool_bin) || find_exec.("secret-tool") do
       bin when is_binary(bin) ->
-        case cmd_runner.(
-               bin,
-               ["lookup", "service", @service_name, "account", info.account_name],
-               stderr_to_stdout: true
-             ) do
-          {output, 0} ->
-            case non_blank(output) do
-              nil -> :error
-              secret -> {:ok, secret, :secret_service}
-            end
+        case read_secret_service_entry(cmd_runner, bin, @service_name, info.account_name) do
+          {:ok, _, _} = ok -> ok
+          :error -> legacy_read(info, opts, fn -> read_secret_service_entry(cmd_runner, bin, @legacy_service_name, info.account_name) end)
+        end
 
-          _ ->
-            :error
+      _ ->
+        :error
+    end
+  end
+
+  defp read_secret_service_entry(cmd_runner, bin, service, account) do
+    case cmd_runner.(
+           bin,
+           ["lookup", "service", service, "account", account],
+           stderr_to_stdout: true
+         ) do
+      {output, 0} ->
+        case non_blank(output) do
+          nil -> :error
+          secret -> {:ok, secret, :secret_service}
         end
 
       _ ->
@@ -441,7 +549,7 @@ defmodule FactoryHarnessUi.Credentials do
     end
   end
 
-  defp delete_secret_service(info, opts) do
+  defp delete_secret_service(info, service, opts) do
     find_exec = Keyword.get(opts, :find_executable, &System.find_executable/1)
     cmd_runner = Keyword.get(opts, :cmd_runner, &default_cmd_runner/3)
 
@@ -449,10 +557,11 @@ defmodule FactoryHarnessUi.Credentials do
       bin when is_binary(bin) ->
         case cmd_runner.(
                bin,
-               ["clear", "service", @service_name, "account", info.account_name],
+               ["clear", "service", service, "account", info.account_name],
                stderr_to_stdout: true
              ) do
           {_output, 0} -> :ok
+          {"", 1} -> :ok  # secret-tool found no matching item
           {output, code} -> {:error, {:secret_service_delete_failed, code, String.trim(output)}}
         end
 

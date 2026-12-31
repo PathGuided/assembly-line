@@ -17,6 +17,8 @@ defmodule FactoryHarnessUiWeb.Router do
   scope "/", FactoryHarnessUiWeb do
     pipe_through :api
     post "/internal/embeddings", InternalEmbeddingController, :create, log: false
+    get "/internal/inference/v1/models/*path", InternalInferenceController, :models, log: false
+    post "/internal/inference/v1/chat/completions", InternalInferenceController, :chat_completions, log: false
     get "/api/v1/workspaces/:workspace_id/*path", LocalSearchController, :proxy, log: false
     post "/api/v1/workspaces/:workspace_id/*path", LocalSearchController, :proxy, log: false
   end

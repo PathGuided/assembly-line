@@ -168,7 +168,7 @@ defmodule FactoryHarnessUi.CredentialsTest do
     assert {:error, :invalid_secret} = Credentials.put_key(:openrouter, "abc\ndef", base_opts)
   end
 
-  test "macOS keychain backend builds security -i stdin command and never puts secret in args" do
+  test "macOS keychain backend builds security -i stdin command and never puts secret in args", %{tmp: tmp} do
     parent = self()
 
     stdin_runner = fn bin, args, stdin ->
@@ -187,6 +187,7 @@ defmodule FactoryHarnessUi.CredentialsTest do
 
     opts = [
       credential_store: :keychain,
+      credentials_dir: tmp,
       security_bin: "/usr/bin/security",
       stdin_cmd_runner: stdin_runner,
       cmd_runner: cmd_runner,
@@ -201,7 +202,7 @@ defmodule FactoryHarnessUi.CredentialsTest do
     assert_receive {:stdin_cmd, "/usr/bin/security", ["-i"], stdin_payload}
 
     assert stdin_payload ==
-             ~s(add-generic-password -U -s "com.pathguided.factory-harness-ui" -a "openrouter_api_key" -w "sk-or-test-\\"quoted\\"-7777"\n)
+             ~s(add-generic-password -U -s "com.pathguided.assembly-line" -a "openrouter_api_key" -w "sk-or-test-\\"quoted\\"-7777"\n)
 
     assert {:ok, "sk-or-keychain-7777", :keychain} = Credentials.get_key(:openrouter, opts)
 
@@ -209,7 +210,7 @@ defmodule FactoryHarnessUi.CredentialsTest do
                     [
                       "find-generic-password",
                       "-s",
-                      "com.pathguided.factory-harness-ui",
+                      "com.pathguided.assembly-line",
                       "-a",
                       "openrouter_api_key",
                       "-w"
@@ -221,10 +222,54 @@ defmodule FactoryHarnessUi.CredentialsTest do
                     [
                       "delete-generic-password",
                       "-s",
-                      "com.pathguided.factory-harness-ui",
+                      "com.pathguided.assembly-line",
                       "-a",
                       "openrouter_api_key"
                     ]}
+  end
+
+  test "removing a replacement leaves the legacy file intact without reviving it", %{tmp: tmp, creds_file: old} do
+    opts = [home: tmp, credential_store: :local_file, get_env: fn _ -> nil end]
+    assert {:ok, _} = Credentials.put_key(:openrouter, "archived-key", credentials_file: old, credential_store: :local_file)
+    assert {:ok, "archived-key", _} = Credentials.get_stored_key(:openrouter, opts)
+    assert {:ok, _} = Credentials.put_key(:openrouter, "replacement-key", opts)
+    assert :ok = Credentials.delete_key(:openrouter, opts)
+    assert :error = Credentials.get_stored_key(:openrouter, opts)
+    assert {:ok, "archived-key", _} = Credentials.get_stored_key(:openrouter, credential_store: {:local_file, old})
+  end
+
+  # mix test test/factory_harness_ui/credentials_test.exs --only archived_store
+  @tag :archived_store
+  test "disconnect disables fallback without deleting the archived entry", %{tmp: tmp} do
+    for backend <- [:keychain, :secret_service] do
+      legacy = "com.pathguided.factory-harness-ui"
+      {:ok, entries} = Agent.start_link(fn -> %{legacy => "archived-key"} end)
+
+      runner = fn _, [verb, _, service, _, "openrouter_api_key" | _], _ ->
+        case verb do
+          read when read in ["lookup", "find-generic-password"] ->
+            Agent.get(entries, &Map.fetch(&1, service))
+            |> case do
+              {:ok, key} -> {key, 0}
+              :error -> {"", 1}
+            end
+
+          delete when delete in ["clear", "delete-generic-password"] ->
+            case Agent.get_and_update(entries, &Map.pop(&1, service)) do
+              nil when backend == :keychain -> {"", 44}
+              nil -> {"", 1}
+              _ -> {"", 0}
+            end
+        end
+      end
+
+      opts = [credential_store: backend, credentials_dir: Path.join(tmp, Atom.to_string(backend)), cmd_runner: runner, secret_tool_bin: "secret-tool"]
+      assert {:ok, "archived-key", ^backend} = Credentials.get_stored_key(:openrouter, opts)
+      assert :ok = Credentials.delete_key(:openrouter, opts)
+      assert :error = Credentials.get_stored_key(:openrouter, opts)
+      assert Agent.get(entries, &Map.get(&1, legacy)) == "archived-key"
+      Agent.stop(entries)
+    end
   end
 
   test "auto-detects storage backend per OS" do

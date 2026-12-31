@@ -40,6 +40,7 @@ config :factory_harness_ui, :search, auto_index: false
 
 config :factory_harness_ui,
   state_dir: Path.join(System.tmp_dir!(), "factory_harness_ui_test_state"),
+  credentials_dir: Path.join(System.tmp_dir!(), "assembly_line_test_credentials"),
   credential_store:
     {:local_file, Path.join(System.tmp_dir!(), "factory_harness_ui_test_credentials.json")},
   # Never fall back to a real utility request when a test removes its HTTP stub.

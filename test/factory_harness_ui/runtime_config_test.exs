@@ -40,17 +40,22 @@ defmodule FactoryHarnessUi.RuntimeConfigTest do
     assert File.dir?(Path.dirname(custom_db))
   end
 
-  test "auto-generates secret_key_base with 0600 permissions and reuses it across boots", %{
-    tmp: tmp
-  } do
+  test "auto-generates secret_key_base in credentials_dir with 0600 permissions and reuses it across boots",
+       %{
+         tmp: tmp
+       } do
     secret1 = RuntimeConfig.ensure_secret_key_base(home: tmp, get_env: fn _ -> nil end)
     assert is_binary(secret1)
     assert byte_size(secret1) >= 64
 
-    secret_path = Path.join(tmp, ".local/state/factory-harness-ui/secret_key_base")
+    creds_dir = Path.join(tmp, ".local/share/assembly-line/credentials")
+    secret_path = Path.join(creds_dir, "secret_key_base")
     assert File.regular?(secret_path)
+    refute File.exists?(Path.join(tmp, ".local/state/factory-harness-ui/secret_key_base"))
 
+    {:ok, %File.Stat{mode: dir_mode}} = File.stat(creds_dir)
     {:ok, %File.Stat{mode: mode}} = File.stat(secret_path)
+    assert Bitwise.band(dir_mode, 0o777) == 0o700
     assert Bitwise.band(mode, 0o777) == 0o600
 
     # Subsequent boot reuses the exact same secret
@@ -67,6 +72,47 @@ defmodule FactoryHarnessUi.RuntimeConfigTest do
                _ -> nil
              end
            ) == override
+  end
+
+  test "migrates legacy state_dir secret_key_base into credentials_dir", %{tmp: tmp} do
+    legacy_dir = Path.join(tmp, ".local/state/factory-harness-ui")
+    legacy_path = Path.join(legacy_dir, "secret_key_base")
+    legacy_secret = String.duplicate("a", 80)
+    File.mkdir_p!(legacy_dir)
+    File.write!(legacy_path, legacy_secret <> "\n")
+
+    resolved = RuntimeConfig.ensure_secret_key_base(home: tmp, get_env: fn _ -> nil end)
+    assert resolved == legacy_secret
+
+    migrated_path = Path.join(tmp, ".local/share/assembly-line/credentials/secret_key_base")
+    assert File.regular?(migrated_path)
+    assert String.trim(File.read!(migrated_path)) == legacy_secret
+  end
+
+  test "default_credentials_dir respects systemd CREDENTIALS_DIRECTORY, LocalConfig, and refuses symlink directories", %{
+    tmp: tmp
+  } do
+    assert RuntimeConfig.default_credentials_dir(
+             home: tmp,
+             get_env: fn
+               "CREDENTIALS_DIRECTORY" -> Path.join(tmp, "systemd-creds")
+               _ -> nil
+             end
+           ) == Path.join(tmp, "systemd-creds")
+
+    assert RuntimeConfig.default_credentials_dir(
+             home: tmp,
+             get_env: fn _ -> nil end
+           ) == Path.join(tmp, ".local/share/assembly-line/credentials")
+
+    target = Path.join(tmp, "real_dir")
+    link = Path.join(tmp, "symlink_creds")
+    File.mkdir_p!(target)
+    File.ln_s!(target, link)
+
+    assert_raise File.Error, fn ->
+      RuntimeConfig.ensure_credentials_dir!(link)
+    end
   end
 
   test "resolve_loopback_port skips busy ports on 127.0.0.1 and respects explicit PORT" do

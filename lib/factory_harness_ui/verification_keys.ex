@@ -9,20 +9,33 @@ defmodule FactoryHarnessUi.VerificationKeys do
 
   alias FactoryHarnessUi.{LocalEnv, RuntimeConfig}
 
+  @doc """
+  Returns the host-side directory for Ed25519 verification signing keys.
+
+  Defaults to `<credentials_dir>/verification-keys` (Tier-2 private key storage,
+  decoupled from disposable `<state_dir>`). Respects explicit `:state_dir` or
+  `:credentials_dir` options when supplied.
+  """
   @spec keys_dir(keyword()) :: String.t()
   def keys_dir(opts \\ []) do
-    state_dir =
-      Keyword.get(opts, :state_dir) ||
-        Application.get_env(:factory_harness_ui, :state_dir) ||
-        RuntimeConfig.default_state_dir()
+    cond do
+      dir = Keyword.get(opts, :credentials_dir) ->
+        Path.join(Path.expand(dir), "verification-keys")
 
-    Path.join(Path.expand(state_dir), "verification-keys")
+      dir = Keyword.get(opts, :state_dir) ->
+        Path.join(Path.expand(dir), "verification-keys")
+
+      true ->
+        Path.join(RuntimeConfig.default_credentials_dir(opts), "verification-keys")
+    end
   end
 
   @doc """
   Ensures an Ed25519 signing keypair exists on disk and returns
   `{:ok, %{private_key: private_pem_path, public_key: public_pem_path}}`.
 
+  Migrates an existing keypair from legacy `<state_dir>/verification-keys`
+  automatically when moving to Tier-2 `<credentials_dir>/verification-keys`.
   Generates the keypair once via `verification-plan keygen --out-dir <dir> --json`
   when available, falling back to Erlang `:crypto` / `:public_key`.
   """
@@ -35,12 +48,45 @@ defmodule FactoryHarnessUi.VerificationKeys do
 
     with :ok <- File.mkdir_p(dir),
          :ok <- chmod_safe(dir, 0o700) do
-      if valid_pem_file?(priv_path) and valid_pem_file?(pub_path) do
-        _ = chmod_safe(priv_path, 0o600)
-        _ = chmod_safe(pub_path, 0o644)
-        {:ok, %{private_key: priv_path, public_key: pub_path}}
+      cond do
+        valid_pem_file?(priv_path) and valid_pem_file?(pub_path) ->
+          _ = chmod_safe(priv_path, 0o600)
+          _ = chmod_safe(pub_path, 0o644)
+          {:ok, %{private_key: priv_path, public_key: pub_path}}
+
+        migrated = maybe_migrate_legacy_keypair(dir, priv_path, pub_path, opts) ->
+          {:ok, migrated}
+
+        true ->
+          generate_keypair(dir, priv_path, pub_path, opts)
+      end
+    end
+  end
+
+  defp maybe_migrate_legacy_keypair(dir, priv_path, pub_path, opts) do
+    if Keyword.has_key?(opts, :state_dir) do
+      nil
+    else
+      legacy_state =
+        Application.get_env(:factory_harness_ui, :state_dir) ||
+          RuntimeConfig.default_state_dir(opts)
+
+      legacy_dir = Path.join(Path.expand(legacy_state), "verification-keys")
+      legacy_priv = Path.join(legacy_dir, "private.pem")
+      legacy_pub = Path.join(legacy_dir, "public.pem")
+
+      if legacy_dir != dir and valid_pem_file?(legacy_priv) and valid_pem_file?(legacy_pub) do
+        with {:ok, priv} <- File.read(legacy_priv),
+             {:ok, pub} <- File.read(legacy_pub),
+             :ok <- RuntimeConfig.atomic_write_private!(priv_path, priv),
+             :ok <- File.write(pub_path, pub) do
+          _ = chmod_safe(pub_path, 0o644)
+          %{private_key: priv_path, public_key: pub_path}
+        else
+          _ -> nil
+        end
       else
-        generate_keypair(dir, priv_path, pub_path, opts)
+        nil
       end
     end
   end

@@ -20,7 +20,7 @@ defmodule FactoryHarnessUi.Runtime.Reconciler do
   require Logger
 
   alias FactoryHarnessUi.{Repo, Threads, Workspaces}
-  alias FactoryHarnessUi.Runtime.{GitPr, PlannerRunner, RunServer}
+  alias FactoryHarnessUi.Runtime.{GitPr, InferenceLease, PlannerRunner, RunServer}
   alias FactoryHarnessUi.Threads.{Run, Thread}
 
   @restart_reason "Server restarted while run was in progress."
@@ -321,9 +321,16 @@ defmodule FactoryHarnessUi.Runtime.Reconciler do
 
         if reattach_live? and run.thread != nil and not RunServer.active?(run.thread_id) and
              read_latest_run_end(run.run_dir) == :none do
+          _ = InferenceLease.rehydrate(run)
+
           case RunServer.find_live_pid(run.run_dir, opts) do
             {:ok, os_pid} ->
-              case RunServer.attach_run(run.thread, run, Keyword.put(opts, :os_pid, os_pid)) do
+              attach_opts =
+                opts
+                |> Keyword.put(:os_pid, os_pid)
+                |> Keyword.put(:rebind_egress_port, run.egress_proxy_port)
+
+              case RunServer.attach_run(run.thread, run, attach_opts) do
                 {:ok, _} ->
                   %{
                     acc
@@ -359,7 +366,10 @@ defmodule FactoryHarnessUi.Runtime.Reconciler do
 
         {:ok, result, start_commit, run_end_seq, max_seq, events} ->
           [result, start_commit, events] =
-            RunServer.redact_recovered_event([result, start_commit, events], opts)
+            RunServer.redact_recovered_event(
+              [result, start_commit, events],
+              Keyword.put(opts, :workspace_id, ws_id)
+            )
 
           live_thread? = MapSet.member?(acc.live_thread_ids, run.thread_id)
 
@@ -373,6 +383,8 @@ defmodule FactoryHarnessUi.Runtime.Reconciler do
                  live_thread?
                ) do
             {:ok, thread_changed?} ->
+              _ = InferenceLease.revoke_run(run.id)
+
               %{
                 acc
                 | hydrated: acc.hydrated + 1,
@@ -389,8 +401,12 @@ defmodule FactoryHarnessUi.Runtime.Reconciler do
 
         :none ->
           case persist_if_current(run, fn -> {:ok, mark_interrupted_run(run, ws_id, acc)} end) do
-            {:ok, stats} -> stats
-            {:error, _} -> acc
+            {:ok, stats} ->
+              _ = InferenceLease.revoke_run(run.id)
+              stats
+
+            {:error, _} ->
+              acc
           end
       end
     end)

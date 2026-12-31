@@ -10,6 +10,8 @@ defmodule FactoryHarnessUi.RuntimeConfig do
   - Production/dev server & reload flags
   """
 
+  alias FactoryHarnessUi.LocalConfig
+
   @default_port 4000
   @default_port_span 20
 
@@ -34,6 +36,62 @@ defmodule FactoryHarnessUi.RuntimeConfig do
     expanded
   end
 
+  @doc """
+  Resolves the Tier-2 credentials root with sensible defaults and zero custom
+  environment variables required:
+  1. Explicit `:credentials_dir` option (tests/internal callers)
+  2. `CREDENTIALS_DIRECTORY` (Linux `systemd-creds` / `LoadCredentialEncrypted=`)
+  3. `credentials_dir` in `~/.config/assembly-line/config.json`
+  4. `$XDG_DATA_HOME/assembly-line/credentials` (when absolute)
+  5. `~/.local/share/assembly-line/credentials`
+  """
+  @spec default_credentials_dir(keyword()) :: String.t()
+  def default_credentials_dir(opts \\ []) do
+    get_env = Keyword.get(opts, :get_env, &System.get_env/1)
+    app_creds = if Keyword.has_key?(opts, :home), do: nil, else: Application.get_env(:factory_harness_ui, :credentials_dir)
+
+    cond do
+      dir = non_blank(Keyword.get(opts, :credentials_dir)) ->
+        Path.expand(dir)
+
+      dir = non_blank(app_creds) ->
+        Path.expand(dir)
+
+      dir = non_blank(safe_get_env(get_env, "CREDENTIALS_DIRECTORY")) ->
+        Path.expand(dir)
+
+      dir = non_blank(LocalConfig.get(:credentials_dir, opts)) ->
+        Path.expand(dir)
+
+      xdg = non_blank(safe_get_env(get_env, "XDG_DATA_HOME")) ->
+        if Path.type(xdg) == :absolute do
+          Path.join([xdg, "assembly-line", "credentials"])
+        else
+          Path.join(home_dir(opts, get_env), ".local/share/assembly-line/credentials")
+        end
+
+      true ->
+        Path.join(home_dir(opts, get_env), ".local/share/assembly-line/credentials")
+    end
+  end
+
+  @doc "Legacy Tier-2 credentials dir from archived `factory-harness-ui` for read/migration fallback."
+  @spec legacy_credentials_dir(keyword()) :: String.t()
+  def legacy_credentials_dir(opts \\ []) do
+    get_env = Keyword.get(opts, :get_env, &System.get_env/1)
+    Path.join(home_dir(opts, get_env), ".local/share/factory-harness-ui/credentials")
+  end
+
+  @spec ensure_credentials_dir!(String.t()) :: String.t()
+  def ensure_credentials_dir!(dir \\ default_credentials_dir()) when is_binary(dir) do
+    expanded = Path.expand(dir)
+    refuse_symlink!(expanded)
+    File.mkdir_p!(expanded)
+    refuse_symlink!(expanded)
+    _ = File.chmod(expanded, 0o700)
+    expanded
+  end
+
   @spec default_database_path(keyword()) :: String.t()
   def default_database_path(opts \\ []) do
     get_env = Keyword.get(opts, :get_env, &System.get_env/1)
@@ -53,9 +111,11 @@ defmodule FactoryHarnessUi.RuntimeConfig do
   @doc """
   Resolves `secret_key_base` with zero required environment variables:
   1. Uses `SECRET_KEY_BASE` env var if explicitly set.
-  2. Reuses `<state_dir>/secret_key_base` if present and valid (>= 64 bytes).
-  3. Generates 64 random bytes (Base64-encoded), writes atomically with `0600`
-     permissions, and returns it.
+  2. Reuses `<credentials_dir>/secret_key_base` if present and valid (>= 64 bytes).
+  3. Migrates legacy `<state_dir>/secret_key_base` into `<credentials_dir>/secret_key_base`
+     if present and valid so existing installations preserve session keys.
+  4. Generates 64 random bytes (Base64-encoded), writes atomically with `0600`
+     permissions into `<credentials_dir>/secret_key_base`, and returns it.
   """
   @spec ensure_secret_key_base(keyword()) :: String.t()
   def ensure_secret_key_base(opts \\ []) do
@@ -66,8 +126,13 @@ defmodule FactoryHarnessUi.RuntimeConfig do
         secret
 
       nil ->
-        state_dir = ensure_state_dir!(default_state_dir(opts))
-        path = Path.join(state_dir, "secret_key_base")
+        creds_dir = ensure_credentials_dir!(default_credentials_dir(opts))
+        path = Path.join(creds_dir, "secret_key_base")
+
+        legacy_paths = [
+          Path.join(legacy_credentials_dir(opts), "secret_key_base"),
+          Path.join(default_state_dir(opts), "secret_key_base")
+        ]
 
         case read_existing_secret(path) do
           {:ok, existing} ->
@@ -75,9 +140,21 @@ defmodule FactoryHarnessUi.RuntimeConfig do
             existing
 
           :error ->
-            secret = :crypto.strong_rand_bytes(64) |> Base.encode64()
-            atomic_write_private!(path, secret <> "\n")
-            secret
+            case Enum.find_value(legacy_paths, fn p ->
+                   case read_existing_secret(p) do
+                     {:ok, migrated} -> migrated
+                     :error -> nil
+                   end
+                 end) do
+              migrated when is_binary(migrated) ->
+                atomic_write_private!(path, migrated <> "\n")
+                migrated
+
+              nil ->
+                secret = :crypto.strong_rand_bytes(64) |> Base.encode64()
+                atomic_write_private!(path, secret <> "\n")
+                secret
+            end
         end
     end
   end
@@ -147,7 +224,10 @@ defmodule FactoryHarnessUi.RuntimeConfig do
   @spec atomic_write_private!(String.t(), iodata()) :: :ok
   def atomic_write_private!(path, content) when is_binary(path) do
     dir = Path.dirname(path)
+    refuse_symlink!(dir)
+    refuse_symlink!(path)
     File.mkdir_p!(dir)
+    refuse_symlink!(dir)
     _ = File.chmod(dir, 0o700)
 
     tmp_path =
@@ -157,7 +237,7 @@ defmodule FactoryHarnessUi.RuntimeConfig do
       )
 
     try do
-      File.write!(tmp_path, "")
+      File.write!(tmp_path, "", [:exclusive])
       File.chmod!(tmp_path, 0o600)
       File.write!(tmp_path, content)
       File.rename!(tmp_path, path)
@@ -169,13 +249,29 @@ defmodule FactoryHarnessUi.RuntimeConfig do
     end
   end
 
-  defp read_existing_secret(path) do
-    case File.read(path) do
-      {:ok, raw} ->
-        trimmed = String.trim(raw)
-        if byte_size(trimmed) >= 64, do: {:ok, trimmed}, else: :error
+  defp refuse_symlink!(path) do
+    case File.lstat(path) do
+      {:ok, %File.Stat{type: :symlink}} ->
+        raise File.Error, reason: :eloop, action: "refuse symlink secret path", path: path
 
-      {:error, _} ->
+      _ ->
+        :ok
+    end
+  end
+
+  defp read_existing_secret(path) do
+    case File.lstat(path) do
+      {:ok, %File.Stat{type: :regular}} ->
+        case File.read(path) do
+          {:ok, raw} ->
+            trimmed = String.trim(raw)
+            if byte_size(trimmed) >= 64, do: {:ok, trimmed}, else: :error
+
+          {:error, _} ->
+            :error
+        end
+
+      _ ->
         :error
     end
   end
@@ -189,8 +285,16 @@ defmodule FactoryHarnessUi.RuntimeConfig do
 
   defp home_dir(opts, get_env) do
     Keyword.get(opts, :home) ||
-      non_blank(get_env.("HOME")) ||
+      non_blank(safe_get_env(get_env, "HOME")) ||
       System.user_home!()
+  end
+
+  defp safe_get_env(get_env, key) do
+    try do
+      get_env.(key)
+    rescue
+      FunctionClauseError -> nil
+    end
   end
 
   defp non_blank(val) when is_binary(val) do

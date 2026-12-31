@@ -27,13 +27,16 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
     Models,
     Reasoning,
     Repo,
+    RuntimeConfig,
+    Secret,
     SpecFiles,
     Threads,
+    WorkspaceSecrets,
     Workspaces
   }
 
   alias FactoryHarnessUi.LocalSearch.Agent, as: SearchAgent
-  alias FactoryHarnessUi.Runtime.{GitPr, PlannerRunner}
+  alias FactoryHarnessUi.Runtime.{EgressProxy, GitPr, InferenceLease, PlannerRunner, SandboxPolicy}
   alias FactoryHarnessUi.Threads.{Message, Run, Thread}
 
   @registry FactoryHarnessUi.RunRegistry
@@ -68,6 +71,7 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
     :port,
     :os_pid,
     :key_pattern,
+    :workspace_secret_names,
     :effective_reviewer,
     :review_verdict,
     :harness_run_id,
@@ -79,6 +83,11 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
     :pending_initial_message,
     :lease_ref,
     :poll_timer,
+    :egress_proxy_pid,
+    :egress_proxy_port,
+    :sandbox_mode,
+    :inference_lease_hash,
+    :inference_lease_expires_at,
     mode: :port,
     last_event_seq: 0,
     events_offset: 0,
@@ -464,20 +473,19 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
         _ -> nil
       end
 
-    pattern =
-      case resolve_api_key(Keyword.put(opts, :require_api_key, false)) do
-        {:ok, secret, _} when is_binary(secret) and secret != "" ->
-          :binary.compile_pattern(secret)
-
-        _ ->
-          nil
-      end
+    pattern = recovery_pattern(thread.workspace_id, opts)
 
     pid_alive_fun =
       case Keyword.get(opts, :pid_alive_fun) do
         fun when is_function(fun, 1) -> fun
         _ -> &default_pid_alive?/1
       end
+
+    # Rehydrate inference lease and re-bind egress proxy for live detached runs across restarts
+    _ = InferenceLease.rehydrate(run)
+
+    {egress_proxy_pid, egress_proxy_port} =
+      maybe_rebind_egress_proxy(thread, run, Keyword.get(opts, :rebind_egress_port))
 
     state = %__MODULE__{
       lease_ref: RunMirror.watch_lease(opts[:shared], thread, run, opts),
@@ -494,6 +502,11 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
       pid_alive_fun: pid_alive_fun,
       detached_started_at: nil,
       pending_initial_message: pending_instruction(run),
+      egress_proxy_pid: egress_proxy_pid,
+      egress_proxy_port: egress_proxy_port,
+      sandbox_mode: run.sandbox_mode,
+      inference_lease_hash: run.inference_lease_hash,
+      inference_lease_expires_at: run.inference_lease_expires_at,
       poll_interval_ms: Keyword.get(opts, :poll_interval_ms, @default_poll_interval_ms),
       startup_grace_ms: Keyword.get(opts, :startup_grace_ms, @default_startup_grace_ms)
     }
@@ -738,6 +751,11 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
 
     if state.run_ended do
       remove_pid_file(state.run && state.run.run_dir)
+      InferenceLease.revoke_run(state.run && state.run.id)
+      EgressProxy.stop(state.egress_proxy_pid)
+    else
+      # Local detached runs keep their DB lease hash so Reconciler can rehydrate across restarts.
+      EgressProxy.stop(state.egress_proxy_pid)
     end
 
     if state.lease_ref && !state.run_ended do
@@ -766,6 +784,8 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
     end
 
     remove_pid_file(state.run && state.run.run_dir)
+    InferenceLease.revoke_run(state.run && state.run.id)
+    EgressProxy.stop(state.egress_proxy_pid)
 
     # The result can reach subscribers before the port exits. Let them recheck
     # availability only after the thread's run registration has been released.
@@ -865,18 +885,35 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
         Keyword.put(opts, :supported_flags, supported_flags)
       )
 
-    with {:ok, env, pattern, search_args} <-
+    with {:ok, state, sandbox_args, sandbox_env} <-
+           prepare_sandbox(state, supported_flags, opts),
+         {:ok, state, env, pattern, search_args} <-
            build_harness_env(state, supported_flags, opts) do
-      args = args ++ search_args
+      args = args ++ search_args ++ sandbox_args
+      full_env = env ++ sandbox_env
 
-      if detached_mode?(supported_flags, opts) do
-        with {:ok, detached_state} <-
-               spawn_detached_process_with_env(state, args, env, pattern, opts, 0) do
-          {:ok, %{detached_state | pending_initial_message: initial_message}}
+      result =
+        if detached_mode?(supported_flags, opts) do
+          with {:ok, detached_state} <-
+                 spawn_detached_process_with_env(state, args, full_env, pattern, opts, 0) do
+            {:ok, %{detached_state | pending_initial_message: initial_message}}
+          end
+        else
+          spawn_harness_port(state, args, full_env, pattern)
         end
-      else
-        spawn_harness_port(state, args, env, pattern)
+
+      case result do
+        {:ok, _} = ok ->
+          ok
+
+        {:error, _} = error ->
+          cleanup_sandbox_and_lease(state)
+          error
       end
+    else
+      {:error, _} = error ->
+        cleanup_sandbox_and_lease(state)
+        error
     end
   end
 
@@ -921,7 +958,9 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
   defp spawn_resume(state, opts) do
     supported_flags = probe_resume_flags(state.harness_bin, opts)
 
-    with {:ok, env, pattern, search_args} <-
+    with {:ok, state, sandbox_args, sandbox_env} <-
+           prepare_sandbox(state, supported_flags, opts),
+         {:ok, state, env, pattern, search_args} <-
            build_harness_env(state, supported_flags, opts) do
       message =
         if text = non_blank_or_nil(Keyword.get(opts, :message)) do
@@ -932,30 +971,46 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
         build_resume_args(
           state.run,
           Keyword.merge(opts, supported_flags: supported_flags, message: message)
-        ) ++ search_args
+        ) ++ search_args ++ sandbox_args
 
-      if detached_mode?(supported_flags, opts) do
-        events_path = events_file_path(state.run.run_dir)
-        pre_resume_offset = file_size(events_path)
-        pre_resume_seq = max(state.last_event_seq, max_event_seq(events_path))
+      full_env = env ++ sandbox_env
 
-        with {:ok, detached_state} <-
-               spawn_detached_process_with_env(
-                 %{state | last_event_seq: pre_resume_seq},
-                 args,
-                 env,
-                 pattern,
-                 opts,
-                 pre_resume_offset
-               ) do
-          {:ok, detached_state, message}
+      result =
+        if detached_mode?(supported_flags, opts) do
+          events_path = events_file_path(state.run.run_dir)
+          pre_resume_offset = file_size(events_path)
+          pre_resume_seq = max(state.last_event_seq, max_event_seq(events_path))
+
+          with {:ok, detached_state} <-
+                 spawn_detached_process_with_env(
+                   %{state | last_event_seq: pre_resume_seq},
+                   args,
+                   full_env,
+                   pattern,
+                   opts,
+                   pre_resume_offset
+                 ) do
+            {:ok, detached_state, message}
+          end
+        else
+          with {:ok, resumed} <- spawn_harness_port(state, args, full_env, pattern) do
+            write_pid_file(state.run.run_dir, resumed.os_pid)
+            {:ok, resumed, message}
+          end
         end
-      else
-        with {:ok, resumed} <- spawn_harness_port(state, args, env, pattern) do
-          write_pid_file(state.run.run_dir, resumed.os_pid)
-          {:ok, resumed, message}
-        end
+
+      case result do
+        {:ok, _, _} = ok ->
+          ok
+
+        {:error, _} = error ->
+          cleanup_sandbox_and_lease(state)
+          error
       end
+    else
+      {:error, _} = error ->
+        cleanup_sandbox_and_lease(state)
+        error
     end
   end
 
@@ -967,7 +1022,10 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
 
     # Pass credentials only via the environment, never in arguments or logs.
     cmd_env =
-      [{"FACTORY_STDERR_LOG", stderr_log}] ++
+      [
+        {"FACTORY_STDERR_LOG", stderr_log},
+        {"FACTORY_REDACT_NAMES", Enum.join(state.workspace_secret_names, " ")}
+      ] ++
         Enum.map(env, fn
           {k, false} -> {to_string(k), nil}
           {k, v} -> {to_string(k), to_string(v)}
@@ -978,6 +1036,7 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
     sh_script = """
     exec 3>&1
     {
+      unset FACTORY_REDACT_NAMES
       nohup "$@" 3>&- </dev/null 2>&1 >/dev/null &
       echo "$!" >&3
     } 2>/dev/null | LC_ALL=C nohup awk '
@@ -989,8 +1048,11 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
         }
         return prefix line
       }
+      BEGIN { count = split(ENVIRON["FACTORY_REDACT_NAMES"], names, " ") }
       {
-        print redact(redact($0, ENVIRON["OPENROUTER_API_KEY"]), ENVIRON["PATHGUIDED_SEARCH_TOKEN"])
+        line = redact(redact($0, ENVIRON["OPENROUTER_API_KEY"]), ENVIRON["PATHGUIDED_SEARCH_TOKEN"])
+        for (i = 1; i <= count; i++) line = redact(line, ENVIRON[names[i]])
+        print line
         fflush()
       }
     ' 3>&- >"$FACTORY_STDERR_LOG" 2>/dev/null &
@@ -1611,19 +1673,76 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
     custom_env = Keyword.get(opts, :env, [])
 
     with {:ok, secret, _source} <- resolve_api_key(opts) do
-      # Pass resolved API key ONLY via Erlang Port :env (never CLI args, state, SQLite, or logs).
-      openrouter_env =
-        if is_binary(secret) and secret != "" do
-          [{~c"OPENROUTER_API_KEY", String.to_charlist(secret)}]
+      {state, openrouter_env, lease_secrets} =
+        if inference_proxy_enabled?(opts) and is_binary(secret) and secret != "" do
+          cred_opts = Keyword.take(opts, @credential_opt_keys)
+
+          allowed_models =
+            [
+              Models.harness_id(state.run.builder_model),
+              if(non_blank?(state.effective_reviewer || state.run.reviewer_model),
+                do: Models.harness_id(state.effective_reviewer || state.run.reviewer_model)
+              )
+            ]
+            |> Enum.reject(&is_nil/1)
+            |> Enum.uniq()
+
+          {:ok, lease} =
+            InferenceLease.issue(
+              run_id: state.run.id,
+              workspace_id: state.thread.workspace_id,
+              provider: :openrouter,
+              allowed_models: allowed_models,
+              cred_opts: cred_opts,
+              upstream_url: Keyword.get(opts, :inference_upstream_url)
+            )
+
+          updated_run =
+            case Threads.update_run(state.run, %{
+                   inference_lease_hash: lease.token_hash,
+                   inference_lease_expires_at: lease.expires_at
+                 }) do
+              {:ok, r} -> r
+              _ -> state.run
+            end
+
+          proxy_url = Keyword.get(opts, :inference_proxy_url) || default_inference_proxy_url()
+
+          next_state = %{
+            state
+            | run: updated_run,
+              inference_lease_hash: lease.token_hash,
+              inference_lease_expires_at: lease.expires_at
+          }
+
+          proxy_env = [
+            {~c"OPENROUTER_API_KEY", String.to_charlist(lease.token)},
+            {~c"FACTORY_OPENROUTER_URL", String.to_charlist(proxy_url)}
+          ]
+
+          {next_state, proxy_env, [lease.token]}
         else
-          []
+          # Fallback for unit tests when Endpoint is not serving: pass resolved key via Port :env only.
+          direct_env =
+            if is_binary(secret) and secret != "" do
+              [{~c"OPENROUTER_API_KEY", String.to_charlist(secret)}]
+            else
+              []
+            end
+
+          {state, direct_env, []}
         end
+
+      proxy_managed? = lease_secrets != []
 
       formatted_custom =
         custom_env
         |> Enum.reject(fn {k, _v} ->
-          SearchAgent.search_variable?(to_string(k)) or
-            (to_string(k) == "OPENROUTER_API_KEY" and is_binary(secret) and secret != "")
+          key = to_string(k)
+
+          SearchAgent.search_variable?(key) or
+            (key == "OPENROUTER_API_KEY" and is_binary(secret) and secret != "") or
+            (key == "FACTORY_OPENROUTER_URL" and proxy_managed?)
         end)
         |> Enum.map(fn {k, v} ->
           {String.to_charlist(to_string(k)), String.to_charlist(to_string(v))}
@@ -1632,10 +1751,263 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
       # A resumed run keeps the original repository even if the thread changed.
       source = %{workspace_id: state.thread.workspace_id, repo_path: state.run.repo_path}
       search = SearchAgent.builder(source, supports_explicit_flag?(flags, "--local-search"))
-      secrets = Enum.filter([secret | search.secrets], &non_blank?/1)
+
+      ws_cred_opts = Keyword.take(opts, [:credentials_dir, :home, :get_env, :vault_key_path])
+      ws_run_secrets = WorkspaceSecrets.resolve_for_run(state.thread.workspace_id, ws_cred_opts)
+
+      state = %{state | workspace_secret_names: Enum.map(ws_run_secrets, &elem(&1, 0))}
+
+      ws_secret_env =
+        Enum.map(ws_run_secrets, fn {name, %Secret{} = ws_secret} ->
+          {String.to_charlist(name), String.to_charlist(Secret.expose(ws_secret))}
+        end)
+
+      ws_secret_values = Enum.map(ws_run_secrets, fn {_name, ws_secret} -> Secret.expose(ws_secret) end)
+
+      ws_allow_env_args =
+        if supports_explicit_flag?(flags, "--allow-env") and ws_run_secrets != [] do
+          Enum.flat_map(ws_run_secrets, fn {name, _secret} -> ["--allow-env", name] end)
+        else
+          []
+        end
+
+      secrets =
+        Enum.filter([secret | lease_secrets ++ ws_secret_values ++ search.secrets], &non_blank?/1)
+
       pattern = if secrets != [], do: :binary.compile_pattern(secrets)
-      {:ok, openrouter_env ++ formatted_custom ++ search.env, pattern, search.args}
+      {:ok, state, openrouter_env ++ formatted_custom ++ ws_secret_env ++ search.env, pattern, search.args ++ ws_allow_env_args}
     end
+  end
+
+  defp inference_proxy_enabled?(opts) do
+    case Keyword.get(opts, :inference_proxy) do
+      val when is_boolean(val) ->
+        val
+
+      _ ->
+        case Application.get_env(:factory_harness_ui, :inference_proxy_enabled) do
+          val when is_boolean(val) ->
+            val
+
+          _ ->
+            Phoenix.Endpoint.server?(:factory_harness_ui, FactoryHarnessUiWeb.Endpoint)
+        end
+    end
+  end
+
+  defp default_inference_proxy_url do
+    port =
+      case FactoryHarnessUiWeb.Endpoint.config(:http) do
+        http when is_list(http) -> Keyword.get(http, :port, 4000)
+        _ -> 4000
+      end
+
+    "http://127.0.0.1:#{port}/internal/inference/v1"
+  end
+
+  defp prepare_sandbox(state, supported_flags, opts) do
+    policy = resolve_sandbox_policy(state, opts)
+    harness_seatbelt? = supports_explicit_flag?(supported_flags, "--sandbox-profile")
+    harness_bwrap? = supports_explicit_flag?(supported_flags, "--sandbox-bwrap")
+
+    sandbox_opts =
+      Keyword.take(opts, [:os_type, :file_exists?])
+      |> Keyword.put(:harness_supports_seatbelt?, harness_seatbelt?)
+      |> Keyword.put(:harness_supports_bwrap?, harness_bwrap?)
+
+    case SandboxPolicy.resolve_backend(policy, sandbox_opts) do
+      {:error, :seatbelt_unavailable} ->
+        {:error, :seatbelt_unavailable}
+
+      {:error, :bwrap_unavailable} ->
+        {:error, :bwrap_unavailable}
+
+      {:ok, :disabled} ->
+        {:ok, %{state | sandbox_mode: "disabled"}, [], []}
+
+      {:ok, :seatbelt} ->
+        setup_os_sandbox(state, policy, :seatbelt, opts)
+
+      {:ok, :bwrap} ->
+        setup_os_sandbox(state, policy, :bwrap, opts)
+    end
+  end
+
+  defp setup_os_sandbox(state, policy, backend, opts) when backend in [:seatbelt, :bwrap] do
+    run_dir = state.run.run_dir
+    # Keep run_dir strictly empty before `factory-harness run` starts (the harness
+    # refuses a non-empty --run-dir). Store sandbox profile & TMPDIR in a sibling sidecar dir.
+    sandbox_dir = run_dir <> ".sandbox"
+    tmp_dir = Path.join(sandbox_dir, "tmp")
+    state_dir = SpecFiles.state_dir()
+    cache_dir = Path.join([state_dir, "caches", "workspace-#{state.thread.workspace_id}"])
+
+    Enum.each(
+      [
+        sandbox_dir,
+        tmp_dir,
+        cache_dir,
+        Path.join(cache_dir, "mix"),
+        Path.join(cache_dir, "hex"),
+        Path.join(cache_dir, "cargo"),
+        Path.join(cache_dir, "npm")
+      ],
+      &File.mkdir_p!/1
+    )
+
+    _ = File.chmod(sandbox_dir, 0o700)
+
+    with {:ok, proxy_pid, egress_port} <- maybe_start_egress_proxy(policy, state.run.id, opts) do
+      get_env = Keyword.get(opts, :get_env, &System.get_env/1)
+      home = Keyword.get(opts, :home) || non_blank_or_nil(get_env.("HOME")) || System.user_home!()
+      creds_dir = RuntimeConfig.default_credentials_dir(Keyword.take(opts, [:credentials_dir, :home, :get_env]))
+      git_common_dir = detect_git_common_dir(state.run.checkout_dir)
+
+      ctx = %{
+        home: home,
+        checkout_dir: state.run.checkout_dir,
+        run_dir: run_dir,
+        tmp_dir: tmp_dir,
+        cache_dir: cache_dir,
+        state_dir: state_dir,
+        credentials_dir: creds_dir,
+        egress_port: egress_port,
+        git_common_dir: git_common_dir
+      }
+
+      {mode_str, sandbox_args} =
+        case backend do
+          :seatbelt ->
+            sb_path = Path.join(sandbox_dir, "sandbox.sb")
+            RuntimeConfig.atomic_write_private!(sb_path, SandboxPolicy.compile_seatbelt(policy, ctx))
+            {"seatbelt", ["--sandbox-profile", sb_path]}
+
+          :bwrap ->
+            bwrap_path = Path.join(sandbox_dir, "sandbox-bwrap.json")
+
+            RuntimeConfig.atomic_write_private!(
+              bwrap_path,
+              Jason.encode!(SandboxPolicy.compile_bwrap(policy, ctx), pretty: true) <> "\n"
+            )
+
+            {"bwrap", ["--sandbox-bwrap", bwrap_path]}
+        end
+
+      updated_run =
+        case Threads.update_run(state.run, %{
+               sandbox_mode: mode_str,
+               egress_proxy_port: egress_port
+             }) do
+          {:ok, r} -> r
+          _ -> state.run
+        end
+
+      canonical_tmp = SandboxPolicy.canonicalize(tmp_dir)
+      canonical_cache = SandboxPolicy.canonicalize(cache_dir)
+
+      base_env = [
+        {~c"TMPDIR", String.to_charlist(canonical_tmp)},
+        {~c"MIX_HOME", String.to_charlist(Path.join(canonical_cache, "mix"))},
+        {~c"HEX_HOME", String.to_charlist(Path.join(canonical_cache, "hex"))},
+        {~c"CARGO_HOME", String.to_charlist(Path.join(canonical_cache, "cargo"))},
+        {~c"npm_config_cache", String.to_charlist(Path.join(canonical_cache, "npm"))}
+      ]
+
+      proxy_env =
+        if is_integer(egress_port) and egress_port > 0 do
+          proxy_addr = String.to_charlist("http://127.0.0.1:#{egress_port}")
+          no_proxy = ~c"localhost,127.0.0.1"
+
+          [
+            {~c"HTTP_PROXY", proxy_addr},
+            {~c"HTTPS_PROXY", proxy_addr},
+            {~c"http_proxy", proxy_addr},
+            {~c"https_proxy", proxy_addr},
+            {~c"NO_PROXY", no_proxy},
+            {~c"no_proxy", no_proxy}
+          ]
+        else
+          []
+        end
+
+      next_state = %{
+        state
+        | run: updated_run,
+          sandbox_mode: mode_str,
+          egress_proxy_pid: proxy_pid,
+          egress_proxy_port: egress_port
+      }
+
+      {:ok, next_state, sandbox_args, base_env ++ proxy_env}
+    end
+  end
+
+  defp maybe_start_egress_proxy(%SandboxPolicy{egress_mode: "proxy_allowlist"} = policy, run_id, opts) do
+    proxy_opts =
+      Keyword.take(opts, [:allowed_ports, :dns_resolver, :allow_private_ips_for_test])
+      |> Keyword.put(:run_id, run_id)
+
+    case EgressProxy.start_for_run(policy, proxy_opts) do
+      {:ok, pid, port} -> {:ok, pid, port}
+      {:error, reason} -> {:error, {:egress_proxy_failed, reason}}
+    end
+  end
+
+  defp maybe_start_egress_proxy(_policy, _run_id, _opts), do: {:ok, nil, nil}
+
+  defp maybe_rebind_egress_proxy(_thread, _run, nil), do: {nil, nil}
+
+  defp maybe_rebind_egress_proxy(thread, run, port) when is_integer(port) and port > 0 do
+    policy = Workspaces.sandbox_policy(Workspaces.get_workspace(thread.workspace_id))
+
+    if policy.egress_mode == "proxy_allowlist" do
+      case EgressProxy.start_for_run(policy, run_id: run.id, port: port) do
+        {:ok, pid, bound_port} -> {pid, bound_port}
+        {:error, _} -> {nil, port}
+      end
+    else
+      {nil, nil}
+    end
+  end
+
+  defp maybe_rebind_egress_proxy(_, _, _), do: {nil, nil}
+
+  defp resolve_sandbox_policy(state, opts) do
+    case Keyword.get(opts, :sandbox_policy) do
+      %SandboxPolicy{} = p -> p
+      map when is_map(map) -> SandboxPolicy.from_map(map, opts)
+      _ -> Workspaces.sandbox_policy(Workspaces.get_workspace(state.thread.workspace_id), opts)
+    end
+  end
+
+  defp detect_git_common_dir(checkout_dir) when is_binary(checkout_dir) do
+    dot_git = Path.join(checkout_dir, ".git")
+
+    if File.regular?(dot_git) do
+      case File.read(dot_git) do
+        {:ok, content} ->
+          case Regex.run(~r/gitdir:\s*(.+)/, content) do
+            [_, raw] -> Path.expand(String.trim(raw), checkout_dir)
+            _ -> nil
+          end
+
+        _ ->
+          nil
+      end
+    else
+      nil
+    end
+  end
+
+  defp detect_git_common_dir(_), do: nil
+
+  defp cleanup_sandbox_and_lease(state) do
+    if state.run && state.run.id do
+      InferenceLease.revoke_run(state.run.id)
+    end
+
+    EgressProxy.stop(state.egress_proxy_pid)
+    :ok
   end
 
   defp ensure_api_key_available(opts) do
@@ -1693,7 +2065,7 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
   # --- JSONL event handling ---
 
   defp process_stdout_line(line, state) do
-    trimmed = line |> redact_secret(state.key_pattern) |> String.trim()
+    trimmed = String.trim(line)
 
     if trimmed == "" do
       state
@@ -1715,7 +2087,7 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
   end
 
   defp process_events_line(line, state) do
-    trimmed = line |> redact_secret(state.key_pattern) |> String.trim()
+    trimmed = String.trim(line)
 
     if trimmed == "" do
       state
@@ -1731,6 +2103,8 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
   end
 
   defp process_decoded_event(type, event, state) do
+    # JSON escaping can hide literal values until after decoding.
+    event = redact_decoded_event(event, state.key_pattern)
     seq = event["seq"]
 
     if is_integer(seq) and seq <= state.last_event_seq do
@@ -1841,22 +2215,32 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
   # including nested findings, before storing them in runs or messages.
   @doc false
   def redact_recovered_event(event, opts) do
+    redact_fields(event, recovery_pattern(opts[:workspace_id], opts))
+  end
+
+  defp recovery_pattern(workspace_id, opts) do
     key =
       case resolve_api_key(Keyword.put(opts, :require_api_key, false)) do
         {:ok, secret, _} -> secret
         _ -> nil
       end
 
-    redact_fields(event, key)
+    WorkspaceSecrets.redaction_pattern(workspace_id, opts, [key])
   end
 
-  defp redact_fields(data, key) when is_map(data) do
-    Map.new(data, fn {k, v} -> {redact_fields(k, key), redact_fields(v, key)} end)
+  @doc false
+  def redact_decoded_event(data, nil), do: data
+  def redact_decoded_event(data, pattern), do: map_strings(data, &redact_secret(&1, pattern))
+
+  defp redact_fields(data, key), do: map_strings(data, &redact_stderr_line(&1, key))
+
+  defp map_strings(data, filter) when is_map(data) do
+    Map.new(data, fn {k, v} -> {map_strings(k, filter), map_strings(v, filter)} end)
   end
 
-  defp redact_fields(data, key) when is_list(data), do: Enum.map(data, &redact_fields(&1, key))
-  defp redact_fields(data, key) when is_binary(data), do: redact_stderr_line(data, key)
-  defp redact_fields(data, _key), do: data
+  defp map_strings(data, filter) when is_list(data), do: Enum.map(data, &map_strings(&1, filter))
+  defp map_strings(data, filter) when is_binary(data), do: filter.(data)
+  defp map_strings(data, _filter), do: data
 
   defp redact_stderr_line(line, key_pattern) do
     line
@@ -2149,12 +2533,18 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
         _ -> state.last_event_seq
       end
 
+    sandbox_summary = collect_sandbox_summary(state)
+
     result_with_commit =
-      if is_binary(state.start_commit) and not Map.has_key?(result, "start_commit") do
-        Map.put(result, "start_commit", state.start_commit)
-      else
-        result
-      end
+      result
+      |> then(fn r ->
+        if is_binary(state.start_commit) and not Map.has_key?(r, "start_commit"),
+          do: Map.put(r, "start_commit", state.start_commit),
+          else: r
+      end)
+      |> then(fn r ->
+        if sandbox_summary, do: Map.put(r, "sandbox", sandbox_summary), else: r
+      end)
 
     decision_json =
       if outcome == "needs-decision" do
@@ -2212,6 +2602,25 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
           "deletions" => total_deletions
         }
       })
+
+    if is_map(sandbox_summary) and (sandbox_summary["blocked_egress_count"] || 0) > 0 do
+      domains_text = Enum.join(sandbox_summary["blocked_domains"] || [], ", ")
+
+      _ =
+        Threads.create_message(thread, %{
+          role: "system",
+          author: "Sandbox",
+          kind: "progress",
+          body:
+            "Sandbox egress proxy blocked #{sandbox_summary["blocked_egress_count"]} outbound request(s) (#{domains_text}). Approve trusted public domains in Environment -> Local Sandbox & Egress Policy if the build requires them.",
+          metadata: %{
+            "run_id" => run.id,
+            "kind" => "egress_blocked_summary",
+            "blocked_egress_count" => sandbox_summary["blocked_egress_count"],
+            "blocked_domains" => sandbox_summary["blocked_domains"] || []
+          }
+        })
+    end
 
     broadcast_workspace_update(thread)
 
@@ -3444,7 +3853,47 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
   defp pluralize(1, singular), do: "1 #{singular}"
   defp pluralize(n, singular), do: "#{n} #{singular}s"
 
+  defp collect_sandbox_summary(state) do
+    egress_stats =
+      if is_pid(state.egress_proxy_pid) and Process.alive?(state.egress_proxy_pid) do
+        try do
+          EgressProxy.stats(state.egress_proxy_pid)
+        catch
+          :exit, _ -> nil
+        end
+      end
+
+    if state.sandbox_mode || egress_stats do
+      blocked = (egress_stats && egress_stats.recent_blocked) || []
+
+      domains =
+        blocked
+        |> Enum.map(&"#{&1.host}:#{&1.port}")
+        |> Enum.uniq()
+
+      %{
+        "mode" => state.sandbox_mode || "disabled",
+        "blocked_egress_count" => (egress_stats && egress_stats.blocked_count) || 0,
+        "blocked_domains" => domains
+      }
+    else
+      nil
+    end
+  end
+
   defp format_boot_error({:missing_api_key, msg}) when is_binary(msg), do: msg
+
+  defp format_boot_error(:seatbelt_unavailable) do
+    "macOS Seatbelt isolation was explicitly required by this workspace's sandbox policy, but /usr/bin/sandbox-exec or factory-harness --sandbox-profile is unavailable on this host."
+  end
+
+  defp format_boot_error(:bwrap_unavailable) do
+    "Linux bubblewrap isolation was explicitly required by this workspace's sandbox policy, but /usr/bin/bwrap or factory-harness --sandbox-bwrap is unavailable on this host."
+  end
+
+  defp format_boot_error({:egress_proxy_failed, reason}) do
+    "Failed to start per-run loopback egress proxy: #{inspect(reason)}"
+  end
 
   defp format_boot_error({:git_clone_failed, code, out}) do
     "Failed to clone isolated checkout (git exit #{code}): #{out}"

@@ -7,6 +7,7 @@ defmodule FactoryHarnessUi.Workspaces do
 
   alias FactoryHarnessUi.{ModelCatalog, Models, PlannerSelection, Reasoning}
   alias FactoryHarnessUi.Repo
+  alias FactoryHarnessUi.Runtime.SandboxPolicy
   alias FactoryHarnessUi.Workspaces.Workspace
 
   @pubsub FactoryHarnessUi.PubSub
@@ -115,6 +116,20 @@ defmodule FactoryHarnessUi.Workspaces do
       broadcast(updated.id, {:workspace_updated, updated.id})
       {:ok, updated}
     end
+  end
+
+  @doc "Returns the normalized `%SandboxPolicy{}` for `workspace`."
+  @spec sandbox_policy(Workspace.t() | nil, keyword()) :: SandboxPolicy.t()
+  def sandbox_policy(workspace, opts \\ [])
+  def sandbox_policy(%Workspace{sandbox_policy: map}, opts), do: SandboxPolicy.from_map(map, opts)
+  def sandbox_policy(_, opts), do: SandboxPolicy.from_map(%{}, opts)
+
+  @doc "Normalizes and persists a workspace's local sandbox and egress policy."
+  @spec update_sandbox_policy(Workspace.t(), map() | SandboxPolicy.t()) ::
+          {:ok, Workspace.t()} | {:error, Ecto.Changeset.t()}
+  def update_sandbox_policy(%Workspace{} = workspace, attrs) do
+    policy_map = attrs |> SandboxPolicy.from_map() |> SandboxPolicy.to_map()
+    update_workspace(workspace, %{sandbox_policy: policy_map})
   end
 
   @doc """

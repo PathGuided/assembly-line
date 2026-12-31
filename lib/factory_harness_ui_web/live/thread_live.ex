@@ -31,11 +31,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     UtilityModel,
     VisionAnalyzer,
     WorkspaceDocs,
+    WorkspaceSecrets,
     Workspaces
   }
 
   alias FactoryHarnessUi.LocalSearch.{IndexManager, Settings}
-  alias FactoryHarnessUi.Runtime.{ConversationRunner, DecisionRouter}
+  alias FactoryHarnessUi.Runtime.{ConversationRunner, DecisionRouter, SandboxPolicy}
   alias FactoryHarnessUi.Sync.{Attachments, Connection, DocBridge, Events, Link, RunMirror}
   alias FactoryHarnessUi.Threads.{Compaction, Message, Proposal, Thread}
 
@@ -88,6 +89,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:staged_attachments, [])
       |> assign(:thread_compaction, nil)
       |> assign(:chat_thinking, nil)
+      |> assign(:workspace_secrets, [])
       |> reset_workspace_documents()
       |> allow_upload(:chat_attachments,
         accept: :any,
@@ -429,6 +431,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           |> assign(:threads, threads)
           |> assign(:archived_threads, archived_threads)
           |> load_workspace_documents(workspace, thread, view_mode)
+          |> assign(:workspace_secrets, WorkspaceSecrets.list(workspace))
           |> assign(:epics, epics)
           |> assign(:epic_rollups, epic_rollups)
           |> assign(:active_epic_view, active_epic_view)
@@ -816,6 +819,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 container_build_log={@workspace_container_build_log}
                 cloud_runner_orgs={runner_images_orgs(@cloud_account)}
                 cloud_user_id={get_in(@cloud_account, ["user", "id"])}
+                workspace_secrets={@workspace_secrets}
               />
             <% @view_mode == :models -> %>
               <ModelComponents.models_page
@@ -3365,6 +3369,163 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
       true ->
         {:noreply, socket}
+    end
+  end
+
+  def handle_event("save_workspace_sandbox_policy", params, socket) do
+    case socket.assigns.active_workspace do
+      nil ->
+        {:noreply, socket}
+
+      ws ->
+        existing = Workspaces.sandbox_policy(ws)
+
+        presets =
+          []
+          |> then(fn acc ->
+            if params["preset_package_registries"] == "true",
+              do: ["package_registries" | acc],
+              else: acc
+          end)
+          |> then(fn acc ->
+            if params["preset_github_readonly"] == "true",
+              do: ["github_readonly" | acc],
+              else: acc
+          end)
+          |> Enum.reverse()
+
+        next_attrs = %{
+          "mode" => params["mode"] || existing.mode,
+          "egress_mode" => params["egress_mode"] || existing.egress_mode,
+          "egress_presets" => presets,
+          "allowed_domains" => existing.allowed_domains,
+          "allow_loopback_tests" => params["allow_loopback_tests"] == "true"
+        }
+
+        case Workspaces.update_sandbox_policy(ws, next_attrs) do
+          {:ok, updated} ->
+            {:noreply,
+             socket
+             |> assign(:active_workspace, updated)
+             |> put_flash(:info, "Saved local sandbox and egress policy")}
+
+          {:error, _} ->
+            {:noreply, put_flash(socket, :error, "Could not save sandbox policy")}
+        end
+    end
+  end
+
+  def handle_event("add_workspace_egress_domain", %{"domain" => raw}, socket) do
+    case socket.assigns.active_workspace do
+      nil ->
+        {:noreply, socket}
+
+      ws ->
+        case SandboxPolicy.normalize_domain(raw) do
+          {:ok, domain} ->
+            policy = Workspaces.sandbox_policy(ws)
+            updated_domains = Enum.uniq(policy.allowed_domains ++ [domain])
+
+            case Workspaces.update_sandbox_policy(ws, %{policy | allowed_domains: updated_domains}) do
+              {:ok, updated} ->
+                {:noreply,
+                 socket
+                 |> assign(:active_workspace, updated)
+                 |> put_flash(:info, "Approved egress domain #{domain}")}
+
+              {:error, _} ->
+                {:noreply, put_flash(socket, :error, "Could not save egress domain")}
+            end
+
+          :error ->
+            {:noreply,
+             put_flash(
+               socket,
+               :error,
+               "Enter a valid public hostname (no IP addresses, localhost, or private suffixes)"
+             )}
+        end
+    end
+  end
+
+  def handle_event("remove_workspace_egress_domain", %{"domain" => domain}, socket) do
+    case socket.assigns.active_workspace do
+      nil ->
+        {:noreply, socket}
+
+      ws ->
+        policy = Workspaces.sandbox_policy(ws)
+        updated_domains = Enum.reject(policy.allowed_domains, &(&1 == domain))
+
+        case Workspaces.update_sandbox_policy(ws, %{policy | allowed_domains: updated_domains}) do
+          {:ok, updated} ->
+            {:noreply,
+             socket
+             |> assign(:active_workspace, updated)
+             |> put_flash(:info, "Removed egress domain #{domain}")}
+
+          {:error, _} ->
+            {:noreply, put_flash(socket, :error, "Could not update egress domains")}
+        end
+    end
+  end
+
+  def handle_event("save_workspace_secret", %{"name" => name, "secret_value" => value} = params, socket) do
+    case socket.assigns.active_workspace do
+      nil ->
+        {:noreply, socket}
+
+      ws ->
+        scope = if params["scope"] == "run_env", do: "run_env", else: "host_only"
+
+        case WorkspaceSecrets.put(ws, name, value, scope: scope) do
+          {:ok, meta} ->
+            {:noreply,
+             socket
+             |> assign(:workspace_secrets, WorkspaceSecrets.list(ws))
+             |> put_flash(:info, "Saved encrypted secret #{meta.name} (#{meta.masked})")}
+
+          {:error, :reserved_name} ->
+            {:noreply,
+             put_flash(
+               socket,
+               :error,
+               "That variable name is reserved by the runtime or OS and cannot be overridden."
+             )}
+
+          {:error, :invalid_name} ->
+            {:noreply,
+             put_flash(
+               socket,
+               :error,
+               "Secret names must be uppercase environment identifiers (e.g. NPM_TOKEN)."
+             )}
+
+          {:error, :invalid_secret} ->
+            {:noreply, put_flash(socket, :error, "Secret value cannot be empty or contain newlines.")}
+
+          {:error, _} ->
+            {:noreply, put_flash(socket, :error, "Could not save encrypted workspace secret.")}
+        end
+    end
+  end
+
+  def handle_event("delete_workspace_secret", %{"name" => name}, socket) do
+    case socket.assigns.active_workspace do
+      nil ->
+        {:noreply, socket}
+
+      ws ->
+        case WorkspaceSecrets.delete(ws, name) do
+          :ok ->
+            {:noreply,
+             socket
+             |> assign(:workspace_secrets, WorkspaceSecrets.list(ws))
+             |> put_flash(:info, "Deleted workspace secret #{name}")}
+
+          {:error, _} ->
+            {:noreply, put_flash(socket, :error, "Could not delete workspace secret.")}
+        end
     end
   end
 
