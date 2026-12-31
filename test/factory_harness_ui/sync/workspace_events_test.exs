@@ -99,6 +99,30 @@ defmodule FactoryHarnessUi.WorkspaceEventsTest do
     end)
   end
 
+  # mix test --only wave1_regression test/factory_harness_ui/sync/workspace_events_test.exs
+  @tag :wave1_regression
+  test "linked editors may change only their own chat comments" do
+    alice = actor("Alice")
+    bob = actor("Bob")
+    workspace = linked("Comments", Id.generate(), alice, "/local/a")
+
+    signed_in_as(alice, fn ->
+      {:ok, thread} = Threads.create_thread(workspace, %{title: "Shared"})
+
+      {:ok, message} =
+        Threads.create_message(thread, %{role: "user", author: "Alice", body: "First"})
+
+      assert {:ok, edited} = Threads.edit_message(message, "Second")
+      assert {:ok, deleted} = Threads.soft_delete_message(edited)
+      assert {:ok, _} = Threads.restore_message(deleted)
+      peer = Repo.update!(change(edited, actor_user_id: bob.user["id"], author: "Bob"))
+      assert {:error, :forbidden} = Threads.edit_message(peer, "Rewritten")
+      assert {:error, :forbidden} = Threads.soft_delete_message(peer)
+      tombstone = Repo.update!(change(peer, deleted_at: DateTime.utc_now(:second)))
+      assert {:error, :forbidden} = Threads.restore_message(tombstone)
+    end)
+  end
+
   test "catch-up advances past a late message for an archived thread" do
     alice = actor("Alice")
     workspace = linked("Replica", Id.generate(), alice, "/local/a")

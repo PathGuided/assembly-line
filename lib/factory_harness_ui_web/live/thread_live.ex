@@ -339,11 +339,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                   end
 
                 _id ->
-                  select_thread(threads, params["thread_id"])
+                  select_thread(threads, archived_threads, params["thread_id"])
               end
 
             true ->
-              select_thread(threads, params["thread_id"])
+              select_thread(threads, archived_threads, params["thread_id"])
           end
 
         prev_thread_id = socket.assigns.active_thread && socket.assigns.active_thread.id
@@ -995,6 +995,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                                   do: @cloud_account["user"]["id"]
                               }
                               shared_can_write={@active_workspace.cloud_role in ["admin", "editor"]}
+                              own_comment={
+                                Threads.own_comment?(msg, @active_workspace, get_in(@cloud_account, ["user", "id"]))
+                              }
                               editing_message_id={@editing_message_id}
                               editing_message_body={@editing_message_body}
                               latest_verification_id={@latest_verification && @latest_verification.id}
@@ -2880,6 +2883,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   def handle_event("archive_thread", %{"id" => id}, socket) do
     with {thread_id, ""} <- Integer.parse(to_string(id)),
          %Thread{} = thread <- Threads.get_thread(thread_id),
+         %{id: workspace_id} when workspace_id == thread.workspace_id <- socket.assigns.active_workspace,
          {:ok, archived} <- Threads.archive_thread(thread) do
       threads = Threads.list_threads(archived.workspace_id)
       archived_threads = Threads.list_threads(archived.workspace_id, archived: :archived)
@@ -2907,6 +2911,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   def handle_event("unarchive_thread", %{"id" => id}, socket) do
     with {thread_id, ""} <- Integer.parse(to_string(id)),
          %Thread{} = thread <- Threads.get_thread(thread_id),
+         %{id: workspace_id} when workspace_id == thread.workspace_id <- socket.assigns.active_workspace,
          {:ok, restored} <- Threads.unarchive_thread(thread) do
       threads = Threads.list_threads(restored.workspace_id)
       archived_threads = Threads.list_threads(restored.workspace_id, archived: :archived)
@@ -2929,15 +2934,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   def handle_event("start_edit_message", %{"id" => id}, socket) do
-    case Enum.find(socket.assigns.messages, &(to_string(&1.id) == to_string(id))) do
-      %{role: "user", kind: "chat", deleted_at: nil} = msg ->
-        {:noreply,
-         socket
-         |> assign(:editing_message_id, msg.id)
-         |> assign(:editing_message_body, msg.body)}
+    user_id = get_in(socket.assigns.cloud_account, ["user", "id"])
 
-      _ ->
-        {:noreply, socket}
+    with %{deleted_at: nil} = msg <- Enum.find(socket.assigns.messages, &(&1.id == parse_int(id))),
+         true <- Threads.own_comment?(msg, socket.assigns.active_workspace, user_id) do
+      {:noreply,
+       socket
+       |> assign(:editing_message_id, msg.id)
+       |> assign(:editing_message_body, msg.body)}
+    else
+      _ -> {:noreply, socket}
     end
   end
 
@@ -6087,14 +6093,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     end
   end
 
-  defp select_thread([], _), do: nil
-  defp select_thread(threads, nil), do: hd(threads)
+  defp select_thread(threads, archived, id_param) do
+    id = parse_int(id_param)
 
-  defp select_thread(threads, id_param) do
-    case parse_int(id_param) do
-      nil -> hd(threads)
-      id -> Enum.find(threads, hd(threads), &(&1.id == id))
-    end
+    Enum.find(threads, &(&1.id == id)) ||
+      Enum.find(archived, &(&1.id == id)) ||
+      List.first(threads)
   end
 
   defp current_user_author(%{
@@ -6144,7 +6148,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     messages
     |> Enum.reverse()
     |> Enum.find_value(fn
-      %{role: "user", kind: "chat", body: body} -> non_blank(body)
+      %{role: "user", kind: "chat", deleted_at: nil, body: body} -> non_blank(body)
       _ -> nil
     end)
   end
@@ -6800,11 +6804,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     Application.get_env(:factory_harness_ui, :local_env_opts, [])
   end
 
-  defp parse_provider("openrouter"), do: {:ok, :openrouter}
-  defp parse_provider("deepseek"), do: {:ok, :deepseek}
-  defp parse_provider("subq"), do: {:ok, :subq}
-  defp parse_provider(p) when p in [:openrouter, :deepseek, :subq], do: {:ok, p}
-  defp parse_provider(_), do: :error
+  defp parse_provider(value) do
+    case Enum.find(Credentials.providers(), &(value == &1 or value == Atom.to_string(&1))) do
+      nil -> :error
+      provider -> {:ok, provider}
+    end
+  end
 
   defp parse_int(val) when is_integer(val), do: val
 

@@ -1988,11 +1988,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
   defp recent_chat_context(%Thread{id: thread_id}) when is_integer(thread_id) do
     messages =
       thread_id
-      |> Threads.list_messages()
-      |> Enum.filter(fn msg ->
-        msg.kind == "chat" and msg.role in ["user", "planner"] and
-          is_binary(msg.body) and String.trim(msg.body) != ""
-      end)
+      |> Threads.chat_context()
       |> Enum.take(-6)
 
     case messages do

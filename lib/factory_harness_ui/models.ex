@@ -395,7 +395,7 @@ defmodule FactoryHarnessUi.Models do
   # in the catalog so saved selections remain recognizable.
   def harness_supported?(model) do
     case find(model) do
-      nil -> true
+      nil -> not (is_binary(model) and String.starts_with?(normalize_id(model), "opencode-go/"))
       entry -> entry.route == :openrouter
     end
   end

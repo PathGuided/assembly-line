@@ -979,38 +979,38 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             </li>
           </ul>
         </section>
-
-        <section :if={@archived_threads != []} class="mt-5 border-t border-dark-border/70 pt-3">
-          <button
-            id="toggle-archived-threads"
-            type="button"
-            phx-click="toggle_archived_threads"
-            aria-expanded={to_string(@show_archived_threads)}
-            class="flex w-full items-center justify-between px-4 pb-1.5 font-mono text-[12px] text-dark-muted hover:text-dark-ink"
-          >
-            <span>Archived ({length(@archived_threads)})</span>
-            <span>{if @show_archived_threads, do: "Hide", else: "Show"}</span>
-          </button>
-          <ul :if={@show_archived_threads} id="archived-threads-list" class="space-y-1">
-            <li :for={t <- @archived_threads} class="mx-2 flex items-center gap-1 rounded-control px-2 py-1 text-dark-muted hover:bg-dark-border">
-              <.link
-                patch={~p"/workspaces/#{@workspace.id}/threads/#{t.id}"}
-                class="min-w-0 flex-1 truncate text-[13.5px] hover:text-dark-ink"
-              >
-                #{t.slug}
-              </.link>
-              <button
-                type="button"
-                phx-click="unarchive_thread"
-                phx-value-id={t.id}
-                class="shrink-0 rounded-badge px-1.5 py-0.5 text-[11.5px] font-medium text-dark-pine-text hover:underline"
-              >
-                Restore
-              </button>
-            </li>
-          </ul>
-        </section>
       <% end %>
+
+      <section :if={@archived_threads != []} class="mt-5 border-t border-dark-border/70 pt-3">
+        <button
+          id="toggle-archived-threads"
+          type="button"
+          phx-click="toggle_archived_threads"
+          aria-expanded={to_string(@show_archived_threads)}
+          class="flex w-full items-center justify-between px-4 pb-1.5 font-mono text-[12px] text-dark-muted hover:text-dark-ink"
+        >
+          <span>Archived ({length(@archived_threads)})</span>
+          <span>{if @show_archived_threads, do: "Hide", else: "Show"}</span>
+        </button>
+        <ul :if={@show_archived_threads} id="archived-threads-list" class="space-y-1">
+          <li :for={t <- @archived_threads} class="mx-2 flex items-center gap-1 rounded-control px-2 py-1 text-dark-muted hover:bg-dark-border">
+            <.link
+              patch={~p"/workspaces/#{@workspace.id}/threads/#{t.id}"}
+              class="min-w-0 flex-1 truncate text-[13.5px] hover:text-dark-ink"
+            >
+              #{t.slug}
+            </.link>
+            <button
+              type="button"
+              phx-click="unarchive_thread"
+              phx-value-id={t.id}
+              class="shrink-0 rounded-badge px-1.5 py-0.5 text-[11.5px] font-medium text-dark-pine-text hover:underline"
+            >
+              Restore
+            </button>
+          </li>
+        </ul>
+      </section>
     </nav>
     """
   end
@@ -2628,6 +2628,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :shared_reactions, :list, default: []
   attr :shared_user_id, :string, default: nil
   attr :shared_can_write, :boolean, default: false
+  attr :own_comment, :boolean, default: false
   attr :editing_message_id, :integer, default: nil
   attr :editing_message_body, :string, default: ""
   attr :now, :any, default: nil
@@ -2652,7 +2653,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             (edited)
           </span>
           <span
-            :if={@message.role == "user" and @message.kind == "chat" and is_nil(@message.deleted_at) and @editing_message_id != @message.id}
+            :if={@own_comment and is_nil(@message.deleted_at) and @editing_message_id != @message.id}
             class="ml-auto flex items-center gap-1 opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100"
           >
             <button
@@ -2678,7 +2679,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           <div class="mt-1 flex items-center gap-2 text-[13.5px] italic text-muted">
             <span>Message deleted.</span>
             <button
-              :if={@message.role == "user"}
+              :if={@own_comment}
               type="button"
               phx-click="restore_message"
               phx-value-id={@message.id}
@@ -2688,7 +2689,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             </button>
           </div>
         <% else %>
-          <%= if @editing_message_id == @message.id do %>
+          <%= if @own_comment and @editing_message_id == @message.id do %>
             <form
               id={"edit-message-form-#{@message.id}"}
               phx-submit="save_edit_message"
