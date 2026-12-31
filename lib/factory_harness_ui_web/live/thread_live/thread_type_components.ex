@@ -748,6 +748,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
   attr :planner_other_error, :string, default: nil
   attr :planner_other_location, :string, default: nil
   attr :workspace, :map, default: nil
+  attr :composer_catalog_json, :string, default: "{}"
+  attr :chat_uploads, :any, default: nil
+  attr :staged_attachments, :list, default: []
 
   def exploration_composer(assigns) do
     design? = Helpers.design_thread?(assigns.thread)
@@ -780,19 +783,100 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
       <form id="thread-composer-form" phx-submit="send_message" phx-change="composer_change">
         <div class="flex items-center justify-between gap-2 pl-3 pr-1">
           <label for="thread-composer" class="text-[13px] text-muted">{@prompt_label}</label>
-          <.dictation_control id={"dictation-thread-#{@thread.id}"} editor="thread-composer" />
+          <div class="flex items-center gap-1">
+            <label
+              :if={@chat_uploads}
+              class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-control px-2 text-[12px] font-medium text-muted hover:bg-surface hover:text-ink"
+              title="Attach files or screenshots"
+            >
+              <span>Attach</span>
+              <.live_file_input upload={@chat_uploads} class="sr-only" />
+            </label>
+            <.dictation_control id={"dictation-thread-#{@thread.id}"} editor="thread-composer" />
+          </div>
         </div>
-        <textarea
-          id="thread-composer"
-          name="composer[body]"
-          rows="2"
-          placeholder={if @design?, do: "Message Designer…", else: "Ask Researcher…"}
-          class="block w-full resize-none bg-transparent px-3 pb-2 pt-0.5 text-[14px] leading-[1.5] text-ink placeholder:text-sublabel outline-none"
-        >{@composer_body}</textarea>
+
+        <div
+          :if={(@chat_uploads && @chat_uploads.entries != []) or @staged_attachments != []}
+          id="composer-attachments-strip"
+          class="flex flex-wrap items-center gap-1.5 border-b border-border bg-canvas px-3 py-1.5 text-[12px]"
+        >
+          <span
+            :for={entry <- (@chat_uploads && @chat_uploads.entries) || []}
+            class="inline-flex items-center gap-1.5 rounded-badge border border-pine-border bg-pine-bg px-2 py-0.5 font-mono text-pine-fg"
+          >
+            <span class="max-w-[180px] truncate">{entry.client_name}</span>
+            <span>{entry.progress}%</span>
+            <button
+              type="button"
+              phx-click="cancel_chat_upload"
+              phx-value-ref={entry.ref}
+              aria-label={"Remove #{entry.client_name}"}
+              class="font-sans font-bold hover:text-error-fg"
+            >
+              ×
+            </button>
+          </span>
+          <span
+            :for={att <- @staged_attachments}
+            class="inline-flex items-center gap-1.5 rounded-badge border border-border-strong bg-white px-2 py-0.5 font-mono text-ink-2"
+          >
+            <span class="max-w-[180px] truncate">{att.filename}</span>
+            <button
+              type="button"
+              phx-click="remove_staged_attachment"
+              phx-value-id={att.id}
+              aria-label={"Remove #{att.filename}"}
+              class="font-sans font-bold text-muted hover:text-error-fg"
+            >
+              ×
+            </button>
+          </span>
+        </div>
+
+        <div
+          id={"chat-composer-tiptap-#{@thread.id}"}
+          phx-hook="ChatComposer"
+          phx-update="ignore"
+          data-thread-id={@thread.id}
+          data-textarea-id="thread-composer"
+          data-entities-id="thread-composer-entities"
+          data-catalog={@composer_catalog_json}
+          class="relative"
+        >
+          <div id={"chat-composer-tiptap-mount-#{@thread.id}"} data-tiptap-mount phx-update="ignore"></div>
+          <input id="thread-composer-entities" type="hidden" name="composer[entities]" value="[]" />
+          <textarea
+            id="thread-composer"
+            name="composer[body]"
+            rows="2"
+            placeholder={if @design?, do: "Message Designer… (@ models/repos/people, # channels, / skills)", else: "Ask Researcher… (@ models/repos/people, # channels, / skills)"}
+            class="block w-full resize-none bg-transparent px-3 pb-2 pt-0.5 text-[14px] leading-[1.5] text-ink placeholder:text-sublabel outline-none"
+          >{@composer_body}</textarea>
+        </div>
       </form>
 
       <div class="flex items-center justify-between gap-2 border-t border-border bg-canvas px-2.5 py-1.5">
-        <div class="flex min-w-0 items-center gap-2">
+        <div class="flex min-w-0 flex-wrap items-center gap-1.5">
+          <ModelComponents.role_model_control
+            role={:conversation}
+            thread={@thread}
+            model_catalog={@model_catalog}
+            preferred_models={@preferred_models}
+            credential_statuses={@credential_statuses}
+            open_role={@open_role}
+            control_view={@control_view}
+            control_search={@control_search}
+            clamp_notice={@clamp_notice}
+            run_active?={false}
+            planner_active?={@planner_active?}
+            planner_other_open?={@planner_other_open?}
+            planner_other_value={@planner_other_value}
+            planner_other_error={@planner_other_error}
+            planner_other_location={@planner_other_location}
+            workspace={@workspace}
+            sidebar_open?={@sidebar_open?}
+          />
           <ModelComponents.role_model_control
             role={:planner}
             label_override="Model"

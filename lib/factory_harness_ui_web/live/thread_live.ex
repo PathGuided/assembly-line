@@ -87,6 +87,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:message_attachments, %{})
       |> assign(:staged_attachments, [])
       |> assign(:thread_compaction, nil)
+      |> assign(:chat_thinking, nil)
       |> reset_workspace_documents()
       |> allow_upload(:chat_attachments,
         accept: :any,
@@ -232,6 +233,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:planner_other_previous, nil)
       |> assign(:preferred_models, ModelPreferences.list())
       |> assign(:models_search, "")
+      |> assign(:models_filter, "all")
       |> assign(:open_role, nil)
       |> assign(:control_view, "preferred")
       |> assign(:control_search, "")
@@ -730,6 +732,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           github_user={@github_user}
           view_mode={@view_mode}
           epics_count={length(@epics)}
+          freshness_count={length(ModelFreshness.analyze(@preferred_models, @workspaces, @model_catalog))}
         />
 
         <%= cond do %>
@@ -808,8 +811,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 containerfile_content={@workspace_containerfile}
                 container_prompt={@workspace_container_prompt}
                 container_proposal={@workspace_container_proposal}
+                container_undo_content={@workspace_container_undo}
                 container_build_status={@workspace_container_build_status}
                 container_build_log={@workspace_container_build_log}
+                cloud_runner_org_id={runner_images_org_id(@cloud_account)}
               />
             <% @view_mode == :models -> %>
               <ModelComponents.models_page
@@ -819,6 +824,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 preferred_models={@preferred_models}
                 credential_statuses={@credential_statuses}
                 search={@models_search}
+                models_filter={@models_filter}
                 primary_cta={@primary_cta}
                 planner_other_open?={@planner_other_open?}
                 planner_other_value={@planner_other_value}
@@ -1027,20 +1033,52 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                             <span>
                               Earlier {@thread_compaction.compacted_message_count} messages compacted · full history searchable via RAG
                             </span>
-                            <span
-                              :if={@thread_compaction.stale}
-                              class="rounded-badge bg-caution-bg px-1.5 py-0.5 font-mono text-[11px] text-caution-fg"
-                            >
-                              Refresh pending
+                            <span class="flex items-center gap-2">
+                              <span
+                                :if={@thread_compaction.stale}
+                                class="rounded-badge bg-caution-bg px-1.5 py-0.5 font-mono text-[11px] text-caution-fg"
+                              >
+                                Refresh pending
+                              </span>
                             </span>
                           </summary>
-                          <div
-                            :if={!@thread_compaction.stale}
-                            class="mt-2 whitespace-pre-wrap border-t border-border pt-2 text-[13px] text-ink-2"
-                          >
-                            {@thread_compaction.summary_markdown}
+                          <div class="mt-2 border-t border-border pt-2">
+                            <div
+                              :if={!@thread_compaction.stale}
+                              class="whitespace-pre-wrap text-[13px] text-ink-2"
+                            >
+                              {@thread_compaction.summary_markdown}
+                            </div>
+                            <div class="mt-2 flex items-center justify-end">
+                              <button
+                                type="button"
+                                phx-click="compact_thread_now"
+                                class="rounded-control border border-border-strong bg-white px-2.5 py-1 text-[12px] font-medium text-ink-2 hover:bg-surface"
+                              >
+                                Refresh summary
+                              </button>
+                            </div>
                           </div>
                         </details>
+                      </li>
+
+                      <li
+                        :if={
+                          @thread_compaction == nil and
+                            Enum.count(@messages, &(&1.kind == "chat" and is_nil(&1.deleted_at))) >
+                              12
+                        }
+                        id="thread-compact-trigger-banner"
+                        class="mx-6 my-2 flex items-center justify-between gap-2 rounded-control border border-border bg-canvas px-3.5 py-2 text-[12.5px] text-muted"
+                      >
+                        <span>{length(@messages)} messages in this thread — compact earlier context for faster conversation turns.</span>
+                        <button
+                          type="button"
+                          phx-click="compact_thread_now"
+                          class="shrink-0 rounded-control border border-border-strong bg-white px-2.5 py-1 text-[12px] font-medium text-ink hover:bg-surface"
+                        >
+                          Compact now
+                        </button>
                       </li>
 
                       <%= for item <- @channel_feed do %>
@@ -1098,6 +1136,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                             />
                         <% end %>
                       <% end %>
+
+                      <li
+                        :if={@chat_thinking != nil and @chat_thinking.thread_id == @active_thread.id}
+                        id="thread-chat-thinking-indicator"
+                        role="status"
+                        class="flex items-center gap-2 px-6 py-2 text-[13px] text-muted"
+                      >
+                        <span class="h-2 w-2 rounded-full bg-pine animate-pulse" aria-hidden="true"></span>
+                        <span>{@chat_thinking.label}</span>
+                      </li>
 
                       <li
                         :if={
@@ -1176,13 +1224,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                       clamp_notice={@clamp_notice}
                       latest_run={@latest_run}
                       composer_catalog_json={
-                        Jason.encode!(
-                          Toolbox.autocomplete_catalog(@active_workspace,
-                            preferred_models: @preferred_models,
-                            model_catalog: @model_catalog,
-                            people: composer_people(@active_workspace, @shared_presence, @cloud_account),
-                            threads: @threads ++ @archived_threads
-                          )
+                        composer_catalog_json(
+                          @active_workspace,
+                          @active_thread,
+                          @preferred_models,
+                          @model_catalog,
+                          @shared_presence,
+                          @cloud_account,
+                          @threads,
+                          @archived_threads
                         )
                       }
                       chat_uploads={@uploads.chat_attachments}
@@ -1226,6 +1276,20 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                       planner_other_error={@planner_other_error}
                       planner_other_location={@planner_other_location}
                       workspace={@active_workspace}
+                      composer_catalog_json={
+                        composer_catalog_json(
+                          @active_workspace,
+                          @active_thread,
+                          @preferred_models,
+                          @model_catalog,
+                          @shared_presence,
+                          @cloud_account,
+                          @threads,
+                          @archived_threads
+                        )
+                      }
+                      chat_uploads={@uploads.chat_attachments}
+                      staged_attachments={@staged_attachments}
                     />
                   <% end %>
                 </div>
@@ -1246,7 +1310,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           todo_tab={@workspace_todo_tab}
           todo_ai_prompt={@workspace_todo_ai_prompt}
           todo_ai_proposal={@workspace_todo_ai_proposal}
-          threads_by_slug={Map.new(@threads ++ @archived_threads, &{&1.slug, &1})}
+          todo_undo_content={@workspace_todo_undo}
+          threads_by_slug={
+            (@threads ++ @archived_threads)
+            |> Enum.reject(&Helpers.general_thread?/1)
+            |> Map.new(&{&1.slug, &1})
+          }
         />
 
         <Components.separator
@@ -2789,6 +2858,20 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply, assign(socket, :models_search, "")}
   end
 
+  def handle_event("models_filter", %{"filter" => filter}, socket)
+      when filter in ~w(all preferred premium workhorse vision openrouter opencode_go cli) do
+    {:noreply, assign(socket, :models_filter, filter)}
+  end
+
+  def handle_event("models_filter", _params, socket), do: {:noreply, socket}
+
+  def handle_event("refresh_model_catalog", _params, socket) do
+    ModelCatalog.refresh_async()
+
+    {:noreply,
+     put_flash(socket, :info, "Refreshing OpenRouter, OpenCode Go, and local CLI model catalogs…")}
+  end
+
   def handle_event("toggle_preferred_model", params, socket) do
     value = params["value"] || params["model"]
 
@@ -3258,11 +3341,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   def handle_event(event, params, socket)
-      when event in ~w(toggle_workspace_todo_item save_workspace_todo ai_edit_workspace_todo
-                      apply_todo_ai_proposal discard_todo_ai_proposal promote_todo_to_spec
+      when event in ~w(toggle_workspace_todo_item save_workspace_todo quick_add_workspace_todo
+                      ai_edit_workspace_todo apply_todo_ai_proposal discard_todo_ai_proposal
+                      undo_workspace_todo promote_todo_to_spec
                       generate_workspace_containerfile save_workspace_containerfile
                       refine_workspace_containerfile apply_containerfile_proposal
-                      discard_containerfile_proposal build_workspace_containerfile
+                      discard_containerfile_proposal undo_workspace_containerfile
+                      build_workspace_containerfile publish_workspace_containerfile
                       repair_workspace_containerfile) do
     ws = socket.assigns.active_workspace
 
@@ -3302,13 +3387,49 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     with %Message{metadata: meta} <- Proposal.pending(thread, id),
          attrs = proposal_attrs(workspace, meta),
          {:ok, destination} <- Proposal.accept(thread, id, workspace, attrs, meta["summary"]) do
-      socket =
-        socket
-        |> refresh_workspace_threads()
-        |> refresh_epics_state(workspace.id)
-        |> load_thread_details(thread.id)
+      case destination do
+        %{kind: :todo, proposal: proposal} ->
+          socket =
+            socket
+            |> assign(
+              workspace_todo_content: WorkspaceDocs.read_todo(workspace),
+              workspace_todo_ai_proposal: proposal
+            )
+            |> refresh_workspace_threads()
+            |> load_thread_details(thread.id)
+            |> put_flash(:info, "Staged todo.md update in #general for review")
+            |> push_patch(to: ~p"/workspaces/#{workspace.id}/general")
 
-      {:noreply, put_flash(socket, :info, "Created #{destination.title}")}
+          {:noreply, socket}
+
+        %{kind: :containerfile, proposal: proposal} ->
+          current_recipe =
+            case WorkspaceDocs.read_containerfile(workspace) do
+              {:ok, content} -> content
+              _ -> nil
+            end
+
+          socket =
+            socket
+            |> assign(
+              workspace_containerfile: current_recipe,
+              workspace_container_proposal: proposal
+            )
+            |> load_thread_details(thread.id)
+            |> put_flash(:info, "Staged Containerfile update in Environment for review")
+            |> push_patch(to: ~p"/workspaces/#{workspace.id}/environment")
+
+          {:noreply, socket}
+
+        _ ->
+          socket =
+            socket
+            |> refresh_workspace_threads()
+            |> refresh_epics_state(workspace.id)
+            |> load_thread_details(thread.id)
+
+          {:noreply, put_flash(socket, :info, "Created #{destination.title}")}
+      end
     else
       _ ->
         {:noreply,
@@ -4679,7 +4800,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       workspace_todo_tab: "checklist",
       workspace_todo_ai_prompt: "",
       workspace_todo_ai_proposal: nil,
-      workspace_container_prompt: ""
+      workspace_todo_undo: nil,
+      workspace_container_prompt: "",
+      workspace_container_undo: nil
     )
     |> set_recipe(nil)
   end
@@ -4698,7 +4821,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           else: set_recipe(socket, current)
 
       mode == :thread and Helpers.general_thread?(thread) ->
-        set_todo(socket, WorkspaceDocs.read_todo(ws))
+        current = WorkspaceDocs.read_todo(ws)
+
+        if current == socket.assigns.workspace_todo_content,
+          do: socket,
+          else: set_todo(socket, current)
 
       true ->
         socket
@@ -4743,6 +4870,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     save_todo(socket, ws, content, socket.assigns.workspace_todo_content)
   end
 
+  defp todo_event("quick_add_workspace_todo", %{"text" => raw}, socket, ws) do
+    case String.trim(to_string(raw)) do
+      "" ->
+        socket
+
+      item_text ->
+        current = socket.assigns.workspace_todo_content || ""
+        prefix = if current == "" or String.ends_with?(current, "\n"), do: current, else: current <> "\n"
+        updated = prefix <> "- [ ] " <> item_text <> "\n"
+        save_todo(socket, ws, updated, current)
+    end
+  end
+
   defp todo_event("ai_edit_workspace_todo", %{"instruction" => instruction}, socket, ws) do
     with text when text != "" <- String.trim(instruction),
          {:ok, proposal} <- WorkspaceDocs.ai_edit_todo(ws, text) do
@@ -4754,8 +4894,39 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
   defp todo_event("apply_todo_ai_proposal", _, socket, ws) do
     case socket.assigns.workspace_todo_ai_proposal do
-      %{previous: previous, proposed: proposed} -> save_todo(socket, ws, proposed, previous)
-      _ -> socket
+      %{previous: previous, proposed: proposed} ->
+        case WorkspaceDocs.write_todo(ws, proposed, expected: previous) do
+          {:ok, saved} ->
+            socket
+            |> set_todo(saved)
+            |> assign(:workspace_todo_undo, previous)
+            |> put_flash(:info, "Applied AI update to todo.md")
+
+          error ->
+            document_error(socket, error)
+        end
+
+      _ ->
+        socket
+    end
+  end
+
+  defp todo_event("undo_workspace_todo", _, socket, ws) do
+    case socket.assigns.workspace_todo_undo do
+      previous when is_binary(previous) ->
+        case WorkspaceDocs.write_todo(ws, previous, expected: socket.assigns.workspace_todo_content) do
+          {:ok, saved} ->
+            socket
+            |> set_todo(saved)
+            |> assign(:workspace_todo_undo, nil)
+            |> put_flash(:info, "Reverted todo.md update")
+
+          error ->
+            document_error(socket, error)
+        end
+
+      _ ->
+        socket
     end
   end
 
@@ -4845,13 +5016,74 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
   defp container_event("apply_containerfile_proposal", _, socket, ws) do
     case socket.assigns.workspace_container_proposal do
-      %{previous: previous, proposed: proposed} -> save_recipe(socket, ws, proposed, previous)
-      _ -> socket
+      %{previous: previous, proposed: proposed} ->
+        case WorkspaceDocs.write_containerfile(ws, proposed, expected: previous) do
+          {:ok, saved} ->
+            socket
+            |> set_recipe(saved)
+            |> assign(:workspace_container_undo, previous)
+            |> put_flash(:info, "Applied AI refinement to Containerfile")
+
+          error ->
+            document_error(socket, error)
+        end
+
+      _ ->
+        socket
+    end
+  end
+
+  defp container_event("undo_workspace_containerfile", _, socket, ws) do
+    case socket.assigns.workspace_container_undo do
+      previous when is_binary(previous) ->
+        case WorkspaceDocs.write_containerfile(ws, previous,
+               expected: socket.assigns.workspace_containerfile
+             ) do
+          {:ok, saved} ->
+            socket
+            |> set_recipe(saved)
+            |> assign(:workspace_container_undo, nil)
+            |> put_flash(:info, "Reverted Containerfile update")
+
+          error ->
+            document_error(socket, error)
+        end
+
+      _ ->
+        socket
     end
   end
 
   defp container_event("discard_containerfile_proposal", _, socket, _),
     do: assign(socket, :workspace_container_proposal, nil)
+
+  defp container_event("publish_workspace_containerfile", _, socket, ws) do
+    org_id = runner_images_org_id(socket.assigns.cloud_account)
+    content = socket.assigns.workspace_containerfile
+    token = make_ref()
+
+    cond do
+      is_nil(org_id) ->
+        put_flash(socket, :error, "Connect a PathGuided org with runner images enabled to publish.")
+
+      socket.assigns.workspace_container_build_status == :building ->
+        socket
+
+      is_nil(content) or WorkspaceDocs.read_containerfile(ws) != {:ok, content} ->
+        document_error(socket, {:error, :stale})
+
+      true ->
+        socket
+        |> assign(
+          workspace_container_build_status: :building,
+          workspace_container_build_log: nil,
+          workspace_build_token: token
+        )
+        |> start_async({:workspace_publish, ws.id, token}, fn ->
+          RunnerImages.publish_workspace(org_id, ws)
+        end)
+    end
+  end
 
   defp container_event("build_workspace_containerfile", _, socket, ws) do
     content = socket.assigns.workspace_containerfile
@@ -5697,7 +5929,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         dispatch_planner_message(socket, thread, DesignStudio.prompt(body, design_chips))
 
       :classify ->
-        start_async(socket, {:route_chat, thread.id, message.id}, fn ->
+        socket
+        |> assign(:chat_thinking, %{thread_id: thread.id, label: "Routing message…"})
+        |> start_async({:route_chat, thread.id, message.id}, fn ->
           if workspace_writable?(thread) and
                match?(%Message{body: ^body}, current_chat(thread, message.id)) do
             {body, DecisionRouter.route(thread, body, directives, opts)}
@@ -5766,7 +6000,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   defp start_reply(socket, thread, msg, directives, opts) do
     opts = credentials_opts() |> Keyword.merge(opts) |> Keyword.put(:directives, directives)
 
-    start_async(socket, {:chat_reply, thread.id, msg.id}, fn ->
+    label =
+      case opts[:summoned_alias] do
+        alias_name when is_binary(alias_name) and alias_name != "" ->
+          "Asking @#{alias_name}…"
+
+        _ ->
+          "Thinking…"
+      end
+
+    socket
+    |> assign(:chat_thinking, %{thread_id: thread.id, label: label})
+    |> start_async({:chat_reply, thread.id, msg.id}, fn ->
       with true <- workspace_writable?(thread),
            %Message{body: body} when body == msg.body <- current_chat(thread, msg.id) do
         ConversationRunner.run_turn(thread, body, opts)
@@ -5775,6 +6020,41 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       end
     end)
   end
+
+  defp composer_catalog_json(
+         workspace,
+         active_thread,
+         preferred_models,
+         model_catalog,
+         shared_presence,
+         cloud_account,
+         threads,
+         archived_threads
+       ) do
+    Jason.encode!(
+      Toolbox.autocomplete_catalog(workspace,
+        thread_type: active_thread && Helpers.thread_type(active_thread),
+        preferred_models: preferred_models,
+        model_catalog: model_catalog,
+        people: composer_people(workspace, shared_presence, cloud_account),
+        threads: threads ++ archived_threads
+      )
+    )
+  end
+
+  defp clear_chat_thinking(%{assigns: %{chat_thinking: %{thread_id: tid}}} = socket, tid),
+    do: assign(socket, :chat_thinking, nil)
+
+  defp clear_chat_thinking(socket, _tid), do: socket
+
+  defp runner_images_org_id(%{"orgs" => orgs}) when is_list(orgs) do
+    case Enum.find(orgs, &(&1["runner_images_enabled"] == true and is_binary(&1["id"]))) do
+      %{"id" => id} -> id
+      _ -> nil
+    end
+  end
+
+  defp runner_images_org_id(_), do: nil
 
   defp dispatch_planner_message(socket, thread, body) do
     mode =
@@ -6944,7 +7224,39 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     end
   end
 
+  def handle_async({:workspace_publish, id, token}, result, socket) do
+    ws = socket.assigns.active_workspace
+
+    if is_nil(ws) or ws.id != id or socket.assigns.workspace_build_token != token do
+      {:noreply, socket}
+    else
+      socket = assign(socket, :workspace_build_token, nil)
+
+      case result do
+        {:ok, {:ok, _published}} ->
+          {:noreply,
+           socket
+           |> assign(:workspace_container_build_status, :ok)
+           |> put_flash(:info, "Published workspace runner image to PathGuided")}
+
+        {:ok, {:error, reason}} ->
+          {:noreply,
+           socket
+           |> assign(:workspace_container_build_status, :error)
+           |> put_flash(:error, "Publish failed: #{inspect(reason)}")}
+
+        _ ->
+          {:noreply,
+           socket
+           |> assign(:workspace_container_build_status, :error)
+           |> put_flash(:error, "Publish interrupted. Try again.")}
+      end
+    end
+  end
+
   def handle_async({:route_chat, tid, id}, {:ok, {body, decision}}, socket) do
+    socket = clear_chat_thinking(socket, tid)
+
     with %Thread{} = thread <- Threads.get_thread(tid),
          true <- workspace_writable?(thread),
          %Message{body: ^body} = msg <- current_chat(thread, id) do
@@ -6954,9 +7266,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     end
   end
 
-  def handle_async({:chat_reply, _, _}, {:ok, {:ok, _}}, socket), do: {:noreply, socket}
+  def handle_async({:chat_reply, tid, _}, {:ok, {:ok, _}}, socket) do
+    {:noreply, clear_chat_thinking(socket, tid)}
+  end
 
   def handle_async({kind, tid, _}, _, socket) when kind in [:route_chat, :chat_reply] do
+    socket = clear_chat_thinking(socket, tid)
+
     if match?(%Thread{id: ^tid}, socket.assigns.active_thread) do
       {:noreply,
        put_flash(

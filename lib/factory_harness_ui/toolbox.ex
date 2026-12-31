@@ -245,8 +245,13 @@ defmodule FactoryHarnessUi.Toolbox do
         }
       end)
 
+    thread_type = Keyword.get(opts, :thread_type)
+
     skill_items =
       list_all(workspace)
+      |> Enum.reject(fn item ->
+        thread_type in ["research", "design"] and item.id in ["write-spec", "fast-spec"]
+      end)
       |> Enum.map(fn item ->
         %{
           entity: "skill",

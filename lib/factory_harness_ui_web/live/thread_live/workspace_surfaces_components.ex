@@ -13,11 +13,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
   attr :todo_tab, :string, default: "checklist"
   attr :todo_ai_prompt, :string, default: ""
   attr :todo_ai_proposal, :map, default: nil
+  attr :todo_undo_content, :string, default: nil
   attr :threads_by_slug, :map, default: %{}
 
   def general_todo_panel(assigns) do
     items = WorkspaceDocs.parse_todo_items(assigns.todo_content || "")
-    assigns = assign(assigns, :items, items)
+    open_count = Enum.count(items, &(not &1.checked?))
+    done_count = Enum.count(items, & &1.checked?)
+
+    assigns =
+      assigns
+      |> assign(:items, items)
+      |> assign(:open_count, open_count)
+      |> assign(:done_count, done_count)
 
     ~H"""
     <aside
@@ -27,7 +35,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
     >
       <div class="flex h-14 shrink-0 items-center justify-between border-b border-border bg-white px-4">
         <div class="min-w-0">
-          <h2 class="text-[15px] font-semibold text-ink">Workspace Todo</h2>
+          <div class="flex items-center gap-2">
+            <h2 class="text-[15px] font-semibold text-ink">Workspace Todo</h2>
+            <span class="rounded-badge bg-surface px-1.5 py-0.5 font-mono text-[11px] text-muted tabular-nums">
+              {@open_count} open · {@done_count} done
+            </span>
+          </div>
           <p class="font-mono text-[11.5px] text-muted">todo.md · {@workspace.name}</p>
         </div>
         <div class="flex items-center gap-1 rounded-control border border-border bg-surface p-0.5 text-[12px]">
@@ -59,6 +72,21 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
       </div>
 
       <div class="min-h-0 flex-1 overflow-y-auto p-4 space-y-4">
+        <div
+          :if={is_binary(@todo_undo_content)}
+          id="todo-undo-banner"
+          class="flex items-center justify-between gap-2 rounded-control border border-border-strong bg-white px-3 py-2 text-[12.5px] text-ink-2"
+        >
+          <span>Applied AI update to <code class="font-mono">todo.md</code>.</span>
+          <button
+            type="button"
+            phx-click="undo_workspace_todo"
+            class="font-semibold text-pine hover:underline"
+          >
+            Undo update
+          </button>
+        </div>
+
         <div
           :if={@todo_ai_proposal != nil}
           id="todo-ai-proposal-card"
@@ -106,6 +134,27 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
             </button>
           </form>
         <% else %>
+          <form
+            id="workspace-todo-quick-add-form"
+            phx-submit="quick_add_workspace_todo"
+            class="flex items-center gap-2"
+          >
+            <label for="todo-quick-add" class="sr-only">Add todo item</label>
+            <input
+              id="todo-quick-add"
+              type="text"
+              name="text"
+              placeholder="Add a checklist item…"
+              class="h-8 min-w-0 flex-1 rounded-control border border-input-border bg-white px-2.5 text-[13px] text-ink focus:border-pine focus:outline-none"
+            />
+            <button
+              type="submit"
+              class="inline-flex h-8 shrink-0 items-center rounded-control border border-border-strong bg-white px-2.5 text-[12.5px] font-semibold text-ink hover:bg-surface"
+            >
+              Add item
+            </button>
+          </form>
+
           <ul id="workspace-todo-checklist" class="divide-y divide-border rounded-panel border border-border bg-white">
             <li :if={@items == []} class="px-3.5 py-4 text-[13px] text-muted">
               No checklist items yet. Switch to Edit Markdown or ask the AI below to add tasks.
@@ -130,7 +179,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                   ✓
                 </button>
                 <span class={["min-w-0 break-words", item.checked? && "text-muted line-through", not item.checked? && "text-ink"]}>
-                  {item.text}
+                  {todo_display_text(item.text, item.linked_slug, Map.has_key?(@threads_by_slug, item.linked_slug))}
                 </span>
               </div>
               <div class="flex shrink-0 items-center gap-1.5">
@@ -191,8 +240,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
   attr :containerfile_content, :string, default: nil
   attr :container_prompt, :string, default: ""
   attr :container_proposal, :map, default: nil
+  attr :container_undo_content, :string, default: nil
   attr :container_build_status, :atom, default: :idle
   attr :container_build_log, :string, default: nil
+  attr :cloud_runner_org_id, :string, default: nil
 
   def workspace_environment_view(assigns) do
     scan = ContainerGenerator.scan_workspace_manifests(assigns.workspace)
@@ -228,6 +279,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
               Regenerate from repos
             </button>
             <button
+              :if={is_binary(@containerfile_content) and is_binary(@cloud_runner_org_id)}
+              id="publish-workspace-container-btn"
+              type="button"
+              phx-click="publish_workspace_containerfile"
+              disabled={@container_build_status == :building}
+              class="inline-flex h-8 items-center rounded-control border border-pine-border bg-pine-bg px-3 text-[13px] font-semibold text-pine-fg hover:underline disabled:opacity-60"
+            >
+              Publish to PathGuided
+            </button>
+            <button
               :if={is_binary(@containerfile_content)}
               id="build-workspace-container-btn"
               type="button"
@@ -259,7 +320,33 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                 {length(@workspace.repo_paths)} {if length(@workspace.repo_paths) == 1, do: "repo", else: "repos"} · toolchain-only (repos mounted at run time)
               </span>
             </div>
+            <div
+              :if={@scan != []}
+              class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border pt-2 font-mono text-[11.5px] text-muted"
+            >
+              <span :for={entry <- @scan}>
+                <strong class="text-ink-2">{entry.repo}</strong>: {if entry.manifests == [], do: "no manifests", else: Enum.map_join(entry.manifests, ", ", & &1.file)}
+              </span>
+              <span :if={@meta["last_generated_at"]} class="ml-auto">
+                Generated {@meta["last_generated_at"]}
+              </span>
+            </div>
           </section>
+
+          <div
+            :if={is_binary(@container_undo_content)}
+            id="container-undo-banner"
+            class="flex items-center justify-between gap-2 rounded-control border border-border-strong bg-white px-3.5 py-2 text-[13px] text-ink-2"
+          >
+            <span>Applied AI refinement to <code class="font-mono">Containerfile</code>.</span>
+            <button
+              type="button"
+              phx-click="undo_workspace_containerfile"
+              class="font-semibold text-pine hover:underline"
+            >
+              Undo update
+            </button>
+          </div>
 
           <%= if is_nil(@containerfile_content) do %>
             <section
@@ -384,4 +471,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
     </div>
     """
   end
+
+  defp todo_display_text(text, slug, true) when is_binary(text) and is_binary(slug) do
+    cleaned =
+      text
+      |> String.replace(~r/\s*\(##{Regex.escape(slug)}\)\s*$/, "")
+      |> String.trim()
+
+    if cleaned == "", do: text, else: cleaned
+  end
+
+  defp todo_display_text(text, _slug, _linked?), do: text
 end

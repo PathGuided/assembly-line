@@ -1,8 +1,10 @@
 defmodule FactoryHarnessUi.Threads.Proposal do
   @moduledoc "Applies a pending chat proposal and its destination in a single transaction."
-  alias FactoryHarnessUi.{Epics, Repo, Threads, Workspaces}
+  alias FactoryHarnessUi.{ContainerGenerator, Epics, Repo, Threads, WorkspaceDocs, Workspaces}
   alias FactoryHarnessUi.Sync.DocBridge
   alias FactoryHarnessUi.Threads.{Message, Thread}
+
+  @supported_kinds ~w(create_design create_spec create_epic edit_todo edit_containerfile)
 
   def pending(%Thread{} = thread, id) do
     with true <- DocBridge.writable?(Workspaces.get_workspace(thread.workspace_id)),
@@ -10,7 +12,7 @@ defmodule FactoryHarnessUi.Threads.Proposal do
          true <- is_integer(id),
          %Message{deleted_at: nil, metadata: %{"kind" => kind, "proposal_status" => "pending"}} =
            msg
-         when kind in ~w(create_design create_spec create_epic) <-
+         when kind in @supported_kinds <-
            Repo.get_by(Message,
              id: id,
              thread_id: thread.id,
@@ -72,7 +74,33 @@ defmodule FactoryHarnessUi.Threads.Proposal do
     end
   end
 
+  defp create("edit_todo", ws, attrs, seed) do
+    instruction = present(seed) || present(attrs["title"]) || "Update workspace todo"
+
+    with {:ok, proposal} <- WorkspaceDocs.ai_edit_todo(ws, instruction) do
+      {:ok, %{kind: :todo, proposal: proposal, title: "todo.md"}, %{"updated_doc" => "todo.md"}}
+    end
+  end
+
+  defp create("edit_containerfile", ws, attrs, seed) do
+    instruction = present(seed) || present(attrs["title"]) || "Update workspace Containerfile"
+
+    with {:ok, proposal} <- ContainerGenerator.refine(ws, instruction) do
+      {:ok, %{kind: :containerfile, proposal: proposal, title: "Containerfile"},
+       %{"updated_doc" => "Containerfile"}}
+    end
+  end
+
   defp create(_, _, _, _), do: {:error, :invalid_proposal}
+
+  defp present(v) when is_binary(v) do
+    case String.trim(v) do
+      "" -> nil
+      s -> s
+    end
+  end
+
+  defp present(_), do: nil
 
   defp seed_thread(thread, seed) when is_binary(seed) and seed != "" do
     with {:ok, _} <-
