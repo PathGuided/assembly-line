@@ -12,6 +12,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   alias FactoryHarnessUi.{
     ChatAttachments,
     CloudAuth,
+    ContainerGenerator,
     Credentials,
     DesignArtifacts,
     Epics,
@@ -22,12 +23,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     Models,
     PlannerSelection,
     Reasoning,
+    RunnerImages,
     Search,
     SpecFiles,
     Threads,
     Toolbox,
     UtilityModel,
     VisionAnalyzer,
+    WorkspaceDocs,
     Workspaces
   }
 
@@ -45,7 +48,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     RunThreadComponents,
     SearchComponents,
     SharedComponents,
-    ThreadTypeComponents
+    ThreadTypeComponents,
+    WorkspaceSurfacesComponents
   }
 
   @impl true
@@ -83,6 +87,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:message_attachments, %{})
       |> assign(:staged_attachments, [])
       |> assign(:thread_compaction, nil)
+      |> assign(:workspace_todo_content, "")
+      |> assign(:workspace_todo_tab, "checklist")
+      |> assign(:workspace_todo_ai_prompt, "")
+      |> assign(:workspace_todo_ai_proposal, nil)
+      |> assign(:workspace_containerfile, nil)
+      |> assign(:workspace_container_prompt, "")
+      |> assign(:workspace_container_proposal, nil)
+      |> assign(:workspace_container_build_status, :idle)
+      |> assign(:workspace_container_build_log, nil)
       |> allow_upload(:chat_attachments,
         accept: :any,
         max_entries: 6,
@@ -261,6 +274,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     models_route? = socket.assigns.live_action == :models
     epics_route? = socket.assigns.live_action == :epics
     epic_route? = socket.assigns.live_action == :epic
+    general_route? = socket.assigns.live_action == :general
+    environment_route? = socket.assigns.live_action == :environment
     handoff_id = socket.assigns.inspector_handoff_id
     keep_files = socket.assigns[:keep_files_on_thread_delete] == true
 
@@ -332,6 +347,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           do: IndexManager.prioritize(workspace.id)
 
         socket = sync_workspace_subscription(socket, workspace.id)
+
+        general_thread =
+          if general_route? do
+            case Threads.ensure_general_thread(workspace) do
+              {:ok, t} -> t
+              _ -> nil
+            end
+          else
+            nil
+          end
+
         threads = Threads.list_threads(workspace.id)
         archived_threads = Threads.list_threads(workspace.id, archived: :archived)
         epics = Epics.list_epics(workspace.id)
@@ -340,8 +366,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
         thread =
           cond do
-            epics_route? or epic_route? ->
+            epics_route? or epic_route? or environment_route? ->
               nil
+
+            general_route? ->
+              general_thread
 
             models_route? ->
               case params["thread_id"] do
@@ -371,6 +400,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             models_route? ->
               {:models, nil, :status, false}
 
+            environment_route? ->
+              {:environment, nil, :status, false}
+
             epics_route? ->
               {:epics, nil, :status, false}
 
@@ -397,6 +429,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           |> assign(:active_workspace, workspace)
           |> assign(:threads, threads)
           |> assign(:archived_threads, archived_threads)
+          |> assign(:workspace_todo_content, WorkspaceDocs.read_todo(workspace))
+          |> assign(
+            :workspace_containerfile,
+            case WorkspaceDocs.read_containerfile(workspace) do
+              {:ok, c} -> c
+              _ -> nil
+            end
+          )
           |> assign(:epics, epics)
           |> assign(:epic_rollups, epic_rollups)
           |> assign(:active_epic_view, active_epic_view)
@@ -772,6 +812,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 planner_other_error={@planner_other_error}
                 planner_other_location={@planner_other_location}
               />
+            <% @view_mode == :environment -> %>
+              <WorkspaceSurfacesComponents.workspace_environment_view
+                workspace={@active_workspace}
+                containerfile_content={@workspace_containerfile}
+                container_prompt={@workspace_container_prompt}
+                container_proposal={@workspace_container_proposal}
+                container_build_status={@workspace_container_build_status}
+                container_build_log={@workspace_container_build_log}
+              />
             <% @view_mode == :models -> %>
               <ModelComponents.models_page
                 workspace={@active_workspace}
@@ -1106,7 +1155,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                       Run on Fly
                     </button>
                   </div>
-                  <%= if Helpers.spec_thread?(@active_thread) do %>
+                  <%= if Helpers.spec_thread?(@active_thread) or Helpers.general_thread?(@active_thread) do %>
                     <Components.composer
                       thread={@active_thread}
                       composer_body={@composer_body}
@@ -1192,6 +1241,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
               </div>
           <% end %>
         </main>
+
+        <WorkspaceSurfacesComponents.general_todo_panel
+          :if={@active_thread != nil and @view_mode == :thread and Helpers.general_thread?(@active_thread) and is_nil(@sidebar_mode)}
+          workspace={@active_workspace}
+          todo_content={@workspace_todo_content}
+          todo_tab={@workspace_todo_tab}
+          todo_ai_prompt={@workspace_todo_ai_prompt}
+          todo_ai_proposal={@workspace_todo_ai_proposal}
+          threads_by_slug={Map.new(@threads ++ @archived_threads, &{&1.slug, &1})}
+        />
 
         <Components.separator
           :if={@active_thread != nil and @view_mode == :thread and not is_nil(@sidebar_mode)}
@@ -3189,6 +3248,204 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       end
 
     {:noreply, assign(socket, :composer_mode, next_mode)}
+  end
+
+  def handle_event("switch_todo_tab", %{"tab" => tab}, socket) when tab in ["checklist", "markdown"] do
+    {:noreply, assign(socket, :workspace_todo_tab, tab)}
+  end
+
+  def handle_event("toggle_workspace_todo_item", %{"line" => raw_line}, socket) do
+    with {line, ""} <- Integer.parse(to_string(raw_line)),
+         ws = socket.assigns.active_workspace,
+         {:ok, updated} <- WorkspaceDocs.toggle_todo_item(ws, line) do
+      {:noreply, assign(socket, :workspace_todo_content, updated)}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("save_workspace_todo", %{"content" => content}, socket) do
+    ws = socket.assigns.active_workspace
+
+    case WorkspaceDocs.write_todo(ws, content || "") do
+      {:ok, saved} ->
+        {:noreply,
+         socket
+         |> assign(:workspace_todo_content, saved)
+         |> put_flash(:info, "Saved workspace todo.md")}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Could not save todo.md")}
+    end
+  end
+
+  def handle_event("ai_edit_workspace_todo", %{"instruction" => instruction}, socket) do
+    ws = socket.assigns.active_workspace
+    trimmed = String.trim(instruction || "")
+
+    if trimmed == "" or is_nil(ws) do
+      {:noreply, socket}
+    else
+      {:ok, proposal} = WorkspaceDocs.ai_edit_todo(ws, trimmed)
+
+      {:noreply,
+       socket
+       |> assign(:workspace_todo_ai_prompt, "")
+       |> assign(:workspace_todo_ai_proposal, proposal)}
+    end
+  end
+
+  def handle_event("apply_todo_ai_proposal", _params, socket) do
+    with ws when not is_nil(ws) <- socket.assigns.active_workspace,
+         %{proposed: proposed} <- socket.assigns.workspace_todo_ai_proposal,
+         {:ok, saved} <- WorkspaceDocs.write_todo(ws, proposed) do
+      {:noreply,
+       socket
+       |> assign(:workspace_todo_content, saved)
+       |> assign(:workspace_todo_ai_proposal, nil)
+       |> put_flash(:info, "Applied AI update to todo.md")}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("discard_todo_ai_proposal", _params, socket) do
+    {:noreply, assign(socket, :workspace_todo_ai_proposal, nil)}
+  end
+
+  def handle_event("promote_todo_to_spec", %{"line" => raw_line}, socket) do
+    with {line, ""} <- Integer.parse(to_string(raw_line)),
+         ws when not is_nil(ws) <- socket.assigns.active_workspace,
+         items = WorkspaceDocs.parse_todo_items(socket.assigns.workspace_todo_content),
+         %{text: text} <- Enum.find(items, &(&1.line_index == line)),
+         {:ok, thread} <-
+           Threads.create_thread(ws, %{
+             "title" => String.slice(text, 0, 72),
+             "thread_type" => "spec",
+             "repo_path" => List.first(ws.repo_paths),
+             "source_thread_id" => socket.assigns.active_thread && socket.assigns.active_thread.id
+           }),
+         {:ok, updated_todo} <- WorkspaceDocs.link_todo_item(ws, line, thread.slug) do
+      {:noreply,
+       socket
+       |> assign(:workspace_todo_content, updated_todo)
+       |> refresh_workspace_threads()
+       |> put_flash(:info, "Created spec ##{thread.slug}")}
+    else
+      _ -> {:noreply, put_flash(socket, :error, "Could not create spec from todo item")}
+    end
+  end
+
+  def handle_event("generate_workspace_containerfile", _params, socket) do
+    case socket.assigns.active_workspace do
+      nil ->
+        {:noreply, socket}
+
+      ws ->
+        case ContainerGenerator.generate(ws) do
+          {:ok, %{content: content}} ->
+            refreshed_ws = Workspaces.get_workspace!(ws.id)
+
+            {:noreply,
+             socket
+             |> assign(:active_workspace, refreshed_ws)
+             |> assign(:workspace_containerfile, content)
+             |> assign(:workspace_container_proposal, nil)
+             |> put_flash(:info, "Generated workspace Containerfile")}
+
+          {:error, _} ->
+            {:noreply, put_flash(socket, :error, "Could not generate Containerfile")}
+        end
+    end
+  end
+
+  def handle_event("save_workspace_containerfile", %{"content" => content}, socket) do
+    case socket.assigns.active_workspace do
+      nil ->
+        {:noreply, socket}
+
+      ws ->
+        case WorkspaceDocs.write_containerfile(ws, content || "") do
+          {:ok, saved} ->
+            {:noreply,
+             socket
+             |> assign(:workspace_containerfile, saved)
+             |> put_flash(:info, "Saved workspace Containerfile")}
+
+          {:error, _} ->
+            {:noreply, put_flash(socket, :error, "Could not save Containerfile")}
+        end
+    end
+  end
+
+  def handle_event("refine_workspace_containerfile", %{"instruction" => instruction}, socket) do
+    ws = socket.assigns.active_workspace
+    trimmed = String.trim(instruction || "")
+
+    if trimmed == "" or is_nil(ws) do
+      {:noreply, socket}
+    else
+      {:ok, proposal} = ContainerGenerator.refine(ws, trimmed)
+
+      {:noreply,
+       socket
+       |> assign(:workspace_container_prompt, "")
+       |> assign(:workspace_container_proposal, proposal)}
+    end
+  end
+
+  def handle_event("apply_containerfile_proposal", _params, socket) do
+    with ws when not is_nil(ws) <- socket.assigns.active_workspace,
+         %{proposed: proposed} <- socket.assigns.workspace_container_proposal,
+         {:ok, saved} <- WorkspaceDocs.write_containerfile(ws, proposed) do
+      {:noreply,
+       socket
+       |> assign(:workspace_containerfile, saved)
+       |> assign(:workspace_container_proposal, nil)
+       |> put_flash(:info, "Applied AI update to Containerfile")}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("discard_containerfile_proposal", _params, socket) do
+    {:noreply, assign(socket, :workspace_container_proposal, nil)}
+  end
+
+  def handle_event("build_workspace_containerfile", _params, socket) do
+    case socket.assigns.active_workspace do
+      nil ->
+        {:noreply, socket}
+
+      ws ->
+        case RunnerImages.build_workspace_local(ws) do
+          {:ok, %{tag: tag, output: log}} ->
+            {:noreply,
+             socket
+             |> assign(:workspace_container_build_status, :ok)
+             |> assign(:workspace_container_build_log, log)
+             |> put_flash(:info, "Built local image #{tag}")}
+
+          {:error, %{output: log}} ->
+            {:noreply,
+             socket
+             |> assign(:workspace_container_build_status, :error)
+             |> assign(:workspace_container_build_log, log)
+             |> put_flash(:error, "Container build failed — inspect log or ask AI to fix")}
+        end
+    end
+  end
+
+  def handle_event("repair_workspace_containerfile", _params, socket) do
+    ws = socket.assigns.active_workspace
+    log = socket.assigns.workspace_container_build_log || ""
+
+    if ws && log != "" do
+      {:ok, proposal} = ContainerGenerator.repair_from_error(ws, log)
+      {:noreply, assign(socket, :workspace_container_proposal, proposal)}
+    else
+      {:noreply, socket}
+    end
   end
 
   def handle_event("ask_ai_reply", %{"id" => id}, socket) do

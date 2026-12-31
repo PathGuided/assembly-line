@@ -1,8 +1,9 @@
 defmodule FactoryHarnessUi.RunnerImages do
   @moduledoc "Builds and uploads an OCI image through a PathGuided upload grant."
 
-  alias FactoryHarnessUi.{CloudAuth, SpecFiles}
+  alias FactoryHarnessUi.{CloudAuth, SpecFiles, WorkspaceDocs}
   alias FactoryHarnessUi.Sync.Id
+  alias FactoryHarnessUi.Workspaces.Workspace
 
   @chunk_bytes 256 * 1024
   @build_timeout 10 * 60 * 1000
@@ -16,6 +17,61 @@ defmodule FactoryHarnessUi.RunnerImages do
     else
       {:error, _} = error -> error
       _ -> {:error, :invalid_registry_response}
+    end
+  end
+
+  @doc """
+  Builds and uploads a workspace-level `Containerfile` (stored under
+  `WorkspaceDocs.containerfile_path/1`) using an isolated empty scratch build
+  context so no individual repo source is baked into the runner image.
+  """
+  def publish_workspace(org_id, %Workspace{} = workspace, opts \\ []) do
+    configured = Keyword.get(opts, :podman, System.find_executable("podman"))
+    recipe = WorkspaceDocs.containerfile_path(workspace, opts)
+
+    with {:ok, access} <- access(org_id),
+         true <- Keyword.get(opts, :user_id, access.user_id) == access.user_id,
+         podman when is_binary(podman) <- configured,
+         true <- File.regular?(recipe) do
+      context_dir = Path.join(WorkspaceDocs.workspace_dir(workspace, opts), "build-context")
+      File.mkdir_p!(context_dir)
+      build_and_upload(org_id, access.user_id, context_dir, recipe, podman, opts)
+    else
+      nil -> {:error, :podman_missing}
+      false -> {:error, :containerfile_missing}
+      error -> error
+    end
+  end
+
+  @doc """
+  Runs a local Podman verification build of the workspace's `Containerfile`,
+  returning `{:ok, %{tag: tag, output: log}}` or `{:error, %{reason: atom, output: log}}`.
+  """
+  def build_workspace_local(%Workspace{} = workspace, opts \\ []) do
+    configured = Keyword.get(opts, :podman, System.find_executable("podman"))
+    recipe = WorkspaceDocs.containerfile_path(workspace, opts)
+    run_with_log = Keyword.get(opts, :run_with_log, &run_podman_with_log/3)
+
+    cond do
+      not is_binary(configured) ->
+        {:error, %{reason: :podman_missing, output: "Podman executable not found on PATH."}}
+
+      not File.regular?(recipe) ->
+        {:error, %{reason: :containerfile_missing, output: "Generate or save a workspace Containerfile first."}}
+
+      true ->
+        context_dir = Path.join(WorkspaceDocs.workspace_dir(workspace, opts), "build-context")
+        File.mkdir_p!(context_dir)
+        tag = "localhost/pal-workspace-#{workspace.id}:latest"
+
+        case run_with_log.(
+               configured,
+               ["build", "--file", recipe, "--tag", tag, "--", context_dir],
+               @build_timeout
+             ) do
+          {:ok, log} -> {:ok, %{tag: tag, output: log}}
+          {:error, reason, log} -> {:error, %{reason: reason, output: log}}
+        end
     end
   end
 
@@ -259,6 +315,37 @@ defmodule FactoryHarnessUi.RunnerImages do
       {:ok, {{_, status, _}, _, _}} when status in [200, 201, 204, 412] -> :ok
       {:ok, _} -> {:error, :upload_unavailable}
       {:error, _} -> {:error, :offline}
+    end
+  end
+
+  defp run_podman_with_log(executable, args, timeout) do
+    port =
+      Port.open({:spawn_executable, executable}, [
+        :binary,
+        :exit_status,
+        :stderr_to_stdout,
+        {:args, args}
+      ])
+
+    await_exit_log(port, System.monotonic_time(:millisecond) + timeout, [])
+  rescue
+    _ in [ArgumentError, ErlangError] -> {:error, :podman_failed, "Could not launch podman."}
+  end
+
+  defp await_exit_log(port, deadline, chunks) do
+    receive do
+      {^port, {:data, data}} ->
+        await_exit_log(port, deadline, [data | chunks])
+
+      {^port, {:exit_status, 0}} ->
+        {:ok, chunks |> Enum.reverse() |> IO.iodata_to_binary()}
+
+      {^port, {:exit_status, _}} ->
+        {:error, :build_failed, chunks |> Enum.reverse() |> IO.iodata_to_binary()}
+    after
+      max(0, deadline - System.monotonic_time(:millisecond)) ->
+        Port.close(port)
+        {:error, :timeout, chunks |> Enum.reverse() |> IO.iodata_to_binary()}
     end
   end
 

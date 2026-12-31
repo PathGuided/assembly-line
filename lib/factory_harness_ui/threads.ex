@@ -150,8 +150,57 @@ defmodule FactoryHarnessUi.Threads do
     |> where([t], t.workspace_id == ^workspace_id)
     |> maybe_filter_thread_type(thread_type)
     |> maybe_filter_archived(archived_filter)
-    |> order_by([t], desc: t.updated_at, desc: t.id)
+    |> order_by([t], desc: t.pinned, desc: t.updated_at, desc: t.id)
     |> Repo.all()
+  end
+
+  @doc """
+  Returns the workspace's pinned `#general` planning channel, creating it
+  idempotently if it does not exist yet.
+  """
+  def ensure_general_thread(%Workspace{} = workspace) do
+    case Repo.get_by(Thread, workspace_id: workspace.id, slug: "general") do
+      %Thread{} = existing ->
+        {:ok, existing}
+
+      nil ->
+        spec_dir =
+          Path.join([SpecFiles.state_dir(), "workspaces", Integer.to_string(workspace.id), "general"])
+
+        File.mkdir_p!(spec_dir)
+
+        attrs = %{
+          "workspace_id" => workspace.id,
+          "thread_type" => "general",
+          "pinned" => true,
+          "slug" => "general",
+          "title" => "General planning",
+          "repo_path" => "",
+          "spec_dir" => spec_dir,
+          "conversation_model" => Workspaces.effective_conversation_model(workspace),
+          "conversation_reasoning" => workspace.default_conversation_reasoning,
+          "planner" => workspace.default_planner,
+          "builder" => workspace.default_builder,
+          "reviewer" => workspace.default_reviewer,
+          "planner_reasoning" => workspace.default_planner_reasoning,
+          "builder_reasoning" => workspace.default_builder_reasoning,
+          "reviewer_reasoning" => workspace.default_reviewer_reasoning,
+          "status" => "draft"
+        }
+
+        case %Thread{} |> Thread.changeset(attrs) |> Events.insert() do
+          {:ok, thread} ->
+            _ = FactoryHarnessUi.WorkspaceDocs.read_todo(workspace)
+            broadcast_thread_updated(thread)
+            {:ok, thread}
+
+          {:error, _} ->
+            case Repo.get_by(Thread, workspace_id: workspace.id, slug: "general") do
+              %Thread{} = raced -> {:ok, raced}
+              nil -> {:error, :could_not_create_general}
+            end
+        end
+    end
   end
 
   defp maybe_filter_archived(query, :active), do: where(query, [t], is_nil(t.archived_at))

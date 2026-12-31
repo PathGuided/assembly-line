@@ -58,6 +58,8 @@ defmodule FactoryHarnessUiWeb.Router do
     live "/accounts", ThreadLive, :accounts
     live "/models", ThreadLive, :models
     live "/workspaces/:workspace_id", ThreadLive, :workspace
+    live "/workspaces/:workspace_id/general", ThreadLive, :general
+    live "/workspaces/:workspace_id/environment", ThreadLive, :environment
     live "/workspaces/:workspace_id/design-systems", DesignSystemsLive, :index
     live "/workspaces/:workspace_id/design-systems/:slug", DesignSystemsLive, :show
     live "/workspaces/:workspace_id/epics", ThreadLive, :epics

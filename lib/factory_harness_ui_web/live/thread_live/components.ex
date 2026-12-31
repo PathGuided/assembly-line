@@ -746,12 +746,40 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       <ul class="mt-3 space-y-0.5">
         <li>
           <.link
+            id="sidebar-general-link"
+            patch={~p"/workspaces/#{@workspace.id}/general"}
+            aria-current={if @active_thread && @active_thread.thread_type == "general" && @view_mode == :thread, do: "page", else: nil}
+            class={[
+              "mx-2 flex h-8 w-[calc(100%-1rem)] items-center justify-between rounded-control px-2.5 text-[14px] font-semibold hover:bg-dark-border",
+              @active_thread && @active_thread.thread_type == "general" && @view_mode == :thread && "bg-pine text-white"
+            ]}
+          >
+            <span class="font-mono text-[13.5px]"># general</span>
+            <span class="font-mono text-[11px] opacity-80">Plan</span>
+          </.link>
+        </li>
+        <li>
+          <.link
             id="sidebar-epics-link"
             patch={~p"/workspaces/#{@workspace.id}/epics"}
             class="mx-2 flex h-8 w-[calc(100%-1rem)] items-center justify-between rounded-control px-2.5 text-[14px] font-medium hover:bg-dark-border"
           >
             <span>Epics</span>
             <span class="font-mono text-[12px] text-dark-muted">{@epics_count}</span>
+          </.link>
+        </li>
+        <li>
+          <.link
+            id="sidebar-environment-link"
+            patch={~p"/workspaces/#{@workspace.id}/environment"}
+            aria-current={if @view_mode == :environment, do: "page", else: nil}
+            class={[
+              "mx-2 flex h-8 w-[calc(100%-1rem)] items-center justify-between rounded-control px-2.5 text-[14px] font-medium hover:bg-dark-border",
+              @view_mode == :environment && "bg-dark-border text-white"
+            ]}
+          >
+            <span>Environment</span>
+            <span class="font-mono text-[11px] text-dark-muted">Container</span>
           </.link>
         </li>
         <li>
