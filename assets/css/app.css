@@ -16,48 +16,49 @@
    The heroicons installation itself is managed by your mix.exs */
 @plugin "../vendor/heroicons";
 
-/* PathGuided Marketing — Editorial Design System Tokens */
+/* PathGuided Assembly Line (PAL) — Borderless Cool Mist Theme Tokens */
 @theme {
   --color-white: #FFFFFF;
-  --color-canvas: #FAFAFA;
-  --color-surface: #F4F5F7;
-  --color-surface-2: #ECEEF2;
+  --color-canvas: #F6F8FB;
+  --color-surface: #EEF2F6;
+  --color-surface-2: #E4EAF1;
 
-  --color-border: #E5E7EB;
-  --color-border-strong: #CBD0D8;
-  --color-input-border: #787D87;
+  --color-border: #DCE3EC;
+  --color-border-strong: #C5D0DE;
+  --color-input-border: #758598;
 
-  --color-ink: #0F0E0C;
-  --color-ink-2: #2E3138;
-  --color-muted: #5A5753;
-  --color-sublabel: #646361;
+  --color-ink: #132030;
+  --color-ink-2: #2C3A4B;
+  --color-muted: #5A6878;
+  --color-sublabel: #647384;
 
-  --color-cta: #0F0E0C;
-  --color-cta-hover: #262522;
+  --color-cta: #196456;
+  --color-cta-hover: #134E43;
 
   --color-pine: #196456;
   --color-pine-hover: #134E43;
-  --color-pine-fg: #145B4D;
-  --color-pine-bg: #E5F2EE;
-  --color-pine-border: #8CC5B7;
+  --color-pine-fg: #135447;
+  --color-pine-bg: #E5F3EF;
+  --color-pine-border: #94CABD;
 
-  --color-error: #C8371D;
-  --color-error-fg: #A32812;
-  --color-error-bg: #FEF2EF;
+  --color-error: #B42828;
+  --color-error-fg: #9B1C1C;
+  --color-error-bg: #FBE3E3;
   --color-error-border: #F2BEB2;
 
-  --color-caution-bg: #FDF8E4;
+  --color-caution-bg: #FCF1DB;
   --color-caution-border: #E5D49A;
-  --color-caution-fg: #5C4304;
+  --color-caution-fg: #7A4C08;
 
-  --color-dark: #131519;
-  --color-dark-card: #1B1E24;
-  --color-dark-border: #2D323B;
-  --color-dark-ink: #F5F6F8;
-  --color-dark-muted: #A9B0BC;
+  /* Modal scrims and high-contrast slate surfaces */
+  --color-dark: #132030;
+  --color-dark-card: #1C2A3B;
+  --color-dark-border: #334357;
+  --color-dark-ink: #F6F8FB;
+  --color-dark-muted: #A9B5C4;
   --color-dark-pine-text: #7DD8C4;
 
-  /* Run Stream dark terminal palette */
+  /* Run Stream dark terminal palette (preserved verbatim) */
   --color-term-bg: #1c1e1c;
   --color-term-bar: #252725;
   --color-term-border: #343734;
@@ -74,13 +75,13 @@
   --color-term-add: #182b21;
   --color-term-del: #321d1d;
 
-  --font-display: "Castoro", Georgia, serif;
-  --font-sans: "Source Sans 3", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "OpenMono", ui-monospace, Menlo, monospace;
+  --font-display: "Gabarito", "Figtree", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Figtree", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
 
-  --radius-badge: 4px;
-  --radius-control: 6px;
-  --radius-panel: 10px;
+  --radius-badge: 5px;
+  --radius-control: 8px;
+  --radius-panel: 12px;
   --radius-pill: 9999px;
 }
 

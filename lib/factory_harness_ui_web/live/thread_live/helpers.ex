@@ -344,8 +344,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Helpers do
     path |> String.trim_trailing("/") |> Path.basename()
   end
 
-  def thread_type(%Thread{thread_type: type}) when type in ["spec", "research", "design", "general"],
-    do: type
+  def thread_type(%Thread{thread_type: type})
+      when type in ["spec", "research", "design", "general"],
+      do: type
 
   def thread_type(_), do: "spec"
 
@@ -359,7 +360,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Helpers do
   def thread_type_label("general"), do: "General"
   def thread_type_label(_), do: "Spec"
 
-  def needs_attention?(%Thread{thread_type: type}) when type in ["research", "design", "general"], do: false
+  def needs_attention?(%Thread{thread_type: type}) when type in ["research", "design", "general"],
+    do: false
 
   def needs_attention?(%Thread{status: status}) do
     status in ["waiting_decision", "review", "blocked"]
@@ -442,37 +444,37 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Helpers do
 
       s when s in ["working", "planning"] ->
         if active? do
-          "rounded-pill bg-white/20 px-2 text-[12px] font-medium leading-5 text-white"
+          "rounded-pill bg-white px-2 text-[12px] font-semibold leading-5 text-pine-fg"
         else
-          "rounded-pill bg-[#162F2A] px-2 text-[12px] font-medium leading-5 text-dark-pine-text"
+          "rounded-pill bg-pine-bg px-2 text-[12px] font-medium leading-5 text-pine-fg"
         end
 
       "pr_open" ->
         if active? do
-          "rounded-pill bg-white/20 px-2 text-[12px] font-medium leading-5 text-white"
+          "rounded-pill bg-white px-2 text-[12px] font-semibold leading-5 text-pine-fg"
         else
-          "rounded-pill bg-[#162F2A] px-2 text-[12px] font-medium leading-5 text-dark-pine-text"
+          "rounded-pill bg-pine-bg px-2 text-[12px] font-medium leading-5 text-pine-fg"
         end
 
       "merged" ->
         if active? do
-          "rounded-pill bg-white/20 px-2 text-[12px] font-semibold leading-5 text-white"
+          "rounded-pill bg-white px-2 text-[12px] font-semibold leading-5 text-pine-fg"
         else
           "rounded-pill bg-pine-bg px-2 text-[12px] font-semibold leading-5 text-pine-fg"
         end
 
       "closed" ->
         if active? do
-          "rounded-pill bg-white/15 px-2 text-[12px] font-medium leading-5 text-white/90"
+          "rounded-pill bg-white/80 px-2 text-[12px] font-medium leading-5 text-muted"
         else
-          "rounded-pill bg-dark-border px-2 text-[12px] font-medium leading-5 text-dark-muted"
+          "rounded-pill bg-surface-2 px-2 text-[12px] font-medium leading-5 text-muted"
         end
 
       _ ->
         if active? do
-          "text-[12.5px] text-white/90"
+          "text-[12px] text-pine-fg/80"
         else
-          "text-[12.5px] text-dark-muted"
+          "text-[12px] text-muted"
         end
     end
   end

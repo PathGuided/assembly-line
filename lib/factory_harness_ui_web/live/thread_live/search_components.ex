@@ -126,7 +126,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
                 id="search-model-notice"
                 role="status"
                 aria-live="polite"
-                class="mb-4 flex flex-wrap items-center gap-2 rounded-control border border-dark-border bg-surface px-3 py-2 text-[13px] text-ink"
+                class="mb-4 flex flex-wrap items-center gap-2 rounded-control border border-border-strong bg-surface px-3 py-2 text-[13px] text-ink"
               >
                 <span>{@notice}</span>
                 <%= if @status && @status.model == :not_downloaded do %>
@@ -134,7 +134,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
                   <button
                     type="button"
                     phx-click="download_model"
-                    class="rounded-control border border-dark-border bg-white px-2.5 py-1 text-[12.5px] font-medium text-ink hover:bg-surface"
+                    class="rounded-control border border-border-strong bg-white px-2.5 py-1 text-[12.5px] font-medium text-ink hover:bg-surface"
                   >
                     Download model
                   </button>
@@ -143,7 +143,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
                   <button
                     type="button"
                     phx-click="download_model"
-                    class="rounded-control border border-dark-border bg-white px-2.5 py-1 text-[12.5px] font-medium text-ink hover:bg-surface"
+                    class="rounded-control border border-border-strong bg-white px-2.5 py-1 text-[12.5px] font-medium text-ink hover:bg-surface"
                   >
                     Retry download
                   </button>
@@ -169,7 +169,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
                   <p
                     id="search-too-long"
                     role="alert"
-                    class="rounded-control border border-dark-border bg-surface px-3 py-2 text-[13.5px] text-ink"
+                    class="rounded-control border border-border-strong bg-surface px-3 py-2 text-[13.5px] text-ink"
                   >
                     Search queries are limited to 500 characters. Shorten this query to search.
                   </p>
@@ -179,7 +179,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
                     <button
                       type="button"
                       phx-click="retry_search"
-                      class="rounded-control border border-dark-border bg-white px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-surface"
+                      class="rounded-control border border-border-strong bg-white px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-surface"
                     >
                       Retry search
                     </button>
@@ -201,7 +201,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
                   </div>
                 <% @loading and @results != [] -> %>
                   <div class="flex items-center gap-2 text-[13px] text-ink-2" role="status">
-                    <span class="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-dark-border border-t-pine"></span>
+                    <span class="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-border-strong border-t-pine"></span>
                     <span>Searching…</span>
                   </div>
                   <.result_list
@@ -215,7 +215,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
                     class="flex items-center gap-2 text-[14px] text-ink-2"
                     role="status"
                   >
-                    <span class="inline-block h-4 w-4 animate-spin rounded-full border-2 border-dark-border border-t-pine"></span>
+                    <span class="inline-block h-4 w-4 animate-spin rounded-full border-2 border-border-strong border-t-pine"></span>
                     <span>Searching…</span>
                   </div>
                 <% @loading and @results == [] -> %>
@@ -236,7 +236,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
                     <button
                       type="button"
                       phx-click="clear_search"
-                      class="rounded-control border border-dark-border bg-white px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-surface"
+                      class="rounded-control border border-border-strong bg-white px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-surface"
                     >
                       Clear search
                     </button>
