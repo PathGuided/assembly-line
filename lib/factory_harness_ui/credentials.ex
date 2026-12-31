@@ -21,7 +21,7 @@ defmodule FactoryHarnessUi.Credentials do
   alias FactoryHarnessUi.RuntimeConfig
 
   @service_name "com.pathguided.factory-harness-ui"
-  @default_providers [:openrouter, :deepseek, :subq]
+  @default_providers [:openrouter, :opencode_go, :deepseek, :subq]
 
   @provider_meta %{
     openrouter: %{
@@ -30,6 +30,13 @@ defmodule FactoryHarnessUi.Credentials do
       env_var: "OPENROUTER_API_KEY",
       pi_auth_key: "openrouter",
       pi_model_prefix: "openrouter"
+    },
+    opencode_go: %{
+      id: :opencode_go,
+      name: "OpenCode Go",
+      env_var: "OPENCODE_GO_API_KEY",
+      pi_auth_key: "opencode-go",
+      pi_model_prefix: "opencode-go"
     },
     deepseek: %{
       id: :deepseek,

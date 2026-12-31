@@ -15,6 +15,8 @@ defmodule FactoryHarnessUi.Threads.Thread do
     field :repo_path, :string
     field :spec_dir, :string
     field :design_package_path, :string
+    field :conversation_model, :string
+    field :conversation_reasoning, :string
     field :planner, :string, default: "claude:opus"
     field :builder, :string, default: "tencent/hy4.1-flash"
     field :reviewer, :string, default: "meta/muse-ember-1.1"
@@ -22,6 +24,7 @@ defmodule FactoryHarnessUi.Threads.Thread do
     field :builder_reasoning, :string
     field :reviewer_reasoning, :string
     field :status, :string, default: "draft"
+    field :archived_at, :utc_datetime
     field :pr_url, :string
     field :pr_number, :integer
 
@@ -53,6 +56,8 @@ defmodule FactoryHarnessUi.Threads.Thread do
       :source_thread_id,
       :design_package_path,
       :design_system_id,
+      :conversation_model,
+      :conversation_reasoning,
       :planner,
       :builder,
       :reviewer,
@@ -60,6 +65,7 @@ defmodule FactoryHarnessUi.Threads.Thread do
       :builder_reasoning,
       :reviewer_reasoning,
       :status,
+      :archived_at,
       :pr_url,
       :pr_number
     ])
@@ -137,7 +143,7 @@ defmodule FactoryHarnessUi.Threads.Thread do
 
   defp validate_reasoning_levels(changeset) do
     Enum.reduce(
-      [:planner_reasoning, :builder_reasoning, :reviewer_reasoning],
+      [:conversation_reasoning, :planner_reasoning, :builder_reasoning, :reviewer_reasoning],
       changeset,
       fn field, cs ->
         case get_change(cs, field) do

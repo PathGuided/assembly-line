@@ -70,7 +70,7 @@ defmodule FactoryHarnessUi.UtilityModelTest do
       assert Models.default_utility_model() == "tencent/hy4.1-flash"
 
       assert {:error, invalid} =
-               Workspaces.set_role_default(workspace, :utility, %{model: "vendor/luna"})
+               Workspaces.set_role_default(workspace, :utility, %{model: "claude:opus"})
 
       assert invalid.errors[:default_utility]
       assert workspace.default_utility == nil
@@ -126,20 +126,27 @@ defmodule FactoryHarnessUi.UtilityModelTest do
   describe "UtilityModel.complete/4" do
     # mix test --only utility_routes test/factory_harness_ui/utility_model_test.exs
     @tag :utility_routes
-    test "refuses unapproved models before resolving credentials and preserves prefixed pins",
+    test "refuses malformed or CLI-only models before resolving credentials and preserves OpenRouter pins",
          %{cred_opts: cred_opts} do
+      refute UtilityModel.supported_model?("")
+      refute UtilityModel.supported_model?("   ")
+
       for model <- [
-            "anthropic/claude-opus",
-            "openrouter/anthropic/claude-haiku",
-            "vendor/luna",
+            "claude:opus",
+            "codex:gpt-5.4",
             "openrouter/subq/subq-savant-1.5",
-            "unknown/custom"
+            "bad model with spaces",
+            "only-one-segment"
           ] do
         refute UtilityModel.supported_model?(model)
 
         assert {:error, :unsupported_model} =
                  UtilityModel.complete(model, "sys", "usr", cred_opts)
       end
+
+      assert UtilityModel.supported_model?("anthropic/claude-opus-4.7")
+      assert UtilityModel.supported_model?("openrouter/anthropic/claude-haiku-5.5")
+      assert UtilityModel.supported_model?("opencode-go/hy4-flash")
 
       {:ok, :local_file} = Credentials.put_key(:openrouter, @openrouter_secret, cred_opts)
       model = "openrouter/tencent/hy4.1-flash"

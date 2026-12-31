@@ -665,6 +665,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
 
   attr :workspace, :map, required: true
   attr :threads, :list, required: true
+  attr :archived_threads, :list, default: []
+  attr :show_archived_threads, :boolean, default: false
   attr :active_thread, :map, default: nil
   attr :live_working_ids, :any, default: MapSet.new()
   attr :view_mode, :atom, required: true
@@ -974,6 +976,37 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                     else: ""}
                 </span>
               </.link>
+            </li>
+          </ul>
+        </section>
+
+        <section :if={@archived_threads != []} class="mt-5 border-t border-dark-border/70 pt-3">
+          <button
+            id="toggle-archived-threads"
+            type="button"
+            phx-click="toggle_archived_threads"
+            aria-expanded={to_string(@show_archived_threads)}
+            class="flex w-full items-center justify-between px-4 pb-1.5 font-mono text-[12px] text-dark-muted hover:text-dark-ink"
+          >
+            <span>Archived ({length(@archived_threads)})</span>
+            <span>{if @show_archived_threads, do: "Hide", else: "Show"}</span>
+          </button>
+          <ul :if={@show_archived_threads} id="archived-threads-list" class="space-y-1">
+            <li :for={t <- @archived_threads} class="mx-2 flex items-center gap-1 rounded-control px-2 py-1 text-dark-muted hover:bg-dark-border">
+              <.link
+                patch={~p"/workspaces/#{@workspace.id}/threads/#{t.id}"}
+                class="min-w-0 flex-1 truncate text-[13.5px] hover:text-dark-ink"
+              >
+                #{t.slug}
+              </.link>
+              <button
+                type="button"
+                phx-click="unarchive_thread"
+                phx-value-id={t.id}
+                class="shrink-0 rounded-badge px-1.5 py-0.5 text-[11.5px] font-medium text-dark-pine-text hover:underline"
+              >
+                Restore
+              </button>
             </li>
           </ul>
         </section>
@@ -1537,6 +1570,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             >
               Closed
             </span>
+            <span
+              :if={@thread.archived_at != nil}
+              id="header-archived-pill"
+              class="rounded-badge bg-caution-bg px-2 py-0.5 font-mono text-[12px] font-medium text-caution-fg"
+            >
+              Archived
+            </span>
           </div>
         </div>
         <div class="flex shrink-0 items-center gap-3">
@@ -1550,6 +1590,26 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               @run_active?
             )}
           </p>
+          <button
+            :if={@thread.thread_type != "general" and is_nil(@thread.archived_at)}
+            id="archive-thread-btn"
+            type="button"
+            phx-click="archive_thread"
+            phx-value-id={@thread.id}
+            class="inline-flex h-8 items-center rounded-control border border-border-strong bg-white px-2.5 text-[12.5px] font-medium text-ink-2 hover:bg-surface"
+          >
+            Archive
+          </button>
+          <button
+            :if={@thread.archived_at != nil}
+            id="unarchive-thread-btn"
+            type="button"
+            phx-click="unarchive_thread"
+            phx-value-id={@thread.id}
+            class="inline-flex h-8 items-center rounded-control border border-pine-border bg-pine-bg px-2.5 text-[12.5px] font-semibold text-pine-fg hover:underline"
+          >
+            Restore channel
+          </button>
           <EpicComponents.thread_epic_picker
             thread={@thread}
             epics={@epics}
@@ -2568,6 +2628,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :shared_reactions, :list, default: []
   attr :shared_user_id, :string, default: nil
   attr :shared_can_write, :boolean, default: false
+  attr :editing_message_id, :integer, default: nil
+  attr :editing_message_body, :string, default: ""
   attr :now, :any, default: nil
 
   def message_item(assigns) do
@@ -2586,9 +2648,76 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           <time class="text-[12.5px] font-normal tabular-nums text-muted">
             {Helpers.format_time(@message.inserted_at)}
           </time>
+          <span :if={@message.edited_at != nil and is_nil(@message.deleted_at)} class="text-[12px] font-normal text-muted">
+            (edited)
+          </span>
+          <span
+            :if={@message.role == "user" and @message.kind == "chat" and is_nil(@message.deleted_at) and @editing_message_id != @message.id}
+            class="ml-auto flex items-center gap-1 opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100"
+          >
+            <button
+              type="button"
+              phx-click="start_edit_message"
+              phx-value-id={@message.id}
+              class="rounded-control px-1.5 py-0.5 text-[12px] font-medium text-muted hover:bg-surface hover:text-ink"
+            >
+              Edit
+            </button>
+            <button
+              type="button"
+              phx-click="soft_delete_message"
+              phx-value-id={@message.id}
+              class="rounded-control px-1.5 py-0.5 text-[12px] font-medium text-error-fg hover:bg-error-bg"
+            >
+              Delete
+            </button>
+          </span>
         </h3>
 
-        <%= case @message.kind do %>
+        <%= if @message.deleted_at != nil do %>
+          <div class="mt-1 flex items-center gap-2 text-[13.5px] italic text-muted">
+            <span>Message deleted.</span>
+            <button
+              :if={@message.role == "user"}
+              type="button"
+              phx-click="restore_message"
+              phx-value-id={@message.id}
+              class="not-italic font-semibold text-pine hover:underline"
+            >
+              Undo
+            </button>
+          </div>
+        <% else %>
+          <%= if @editing_message_id == @message.id do %>
+            <form
+              id={"edit-message-form-#{@message.id}"}
+              phx-submit="save_edit_message"
+              class="mt-1.5 space-y-2"
+            >
+              <input type="hidden" name="message_id" value={@message.id} />
+              <textarea
+                name="body"
+                rows="3"
+                class="w-full rounded-control border border-input-border bg-white px-3 py-2 text-[14px] text-ink focus:border-pine focus:outline-none"
+              >{@editing_message_body}</textarea>
+              <div class="flex items-center gap-2">
+                <button
+                  type="submit"
+                  class="inline-flex h-8 items-center rounded-control bg-cta px-3 text-[13px] font-semibold text-white hover:bg-cta-hover"
+                >
+                  Save edit
+                </button>
+                <button
+                  type="button"
+                  phx-click="cancel_edit_message"
+                  class="inline-flex h-8 items-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-medium text-ink hover:bg-surface"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          <% else %>
+            <%= case @message.kind do %>
           <% "spec_card" -> %>
             <p :if={@message.body != ""} class="mt-0.5 text-[14.5px] leading-[1.5] text-ink-2">
               {@message.body}
@@ -2702,9 +2831,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 phx-no-format
               >{@message.body}</div>
             <% end %>
+          <% end %>
+        <% end %>
         <% end %>
         <FactoryHarnessUiWeb.ThreadLive.SharedComponents.reactions
-          :if={@shared_user_id}
+          :if={@shared_user_id && is_nil(@message.deleted_at)}
           message={@message}
           reactions={@shared_reactions}
           user_id={@shared_user_id}
@@ -3582,7 +3713,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       <div class="flex items-center justify-between gap-2 border-t border-border px-2.5 py-1.5">
         <div class="flex min-w-0 flex-wrap items-center gap-1">
           <ModelComponents.role_model_control
-            :for={role <- [:planner, :builder, :reviewer]}
+            :for={role <- [:conversation, :planner, :builder, :reviewer]}
             role={role}
             thread={@thread}
             model_catalog={@model_catalog}

@@ -6,6 +6,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
 
   alias FactoryHarnessUi.{
     ModelCatalog,
+    ModelFreshness,
     ModelPreferences,
     Models,
     PlannerSelection,
@@ -16,11 +17,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
 
   alias FactoryHarnessUiWeb.ThreadLive.{Components, Helpers}
 
-  @roles [:planner, :builder, :reviewer, :utility]
+  @work_roles [:conversation, :planner, :builder, :reviewer]
+  @system_roles [:decision, :vision, :judgement, :utility]
+  @roles @work_roles ++ @system_roles
 
   # --- Public view-model helpers (also used by ThreadLive) ---
 
   def roles, do: @roles
+  def work_roles, do: @work_roles
+  def system_roles, do: @system_roles
 
   def level_label("none"), do: "Off"
   def level_label("minimal"), do: "Min"
@@ -57,7 +62,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
 
   def offered_value(:planner, key), do: ModelPreferences.planner_value(key)
 
-  def offered_value(role, key) when role in [:builder, :reviewer, :utility] do
+  def offered_value(:conversation, key), do: key
+
+  def offered_value(role, key) when role in [:builder, :reviewer, :utility, :decision, :vision, :judgement] do
     if ModelPreferences.cli_key?(key), do: nil, else: key
   end
 
@@ -66,8 +73,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
       role in [:builder, :reviewer] and not Models.harness_supported?(value) ->
         %{available?: false, reason: :unavailable}
 
-      role == :utility and not UtilityModel.supported_model?(value) ->
+      role in [:utility, :decision, :vision, :judgement] and not UtilityModel.supported_model?(value) ->
         %{available?: false, reason: :unavailable}
+
+      role == :conversation ->
+        if UtilityModel.supported_model?(value) or PlannerSelection.validate(value) == :ok,
+          do: %{available?: true},
+          else: %{available?: false, reason: :unavailable}
 
       role == :planner ->
         selection = PlannerSelection.parse!(value)
@@ -174,16 +186,20 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
 
   def default_role_labels(workspace) do
     roles = [
+      {"Conversation", Workspaces.effective_conversation_model(workspace)},
       {"Planner", workspace.default_planner},
       {"Builder", workspace.default_builder},
       {"Reviewer", workspace.default_reviewer},
+      {"Decision", Workspaces.effective_decision_model(workspace)},
+      {"Vision", Workspaces.effective_vision_model(workspace)},
+      {"Judgement", Workspaces.effective_judgement_model(workspace)},
       {"Utility", Workspaces.effective_utility_model(workspace)}
     ]
 
     Enum.reduce(roles, %{}, fn {label, value}, acc ->
       case canonical_key(value) do
         nil -> acc
-        key -> Map.update(acc, key, [label], &(&1 ++ [label]))
+        key -> Map.update(acc, key, [label], fn list -> Enum.uniq(list ++ [label]) end)
       end
     end)
   end
@@ -202,12 +218,34 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
           value: entry.id,
           id: entry.id,
           label: entry.name,
+          tier: entry.tier,
+          family: entry.family,
+          capabilities: entry.capabilities,
           harness: :workhorse,
           harness_name: if(entry.route == :subq, do: "SubQ", else: "OpenRouter"),
           harness_id: if(entry.route == :subq, do: "subq", else: "openrouter"),
           kind: :workhorse,
           group: :standard,
           manifest_entry: entry
+        }
+      end)
+
+    remote_gateway =
+      ModelCatalog.all_remote_models(catalog)
+      |> Enum.map(fn m ->
+        %{
+          key: m.key,
+          value: m.key,
+          id: m.id,
+          label: m.display_name,
+          tier: m.tier,
+          family: m.family,
+          capabilities: m.capabilities,
+          harness: if(m.provider == :opencode_go, do: :opencode_go, else: :workhorse),
+          harness_name: if(m.provider == :opencode_go, do: "OpenCode Go", else: "OpenRouter"),
+          harness_id: Atom.to_string(m.provider),
+          kind: :workhorse,
+          group: :remote
         }
       end)
 
@@ -224,6 +262,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
           value: value,
           id: model_id,
           label: model[:label] || model["label"] || model_id,
+          tier: :premium,
+          family: Models.family(model_id),
+          capabilities: Models.capabilities(model_id, catalog),
           harness: String.to_atom(harness),
           harness_name: PlannerSelection.harness_name(harness),
           harness_id: harness,
@@ -232,7 +273,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
         }
       end
 
-    known_keys = MapSet.new(Enum.map(standard ++ cli, & &1.key))
+    known_keys = MapSet.new(Enum.map(standard ++ remote_gateway ++ cli, & &1.key))
 
     extra_starred =
       preferred_models
@@ -247,6 +288,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
             value: key,
             id: selection.model || key,
             label: Helpers.planner_label(key),
+            tier: :premium,
+            family: Models.family(selection.model || key),
+            capabilities: Models.capabilities(key, catalog),
             harness: String.to_atom(harness),
             harness_name: PlannerSelection.harness_name(harness),
             harness_id: harness,
@@ -259,16 +303,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
             value: key,
             id: key,
             label: Models.display_name(key),
-            harness: :workhorse,
-            harness_name: "OpenRouter",
-            harness_id: "openrouter",
+            tier: Models.tier(key, catalog),
+            family: Models.family(key),
+            capabilities: Models.capabilities(key, catalog),
+            harness: if(String.starts_with?(key, "opencode-go/"), do: :opencode_go, else: :workhorse),
+            harness_name: if(String.starts_with?(key, "opencode-go/"), do: "OpenCode Go", else: "OpenRouter"),
+            harness_id: if(String.starts_with?(key, "opencode-go/"), do: "opencode_go", else: "openrouter"),
             kind: :workhorse,
             group: :starred_workhorse
           }
         end
       end)
 
-    (standard ++ cli ++ extra_starred)
+    (standard ++ cli ++ extra_starred ++ remote_gateway)
     |> Enum.uniq_by(& &1.key)
     |> Enum.map(fn row ->
       row =
@@ -296,7 +343,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
           |> Map.put(:not_installed?, false)
           |> Map.put(:unavailable?, unsupported?)
           |> Map.put(:not_in_list?, false)
-          |> Map.put(:missing_key?, missing_key?)
+          |> Map.put(:missing_key?, missing_key? and row.harness_id == "openrouter")
       end
     end)
   end
@@ -396,7 +443,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
             credential_statuses
           )
 
-        {role, "preferred"} when role in [:builder, :reviewer] ->
+        {role, "preferred"} when role in [:conversation, :builder, :reviewer] ->
           preferred_options(
             role,
             current_value,
@@ -406,7 +453,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
             credential_statuses
           )
 
-        {role, _} when role in [:builder, :reviewer] ->
+        {role, _} when role in [:conversation, :builder, :reviewer] ->
           all_workhorse_options(
             role,
             current_value,
@@ -810,6 +857,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
   end
 
   attr :workspace, :map, required: true
+  attr :workspaces, :list, default: []
   attr :model_catalog, :map, default: %{}
   attr :preferred_models, :list, default: []
   attr :credential_statuses, :list, default: []
@@ -822,40 +870,50 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
 
   def models_page(assigns) do
     workspace = assigns.workspace
+    workspaces = if assigns.workspaces == [], do: [workspace], else: assigns.workspaces
     catalog = assigns.model_catalog || %{}
     prefs = assigns.preferred_models || []
     rows = workspace_models_list(catalog, prefs, assigns.credential_statuses)
     filtered_rows = filter_rows(rows, assigns.search)
     default_roles = default_role_labels(workspace)
+    freshness_alerts = ModelFreshness.analyze(prefs, workspaces, catalog)
+    missing_openrouter? = openrouter_missing_key?(assigns.credential_statuses)
 
-    default_states =
-      Enum.map(@roles, fn role ->
-        model = workspace_model(workspace, role)
-        level = workspace_level(workspace, role)
-        support = Reasoning.support(role, model, catalog)
+    build_role_state = fn role ->
+      model = workspace_model(workspace, role)
+      level = workspace_level(workspace, role)
+      support = Reasoning.support(role, model, catalog)
+      tier = Models.tier(model, catalog)
 
-        %{
-          role: role,
-          label: role_label(role),
-          sublabel: role_sublabel(role),
-          model: model,
-          level: level,
-          support: support,
-          model_options:
-            if(role == :planner,
-              do: [],
-              else: default_workhorse_options(role, model, catalog, prefs)
-            ),
-          level_options: default_level_options(role, model, level, support, catalog)
-        }
-      end)
+      %{
+        role: role,
+        label: role_label(role),
+        sublabel: role_sublabel(role),
+        model: model,
+        tier: tier,
+        level: level,
+        support: support,
+        model_options:
+          if(role == :planner,
+            do: [],
+            else: default_workhorse_options(role, model, catalog, prefs)
+          ),
+        level_options: default_level_options(role, model, level, support, catalog)
+      }
+    end
+
+    work_states = Enum.map(@work_roles, build_role_state)
+    system_states = Enum.map(@system_roles, build_role_state)
 
     assigns =
       assigns
       |> assign(:rows, rows)
       |> assign(:filtered_rows, filtered_rows)
       |> assign(:default_roles, default_roles)
-      |> assign(:default_states, default_states)
+      |> assign(:work_states, work_states)
+      |> assign(:system_states, system_states)
+      |> assign(:freshness_alerts, freshness_alerts)
+      |> assign(:missing_openrouter?, missing_openrouter?)
       |> assign(:trimmed_search, String.trim(assigns.search || ""))
 
     ~H"""
@@ -865,46 +923,132 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
           <div class="flex min-w-0 items-baseline gap-3">
             <h1 class="text-[17.5px] font-semibold text-ink">Models</h1>
             <span class="truncate text-[13.5px] text-muted">
-              Local workhorse routes &amp; detected planning CLIs
+              OpenRouter-first catalog, Preferred list &amp; universal roles
             </span>
           </div>
-          <button
-            type="button"
-            phx-click="open_accounts"
-            class="inline-flex h-9 shrink-0 items-center rounded-control border border-border-strong bg-white px-3.5 text-[13.5px] font-semibold text-ink hover:bg-surface"
-          >
-            Accounts &amp; keys
-          </button>
+          <div class="flex shrink-0 items-center gap-2">
+            <button
+              :if={@preferred_models == []}
+              type="button"
+              phx-click="seed_preferred_models"
+              class="inline-flex h-9 shrink-0 items-center rounded-control bg-cta px-3.5 text-[13.5px] font-semibold text-white hover:bg-cta-hover"
+            >
+              Seed starter models
+            </button>
+            <button
+              type="button"
+              phx-click="open_accounts"
+              class="inline-flex h-9 shrink-0 items-center rounded-control border border-border-strong bg-white px-3.5 text-[13.5px] font-semibold text-ink hover:bg-surface"
+            >
+              Accounts &amp; keys
+            </button>
+          </div>
         </div>
       </header>
 
       <div class="min-h-0 flex-1 overflow-y-auto px-6 py-6">
         <div class="max-w-[960px]">
+          <section
+            :if={@missing_openrouter?}
+            id="models-openrouter-onboarding"
+            class="mb-5 rounded-panel border border-caution-border bg-caution-bg px-4 py-3.5 text-[13.5px] text-caution-fg"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p class="font-semibold text-ink">Connect an OpenRouter account to unlock the full workflow</p>
+                <p class="mt-0.5 text-ink-2">
+                  Assembly Line routes conversations, decision checks, image analysis, and workhorse builds through OpenRouter (or low-cost flat-rate gateways like OpenCode Go).
+                </p>
+              </div>
+              <button
+                type="button"
+                phx-click="open_accounts"
+                class="inline-flex h-9 shrink-0 items-center rounded-control bg-cta px-3.5 text-[13.5px] font-semibold text-white hover:bg-cta-hover"
+              >
+                Connect OpenRouter key
+              </button>
+            </div>
+          </section>
+
+          <section
+            :if={@freshness_alerts != []}
+            id="models-freshness-banner"
+            class="mb-5 rounded-panel border border-caution-border bg-caution-bg px-4 py-3.5 text-[13.5px]"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p class="font-semibold text-ink">
+                  {length(@freshness_alerts)} preferred or default {if length(@freshness_alerts) == 1, do: "model needs", else: "models need"} attention
+                </p>
+                <p class="mt-0.5 text-ink-2">
+                  Background freshness checks detected outdated or delisted models in your catalog.
+                </p>
+              </div>
+              <button
+                type="button"
+                phx-click="upgrade_all_freshness_models"
+                class="inline-flex h-8 shrink-0 items-center rounded-control bg-cta px-3 text-[13px] font-semibold text-white hover:bg-cta-hover"
+              >
+                Upgrade flagged models
+              </button>
+            </div>
+            <ul class="mt-2.5 divide-y divide-caution-border/60 border-t border-caution-border/60 pt-2">
+              <li
+                :for={alert <- @freshness_alerts}
+                class="flex flex-wrap items-center justify-between gap-2 py-1.5 text-[13px]"
+              >
+                <div class="min-w-0">
+                  <span class="font-mono font-medium text-ink">{alert.model_key}</span>
+                  <span class="ml-1.5 text-caution-fg">· {alert.reason}</span>
+                </div>
+                <button
+                  :if={alert.recommended_key}
+                  type="button"
+                  phx-click="upgrade_freshness_model"
+                  phx-value-old={alert.model_key}
+                  phx-value-new={alert.recommended_key}
+                  class="inline-flex h-7 items-center rounded-control border border-border-strong bg-white px-2.5 text-[12.5px] font-semibold text-ink hover:bg-surface"
+                >
+                  Upgrade to {alert.recommended_label || alert.recommended_key}
+                </button>
+              </li>
+            </ul>
+          </section>
+
           <section aria-labelledby="defaults-heading" class="mb-5">
             <div>
               <h2 id="defaults-heading" class="text-[15px] font-semibold text-ink">
-                New thread defaults
+                Work role defaults
               </h2>
               <p class="mt-0.5 text-[13.5px] text-muted">
-                Applies to new threads in {@workspace.name}. Running threads keep the models they started with.
+                Applies to new threads in {@workspace.name}. Any Preferred or catalog model can be assigned to any role; Premium and Workhorse tiers stay labeled clearly.
               </p>
             </div>
 
             <div class="mt-2.5 divide-y divide-border rounded-panel border border-border-strong bg-white">
               <form
-                :for={state <- @default_states}
+                :for={state <- @work_states}
                 id={"models-default-#{state.role}-form"}
                 phx-change="set_role_default"
                 class="grid grid-cols-[204px_minmax(0,1fr)_132px] items-center gap-3 px-4 py-2.5"
               >
                 <input type="hidden" name="role" value={state.role} />
                 <div>
-                  <label
-                    for={"default-#{state.role}"}
-                    class="block text-[14px] font-semibold text-ink"
-                  >
-                    {state.label}
-                  </label>
+                  <div class="flex items-center gap-1.5">
+                    <label
+                      for={"default-#{state.role}"}
+                      class="block text-[14px] font-semibold text-ink"
+                    >
+                      {state.label}
+                    </label>
+                    <span class={[
+                      "rounded-badge px-1.5 py-0.5 font-mono text-[11px] font-medium",
+                      state.tier == :premium && "bg-ink text-white",
+                      state.tier != :premium && "bg-surface-2 text-ink-2"
+                    ]}>
+                      {if state.tier == :premium, do: "Premium", else: "Workhorse"}
+                    </span>
+                  </div>
                   <span class="block text-[12.5px] text-muted">{state.sublabel}</span>
                 </div>
 
@@ -1020,6 +1164,75 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                 </div>
               </form>
             </div>
+
+            <details id="models-system-roles" class="mt-3 rounded-panel border border-border bg-canvas">
+              <summary class="cursor-pointer select-none px-4 py-2.5 text-[13.5px] font-semibold text-ink hover:text-pine">
+                System &amp; background roles (Decision, Image analysis, Judgement, Utility)
+              </summary>
+              <div class="divide-y divide-border border-t border-border bg-white">
+                <form
+                  :for={state <- @system_states}
+                  id={"models-default-#{state.role}-form"}
+                  phx-change="set_role_default"
+                  class="grid grid-cols-[204px_minmax(0,1fr)_132px] items-center gap-3 px-4 py-2.5"
+                >
+                  <input type="hidden" name="role" value={state.role} />
+                  <div>
+                    <label
+                      for={"default-#{state.role}"}
+                      class="block text-[14px] font-semibold text-ink"
+                    >
+                      {state.label}
+                    </label>
+                    <span class="block text-[12.5px] text-muted">{state.sublabel}</span>
+                  </div>
+                  <div class="relative">
+                    <select
+                      id={"default-#{state.role}"}
+                      name="model"
+                      aria-label={"Default #{state.role} model"}
+                      class="h-9 w-full appearance-none rounded-control border border-input-border bg-white pl-3 pr-9 text-[13.5px] font-medium text-ink focus:border-pine focus:outline-none"
+                    >
+                      <option
+                        :for={option <- state.model_options}
+                        value={option.value}
+                        selected={option.value == state.model}
+                        disabled={not option.available?}
+                      >
+                        {option.label}{if not option.available?, do: " (unavailable)", else: ""}
+                      </option>
+                    </select>
+                  </div>
+                  <div>
+                    <%= if state.role == :utility do %>
+                      <%= case state.support do %>
+                        <% {:selectable, _levels} -> %>
+                          <select
+                            id={"default-#{state.role}-level"}
+                            name="reasoning"
+                            aria-label={"Default #{state.role} reasoning level"}
+                            class="h-9 w-full appearance-none rounded-control border border-input-border bg-white pl-3 pr-9 text-[13.5px] font-medium text-ink focus:border-pine focus:outline-none"
+                          >
+                            <option
+                              :for={level <- state.level_options}
+                              value={level}
+                              selected={(state.level || "") == level}
+                            >
+                              {if level == "", do: "Model default", else: full_level_label(level)}
+                            </option>
+                          </select>
+                        <% _ -> %>
+                          <span class="block text-[13px] font-medium text-ink-2">Model default</span>
+                      <% end %>
+                    <% else %>
+                      <span class="block text-[12.5px] font-mono text-muted">
+                        {if state.role == :vision, do: "Vision", else: "Low-cost JSON"}
+                      </span>
+                    <% end %>
+                  </div>
+                </form>
+              </div>
+            </details>
           </section>
 
           <section aria-labelledby="catalog-heading">
@@ -1104,7 +1317,22 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                 <tbody class="divide-y divide-border">
                   <tr :for={row <- @filtered_rows} data-model-key={row.key} class="hover:bg-canvas">
                     <th scope="row" class="py-2 pl-4 pr-2.5 text-left font-normal whitespace-nowrap">
-                      <div class="font-semibold text-ink">{row.label}</div>
+                      <div class="flex items-center gap-1.5">
+                        <span class="font-semibold text-ink">{row.label}</span>
+                        <span class={[
+                          "rounded-badge px-1.5 py-0.5 font-mono text-[10.5px] font-medium",
+                          row.tier == :premium && "bg-ink text-white",
+                          row.tier != :premium && "bg-surface-2 text-ink-2"
+                        ]}>
+                          {if row.tier == :premium, do: "Premium", else: "Workhorse"}
+                        </span>
+                        <span
+                          :if={is_binary(row.family) and row.family != ""}
+                          class="rounded-badge bg-pine-bg px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-pine-fg"
+                        >
+                          @{row.family}
+                        </span>
+                      </div>
                       <div class="font-mono text-[11.5px] text-muted whitespace-nowrap">
                         {row.id}
                       </div>
@@ -1206,25 +1434,39 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     """
   end
 
+  defp workspace_model(workspace, :conversation), do: Workspaces.effective_conversation_model(workspace)
   defp workspace_model(workspace, :planner), do: workspace.default_planner
   defp workspace_model(workspace, :builder), do: workspace.default_builder
   defp workspace_model(workspace, :reviewer), do: workspace.default_reviewer
+  defp workspace_model(workspace, :decision), do: Workspaces.effective_decision_model(workspace)
+  defp workspace_model(workspace, :vision), do: Workspaces.effective_vision_model(workspace)
+  defp workspace_model(workspace, :judgement), do: Workspaces.effective_judgement_model(workspace)
   defp workspace_model(workspace, :utility), do: Workspaces.effective_utility_model(workspace)
 
+  defp workspace_level(workspace, :conversation), do: Workspaces.effective_conversation_reasoning(workspace)
   defp workspace_level(workspace, :planner), do: workspace.default_planner_reasoning
   defp workspace_level(workspace, :builder), do: workspace.default_builder_reasoning
   defp workspace_level(workspace, :reviewer), do: workspace.default_reviewer_reasoning
   defp workspace_level(workspace, :utility), do: Workspaces.effective_utility_reasoning(workspace)
+  defp workspace_level(_workspace, _system_role), do: nil
 
+  defp role_label(:conversation), do: "Conversation"
   defp role_label(:planner), do: "Planner"
   defp role_label(:builder), do: "Builder"
   defp role_label(:reviewer), do: "Reviewer"
+  defp role_label(:decision), do: "Decision / Router"
+  defp role_label(:vision), do: "Image analysis"
+  defp role_label(:judgement), do: "Judgement"
   defp role_label(:utility), do: "General / Utility"
 
-  defp role_sublabel(:planner), do: "Local CLI · specs"
-  defp role_sublabel(:builder), do: "Workhorse · code & PRs"
-  defp role_sublabel(:reviewer), do: "Workhorse · isolated review"
-  defp role_sublabel(:utility), do: "Fast · handoff briefs & PR copy"
+  defp role_sublabel(:conversation), do: "Daily chat · RAG & read-only tools"
+  defp role_sublabel(:planner), do: "Specs, design & deep scouting"
+  defp role_sublabel(:builder), do: "Code implementation & PRs"
+  defp role_sublabel(:reviewer), do: "Isolated diff & spec review"
+  defp role_sublabel(:decision), do: "Reply vs. quiet & action routing"
+  defp role_sublabel(:vision), do: "Attachment & screenshot analysis"
+  defp role_sublabel(:judgement), do: "Verification & eval scoring"
+  defp role_sublabel(:utility), do: "Handoff briefs & PR copy"
 
   defp default_workhorse_options(role, current_value, catalog, preferred_models) do
     pref_set = MapSet.new(preferred_models)
@@ -1293,7 +1535,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
   def role_model_control(assigns) do
     role = assigns.role
     thread = assigns.thread
-    current_value = Map.get(thread, role)
+
+    current_value =
+      if role == :conversation,
+        do: thread.conversation_model || Workspaces.effective_conversation_model(assigns.workspace),
+        else: Map.get(thread, role)
+
     level_field = Reasoning.reasoning_field(role)
     current_level = Map.get(thread, level_field)
     open? = assigns.open_role == role

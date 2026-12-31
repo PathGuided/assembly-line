@@ -27,6 +27,9 @@ defmodule FactoryHarnessUi.ModelCatalog do
   @topic "model_catalog"
   @version 1
   @harnesses ["claude", "codex", "agy"]
+  @remote_providers ["openrouter", "opencode_go"]
+  @openrouter_models_url "https://openrouter.ai/api/v1/models"
+  @opencode_go_models_url "https://opencode.ai/inference/go/v1/models"
   @default_timeout_ms 15_000
   @default_interval_ms 6 * 60 * 60 * 1000
 
@@ -87,6 +90,55 @@ defmodule FactoryHarnessUi.ModelCatalog do
   @doc "Whether the local `pi` CLI was found at the last check."
   def pi_installed?(opts \\ []), do: snapshot(opts).pi_installed
 
+  @doc "Cached OpenRouter remote catalog models."
+  def openrouter_models(snapshot_or_opts \\ [])
+
+  def openrouter_models(%{remote: %{openrouter: list}}) when is_list(list), do: list
+  def openrouter_models(%{"remote" => %{"openrouter" => list}}) when is_list(list), do: list
+
+  def openrouter_models(opts) do
+    get_in(snapshot(opts), [:remote, :openrouter]) || []
+  end
+
+  @doc "Cached OpenCode Go remote catalog models."
+  def opencode_go_models(snapshot_or_opts \\ [])
+
+  def opencode_go_models(%{remote: %{opencode_go: list}}) when is_list(list), do: list
+  def opencode_go_models(%{"remote" => %{"opencode_go" => list}}) when is_list(list), do: list
+
+  def opencode_go_models(opts) do
+    get_in(snapshot(opts), [:remote, :opencode_go]) || []
+  end
+
+  @doc "All cached remote gateway models (OpenRouter + OpenCode Go)."
+  def all_remote_models(snapshot_or_opts \\ [])
+
+  def all_remote_models(nil), do: all_remote_models([])
+
+  def all_remote_models(%{remote: remote}) when is_map(remote) do
+    (Map.get(remote, :openrouter) || Map.get(remote, "openrouter") || []) ++
+      (Map.get(remote, :opencode_go) || Map.get(remote, "opencode_go") || [])
+  end
+
+  def all_remote_models(%{"remote" => remote}) when is_map(remote) do
+    (Map.get(remote, "openrouter") || Map.get(remote, :openrouter) || []) ++
+      (Map.get(remote, "opencode_go") || Map.get(remote, :opencode_go) || [])
+  end
+
+  def all_remote_models(opts) do
+    openrouter_models(opts) ++ opencode_go_models(opts)
+  end
+
+  @doc "Finds a remote catalog descriptor by canonical key."
+  def find_remote_model(key, snapshot_or_opts \\ [])
+
+  def find_remote_model(key, snapshot_or_opts) when is_binary(key) do
+    trimmed = key |> String.trim() |> String.replace_prefix("openrouter/", "")
+    Enum.find(all_remote_models(snapshot_or_opts), &(&1.key == trimmed or &1.id == trimmed))
+  end
+
+  def find_remote_model(_, _), do: nil
+
   defp snapshot_from_table(table) do
     if table != nil and :ets.whereis(table) != :undefined do
       harnesses =
@@ -103,7 +155,13 @@ defmodule FactoryHarnessUi.ModelCatalog do
           _ -> false
         end
 
-      %{harnesses: harnesses, pi_installed: pi_installed}
+      remote =
+        case :ets.lookup(table, :remote) do
+          [{:remote, map}] when is_map(map) -> map
+          _ -> default_remote()
+        end
+
+      %{harnesses: harnesses, pi_installed: pi_installed, remote: remote}
     else
       default_snapshot()
     end
@@ -115,9 +173,12 @@ defmodule FactoryHarnessUi.ModelCatalog do
   def default_snapshot do
     %{
       harnesses: Map.new(@harnesses, &{&1, default_entry(&1)}),
-      pi_installed: false
+      pi_installed: false,
+      remote: default_remote()
     }
   end
+
+  defp default_remote, do: %{openrouter: [], opencode_go: []}
 
   @doc "First-launch entry for a harness."
   def default_entry(harness) do
@@ -213,14 +274,15 @@ defmodule FactoryHarnessUi.ModelCatalog do
         _ -> state_dir
       end
 
-    loaded = load_persisted(state_dir)
+    {loaded_harnesses, loaded_remote} = load_persisted(state_dir)
 
     entries =
       Map.new(@harnesses, fn harness ->
-        {harness, Map.merge(default_entry(harness), Map.get(loaded, harness, %{}))}
+        {harness, Map.merge(default_entry(harness), Map.get(loaded_harnesses, harness, %{}))}
       end)
 
     Enum.each(entries, fn {harness, entry} -> :ets.insert(table, {harness, entry}) end)
+    :ets.insert(table, {:remote, Map.merge(default_remote(), loaded_remote)})
 
     pi_installed = compute_pi_installed(merged)
     :ets.insert(table, {:meta, %{pi_installed: pi_installed, refreshing: false}})
@@ -270,8 +332,9 @@ defmodule FactoryHarnessUi.ModelCatalog do
     case state.refreshing do
       %{ref: ^ref, waiters: waiters} ->
         entries = apply_results(state, results)
-        snap = snapshot_from_entries(state.table, entries, results.pi_installed)
-        persist(state, entries)
+        remote = apply_remote_results(state, results)
+        snap = snapshot_from_entries(state.table, entries, results.pi_installed, remote)
+        persist(state, entries, remote)
 
         Phoenix.PubSub.broadcast(@pubsub, @topic, {:model_catalog_updated, snap})
 
@@ -394,9 +457,35 @@ defmodule FactoryHarnessUi.ModelCatalog do
     end)
   end
 
-  defp snapshot_from_entries(table, entries, pi_installed) do
+  defp apply_remote_results(state, results) do
+    previous =
+      case :ets.lookup(state.table, :remote) do
+        [{:remote, map}] when is_map(map) -> Map.merge(default_remote(), map)
+        _ -> default_remote()
+      end
+
+    remote_results = Map.get(results, :remote, %{})
+
+    updated =
+      Enum.reduce(@remote_providers, previous, fn provider, acc ->
+        atom_key = String.to_atom(provider)
+
+        case Map.get(remote_results, provider) do
+          {:ok, models} when is_list(models) and models != [] ->
+            Map.put(acc, atom_key, models)
+
+          _ ->
+            acc
+        end
+      end)
+
+    :ets.insert(state.table, {:remote, updated})
+    updated
+  end
+
+  defp snapshot_from_entries(table, entries, pi_installed, remote) do
     _ = table
-    %{harnesses: entries, pi_installed: pi_installed}
+    %{harnesses: entries, pi_installed: pi_installed, remote: remote}
   end
 
   # --- Refresh querying (runs in the worker process, not the GenServer) ---
@@ -426,7 +515,251 @@ defmodule FactoryHarnessUi.ModelCatalog do
         {harness, Map.get(results, harness, {:error, :timeout})}
       end)
 
-    %{results: results, pi_installed: compute_pi_installed(ctx.start_opts)}
+    remote = query_remote_providers(ctx)
+
+    %{results: results, remote: remote, pi_installed: compute_pi_installed(ctx.start_opts)}
+  end
+
+  defp query_remote_providers(ctx) do
+    @remote_providers
+    |> Task.async_stream(
+      fn provider -> {provider, query_remote_provider(provider, ctx)} end,
+      timeout: ctx.timeout_ms + 1_000,
+      max_concurrency: length(@remote_providers),
+      on_timeout: :kill_task
+    )
+    |> Enum.reduce(%{}, fn
+      {:ok, {provider, res}}, acc -> Map.put(acc, provider, res)
+      _, acc -> acc
+    end)
+  end
+
+  defp query_remote_provider(provider, ctx) do
+    source = Map.get(ctx.sources, provider)
+
+    cond do
+      source != nil ->
+        source
+        |> call_source(%{ctx | harness: provider})
+        |> normalize_remote_result(provider)
+
+      Application.get_env(:factory_harness_ui, :utility_offline, false) ->
+        {:error, :offline}
+
+      provider == "openrouter" ->
+        fetch_remote_json(@openrouter_models_url, nil, ctx.timeout_ms)
+        |> normalize_remote_result("openrouter")
+
+      provider == "opencode_go" ->
+        case FactoryHarnessUi.Credentials.get_key(:opencode_go) do
+          {:ok, key, _} ->
+            fetch_remote_json(@opencode_go_models_url, key, ctx.timeout_ms)
+            |> normalize_remote_result("opencode_go")
+
+          :error ->
+            {:error, :no_key}
+        end
+
+      true ->
+        {:error, :unsupported}
+    end
+  rescue
+    e -> {:error, sanitize_reason(Exception.message(e))}
+  catch
+    _, _ -> {:error, :remote_failed}
+  end
+
+  defp fetch_remote_json(url, bearer_token, timeout_ms) do
+    _ = Application.ensure_all_started(:inets)
+    _ = Application.ensure_all_started(:ssl)
+
+    headers =
+      [{"accept", "application/json"}] ++
+        if(is_binary(bearer_token) and bearer_token != "",
+          do: [{"authorization", "Bearer #{bearer_token}"}],
+          else: []
+        )
+
+    charlist_headers = Enum.map(headers, fn {k, v} -> {String.to_charlist(k), String.to_charlist(v)} end)
+
+    http_opts = [
+      autoredirect: true,
+      timeout: timeout_ms,
+      connect_timeout: min(timeout_ms, 8_000),
+      ssl: [
+        verify: :verify_peer,
+        cacerts: :public_key.cacerts_get(),
+        customize_hostname_check: [
+          match_fun: :public_key.pkix_verify_hostname_match_fun(:https)
+        ]
+      ]
+    ]
+
+    case :httpc.request(:get, {String.to_charlist(url), charlist_headers}, http_opts, body_format: :binary) do
+      {:ok, {{_, status, _}, _, body}} when status in 200..299 ->
+        case Jason.decode(body) do
+          {:ok, decoded} -> {:ok, decoded}
+          _ -> {:error, :invalid_json}
+        end
+
+      {:ok, {{_, status, _}, _, _}} ->
+        {:error, {:http_error, status}}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp normalize_remote_result({:ok, %{"data" => list}}, provider) when is_list(list),
+    do: {:ok, normalize_remote_models(list, provider)}
+
+  defp normalize_remote_result({:ok, %{"models" => list}}, provider) when is_list(list),
+    do: {:ok, normalize_remote_models(list, provider)}
+
+  defp normalize_remote_result({:ok, list}, provider) when is_list(list),
+    do: {:ok, normalize_remote_models(list, provider)}
+
+  defp normalize_remote_result(list, provider) when is_list(list),
+    do: {:ok, normalize_remote_models(list, provider)}
+
+  defp normalize_remote_result({:error, reason}, _provider), do: {:error, reason}
+  defp normalize_remote_result(_, _provider), do: {:error, :unparseable}
+
+  defp normalize_remote_models(list, provider) do
+    provider_atom = String.to_atom(provider)
+
+    list
+    |> Enum.map(&normalize_remote_model(&1, provider_atom))
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq_by(& &1.key)
+  end
+
+  defp normalize_remote_model(entry, provider_atom) when is_map(entry) do
+    raw_id = field(entry, ["id", "model", "slug"])
+
+    if not is_binary(raw_id) or String.trim(raw_id) == "" do
+      nil
+    else
+      id = String.trim(raw_id)
+      key = if provider_atom == :opencode_go and not String.starts_with?(id, "opencode-go/"), do: "opencode-go/" <> id, else: id
+      name = field(entry, ["name", "display_name", "label"]) || Models.display_name(id)
+      context_length = parse_positive_int(field(entry, ["context_length", "contextLength"]))
+      pricing = parse_pricing(field(entry, ["pricing"]))
+      capabilities = parse_remote_capabilities(entry, id)
+      reasoning_levels = parse_remote_reasoning(entry, id)
+      tier = infer_remote_tier(id, pricing, field(entry, ["tier"]))
+
+      %{
+        key: key,
+        id: id,
+        provider: provider_atom,
+        display_name: to_string(name) |> String.trim() |> String.slice(0, 120),
+        family: Models.family(id),
+        tier: tier,
+        context_length: context_length,
+        pricing_per_1m: pricing,
+        capabilities: capabilities,
+        reasoning_levels: reasoning_levels
+      }
+    end
+  end
+
+  defp normalize_remote_model(_, _), do: nil
+
+  defp parse_positive_int(n) when is_integer(n) and n > 0, do: n
+
+  defp parse_positive_int(s) when is_binary(s) do
+    case Integer.parse(s) do
+      {n, ""} when n > 0 -> n
+      _ -> nil
+    end
+  end
+
+  defp parse_positive_int(_), do: nil
+
+  defp parse_pricing(%{} = map) do
+    prompt = parse_price_per_token(field(map, ["prompt", "input"]))
+    completion = parse_price_per_token(field(map, ["completion", "output"]))
+    %{prompt_usd: prompt, completion_usd: completion}
+  end
+
+  defp parse_pricing(_), do: %{prompt_usd: nil, completion_usd: nil}
+
+  defp parse_price_per_token(v) when is_number(v) and v >= 0, do: Float.round(v * 1_000_000.0, 4)
+
+  defp parse_price_per_token(v) when is_binary(v) do
+    case Float.parse(String.trim(v)) do
+      {f, _} when f >= 0 -> Float.round(f * 1_000_000.0, 4)
+      _ -> nil
+    end
+  end
+
+  defp parse_price_per_token(_), do: nil
+
+  defp parse_remote_capabilities(entry, id) do
+    arch = field(entry, ["architecture"]) || %{}
+    input_mods = field(arch, ["input_modalities", "inputModalities"]) || []
+    modality_str = to_string(field(arch, ["modality"]) || "")
+    supported_params = field(entry, ["supported_parameters", "supportedParameters"]) || []
+    explicit_caps = field(entry, ["capabilities"]) || %{}
+
+    vision? =
+      cond do
+        is_boolean(field(explicit_caps, ["vision"])) -> field(explicit_caps, ["vision"])
+        is_list(input_mods) and input_mods != [] -> Enum.any?(input_mods, &(to_string(&1) == "image"))
+        modality_str != "" -> String.contains?(String.downcase(modality_str), "image")
+        true -> Models.supports_vision?(id, %{remote: %{openrouter: [], opencode_go: []}})
+      end
+
+    tools? =
+      cond do
+        is_boolean(field(explicit_caps, ["tools"])) -> field(explicit_caps, ["tools"])
+        is_list(supported_params) and supported_params != [] -> Enum.any?(supported_params, &(to_string(&1) in ["tools", "tool_choice"]))
+        true -> true
+      end
+
+    structured? =
+      cond do
+        is_boolean(field(explicit_caps, ["structured_output"])) -> field(explicit_caps, ["structured_output"])
+        is_list(supported_params) and supported_params != [] -> Enum.any?(supported_params, &(to_string(&1) in ["response_format", "structured_outputs"]))
+        true -> true
+      end
+
+    %{vision: vision?, tools: tools?, structured_output: structured?}
+  end
+
+  defp parse_remote_reasoning(entry, id) do
+    explicit = Reasoning.normalize_levels(field(entry, ["reasoning_levels", "reasoningLevels"]))
+    supported_params = field(entry, ["supported_parameters", "supportedParameters"]) || []
+
+    cond do
+      explicit != [] ->
+        explicit
+
+      std = Models.find(id) ->
+        std.reasoning_levels
+
+      is_list(supported_params) and Enum.any?(supported_params, &(to_string(&1) in ["reasoning", "include_reasoning"])) ->
+        ["none", "low", "medium", "high"]
+
+      true ->
+        []
+    end
+  end
+
+  defp infer_remote_tier(_id, _pricing, "premium"), do: :premium
+  defp infer_remote_tier(_id, _pricing, :premium), do: :premium
+  defp infer_remote_tier(_id, _pricing, "workhorse"), do: :workhorse
+  defp infer_remote_tier(_id, _pricing, :workhorse), do: :workhorse
+
+  defp infer_remote_tier(id, %{prompt_usd: prompt, completion_usd: comp}, _) do
+    cond do
+      Models.find(id) != nil -> :workhorse
+      is_number(prompt) and prompt >= 2.0 -> :premium
+      is_number(comp) and comp >= 8.0 -> :premium
+      is_number(prompt) and prompt < 2.0 -> :workhorse
+      true -> Models.tier(id, %{remote: %{openrouter: [], opencode_go: []}})
+    end
   end
 
   defp query_harness(harness, ctx) do
@@ -1209,10 +1542,11 @@ defmodule FactoryHarnessUi.ModelCatalog do
 
   defp catalog_path(state_dir), do: Path.join(state_dir, "model_catalog.json")
 
-  defp persist(state, entries) do
+  defp persist(state, entries, remote) do
     data = %{
       "version" => @version,
-      "harnesses" => Map.new(entries, fn {harness, entry} -> {harness, serialize(entry)} end)
+      "harnesses" => Map.new(entries, fn {harness, entry} -> {harness, serialize(entry)} end),
+      "remote" => serialize_remote(remote)
     }
 
     RuntimeConfig.atomic_write_private!(catalog_path(state.state_dir), Jason.encode!(data))
@@ -1222,6 +1556,36 @@ defmodule FactoryHarnessUi.ModelCatalog do
       Logger.warning("ModelCatalog could not persist catalog: #{Exception.message(e)}")
       {:error, e}
   end
+
+  defp serialize_remote(remote) when is_map(remote) do
+    Map.new(@remote_providers, fn provider ->
+      atom_key = String.to_atom(provider)
+      models = Map.get(remote, atom_key) || []
+
+      {provider,
+       Enum.map(models, fn m ->
+         %{
+           "key" => m.key,
+           "id" => m.id,
+           "name" => m.display_name,
+           "tier" => Atom.to_string(m.tier),
+           "context_length" => m.context_length,
+           "pricing" => %{
+             "prompt" => if(is_number(m.pricing_per_1m.prompt_usd), do: m.pricing_per_1m.prompt_usd / 1_000_000.0),
+             "completion" => if(is_number(m.pricing_per_1m.completion_usd), do: m.pricing_per_1m.completion_usd / 1_000_000.0)
+           },
+           "capabilities" => %{
+             "vision" => m.capabilities.vision,
+             "tools" => m.capabilities.tools,
+             "structured_output" => m.capabilities.structured_output
+           },
+           "reasoning_levels" => m.reasoning_levels
+         }
+       end)}
+    end)
+  end
+
+  defp serialize_remote(_), do: %{}
 
   defp serialize(entry) do
     %{
@@ -1253,22 +1617,33 @@ defmodule FactoryHarnessUi.ModelCatalog do
     case File.read(catalog_path(state_dir)) do
       {:ok, content} ->
         case Jason.decode(content) do
-          {:ok, %{"version" => @version, "harnesses" => harnesses}} when is_map(harnesses) ->
-            Map.new(@harnesses, fn harness ->
-              {harness, deserialize(Map.get(harnesses, harness))}
-            end)
-            |> Enum.reject(fn {_h, entry} -> entry == %{} end)
-            |> Map.new()
+          {:ok, %{"version" => @version, "harnesses" => harnesses} = decoded} when is_map(harnesses) ->
+            loaded_h =
+              Map.new(@harnesses, fn harness ->
+                {harness, deserialize(Map.get(harnesses, harness))}
+              end)
+              |> Enum.reject(fn {_h, entry} -> entry == %{} end)
+              |> Map.new()
+
+            raw_remote = Map.get(decoded, "remote") || %{}
+
+            loaded_r =
+              Map.new(@remote_providers, fn provider ->
+                list = Map.get(raw_remote, provider) || []
+                {String.to_atom(provider), normalize_remote_models(list, provider)}
+              end)
+
+            {loaded_h, loaded_r}
 
           _ ->
-            %{}
+            {%{}, %{}}
         end
 
       _ ->
-        %{}
+        {%{}, %{}}
     end
   rescue
-    _ -> %{}
+    _ -> {%{}, %{}}
   end
 
   defp deserialize(%{} = raw) do

@@ -63,6 +63,47 @@ defmodule FactoryHarnessUi.Workspaces do
 
   def effective_utility_reasoning(_), do: nil
 
+  @spec effective_conversation_model(Workspace.t() | nil) :: String.t()
+  def effective_conversation_model(%Workspace{default_conversation: model}) when is_binary(model) do
+    trimmed = String.trim(model)
+    if trimmed == "", do: Models.default_conversation_model(), else: trimmed
+  end
+
+  def effective_conversation_model(_), do: Models.default_conversation_model()
+
+  @spec effective_conversation_reasoning(Workspace.t() | nil) :: String.t() | nil
+  def effective_conversation_reasoning(%Workspace{default_conversation_reasoning: level})
+      when is_binary(level) do
+    trimmed = String.trim(level)
+    if trimmed == "", do: nil, else: trimmed
+  end
+
+  def effective_conversation_reasoning(_), do: nil
+
+  @spec effective_decision_model(Workspace.t() | nil) :: String.t()
+  def effective_decision_model(%Workspace{default_decision: model}) when is_binary(model) do
+    trimmed = String.trim(model)
+    if trimmed == "", do: Models.default_decision_model(), else: trimmed
+  end
+
+  def effective_decision_model(_), do: Models.default_decision_model()
+
+  @spec effective_vision_model(Workspace.t() | nil) :: String.t()
+  def effective_vision_model(%Workspace{default_vision: model}) when is_binary(model) do
+    trimmed = String.trim(model)
+    if trimmed == "", do: Models.default_vision_model(), else: trimmed
+  end
+
+  def effective_vision_model(_), do: Models.default_vision_model()
+
+  @spec effective_judgement_model(Workspace.t() | nil) :: String.t()
+  def effective_judgement_model(%Workspace{default_judgement: model}) when is_binary(model) do
+    trimmed = String.trim(model)
+    if trimmed == "", do: Models.default_judgement_model(), else: trimmed
+  end
+
+  def effective_judgement_model(_), do: Models.default_judgement_model()
+
   def create_workspace(attrs) do
     %Workspace{}
     |> Workspace.changeset(attrs)
@@ -104,13 +145,44 @@ defmodule FactoryHarnessUi.Workspaces do
         workspace.default_utility
       end
 
-    with {:ok, planner_reasoning} <- resolve_workspace_level(workspace, :planner, attrs),
+    conversation =
+      optional_role_update(
+        attrs,
+        [:default_conversation, "default_conversation", :conversation, "conversation", :conversation_model, "conversation_model"],
+        workspace.default_conversation
+      )
+
+    decision =
+      optional_role_update(
+        attrs,
+        [:default_decision, "default_decision", :decision, "decision"],
+        workspace.default_decision
+      )
+
+    vision =
+      optional_role_update(
+        attrs,
+        [:default_vision, "default_vision", :vision, "vision"],
+        workspace.default_vision
+      )
+
+    judgement =
+      optional_role_update(
+        attrs,
+        [:default_judgement, "default_judgement", :judgement, "judgement"],
+        workspace.default_judgement
+      )
+
+    with {:ok, conversation_reasoning} <- resolve_workspace_level(workspace, :conversation, attrs),
+         {:ok, planner_reasoning} <- resolve_workspace_level(workspace, :planner, attrs),
          {:ok, builder_reasoning} <- resolve_workspace_level(workspace, :builder, attrs),
          {:ok, reviewer_reasoning} <- resolve_workspace_level(workspace, :reviewer, attrs),
          {:ok, utility_reasoning} <- resolve_workspace_level(workspace, :utility, attrs) do
       pi_planner? = PlannerSelection.harness(planner) == "pi"
 
       normalized = %{
+        default_conversation: conversation,
+        default_conversation_reasoning: conversation_reasoning,
         default_planner: if(pi_planner?, do: workspace.default_planner, else: planner),
         default_planner_reasoning:
           if(pi_planner?, do: workspace.default_planner_reasoning, else: planner_reasoning),
@@ -119,18 +191,26 @@ defmodule FactoryHarnessUi.Workspaces do
         default_reviewer: reviewer,
         default_reviewer_reasoning: reviewer_reasoning,
         default_utility: utility,
-        default_utility_reasoning: utility_reasoning
+        default_utility_reasoning: utility_reasoning,
+        default_decision: decision,
+        default_vision: vision,
+        default_judgement: judgement
       }
 
       unchanged? =
-        normalized.default_planner == workspace.default_planner and
+        normalized.default_conversation == workspace.default_conversation and
+          normalized.default_conversation_reasoning == workspace.default_conversation_reasoning and
+          normalized.default_planner == workspace.default_planner and
           normalized.default_planner_reasoning == workspace.default_planner_reasoning and
           normalized.default_builder == workspace.default_builder and
           normalized.default_builder_reasoning == workspace.default_builder_reasoning and
           normalized.default_reviewer == workspace.default_reviewer and
           normalized.default_reviewer_reasoning == workspace.default_reviewer_reasoning and
           normalized.default_utility == workspace.default_utility and
-          normalized.default_utility_reasoning == workspace.default_utility_reasoning
+          normalized.default_utility_reasoning == workspace.default_utility_reasoning and
+          normalized.default_decision == workspace.default_decision and
+          normalized.default_vision == workspace.default_vision and
+          normalized.default_judgement == workspace.default_judgement
 
       if unchanged? do
         {:ok, workspace}
@@ -157,7 +237,8 @@ defmodule FactoryHarnessUi.Workspaces do
   refuses an unsupported Builder or Reviewer.
   """
   def set_role_default(%Workspace{} = workspace, role, attrs)
-      when role in [:planner, :builder, :reviewer, :utility] and is_map(attrs) do
+      when role in [:conversation, :planner, :builder, :reviewer, :utility, :decision, :vision, :judgement] and
+             is_map(attrs) do
     supplied_model =
       if has_any_key?(attrs, [:model, "model"]),
         do: fetch_raw(attrs, [:model, "model"]),
@@ -171,36 +252,64 @@ defmodule FactoryHarnessUi.Workspaces do
     if supplied_model == :absent and supplied_level == :absent do
       {:ok, workspace}
     else
-      stored_model =
-        if role == :utility do
-          effective_utility_model(workspace)
-        else
-          Map.get(workspace, model_field(role))
-        end
-
-      stored_level = Map.get(workspace, reasoning_field(role))
-      catalog = ModelCatalog.snapshot()
-
-      case Reasoning.resolve_write(
-             role,
-             stored_model,
-             stored_level,
-             supplied_model,
-             supplied_level,
-             catalog
-           ) do
-        {:ok, model, level} ->
-          if role in [:builder, :reviewer] and not Models.harness_supported?(model) do
-            error_changeset = changeset_error(workspace, model_field(role), "is not supported")
-            {:error, error_changeset}
-          else
-            persist_role_default(workspace, role, model, level)
+      if role in [:decision, :vision, :judgement] do
+        model = if supplied_model == :absent, do: Map.get(workspace, model_field(role)), else: supplied_model
+        persist_system_role_default(workspace, role, model)
+      else
+        stored_model =
+          case role do
+            :utility -> effective_utility_model(workspace)
+            :conversation -> effective_conversation_model(workspace)
+            _ -> Map.get(workspace, model_field(role))
           end
 
-        {:error, field, message} ->
-          ws_field = workspace_field(field)
-          {:error, changeset_error(workspace, ws_field, message)}
+        stored_level = Map.get(workspace, reasoning_field(role))
+        catalog = ModelCatalog.snapshot()
+
+        case Reasoning.resolve_write(
+               role,
+               stored_model,
+               stored_level,
+               supplied_model,
+               supplied_level,
+               catalog
+             ) do
+          {:ok, model, level} ->
+            if role in [:builder, :reviewer] and not Models.harness_supported?(model) do
+              error_changeset = changeset_error(workspace, model_field(role), "is not supported")
+              {:error, error_changeset}
+            else
+              persist_role_default(workspace, role, model, level)
+            end
+
+          {:error, field, message} ->
+            ws_field = workspace_field(field)
+            {:error, changeset_error(workspace, ws_field, message)}
+        end
       end
+    end
+  end
+
+  defp persist_system_role_default(workspace, role, model) do
+    field = model_field(role)
+    normalized = if is_binary(model) and String.trim(model) != "", do: String.trim(model), else: nil
+
+    if Map.get(workspace, field) == normalized do
+      {:ok, workspace}
+    else
+      with {:ok, updated} <-
+             workspace |> Workspace.model_defaults_changeset(%{field => normalized}) |> Repo.update() do
+        broadcast(updated.id, {:workspace_updated, updated.id})
+        {:ok, updated}
+      end
+    end
+  end
+
+  defp optional_role_update(attrs, keys, fallback) do
+    if has_any_key?(attrs, keys) do
+      fetch_non_blank(attrs, keys)
+    else
+      fallback
     end
   end
 
@@ -246,20 +355,30 @@ defmodule FactoryHarnessUi.Workspaces do
     end
   end
 
+  defp model_field(:conversation), do: :default_conversation
   defp model_field(:planner), do: :default_planner
   defp model_field(:builder), do: :default_builder
   defp model_field(:reviewer), do: :default_reviewer
   defp model_field(:utility), do: :default_utility
+  defp model_field(:decision), do: :default_decision
+  defp model_field(:vision), do: :default_vision
+  defp model_field(:judgement), do: :default_judgement
 
+  defp reasoning_field(:conversation), do: :default_conversation_reasoning
   defp reasoning_field(:planner), do: :default_planner_reasoning
   defp reasoning_field(:builder), do: :default_builder_reasoning
   defp reasoning_field(:reviewer), do: :default_reviewer_reasoning
   defp reasoning_field(:utility), do: :default_utility_reasoning
 
+  defp workspace_field(:conversation), do: :default_conversation
   defp workspace_field(:planner), do: :default_planner
   defp workspace_field(:builder), do: :default_builder
   defp workspace_field(:reviewer), do: :default_reviewer
   defp workspace_field(:utility), do: :default_utility
+  defp workspace_field(:decision), do: :default_decision
+  defp workspace_field(:vision), do: :default_vision
+  defp workspace_field(:judgement), do: :default_judgement
+  defp workspace_field(:conversation_reasoning), do: :default_conversation_reasoning
   defp workspace_field(:planner_reasoning), do: :default_planner_reasoning
   defp workspace_field(:builder_reasoning), do: :default_builder_reasoning
   defp workspace_field(:reviewer_reasoning), do: :default_reviewer_reasoning

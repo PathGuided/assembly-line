@@ -14,8 +14,8 @@ defmodule FactoryHarnessUi.Sync.Events do
     Attachments => ~w(filename object_key sha256 byte_size content_type)a,
     Epic => ~w(slug title goal)a,
     Thread =>
-      ~w(slug title thread_type status pr_url pr_number planner builder reviewer planner_reasoning builder_reasoning reviewer_reasoning repo_alias spec_rel_path)a,
-    Message => ~w(role author kind body metadata actor_user_id actor_avatar_url)a,
+      ~w(slug title thread_type status archived_at pr_url pr_number conversation_model conversation_reasoning planner builder reviewer planner_reasoning builder_reasoning reviewer_reasoning repo_alias spec_rel_path)a,
+    Message => ~w(role author kind body metadata edited_at deleted_at actor_user_id actor_avatar_url)a,
     Run =>
       ~w(executor owner_user_id owner_device_id owner_name allow_team_control builder_model reviewer_model builder_reasoning reviewer_reasoning budget_usd status cost_usd decision_json result_json steps_json trace_manifest)a,
     Verification => ~w(status summary_markdown started_at finished_at)a

@@ -122,7 +122,7 @@ defmodule FactoryHarnessUi.CredentialsTest do
     assert {:ok, :local_file} = Credentials.put_key(:deepseek, "sk-ds-abcd1234", base_opts)
 
     statuses = Credentials.all_statuses(base_opts)
-    assert Enum.map(statuses, & &1.provider) == [:openrouter, :deepseek, :subq]
+    assert Enum.map(statuses, & &1.provider) == [:openrouter, :opencode_go, :deepseek, :subq]
 
     ds = Enum.find(statuses, &(&1.provider == :deepseek))
     assert ds.connected == true

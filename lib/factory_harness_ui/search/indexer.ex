@@ -330,7 +330,8 @@ defmodule FactoryHarnessUi.Search.Indexer do
 
     eligible =
       Enum.filter(messages, fn message ->
-        message.kind in @indexed_message_kinds and eligible_body?(message.body)
+        is_nil(message.deleted_at) and message.kind in @indexed_message_kinds and
+          eligible_body?(message.body)
       end)
 
     existing_keys =

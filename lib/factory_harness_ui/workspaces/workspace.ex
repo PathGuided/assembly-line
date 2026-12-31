@@ -18,10 +18,15 @@ defmodule FactoryHarnessUi.Workspaces.Workspace do
 
     field :name, :string
     field :repo_paths, {:array, :string}, default: []
+    field :default_conversation, :string
+    field :default_conversation_reasoning, :string
     field :default_planner, :string, default: @default_planner
     field :default_builder, :string, default: @default_builder
     field :default_reviewer, :string, default: @default_reviewer
     field :default_utility, :string
+    field :default_decision, :string
+    field :default_vision, :string
+    field :default_judgement, :string
     field :default_planner_reasoning, :string
     field :default_builder_reasoning, :string
     field :default_reviewer_reasoning, :string
@@ -50,17 +55,23 @@ defmodule FactoryHarnessUi.Workspaces.Workspace do
     |> cast(attrs, [
       :name,
       :repo_paths,
+      :default_conversation,
+      :default_conversation_reasoning,
       :default_planner,
       :default_builder,
       :default_reviewer,
       :default_utility,
+      :default_decision,
+      :default_vision,
+      :default_judgement,
       :default_planner_reasoning,
       :default_builder_reasoning,
       :default_reviewer_reasoning,
       :default_utility_reasoning,
       :default_budget_usd
     ])
-    |> validate_utility_model()
+    |> validate_gateway_models([:default_utility, :default_decision, :default_vision, :default_judgement])
+    |> validate_conversation_model()
     |> normalize_repo_paths()
     |> validate_required([
       :name,
@@ -81,43 +92,72 @@ defmodule FactoryHarnessUi.Workspaces.Workspace do
   def model_defaults_changeset(workspace, attrs) do
     workspace
     |> cast(attrs, [
+      :default_conversation,
+      :default_conversation_reasoning,
       :default_planner,
       :default_builder,
       :default_reviewer,
       :default_utility,
+      :default_decision,
+      :default_vision,
+      :default_judgement,
       :default_planner_reasoning,
       :default_builder_reasoning,
       :default_reviewer_reasoning,
       :default_utility_reasoning
     ])
-    |> validate_utility_model()
+    |> validate_gateway_models([:default_utility, :default_decision, :default_vision, :default_judgement])
+    |> validate_conversation_model()
     |> validate_required([:default_planner, :default_builder, :default_reviewer])
     |> validate_planner_value(:default_planner)
     |> validate_reasoning_levels()
   end
 
-  defp validate_utility_model(changeset) do
+  defp validate_gateway_models(changeset, fields) do
+    Enum.reduce(fields, changeset, fn field, cs ->
+      cs
+      |> update_change(field, fn
+        nil ->
+          nil
+
+        value ->
+          case String.trim(to_string(value)) do
+            "" -> nil
+            model -> model
+          end
+      end)
+      |> validate_change(field, fn ^field, model ->
+        if FactoryHarnessUi.UtilityModel.supported_model?(model),
+          do: [],
+          else: [{field, "is not supported"}]
+      end)
+    end)
+  end
+
+  defp validate_conversation_model(changeset) do
     changeset
-    |> update_change(:default_utility, fn
+    |> update_change(:default_conversation, fn
       nil ->
         nil
 
       value ->
-        case String.trim(value) do
+        case String.trim(to_string(value)) do
           "" -> nil
           model -> model
         end
     end)
-    |> validate_change(:default_utility, fn field, model ->
-      if FactoryHarnessUi.UtilityModel.supported_model?(model),
-        do: [],
-        else: [{field, "is not supported"}]
+    |> validate_change(:default_conversation, fn :default_conversation, model ->
+      if FactoryHarnessUi.UtilityModel.supported_model?(model) or
+           FactoryHarnessUi.PlannerSelection.validate(model) == :ok,
+         do: [],
+         else: [{:default_conversation, "is not supported"}]
     end)
   end
 
   defp validate_reasoning_levels(changeset) do
     Enum.reduce(
       [
+        :default_conversation_reasoning,
         :default_planner_reasoning,
         :default_builder_reasoning,
         :default_reviewer_reasoning,

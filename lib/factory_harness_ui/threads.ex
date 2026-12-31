@@ -139,17 +139,25 @@ defmodule FactoryHarnessUi.Threads do
   def list_threads(workspace_id, opts \\ []) do
     thread_type =
       case Keyword.get(opts, :thread_type) do
-        type when type in ["spec", "research", "design"] -> type
-        type when type in [:spec, :research, :design] -> Atom.to_string(type)
+        type when type in ["spec", "research", "design", "general"] -> type
+        type when type in [:spec, :research, :design, :general] -> Atom.to_string(type)
         _ -> nil
       end
+
+    archived_filter = Keyword.get(opts, :archived, :active)
 
     Thread
     |> where([t], t.workspace_id == ^workspace_id)
     |> maybe_filter_thread_type(thread_type)
+    |> maybe_filter_archived(archived_filter)
     |> order_by([t], desc: t.updated_at, desc: t.id)
     |> Repo.all()
   end
+
+  defp maybe_filter_archived(query, :active), do: where(query, [t], is_nil(t.archived_at))
+  defp maybe_filter_archived(query, :archived), do: where(query, [t], not is_nil(t.archived_at))
+  defp maybe_filter_archived(query, :all), do: query
+  defp maybe_filter_archived(query, _), do: where(query, [t], is_nil(t.archived_at))
 
   defp maybe_filter_thread_type(query, nil), do: query
 
@@ -244,6 +252,8 @@ defmodule FactoryHarnessUi.Threads do
       |> Map.put("slug", slug)
       |> Map.put("repo_path", repo_path)
       |> Map.put("spec_dir", spec_dir)
+      |> Map.put("conversation_model", Workspaces.effective_conversation_model(workspace))
+      |> Map.put("conversation_reasoning", workspace.default_conversation_reasoning)
       |> Map.put("planner", workspace.default_planner)
       |> Map.put("builder", workspace.default_builder)
       |> Map.put("reviewer", workspace.default_reviewer)
@@ -375,6 +385,8 @@ defmodule FactoryHarnessUi.Threads do
       attrs
       |> stringify_keys()
       |> Map.take([
+        "conversation_model",
+        "conversation_reasoning",
         "planner",
         "builder",
         "reviewer",
@@ -388,6 +400,19 @@ defmodule FactoryHarnessUi.Threads do
 
   def update_thread_status(%Thread{} = thread, status) when is_binary(status) do
     update_thread(thread, %{"status" => status})
+  end
+
+  @doc "Soft-archives a channel by setting `archived_at`."
+  def archive_thread(%Thread{thread_type: "general"}), do: {:error, :cannot_archive_general}
+
+  def archive_thread(%Thread{} = thread) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+    update_thread(thread, %{"archived_at" => now})
+  end
+
+  @doc "Restores a previously archived channel by clearing `archived_at`."
+  def unarchive_thread(%Thread{} = thread) do
+    update_thread(thread, %{"archived_at" => nil})
   end
 
   def delete_thread(%Thread{} = thread) do
@@ -1007,6 +1032,33 @@ defmodule FactoryHarnessUi.Threads do
     end
   end
 
+  @doc "Edits a chat message body and stamps `edited_at`."
+  def edit_message(%Message{deleted_at: deleted}, _body) when not is_nil(deleted) do
+    {:error, :message_deleted}
+  end
+
+  def edit_message(%Message{} = message, body) when is_binary(body) do
+    trimmed = String.trim(body)
+
+    if trimmed == "" do
+      {:error, :blank_body}
+    else
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+      update_message(message, %{body: trimmed, edited_at: now})
+    end
+  end
+
+  @doc "Soft-deletes a message by setting `deleted_at` (preserves sync_id tombstone and allows Undo)."
+  def soft_delete_message(%Message{} = message) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+    update_message(message, %{deleted_at: now})
+  end
+
+  @doc "Restores a soft-deleted message (Undo)."
+  def restore_message(%Message{} = message) do
+    update_message(message, %{deleted_at: nil})
+  end
+
   # --- Runs ---
 
   def list_runs(thread_id) do
@@ -1253,26 +1305,36 @@ defmodule FactoryHarnessUi.Threads do
   defp workspace_reasoning_field(:reviewer), do: :default_reviewer_reasoning
 
   defp changed_workspace_attrs(old, updated) do
-    Enum.reduce(@roles, %{}, fn role, acc ->
-      field = Reasoning.reasoning_field(role)
+    base =
+      Enum.reduce(@roles, %{}, fn role, acc ->
+        field = Reasoning.reasoning_field(role)
 
-      changed? =
-        Map.get(updated, role) != Map.get(old, role) or
-          Map.get(updated, field) != Map.get(old, field)
+        changed? =
+          Map.get(updated, role) != Map.get(old, role) or
+            Map.get(updated, field) != Map.get(old, field)
 
-      cond do
-        not changed? ->
-          acc
+        cond do
+          not changed? ->
+            acc
 
-        role == :planner and PlannerSelection.harness(updated.planner) == "pi" ->
-          acc
+          role == :planner and PlannerSelection.harness(updated.planner) == "pi" ->
+            acc
 
-        true ->
-          acc
-          |> Map.put(role, Map.get(updated, role))
-          |> Map.put(field, Map.get(updated, field))
-      end
-    end)
+          true ->
+            acc
+            |> Map.put(role, Map.get(updated, role))
+            |> Map.put(field, Map.get(updated, field))
+        end
+      end)
+
+    if updated.conversation_model != old.conversation_model or
+         updated.conversation_reasoning != old.conversation_reasoning do
+      base
+      |> Map.put(:default_conversation, updated.conversation_model)
+      |> Map.put(:default_conversation_reasoning, updated.conversation_reasoning)
+    else
+      base
+    end
   end
 
   defp touch_thread(thread_id) do
