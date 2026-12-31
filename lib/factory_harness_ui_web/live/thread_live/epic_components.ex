@@ -1381,7 +1381,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
             "border-border bg-white text-muted hover:border-border-strong hover:text-ink"
         ]}
       >
-        <span>
+        <span class="max-w-[min(32cqw,12rem)] truncate" title={@current_epic && @current_epic.slug}>
           {if @current_epic, do: "epic: #{@current_epic.slug}", else: "+ Add to epic"}
         </span>
         <.chevron_down_icon />

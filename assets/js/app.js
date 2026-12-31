@@ -121,6 +121,22 @@ const SearchInput = {
   },
 }
 
+const CopyCheckoutPath = {
+  mounted() {
+    this.el.onclick = async () => {
+      let copied = false
+      try {
+        await navigator.clipboard.writeText(this.el.dataset.copyText)
+        copied = true
+      } catch {
+        // The checkout inspector supports manual selection when access is denied.
+      }
+      if (this.el.isConnected) this.pushEvent("copy_checkout_path", {copied})
+    }
+  },
+  destroyed() { this.el.onclick = null },
+}
+
 const MessageScroller = {
   mounted() {
     this.handleEvent("scroll_to_message", ({id}) => this.scrollToMessage(id))
@@ -155,20 +171,10 @@ const MessageScroller = {
         }
       }
     }
-    this.onCopyClick = event => {
-      const btn = event.target && event.target.closest ? event.target.closest("[data-copy-text]") : null
-      if (!btn) return
-      const text = btn.getAttribute("data-copy-text")
-      if (text && navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).catch(() => {})
-      }
-    }
     window.addEventListener("keydown", this.onGlobalKeydown)
-    window.addEventListener("click", this.onCopyClick)
   },
   destroyed() {
     if (this.onGlobalKeydown) window.removeEventListener("keydown", this.onGlobalKeydown)
-    if (this.onCopyClick) window.removeEventListener("click", this.onCopyClick)
   },
   scrollToMessage(id) {
     if (!id) return
@@ -196,6 +202,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     MarkdownEditor,
     ChatComposer,
     SearchInput,
+    CopyCheckoutPath,
     MessageScroller,
     RunStream,
     Dictation,

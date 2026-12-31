@@ -148,4 +148,28 @@ defmodule FactoryHarnessUiWeb.ThreadHeaderLiveTest do
     assert has_element?(view, "#header-checkout-trigger")
     assert has_element?(view, "#header-more-btn")
   end
+
+  # mix test --only general_new_thread test/factory_harness_ui_web/live/thread_header_live_test.exs
+  @tag :general_new_thread
+  test "New thread from #general creates a thread in the same workspace", %{conn: conn, ws: ws} do
+    {:ok, general} = Threads.ensure_general_thread(ws)
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{general.id}")
+
+    view |> element("#header-new-thread-btn") |> render_click()
+    view |> form("#new-thread-form", thread: %{title: "New project"}) |> render_submit()
+
+    created = Threads.get_thread_by_slug(ws.id, "new-project")
+    assert_patch(view, ~p"/workspaces/#{ws.id}/threads/#{created.id}")
+  end
+
+  # mix test --only general_environment test/factory_harness_ui_web/live/thread_header_live_test.exs
+  @tag :general_environment
+  test "#general menu opens the current workspace environment", %{conn: conn, ws: ws} do
+    {:ok, general} = Threads.ensure_general_thread(ws)
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{general.id}")
+
+    view |> element("#header-more-btn") |> render_click()
+    view |> element("#header-environment-link") |> render_click()
+    assert_patch(view, ~p"/workspaces/#{ws.id}/environment")
+  end
 end

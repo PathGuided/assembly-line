@@ -5009,11 +5009,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply, assign(socket, :header_popover, nil)}
   end
 
-  def handle_event("copy_checkout_path", _params, socket) do
+  def handle_event("copy_checkout_path", %{"copied" => true}, socket) do
     {:noreply,
      socket
      |> assign(:header_popover, nil)
      |> put_flash(:info, "Copied checkout path to clipboard")}
+  end
+
+  def handle_event("copy_checkout_path", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:header_popover, :checkout)
+     |> put_flash(:error, "Could not copy the checkout path. Select the path and copy it manually.")}
   end
 
   def handle_event("toggle_epic_picker", _params, socket) do

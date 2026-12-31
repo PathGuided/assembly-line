@@ -360,7 +360,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
           <% end %>
         </div>
 
-        <div class="flex shrink-0 items-center gap-1.5">
+        <div class="relative flex shrink-0 items-center gap-1.5">
           <Components.header_shared_avatars
             :if={@shared_linked?}
             people={@shared_people}
@@ -530,7 +530,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
           </button>
         </div>
 
-        <div class="flex shrink-0 items-center gap-1.5 border-l border-border/80 pl-2">
+        <div class="relative flex shrink-0 items-center gap-1.5 border-l border-border/80 pl-2">
           <Components.header_lineage_popover
             thread={@thread}
             source_thread={@source_thread}
@@ -625,7 +625,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
           <% end %>
         </div>
 
-        <div class="flex shrink-0 items-center gap-1.5">
+        <div class="relative flex shrink-0 items-center gap-1.5">
           <Components.header_shared_avatars
             :if={@shared_linked?}
             people={@shared_people}
@@ -840,7 +840,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
           </form>
         </div>
 
-        <div class="flex shrink-0 items-center gap-1.5 border-l border-border/80 pl-2">
+        <div class="relative flex shrink-0 items-center gap-1.5 border-l border-border/80 pl-2">
           <Components.header_lineage_popover
             thread={@thread}
             source_thread={@source_thread}

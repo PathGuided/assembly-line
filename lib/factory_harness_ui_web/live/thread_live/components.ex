@@ -2532,7 +2532,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
 
     ~H"""
     <div
-      class="relative shrink-0"
+      class="shrink-0 @2xl:relative"
       phx-click-away={if @open?, do: JS.push("close_header_popover"), else: nil}
     >
       <button
@@ -2565,7 +2565,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         data-header-popover-panel="checkout"
         role="dialog"
         aria-label="Run checkout and branch info"
-        class="absolute right-0 top-9 z-40 w-[328px] rounded-panel border border-border-strong bg-white p-3.5 shadow-[0_12px_32px_rgba(19,32,48,0.16)]"
+        class="absolute right-0 top-9 z-40 w-[328px] max-w-[calc(100cqw-2.5rem)] rounded-panel border border-border-strong bg-white p-3.5 shadow-[0_12px_32px_rgba(19,32,48,0.16)]"
       >
         <div class="flex items-center justify-between border-b border-border pb-2">
           <span class="text-[11.5px] font-semibold uppercase tracking-wide text-muted">
@@ -2620,8 +2620,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 </span>
                 <button
                   type="button"
+                  id="checkout-copy-path"
                   data-copy-text={@checkout_info.checkout_dir}
-                  phx-click="copy_checkout_path"
+                  phx-hook="CopyCheckoutPath"
                   title="Copy checkout path"
                   aria-label="Copy checkout path"
                   class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted hover:bg-white hover:text-ink"
@@ -2712,7 +2713,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     ~H"""
     <div
       :if={@show?}
-      class="relative shrink-0"
+      class="shrink-0 @2xl:relative"
       phx-click-away={if @open?, do: JS.push("close_header_popover"), else: nil}
     >
       <button
@@ -2740,7 +2741,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         data-header-popover-panel="lineage"
         role="dialog"
         aria-label="Entity lineage"
-        class="absolute right-0 top-8 z-40 w-[300px] rounded-panel border border-border-strong bg-white p-3 shadow-[0_12px_32px_rgba(19,32,48,0.16)]"
+        class="absolute right-0 top-8 z-40 w-[300px] max-w-[calc(100cqw-2.5rem)] rounded-panel border border-border-strong bg-white p-3 shadow-[0_12px_32px_rgba(19,32,48,0.16)]"
       >
         <div class="mb-2 flex items-center justify-between gap-2">
           <span class="text-[11.5px] font-semibold uppercase tracking-wide text-muted">
@@ -2920,8 +2921,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         <button
           :if={@checkout_dir}
           type="button"
+          id="header-copy-path"
           data-copy-text={@checkout_dir}
-          phx-click="copy_checkout_path"
+          phx-hook="CopyCheckoutPath"
           class="flex w-full cursor-pointer items-center gap-2 rounded-control px-2.5 py-1.5 text-left font-medium text-ink-2 hover:bg-canvas hover:text-ink"
         >
           <.copy_icon />
@@ -2952,14 +2954,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             <span>Archive channel</span>
           </button>
         <% else %>
-          <button
-            type="button"
-            phx-click="open_environment"
+          <.link
+            id="header-environment-link"
+            patch={~p"/workspaces/#{@thread.workspace_id}/environment"}
             class="flex w-full cursor-pointer items-center gap-2 rounded-control px-2.5 py-1.5 text-left font-medium text-ink-2 hover:bg-canvas hover:text-ink"
           >
             <.gear_icon />
             <span>Workspace environment</span>
-          </button>
+          </.link>
         <% end %>
       </div>
     </div>
@@ -3127,7 +3129,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           <% end %>
         </div>
 
-        <div class="flex shrink-0 items-center gap-1.5">
+        <div class="relative flex shrink-0 items-center gap-1.5">
           <.header_shared_avatars
             :if={@shared_linked?}
             people={@shared_people}
@@ -3160,8 +3162,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
 
           <button
             :if={@general?}
+            id="header-new-thread-btn"
             type="button"
-            phx-click="open_new_thread"
+            phx-click="start_new_thread"
             class="inline-flex h-8 shrink-0 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[12.5px] font-semibold text-ink hover:bg-canvas"
           >
             New thread
@@ -3306,7 +3309,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           </.link>
         </div>
 
-        <div class="flex shrink-0 items-center gap-1.5 border-l border-border/80 pl-2">
+        <div class="relative flex shrink-0 items-center gap-1.5 border-l border-border/80 pl-2">
           <.header_lineage_popover
             thread={@thread}
             source_thread={@source_thread}
