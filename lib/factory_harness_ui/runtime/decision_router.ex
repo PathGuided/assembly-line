@@ -4,7 +4,7 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
   determines whether the AI should:
   - `:summon_model` — run a one-off opinion from an explicitly tagged `@model`
   - `:invoke_skill` — dispatch an explicitly tagged `/skill`
-  - `:propose_action` — render an in-channel interactive card / pre-populated modal (Create Spec / Design / Epic)
+  - `:propose_action` — render an in-channel interactive card / pre-populated modal (Create Spec / Design / Epic or edit a workspace document)
   - `:stay_quiet` — remain silent for standalone comments or human-to-human discussion (recoverable via 1-click "Ask AI to reply")
   - `:plan` — continue a planning task or preserve the planner when no Decision model is configured
   - `:reply` — answer with the thread's Conversation model
@@ -21,7 +21,7 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
     "confidence": 0.0-1.0,
     "reason": "short explanation",
     "action": null | {
-      "kind": "create_spec" | "create_design" | "create_epic",
+      "kind": "create_spec" | "create_design" | "create_epic" | "edit_todo" | "edit_containerfile",
       "title": "concise title",
       "repo_alias": "optional repo basename or null",
       "summary": "1-3 sentence seed description"
@@ -30,6 +30,7 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
 
   Rules:
   - Choose "propose_action" when the user asks to create/start a spec, design, or epic (e.g. "create a spec about...", "make a design for...", "let's start an epic for...").
+  - Choose "propose_action" with "edit_todo" or "edit_containerfile" for explicit requests to change workspace todo.md or the workspace Containerfile. Put the requested changes in summary. Use "reply" for questions about these documents.
   - Choose "stay_quiet" ONLY when the message is clearly addressed to another human teammate (e.g., "@alex can you review?", "fyi I pushed a fix", "brb") or is a pure side comment not expecting an AI answer.
   - Choose "plan" for explicit requests to run the planner, revise the current spec, perform research or change a design.
   - Choose "reply" whenever the user asks a question, requests analysis, gives feedback to the AI, or is unclear.
@@ -182,14 +183,15 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
          "disposition" => "propose_action",
          "action" => %{"kind" => kind, "title" => title} = action
        } = data}
-      when kind in ~w(create_spec create_design create_epic) and is_binary(title) ->
+      when kind in ~w(create_spec create_design create_epic edit_todo edit_containerfile) and
+             is_binary(title) ->
         {:propose_action,
          %{
            kind: kind,
            title: action["title"] || "Untitled",
            repo_alias: if(is_binary(action["repo_alias"]), do: action["repo_alias"]),
            summary: if(is_binary(action["summary"]), do: action["summary"], else: ""),
-           reason: data["reason"] || "Detected creation intent",
+           reason: data["reason"] || "Detected action request",
            directives: directives
          }}
 
@@ -243,6 +245,33 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
          }}
 
       true ->
+        document_or_reply(body, directives)
+    end
+  end
+
+  defp document_or_reply(body, directives) do
+    request =
+      ~r/^(?:please\s+)?(?:edit|update|revise|change|refine|add\s+.+?\s+to|install\s+.+?\s+in)\s+(?:the\s+)?(?:workspace\s+)?(todo\.md|containerfile)\b/i
+
+    case Regex.run(request, String.trim(body)) do
+      [_, document] ->
+        {kind, title} =
+          case String.downcase(document) do
+            "todo.md" -> {"edit_todo", "Update todo.md"}
+            "containerfile" -> {"edit_containerfile", "Update Containerfile"}
+          end
+
+        {:propose_action,
+         %{
+           kind: kind,
+           title: title,
+           repo_alias: nil,
+           summary: body,
+           reason: "Requested workspace document edit",
+           directives: directives
+         }}
+
+      nil ->
         {:reply, %{reason: "fallback_reply", directives: directives}}
     end
   end

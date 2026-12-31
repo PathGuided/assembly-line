@@ -1,8 +1,10 @@
 defmodule FactoryHarnessUi.Threads.Proposal do
   @moduledoc "Applies a pending chat proposal and its destination in a single transaction."
-  alias FactoryHarnessUi.{Epics, Repo, Threads, Workspaces}
+  alias FactoryHarnessUi.{ContainerGenerator, Epics, Repo, Threads, WorkspaceDocs, Workspaces}
   alias FactoryHarnessUi.Sync.DocBridge
   alias FactoryHarnessUi.Threads.{Message, Thread}
+
+  @supported_kinds ~w(create_design create_spec create_epic edit_todo edit_containerfile)
 
   def pending(%Thread{} = thread, id) do
     with true <- DocBridge.writable?(Workspaces.get_workspace(thread.workspace_id)),
@@ -10,7 +12,7 @@ defmodule FactoryHarnessUi.Threads.Proposal do
          true <- is_integer(id),
          %Message{deleted_at: nil, metadata: %{"kind" => kind, "proposal_status" => "pending"}} =
            msg
-         when kind in ~w(create_design create_spec create_epic) <-
+         when kind in @supported_kinds <-
            Repo.get_by(Message,
              id: id,
              thread_id: thread.id,
@@ -30,19 +32,70 @@ defmodule FactoryHarnessUi.Threads.Proposal do
   end
 
   def accept(thread, id, workspace, attrs, seed \\ nil) do
-    transact(thread, id, fn msg ->
-      attrs = Map.put(attrs, "source_thread_id", thread.id)
+    with true <- thread.workspace_id == workspace.id,
+         %Message{metadata: meta} <- pending(thread, id) do
+      case meta["kind"] do
+        kind when kind in ["edit_todo", "edit_containerfile"] ->
+          instruction = present(meta["summary"]) || present(meta["title"])
+          stage_document(thread, id, workspace, meta, instruction)
 
-      with true <- thread.workspace_id == workspace.id,
-           {:ok, created, link} <- create(msg.metadata["kind"], workspace, attrs, seed),
-           {:ok, _} <- update(msg, Map.put(link, "proposal_status", "accepted")) do
-        {:ok, created}
-      else
-        false -> {:error, :invalid_proposal}
-        error -> error
+        kind ->
+          transact(thread, id, fn msg ->
+            attrs = Map.put(attrs, "source_thread_id", thread.id)
+
+            with true <- msg.metadata == meta,
+                 {:ok, created, link} <- create(kind, workspace, attrs, seed),
+                 {:ok, _} <- update(msg, Map.put(link, "proposal_status", "accepted")) do
+              {:ok, created}
+            else
+              false -> {:error, :invalid_proposal}
+              error -> error
+            end
+          end)
       end
-    end)
+    else
+      _ -> {:error, :invalid_proposal}
+    end
   end
+
+  defp stage_document(_, _, _, _, nil), do: {:error, :invalid_proposal}
+
+  defp stage_document(thread, id, ws, meta, instruction) do
+    # A model call can outlast SQLite's busy timeout. Only claim the card after it returns.
+    with {:ok, kind, name, proposal} <- prepare_document(meta["kind"], ws, instruction) do
+      transact(thread, id, fn msg ->
+        with true <- msg.metadata == meta,
+             true <- current_document?(kind, ws, proposal.previous),
+             {:ok, _} <- update(msg, %{"updated_doc" => name, "proposal_status" => "accepted"}) do
+          {:ok, %{kind: kind, proposal: proposal, title: name}}
+        else
+          false -> {:error, :stale}
+          error -> error
+        end
+      end)
+    end
+  end
+
+  defp prepare_document("edit_todo", ws, instruction) do
+    with {:ok, proposal} <- WorkspaceDocs.ai_edit_todo(ws, instruction),
+         do: {:ok, :todo, "todo.md", proposal}
+  end
+
+  defp prepare_document("edit_containerfile", ws, instruction) do
+    with {:ok, _} <- WorkspaceDocs.read_containerfile(ws),
+         {:ok, proposal} <- ContainerGenerator.refine(ws, instruction) do
+      {:ok, :containerfile, "Containerfile", proposal}
+    else
+      {:error, :not_found} -> {:error, :containerfile_missing}
+      error -> error
+    end
+  end
+
+  defp current_document?(:todo, ws, previous),
+    do: File.read(WorkspaceDocs.todo_path(ws)) == {:ok, previous}
+
+  defp current_document?(:containerfile, ws, previous),
+    do: WorkspaceDocs.read_containerfile(ws) == {:ok, previous}
 
   defp transact(thread, id, fun) do
     Threads.defer_broadcasts(fn ->
@@ -73,6 +126,15 @@ defmodule FactoryHarnessUi.Threads.Proposal do
   end
 
   defp create(_, _, _, _), do: {:error, :invalid_proposal}
+
+  defp present(v) when is_binary(v) do
+    case String.trim(v) do
+      "" -> nil
+      s -> s
+    end
+  end
+
+  defp present(_), do: nil
 
   defp seed_thread(thread, seed) when is_binary(seed) and seed != "" do
     with {:ok, _} <-

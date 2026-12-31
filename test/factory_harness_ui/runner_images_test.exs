@@ -90,27 +90,9 @@ defmodule FactoryHarnessUi.RunnerImagesTest do
       end
     end)
 
-    previous = :sys.get_state(CloudAuth)
-    user_id = Id.generate()
-
-    saved = %{
-      "account" => %{
-        "user" => %{"id" => user_id},
-        "orgs" => [%{"id" => org, "runner_images_enabled" => true}]
-      }
-    }
-
-    access = %{
-      token: "desktop-only",
-      user_id: user_id,
-      expires_at: System.system_time(:second) + 3600
-    }
-
-    :sys.replace_state(CloudAuth, &%{&1 | saved: saved, access: access})
+    sign_in(org)
 
     on_exit(fn ->
-      :sys.replace_state(CloudAuth, fn _ -> previous end)
-
       if configured,
         do: Application.put_env(:factory_harness_ui, :cloud_http, configured),
         else: Application.delete_env(:factory_harness_ui, :cloud_http)
@@ -150,5 +132,77 @@ defmodule FactoryHarnessUi.RunnerImagesTest do
     assert_receive {:restory, :post, complete, _, %{}}
     assert String.ends_with?(complete, "/#{id}/complete")
     assert File.ls!(tmp) == ["Containerfile"]
+  end
+
+  # mix test --only workspace_publish test/factory_harness_ui/runner_images_test.exs
+  @tag :workspace_publish
+  @tag :tmp_dir
+  test "workspace publication pins the user and builds the reviewed version in an empty context",
+       %{tmp_dir: tmp} do
+    org = Id.generate()
+    user = sign_in(org)
+    ws = %FactoryHarnessUi.Workspaces.Workspace{id: 1}
+    path = FactoryHarnessUi.WorkspaceDocs.containerfile_path(ws, state_dir: tmp)
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, "FROM alpine\n")
+
+    run = fn
+      _, ["build", "--platform", _, "--file", snapshot, "--tag", _, "--", context], _ ->
+        File.write!(path, "FROM scratch\n")
+        assert File.read!(snapshot) == "FROM alpine\n"
+        assert File.ls!(context) == []
+        {:error, :podman_failed}
+
+      _, ["image", "rm" | _], _ ->
+        :ok
+    end
+
+    opts = [
+      state_dir: tmp,
+      scratch_root: tmp,
+      user_id: user,
+      podman: "podman-test",
+      expected: "FROM alpine\n",
+      run: run
+    ]
+
+    assert {:error, :organization_unavailable} =
+             RunnerImages.publish_workspace(org, ws, Keyword.put(opts, :user_id, Id.generate()))
+
+    assert {:error, :organization_unavailable} =
+             RunnerImages.publish_workspace(Id.generate(), ws, opts)
+
+    assert {:error, :stale} =
+             RunnerImages.publish_workspace(
+               org,
+               ws,
+               Keyword.put(opts, :expected, "FROM busybox\n")
+             )
+
+    assert {:error, :build_failed} = RunnerImages.publish_workspace(org, ws, opts)
+    assert File.ls!(Path.dirname(path)) == ["Containerfile"]
+  end
+
+  defp sign_in(org) do
+    previous = :sys.get_state(CloudAuth)
+    user_id = Id.generate()
+
+    saved = %{
+      "account" => %{
+        "user" => %{"id" => user_id},
+        "orgs" => [%{"id" => org, "runner_images_enabled" => true}]
+      }
+    }
+
+    access = %{
+      token: "desktop-only",
+      user_id: user_id,
+      expires_at: System.system_time(:second) + 3600
+    }
+
+    :sys.replace_state(CloudAuth, &%{&1 | saved: saved, access: access})
+
+    on_exit(fn -> :sys.replace_state(CloudAuth, fn _ -> previous end) end)
+    user_id
   end
 end

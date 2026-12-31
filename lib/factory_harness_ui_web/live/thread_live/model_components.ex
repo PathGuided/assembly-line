@@ -241,6 +241,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
           tier: m.tier,
           family: m.family,
           capabilities: m.capabilities,
+          context_length: m.context_length,
+          pricing_per_1m: m.pricing_per_1m,
           harness: if(m.provider == :opencode_go, do: :opencode_go, else: :workhorse),
           harness_name: if(m.provider == :opencode_go, do: "OpenCode Go", else: "OpenRouter"),
           harness_id: Atom.to_string(m.provider),
@@ -355,15 +357,40 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     |> String.downcase()
   end
 
-  def filter_rows(rows, query) do
+  def filter_rows(rows, query, filter \\ "all") do
+    by_chip =
+      case filter do
+        "preferred" -> Enum.filter(rows, &(&1.preferred? == true))
+        "premium" -> Enum.filter(rows, &(&1.tier == :premium))
+        "workhorse" -> Enum.filter(rows, &(&1.tier != :premium))
+        "vision" -> Enum.filter(rows, &(get_in(&1, [:capabilities, :vision]) == true))
+        "openrouter" -> Enum.filter(rows, &(&1.harness_id == "openrouter"))
+        "opencode_go" -> Enum.filter(rows, &(&1.harness_id == "opencode_go"))
+        "cli" -> Enum.filter(rows, &(&1.kind == :cli))
+        _ -> rows
+      end
+
     trimmed = query |> to_string() |> String.trim() |> String.downcase()
 
     if trimmed == "" do
-      rows
+      by_chip
     else
-      Enum.filter(rows, fn row -> String.contains?(row.search_text, trimmed) end)
+      Enum.filter(by_chip, fn row -> String.contains?(row.search_text, trimmed) end)
     end
   end
+
+  defp format_context(n) when is_integer(n) and n >= 1_000_000, do: "#{Float.round(n / 1_000_000, 1)}M ctx"
+  defp format_context(n) when is_integer(n) and n >= 1_000, do: "#{div(n, 1_000)}k ctx"
+  defp format_context(_), do: nil
+
+  defp format_price(%{prompt_usd: p, completion_usd: c}) when is_number(p) and is_number(c) do
+    "$#{format_usd(p)} / $#{format_usd(c)}"
+  end
+
+  defp format_price(_), do: nil
+
+  defp format_usd(v) when v < 1.0, do: :erlang.float_to_binary(v * 1.0, decimals: 2)
+  defp format_usd(v), do: :erlang.float_to_binary(v * 1.0, decimals: 2)
 
   def reasoning_summary(row) do
     case row.kind do
@@ -862,6 +889,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
   attr :preferred_models, :list, default: []
   attr :credential_statuses, :list, default: []
   attr :search, :string, default: ""
+  attr :models_filter, :string, default: "all"
   attr :primary_cta, :atom, default: :models_none
   attr :planner_other_open?, :boolean, default: false
   attr :planner_other_value, :string, default: ""
@@ -874,7 +902,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     catalog = assigns.model_catalog || %{}
     prefs = assigns.preferred_models || []
     rows = workspace_models_list(catalog, prefs, assigns.credential_statuses)
-    filtered_rows = filter_rows(rows, assigns.search)
+    filtered_rows = filter_rows(rows, assigns.search, assigns.models_filter)
     default_roles = default_role_labels(workspace)
     freshness_alerts = ModelFreshness.analyze(prefs, workspaces, catalog)
     missing_openrouter? = openrouter_missing_key?(assigns.credential_statuses)
@@ -891,6 +919,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
         sublabel: role_sublabel(role),
         model: model,
         tier: tier,
+        vision_warning?: role == :vision and not Models.supports_vision?(model, catalog),
         level: level,
         support: support,
         model_options:
@@ -905,10 +934,22 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     work_states = Enum.map(@work_roles, build_role_state)
     system_states = Enum.map(@system_roles, build_role_state)
 
+    filter_chips = [
+      {"all", "All"},
+      {"preferred", "Preferred"},
+      {"premium", "Premium"},
+      {"workhorse", "Workhorse"},
+      {"vision", "Vision"},
+      {"openrouter", "OpenRouter"},
+      {"opencode_go", "OpenCode Go"},
+      {"cli", "Local CLIs"}
+    ]
+
     assigns =
       assigns
       |> assign(:rows, rows)
       |> assign(:filtered_rows, filtered_rows)
+      |> assign(:filter_chips, filter_chips)
       |> assign(:default_roles, default_roles)
       |> assign(:work_states, work_states)
       |> assign(:system_states, system_states)
@@ -934,6 +975,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
               class="inline-flex h-9 shrink-0 items-center rounded-control bg-cta px-3.5 text-[13.5px] font-semibold text-white hover:bg-cta-hover"
             >
               Seed starter models
+            </button>
+            <button
+              id="refresh-model-catalog-btn"
+              type="button"
+              phx-click="refresh_model_catalog"
+              class="inline-flex h-9 shrink-0 items-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-semibold text-ink hover:bg-surface"
+            >
+              Refresh catalog
             </button>
             <button
               type="button"
@@ -1186,22 +1235,44 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                     </label>
                     <span class="block text-[12.5px] text-muted">{state.sublabel}</span>
                   </div>
-                  <div class="relative">
-                    <select
-                      id={"default-#{state.role}"}
-                      name="model"
-                      aria-label={"Default #{state.role} model"}
-                      class="h-9 w-full appearance-none rounded-control border border-input-border bg-white pl-3 pr-9 text-[13.5px] font-medium text-ink focus:border-pine focus:outline-none"
-                    >
-                      <option
-                        :for={option <- state.model_options}
-                        value={option.value}
-                        selected={option.value == state.model}
-                        disabled={not option.available?}
+                  <div>
+                    <div class="relative">
+                      <select
+                        id={"default-#{state.role}"}
+                        name="model"
+                        aria-label={"Default #{state.role} model"}
+                        class="h-9 w-full appearance-none rounded-control border border-input-border bg-white pl-3 pr-9 text-[13.5px] font-medium text-ink focus:border-pine focus:outline-none"
                       >
-                        {option.label}{if not option.available?, do: " (unavailable)", else: ""}
-                      </option>
-                    </select>
+                        <option
+                          :for={option <- state.model_options}
+                          value={option.value}
+                          selected={option.value == state.model}
+                          disabled={not option.available?}
+                        >
+                          {option.label}{if not option.available?, do: " (unavailable)", else: ""}
+                        </option>
+                      </select>
+                      <span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted">
+                        <svg
+                          class="h-3.5 w-3.5 shrink-0"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="1.6"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M4.5 6.5 8 10l3.5-3.5" />
+                        </svg>
+                      </span>
+                    </div>
+                    <p
+                      :if={state.vision_warning?}
+                      class="mt-1 text-[12px] font-medium text-caution-fg"
+                    >
+                      Selected model is not marked Vision-capable — choose a Vision model for screenshot analysis.
+                    </p>
                   </div>
                   <div>
                     <%= if state.role == :utility do %>
@@ -1269,6 +1340,28 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
             </div>
 
             <div
+              id="models-filter-bar"
+              role="group"
+              aria-label="Filter model catalog"
+              class="mb-3 flex flex-wrap items-center gap-1.5"
+            >
+              <button
+                :for={{value, label} <- @filter_chips}
+                type="button"
+                phx-click="models_filter"
+                phx-value-filter={value}
+                aria-pressed={to_string(@models_filter == value)}
+                class={[
+                  "inline-flex h-8 items-center rounded-control border px-2.5 text-[12.5px] font-medium transition-colors",
+                  @models_filter == value && "border-pine-border bg-pine-bg font-semibold text-pine-fg",
+                  @models_filter != value && "border-border bg-white text-ink-2 hover:bg-surface"
+                ]}
+              >
+                {label}
+              </button>
+            </div>
+
+            <div
               :if={@preferred_models == []}
               id="models-empty-preferred"
               class="mb-3 rounded-panel border border-border-strong bg-canvas px-4 py-3 text-[13.5px] text-ink-2"
@@ -1301,7 +1394,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
 
             <div
               :if={@filtered_rows != []}
-              class="overflow-hidden rounded-panel border border-border-strong bg-white"
+              class="overflow-x-auto rounded-panel border border-border-strong bg-white"
             >
               <table class="w-full border-collapse text-[13.5px]">
                 <thead class="bg-surface text-left text-[12.5px] text-muted">
@@ -1316,11 +1409,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                 </thead>
                 <tbody class="divide-y divide-border">
                   <tr :for={row <- @filtered_rows} data-model-key={row.key} class="hover:bg-canvas">
-                    <th scope="row" class="py-2 pl-4 pr-2.5 text-left font-normal whitespace-nowrap">
-                      <div class="flex items-center gap-1.5">
-                        <span class="font-semibold text-ink">{row.label}</span>
+                    <th scope="row" class="max-w-[300px] py-2 pl-4 pr-2.5 text-left font-normal">
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="max-w-[200px] truncate font-semibold text-ink" title={row.label}>{row.label}</span>
                         <span class={[
-                          "rounded-badge px-1.5 py-0.5 font-mono text-[10.5px] font-medium",
+                          "shrink-0 rounded-badge px-1.5 py-0.5 font-mono text-[10.5px] font-medium",
                           row.tier == :premium && "bg-ink text-white",
                           row.tier != :premium && "bg-surface-2 text-ink-2"
                         ]}>
@@ -1328,17 +1421,29 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                         </span>
                         <span
                           :if={is_binary(row.family) and row.family != ""}
-                          class="rounded-badge bg-pine-bg px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-pine-fg"
+                          class="shrink-0 rounded-badge bg-pine-bg px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-pine-fg"
                         >
                           @{row.family}
                         </span>
                       </div>
-                      <div class="font-mono text-[11.5px] text-muted whitespace-nowrap">
-                        {row.id}
+                      <div class="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[11.5px] text-muted">
+                        <span class="max-w-[220px] truncate" title={row.id}>{row.id}</span>
+                        <span :if={ctx = format_context(Map.get(row, :context_length))} class="whitespace-nowrap text-ink-2">
+                          · {ctx}
+                        </span>
+                        <span
+                          :if={get_in(row, [:capabilities, :vision]) == true}
+                          class="rounded-badge bg-surface px-1.5 py-0.5 text-[10.5px] text-ink-2"
+                        >
+                          Vision
+                        </span>
                       </div>
                     </th>
                     <td class="px-2.5 py-2 font-mono text-[12px] text-ink-2 whitespace-nowrap">
-                      {row.harness_name}
+                      <div>{row.harness_name}</div>
+                      <div :if={price = format_price(Map.get(row, :pricing_per_1m))} class="text-[11px] text-muted tabular-nums">
+                        {price} / 1M
+                      </div>
                     </td>
                     <td class="px-2.5 py-2 text-[13px] text-ink-2 whitespace-nowrap">
                       {reasoning_summary(row)}
@@ -1347,8 +1452,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                       <div class="flex flex-wrap items-center gap-1.5">
                         <%= cond do %>
                           <% row.unavailable? -> %>
-                            <span class="inline-flex items-center whitespace-nowrap rounded-badge bg-surface px-2 py-0.5 text-[12px] font-medium text-muted">
-                              Unavailable for Builder/Reviewer
+                            <span
+                              title="Unavailable for Builder/Reviewer"
+                              class="inline-flex items-center whitespace-nowrap rounded-badge bg-surface px-2 py-0.5 text-[12px] font-medium text-muted"
+                            >
+                              Chat / Plan only
                             </span>
                           <% row.not_installed? -> %>
                             <span class="inline-flex items-center whitespace-nowrap rounded-badge bg-surface px-2 py-0.5 text-[12px] font-medium text-muted">

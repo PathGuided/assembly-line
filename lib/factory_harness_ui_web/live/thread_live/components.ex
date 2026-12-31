@@ -463,6 +463,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :github_user, :map, required: true
   attr :view_mode, :atom, default: :thread
   attr :epics_count, :integer, default: 0
+  attr :freshness_count, :integer, default: 0
 
   def workspace_rail(assigns) do
     ~H"""
@@ -547,17 +548,24 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         <.link
           :if={@active_workspace}
           patch={Helpers.models_path(@active_workspace, @active_thread)}
-          aria-label="Models"
+          aria-label={if @freshness_count > 0, do: "Models (#{@freshness_count} updates available)", else: "Models"}
           aria-current={if @view_mode == :models, do: "page", else: nil}
-          title="Models"
+          title={if @freshness_count > 0, do: "Models · #{@freshness_count} model update(s) available", else: "Models"}
           class={[
-            "flex h-10 w-10 items-center justify-center rounded-control transition-colors",
+            "relative flex h-10 w-10 items-center justify-center rounded-control transition-colors",
             @view_mode == :models && "bg-pine text-white",
             @view_mode != :models &&
               "text-dark-muted hover:bg-dark-card hover:text-dark-ink"
           ]}
         >
           <.models_icon />
+          <span
+            :if={@freshness_count > 0}
+            id="rail-models-freshness-badge"
+            class="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-pill bg-caution-bg px-1 font-mono text-[10px] font-bold text-caution-fg ring-1 ring-caution-border"
+          >
+            {@freshness_count}
+          </span>
         </.link>
 
         <button
@@ -682,8 +690,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
 
     source_slug_by_id = Map.new(assigns.threads, &{&1.id, &1.slug})
 
-    active_threads = Enum.reject(assigns.threads, &Helpers.finished_thread?/1)
-    finished_threads = Enum.filter(assigns.threads, &Helpers.finished_thread?/1)
+    non_general_threads = Enum.reject(assigns.threads, &Helpers.general_thread?/1)
+    active_threads = Enum.reject(non_general_threads, &Helpers.finished_thread?/1)
+    finished_threads = Enum.filter(non_general_threads, &Helpers.finished_thread?/1)
 
     type_filtered =
       case assigns.type_filter do
@@ -1609,14 +1618,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         </div>
         <div class="flex shrink-0 items-center gap-3">
           <p class="truncate text-[13.5px] tabular-nums text-muted">
-            {Helpers.header_status_text(
-              @thread,
-              @latest_run,
-              @sidebar_mode,
-              @spec_ready?,
-              @model_catalog,
-              @run_active?
-            )}
+            <%= if Helpers.general_thread?(@thread) do %>
+              Workspace planning
+            <% else %>
+              {Helpers.header_status_text(
+                @thread,
+                @latest_run,
+                @sidebar_mode,
+                @spec_ready?,
+                @model_catalog,
+                @run_active?
+              )}
+            <% end %>
           </p>
           <button
             :if={@thread.thread_type != "general" and is_nil(@thread.archived_at)}
@@ -1639,6 +1652,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             Restore channel
           </button>
           <EpicComponents.thread_epic_picker
+            :if={not Helpers.general_thread?(@thread)}
             thread={@thread}
             epics={@epics}
             picker_open?={@epic_picker_open?}
@@ -1653,6 +1667,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       />
 
       <div
+        :if={not Helpers.general_thread?(@thread)}
         role="group"
         aria-label="Pinned to thread"
         class="flex h-11 items-center gap-1.5 overflow-x-auto pl-6 pr-4"
@@ -2876,10 +2891,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                       {case proposal["kind"] do
                         "create_design" -> "Create design thread"
                         "create_epic" -> "Create epic"
+                        "edit_todo" -> "Stage todo.md update"
+                        "edit_containerfile" -> "Stage Containerfile update"
                         _ -> "Create spec thread"
                       end}
                     </button>
                     <button
+                      :if={proposal["kind"] not in ["edit_todo", "edit_containerfile"]}
                       type="button"
                       phx-click="customize_action_proposal"
                       phx-value-id={@message.id}
@@ -2926,6 +2944,39 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             <%= if @message.kind == "chat" do %>
               <div class="mt-0.5 text-[14.5px] leading-[1.5] text-ink-2">
                 <RunThreadComponents.chat_body message={@message} />
+              </div>
+              <% refs =
+                case (@message.metadata || %{})["references"] do
+                  map when is_map(map) -> map
+                  _ -> %{}
+                end %>
+              <div
+                :if={
+                  Enum.any?(
+                    [refs["repos"] || [], refs["threads"] || [], refs["skills"] || []],
+                    &(&1 != [])
+                  )
+                }
+                class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px]"
+              >
+                <span
+                  :for={repo <- refs["repos"] || []}
+                  class="inline-flex items-center rounded-badge border border-border bg-surface px-1.5 py-0.5 font-mono text-ink-2"
+                >
+                  @{repo}
+                </span>
+                <span
+                  :for={slug <- refs["threads"] || []}
+                  class="inline-flex items-center rounded-badge border border-pine-border bg-pine-bg px-1.5 py-0.5 font-mono text-pine-fg"
+                >
+                  #{slug}
+                </span>
+                <span
+                  :for={skill <- refs["skills"] || []}
+                  class="inline-flex items-center rounded-badge border border-caution-border bg-caution-bg px-1.5 py-0.5 font-mono text-caution-fg"
+                >
+                  /{skill}
+                </span>
               </div>
               <div
                 :if={is_list((@message.metadata || %{})["recalled_sources"]) and @message.metadata["recalled_sources"] != []}
@@ -3943,25 +3994,36 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-canvas px-3 py-1.5 text-[12.5px]">
           <div class="flex min-w-0 items-center gap-1.5 text-ink-2">
             <span class="text-pine"><.route_icon /></span>
-            <span class="truncate">
-              Routes to
-              <b class="font-semibold text-ink">
-                {if @composer_mode == :plan, do: "Chat or Planner", else: "Build"}
-              </b>
-              <span class="text-muted">
-                {if @composer_mode == :plan,
-                  do: "(#{Helpers.planner_label_with_harness(@thread.planner, @model_catalog)})",
-                  else: "(Factory Harness)"}
+            <%= if Helpers.general_thread?(@thread) do %>
+              <span class="truncate">
+                Routes to <b class="font-semibold text-ink">Conversation</b>
+                <span class="text-muted">
+                  ({Helpers.model_display_name(
+                    @thread.conversation_model || FactoryHarnessUi.Workspaces.effective_conversation_model(@workspace)
+                  )})
+                </span>
               </span>
-            </span>
-            <button
-              :if={not @run_active?}
-              type="button"
-              phx-click="toggle_composer_mode"
-              class="ml-1 shrink-0 font-semibold text-pine underline-offset-4 hover:text-pine-hover hover:underline"
-            >
-              {if @composer_mode == :plan, do: "Switch to Build", else: "Switch to Plan"}
-            </button>
+            <% else %>
+              <span class="truncate">
+                Routes to
+                <b class="font-semibold text-ink">
+                  {if @composer_mode == :plan, do: "Chat or Planner", else: "Build"}
+                </b>
+                <span class="text-muted">
+                  {if @composer_mode == :plan,
+                    do: "(#{Helpers.planner_label_with_harness(@thread.planner, @model_catalog)})",
+                    else: "(Factory Harness)"}
+                </span>
+              </span>
+              <button
+                :if={not @run_active?}
+                type="button"
+                phx-click="toggle_composer_mode"
+                class="ml-1 shrink-0 font-semibold text-pine underline-offset-4 hover:text-pine-hover hover:underline"
+              >
+                {if @composer_mode == :plan, do: "Switch to Build", else: "Switch to Plan"}
+              </button>
+            <% end %>
           </div>
         </div>
       </form>
@@ -3969,7 +4031,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       <div class="flex items-center justify-between gap-2 border-t border-border px-2.5 py-1.5">
         <div class="flex min-w-0 flex-wrap items-center gap-1">
           <ModelComponents.role_model_control
-            :for={role <- [:conversation, :planner, :builder, :reviewer]}
+            :for={
+              role <-
+                if(Helpers.general_thread?(@thread),
+                  do: [:conversation],
+                  else: [:conversation, :planner, :builder, :reviewer]
+                )
+            }
             role={role}
             thread={@thread}
             model_catalog={@model_catalog}
@@ -4871,6 +4939,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 <div class="min-w-0 flex-1">
                   <div class="flex flex-wrap items-center gap-2">
                     <b class="font-semibold text-ink">{cred.name}</b>
+                    <span
+                      :if={cred.provider == :openrouter}
+                      class="rounded-badge bg-pine-bg px-1.5 py-0.5 text-[11px] font-medium text-pine-fg"
+                    >
+                      Primary gateway
+                    </span>
+                    <span
+                      :if={cred.provider == :opencode_go}
+                      class="rounded-badge bg-surface px-1.5 py-0.5 text-[11px] font-medium text-ink-2"
+                    >
+                      Low-cost gateway
+                    </span>
                     <%= if cred.connected do %>
                       <span class="inline-flex items-center gap-1 rounded-badge bg-pine-bg px-2 py-0.5 text-[12px] font-medium text-pine-fg">
                         <.check_icon /> Connected
