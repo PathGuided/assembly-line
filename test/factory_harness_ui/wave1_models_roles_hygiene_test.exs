@@ -151,6 +151,167 @@ defmodule FactoryHarnessUi.Wave1ModelsRolesHygieneTest do
     end
   end
 
+  # mix test --only wave1_regression test/factory_harness_ui/wave1_models_roles_hygiene_test.exs
+  describe "model and thread regressions" do
+    @describetag :wave1_regression
+
+    test "an unavailable provider never recommends another gateway", %{workspace: ws} do
+      go = %{
+        key: "opencode-go/alpha",
+        provider: :opencode_go,
+        family: nil,
+        tier: :workhorse,
+        display_name: "Alpha"
+      }
+
+      router = %{go | key: "vendor/alpha", provider: :openrouter}
+      old = "opencode-go/retired"
+      remote = %{openrouter: [router], opencode_go: []}
+
+      assert ModelFreshness.analyze([old], [], %{remote: remote}) == []
+
+      assert ModelFreshness.analyze(["vendor/retired"], [], %{
+               remote: %{openrouter: [], opencode_go: [go]}
+             }) == []
+
+      assert [%{recommended_key: "opencode-go/alpha"}] =
+               ModelFreshness.analyze([old], [], %{remote: %{remote | opencode_go: [go]}})
+
+      assert {:ok, _} = Workspaces.set_role_default(ws, :utility, %{model: old})
+      assert {:error, _} = ModelFreshness.upgrade_model(old, router.key)
+      assert Workspaces.get_workspace!(ws.id).default_utility == old
+    end
+
+    test "upgrading an explicit Pi default preserves existing threads and counts changes once",
+         %{workspace: ws} do
+      old = "vendor/example-1"
+      new = "vendor/example-2"
+      planner = "pi:openrouter/" <> old
+      {:ok, ws} = Workspaces.set_role_default(ws, :planner, %{model: planner})
+      {:ok, ws} = Workspaces.set_role_default(ws, :builder, %{model: old})
+      {:ok, thread} = Threads.create_thread(ws, %{title: "History"})
+      alert = %{model_key: old, recommended_key: new}
+      assert {:ok, 1} = ModelFreshness.upgrade_all([alert, alert])
+
+      updated = Workspaces.get_workspace!(ws.id)
+      assert updated.default_planner == "pi:openrouter/" <> new
+      assert updated.default_builder == new
+      assert Threads.get_thread!(thread.id).planner == planner
+    end
+
+    test "OpenCode Go stays available for utility but cannot become an OpenRouter harness",
+         %{workspace: ws} do
+      key = "opencode-go/hy4-flash"
+      assert {:ok, ^key} = ModelPreferences.star(key)
+      assert ModelPreferences.planner_value(key) == nil
+      assert {:error, _} = FactoryHarnessUi.PlannerSelection.workhorse_value(key)
+
+      assert {:error, _} =
+               Workspaces.set_role_default(ws, :planner, %{model: "pi:openrouter/" <> key})
+
+      assert {:error, _} = Workspaces.set_role_default(ws, :builder, %{model: key})
+      assert {:error, _} = Threads.create_thread(ws, %{reviewer: key})
+
+      assert {:ok, %{default_utility: ^key}} =
+               Workspaces.set_role_default(ws, :utility, %{model: key})
+    end
+
+    test "Accounts can save and delete the OpenCode Go key", %{conn: conn, tmp: tmp} do
+      previous = Application.fetch_env(:factory_harness_ui, :credentials_opts)
+
+      opts = [
+        credential_store: {:local_file, Path.join(tmp, "keys.json")},
+        pi_auth_path: nil,
+        pi_models_path: nil,
+        get_env: fn _ -> nil end
+      ]
+
+      Application.put_env(:factory_harness_ui, :credentials_opts, opts)
+
+      on_exit(fn ->
+        case previous do
+          {:ok, value} -> Application.put_env(:factory_harness_ui, :credentials_opts, value)
+          :error -> Application.delete_env(:factory_harness_ui, :credentials_opts)
+        end
+      end)
+
+      {:ok, view, _} = live(conn, ~p"/accounts")
+      render_async(view)
+      view |> element("#credential-row-opencode_go [phx-click=edit_credential]") |> render_click()
+
+      view
+      |> form("#credential-form-opencode_go", credential: %{secret: "test-key-1234"})
+      |> render_submit()
+
+      assert {:ok, "test-key-1234", :local_file} = Credentials.get_stored_key(:opencode_go, opts)
+      render_async(view)
+
+      view
+      |> element("#credential-row-opencode_go [phx-click=delete_credential]")
+      |> render_click()
+
+      assert :error = Credentials.get_stored_key(:opencode_go, opts)
+    end
+
+    test "the last archived channel can be reopened and restored after navigation",
+         %{conn: conn, workspace: ws} do
+      {:ok, thread} = Threads.create_thread(ws, %{title: "Only channel"})
+      {:ok, _} = Threads.archive_thread(thread)
+      {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}")
+      view |> element("#toggle-archived-threads") |> render_click()
+      view |> element("#archived-threads-list a") |> render_click()
+      assert_patch(view, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
+      view |> element("#unarchive-thread-btn") |> render_click()
+      assert is_nil(Threads.get_thread!(thread.id).archived_at)
+    end
+
+    test "deleted comments stay out of stale search results and new prompt context until undo",
+         %{workspace: ws, tmp: tmp} do
+      alias FactoryHarnessUi.{Search, Runtime.PlannerRunner}
+      {:ok, thread} = Threads.create_thread(ws, %{thread_type: "research"})
+
+      {:ok, msg} =
+        Threads.create_message(thread, %{role: "user", author: "You", body: "coriander"})
+
+      {:ok, reply} =
+        Threads.create_message(thread, %{role: "planner", author: "Planner", body: "basil"})
+
+      assert {:error, :forbidden} = Threads.soft_delete_message(reply)
+      Search.Indexer.run_pass(thread.id)
+      assert {:ok, %{results: [_]}} = Search.query(ws.id, "coriander")
+
+      {:ok, deleted} = Threads.soft_delete_message(msg)
+      assert {:error, :message_deleted} = Threads.edit_message(msg, "stale")
+      assert {:ok, %{results: []}} = Search.query(ws.id, "coriander")
+      refute Threads.handoff_conversation(thread) =~ "coriander"
+      prompt = PlannerRunner.build_prompt(thread, "continue")
+      assert prompt =~ "basil"
+      refute prompt =~ "coriander"
+
+      opts = [credential_store: {:local_file, Path.join(tmp, "handoff-keys.json")}]
+      {:ok, _} = Credentials.put_key(:opencode_go, "test-key-1234", opts)
+
+      stub = fn _, _, payload, _ ->
+        send(self(), {:handoff, payload["messages"]})
+        {:ok, 200, %{"choices" => [%{"message" => %{"content" => "Summary"}}]}}
+      end
+
+      assert {:ok, _} =
+               UtilityModel.synthesize_handoff(
+                 thread,
+                 opts ++ [model: "opencode-go/alpha", http_fun: stub]
+               )
+
+      assert_received {:handoff, messages}
+      content = Enum.find(messages, &(&1["role"] == "user"))["content"]
+      assert content =~ "basil"
+      refute content =~ "coriander"
+
+      {:ok, _} = Threads.restore_message(deleted)
+      assert Threads.handoff_conversation(thread) =~ "coriander"
+    end
+  end
+
   describe "Universal roles & preferred seeding" do
     test "persists conversation, decision, vision, and judgement role defaults on workspace", %{
       workspace: workspace

@@ -1029,7 +1029,10 @@ defmodule FactoryHarnessUi.Sync.Events do
 
   defp notify(workspace, updates) do
     Enum.each(updates, fn
-      {Message, row} -> broadcast_thread(row.thread_id, {:message_updated, row.thread_id, row})
+      {Message, row} ->
+        FactoryHarnessUi.Search.reindex_thread(row.thread_id)
+        broadcast_thread(row.thread_id, {:message_updated, row.thread_id, row})
+
       {Run, row} -> broadcast_thread(row.thread_id, {:run_updated, row.thread_id, row})
       {Verification, row} -> Threads.broadcast_verification_updated(row)
       {Thread, row} -> Threads.broadcast_thread_updated(row)

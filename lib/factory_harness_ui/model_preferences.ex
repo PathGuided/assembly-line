@@ -121,13 +121,17 @@ defmodule FactoryHarnessUi.ModelPreferences do
     with {:ok, old_key} <- key(old_value),
          {:ok, new_key} <- key(new_value) do
       case Repo.get_by(PreferredModel, model_key: old_key) do
+        _ when old_key == new_key ->
+          {:ok, false}
+
         nil ->
           {:ok, false}
 
         %PreferredModel{} ->
-          _ = unstar(old_key)
-          _ = star(new_key)
-          {:ok, true}
+          with {:ok, _} <- star(new_key),
+               {:ok, _} <- unstar(old_key) do
+            {:ok, true}
+          end
       end
     end
   end
