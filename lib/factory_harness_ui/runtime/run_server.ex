@@ -71,6 +71,7 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
     :port,
     :os_pid,
     :key_pattern,
+    :workspace_secret_names,
     :effective_reviewer,
     :review_verdict,
     :harness_run_id,
@@ -472,14 +473,7 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
         _ -> nil
       end
 
-    pattern =
-      case resolve_api_key(Keyword.put(opts, :require_api_key, false)) do
-        {:ok, secret, _} when is_binary(secret) and secret != "" ->
-          :binary.compile_pattern(secret)
-
-        _ ->
-          nil
-      end
+    pattern = recovery_pattern(thread.workspace_id, opts)
 
     pid_alive_fun =
       case Keyword.get(opts, :pid_alive_fun) do
@@ -1028,7 +1022,10 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
 
     # Pass credentials only via the environment, never in arguments or logs.
     cmd_env =
-      [{"FACTORY_STDERR_LOG", stderr_log}] ++
+      [
+        {"FACTORY_STDERR_LOG", stderr_log},
+        {"FACTORY_REDACT_NAMES", Enum.join(state.workspace_secret_names, " ")}
+      ] ++
         Enum.map(env, fn
           {k, false} -> {to_string(k), nil}
           {k, v} -> {to_string(k), to_string(v)}
@@ -1039,6 +1036,7 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
     sh_script = """
     exec 3>&1
     {
+      unset FACTORY_REDACT_NAMES
       nohup "$@" 3>&- </dev/null 2>&1 >/dev/null &
       echo "$!" >&3
     } 2>/dev/null | LC_ALL=C nohup awk '
@@ -1050,8 +1048,11 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
         }
         return prefix line
       }
+      BEGIN { count = split(ENVIRON["FACTORY_REDACT_NAMES"], names, " ") }
       {
-        print redact(redact($0, ENVIRON["OPENROUTER_API_KEY"]), ENVIRON["PATHGUIDED_SEARCH_TOKEN"])
+        line = redact(redact($0, ENVIRON["OPENROUTER_API_KEY"]), ENVIRON["PATHGUIDED_SEARCH_TOKEN"])
+        for (i = 1; i <= count; i++) line = redact(line, ENVIRON[names[i]])
+        print line
         fflush()
       }
     ' 3>&- >"$FACTORY_STDERR_LOG" 2>/dev/null &
@@ -1754,6 +1755,8 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
       ws_cred_opts = Keyword.take(opts, [:credentials_dir, :home, :get_env, :vault_key_path])
       ws_run_secrets = WorkspaceSecrets.resolve_for_run(state.thread.workspace_id, ws_cred_opts)
 
+      state = %{state | workspace_secret_names: Enum.map(ws_run_secrets, &elem(&1, 0))}
+
       ws_secret_env =
         Enum.map(ws_run_secrets, fn {name, %Secret{} = ws_secret} ->
           {String.to_charlist(name), String.to_charlist(Secret.expose(ws_secret))}
@@ -1972,8 +1975,8 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
   defp resolve_sandbox_policy(state, opts) do
     case Keyword.get(opts, :sandbox_policy) do
       %SandboxPolicy{} = p -> p
-      map when is_map(map) -> SandboxPolicy.from_map(map)
-      _ -> Workspaces.sandbox_policy(Workspaces.get_workspace(state.thread.workspace_id))
+      map when is_map(map) -> SandboxPolicy.from_map(map, opts)
+      _ -> Workspaces.sandbox_policy(Workspaces.get_workspace(state.thread.workspace_id), opts)
     end
   end
 
@@ -2062,7 +2065,7 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
   # --- JSONL event handling ---
 
   defp process_stdout_line(line, state) do
-    trimmed = line |> redact_secret(state.key_pattern) |> String.trim()
+    trimmed = String.trim(line)
 
     if trimmed == "" do
       state
@@ -2084,7 +2087,7 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
   end
 
   defp process_events_line(line, state) do
-    trimmed = line |> redact_secret(state.key_pattern) |> String.trim()
+    trimmed = String.trim(line)
 
     if trimmed == "" do
       state
@@ -2100,6 +2103,8 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
   end
 
   defp process_decoded_event(type, event, state) do
+    # JSON escaping can hide literal values until after decoding.
+    event = redact_decoded_event(event, state.key_pattern)
     seq = event["seq"]
 
     if is_integer(seq) and seq <= state.last_event_seq do
@@ -2210,22 +2215,32 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
   # including nested findings, before storing them in runs or messages.
   @doc false
   def redact_recovered_event(event, opts) do
+    redact_fields(event, recovery_pattern(opts[:workspace_id], opts))
+  end
+
+  defp recovery_pattern(workspace_id, opts) do
     key =
       case resolve_api_key(Keyword.put(opts, :require_api_key, false)) do
         {:ok, secret, _} -> secret
         _ -> nil
       end
 
-    redact_fields(event, key)
+    WorkspaceSecrets.redaction_pattern(workspace_id, opts, [key])
   end
 
-  defp redact_fields(data, key) when is_map(data) do
-    Map.new(data, fn {k, v} -> {redact_fields(k, key), redact_fields(v, key)} end)
+  @doc false
+  def redact_decoded_event(data, nil), do: data
+  def redact_decoded_event(data, pattern), do: map_strings(data, &redact_secret(&1, pattern))
+
+  defp redact_fields(data, key), do: map_strings(data, &redact_stderr_line(&1, key))
+
+  defp map_strings(data, filter) when is_map(data) do
+    Map.new(data, fn {k, v} -> {map_strings(k, filter), map_strings(v, filter)} end)
   end
 
-  defp redact_fields(data, key) when is_list(data), do: Enum.map(data, &redact_fields(&1, key))
-  defp redact_fields(data, key) when is_binary(data), do: redact_stderr_line(data, key)
-  defp redact_fields(data, _key), do: data
+  defp map_strings(data, filter) when is_list(data), do: Enum.map(data, &map_strings(&1, filter))
+  defp map_strings(data, filter) when is_binary(data), do: filter.(data)
+  defp map_strings(data, _filter), do: data
 
   defp redact_stderr_line(line, key_pattern) do
     line

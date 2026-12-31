@@ -32,6 +32,24 @@ defmodule FactoryHarnessUiWeb.InternalInferenceControllerTest do
     {:ok, tmp: tmp, real_key: real_key, cred_opts: cred_opts}
   end
 
+  test "a detached run reloads its workspace and original model route after restart" do
+    {:ok, workspace} = Workspaces.create_workspace(%{name: "Restart", repo_paths: ["/tmp/restart"]})
+    {:ok, thread} = Threads.create_thread(workspace, %{title: "Continue"})
+    {:ok, lease} = InferenceLease.issue()
+    {:ok, run} = Threads.create_run(thread, %{
+      status: "working",
+      builder_model: "openrouter-tencent/tencent/hy4.1-flash",
+      inference_lease_hash: lease.token_hash,
+      inference_lease_expires_at: lease.expires_at
+    })
+
+    InferenceLease.clear_all()
+    assert :ok = InferenceLease.rehydrate(Threads.get_run(run.id))
+    assert {:ok, restored} = InferenceLease.verify(lease.token)
+    assert restored.workspace_id == workspace.id
+    assert InferenceLease.model_allowed?(restored, "tencent/hy4.1-flash")
+  end
+
   test "rejects missing, invalid, expired, and revoked lease tokens", %{conn: conn, cred_opts: cred_opts} do
     # Missing Authorization header
     conn1 = get(conn, ~p"/internal/inference/v1/models/tencent/hy4.1-flash/endpoints")

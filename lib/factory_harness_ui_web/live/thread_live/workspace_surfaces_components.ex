@@ -255,7 +255,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
     sandbox_policy = SandboxPolicy.from_map(assigns.workspace.sandbox_policy)
     seatbelt_available? = SandboxPolicy.seatbelt_available?()
     bwrap_available? = SandboxPolicy.bwrap_available?()
-    workspace_secrets = assigns.workspace_secrets || WorkspaceSecrets.list(assigns.workspace.id)
+    workspace_secrets = assigns.workspace_secrets || WorkspaceSecrets.list(assigns.workspace)
     home = System.user_home() || "/Users/developer"
 
     seatbelt_preview =
@@ -767,7 +767,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
               <input
                 id="workspace-secret-value-input"
                 type="password"
-                name="value"
+                name="secret_value"
                 placeholder="Secret value (write-only)"
                 autocomplete="off"
                 class="h-8 rounded-control border border-input-border bg-white px-2.5 font-mono text-[12.5px] text-ink focus:border-pine focus:outline-none"

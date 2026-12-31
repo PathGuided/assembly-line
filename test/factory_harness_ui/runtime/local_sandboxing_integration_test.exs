@@ -140,6 +140,7 @@ defmodule FactoryHarnessUi.Runtime.LocalSandboxingIntegrationTest do
              :gen_tcp.connect({127, 0, 0, 1}, finished.egress_proxy_port, [], 500)
   end
 
+  @tag :workspace_redaction
   test "RunServer injects run_env workspace secrets (not host_only), scrubs echoed secrets, and reports blocked egress",
        %{
          tmp_root: tmp_root,
@@ -158,7 +159,7 @@ defmodule FactoryHarnessUi.Runtime.LocalSandboxingIntegrationTest do
       )
 
     {:ok, _} =
-      WorkspaceSecrets.put(workspace.id, "CUSTOM_BUILD_VAR", "run-env-secret-7777",
+      WorkspaceSecrets.put(workspace.id, "CUSTOM_BUILD_VAR", "run-env-\"secret-7777",
         credentials_dir: creds_dir,
         scope: "run_env"
       )
@@ -209,13 +210,13 @@ defmodule FactoryHarnessUi.Runtime.LocalSandboxingIntegrationTest do
     end)
 
     recorded_env = env_log |> File.read!() |> Jason.decode!()
-    assert recorded_env["CUSTOM_BUILD_VAR"] == "run-env-secret-7777"
+    assert recorded_env["CUSTOM_BUILD_VAR"] == "run-env-\"secret-7777"
     refute Map.has_key?(recorded_env, "HOST_ONLY_TOKEN")
 
     finished = Threads.get_run!(run.id)
     # Echoed run_env secret was scrubbed before persistence!
     assert finished.result_json["report"] == "Used [REDACTED]"
-    refute inspect(finished.result_json) =~ "run-env-secret-7777"
+    refute inspect(finished.result_json) =~ "run-env-\"secret-7777"
 
     # Blocked egress attempt was recorded on result_json AND surfaced as a thread system note!
     assert finished.result_json["sandbox"]["mode"] == "seatbelt"
@@ -230,6 +231,7 @@ defmodule FactoryHarnessUi.Runtime.LocalSandboxingIntegrationTest do
            end)
   end
 
+  @tag :workspace_redaction
   test "RunServer fails closed when workspace requires seatbelt but harness lacks --sandbox-profile",
        %{tmp_root: tmp_root, home_dir: home_dir, workspace: workspace, thread: thread} do
     # A legacy harness that does NOT advertise --sandbox-profile
@@ -263,6 +265,7 @@ defmodule FactoryHarnessUi.Runtime.LocalSandboxingIntegrationTest do
     assert errored.error_message =~ "Seatbelt isolation was explicitly required"
   end
 
+  @tag :workspace_redaction
   test "Environment LiveView edits sandbox policy, validates custom egress domains, and shows Seatbelt/OpenShell previews",
        %{conn: conn, workspace: workspace} do
     {:ok, view, html} = live(conn, ~p"/workspaces/#{workspace.id}/environment")
@@ -318,7 +321,7 @@ defmodule FactoryHarnessUi.Runtime.LocalSandboxingIntegrationTest do
     view
     |> form("#workspace-secret-form", %{
       "name" => "NPM_TOKEN",
-      "value" => "npm_live_token_8899",
+      "secret_value" => "npm_live_token_8899",
       "scope" => "run_env"
     })
     |> render_submit()
@@ -331,7 +334,7 @@ defmodule FactoryHarnessUi.Runtime.LocalSandboxingIntegrationTest do
     view
     |> form("#workspace-secret-form", %{
       "name" => "PATH",
-      "value" => "/tmp/evil",
+      "secret_value" => "/tmp/evil",
       "scope" => "run_env"
     })
     |> render_submit()

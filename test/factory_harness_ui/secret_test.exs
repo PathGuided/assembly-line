@@ -35,7 +35,7 @@ defmodule FactoryHarnessUi.SecretTest do
 
     legacy_path = Path.join(tmp, ".config/factory-harness-ui/credentials.json")
     File.mkdir_p!(Path.dirname(legacy_path))
-    File.write!(legacy_path, Jason.encode!(%{"openrouter" => "sk-or-legacy-1234"}))
+    File.write!(legacy_path, Jason.encode!(%{"openrouter" => "sk-or-legacy-1234", "subq" => "keep-me"}))
 
     opts = [
       credential_store: :local_file,
@@ -56,6 +56,10 @@ defmodule FactoryHarnessUi.SecretTest do
     assert File.regular?(new_path)
     assert {:ok, %Secret{} = updated, :local_file} = Credentials.get_secret(:openrouter, opts)
     assert Secret.expose(updated) == "sk-or-tier2-5678"
+
+    assert :ok = Credentials.delete_key(:openrouter, opts)
+    assert :error = Credentials.get_stored_key(:openrouter, opts)
+    assert {:ok, "keep-me", :local_file} = Credentials.get_stored_key(:subq, opts)
   end
 
   test "Credentials prefers local_file on Linux when CREDENTIALS_DIRECTORY or headless SSH is active" do

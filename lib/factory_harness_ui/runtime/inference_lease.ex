@@ -15,7 +15,7 @@ defmodule FactoryHarnessUi.Runtime.InferenceLease do
 
   import Ecto.Query, warn: false
 
-  alias FactoryHarnessUi.{Repo, Secret, Threads}
+  alias FactoryHarnessUi.{Models, Repo, Secret, Threads}
   alias FactoryHarnessUi.Threads.Run
 
   @table :factory_harness_ui_inference_leases
@@ -95,9 +95,13 @@ defmodule FactoryHarnessUi.Runtime.InferenceLease do
     now = DateTime.utc_now()
 
     if match?(%DateTime{}, expires_at) and DateTime.compare(expires_at, now) == :gt do
+      run = Repo.preload(run, :thread)
+
       allowed_models =
         [run.builder_model, run.reviewer_model]
         |> normalize_models()
+        |> Enum.map(&Models.harness_id/1)
+        |> Enum.uniq()
 
       meta = %{
         run_id: run.id,

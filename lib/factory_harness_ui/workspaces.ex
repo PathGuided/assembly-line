@@ -119,9 +119,10 @@ defmodule FactoryHarnessUi.Workspaces do
   end
 
   @doc "Returns the normalized `%SandboxPolicy{}` for `workspace`."
-  @spec sandbox_policy(Workspace.t() | nil) :: SandboxPolicy.t()
-  def sandbox_policy(%Workspace{sandbox_policy: map}), do: SandboxPolicy.from_map(map)
-  def sandbox_policy(_), do: %SandboxPolicy{}
+  @spec sandbox_policy(Workspace.t() | nil, keyword()) :: SandboxPolicy.t()
+  def sandbox_policy(workspace, opts \\ [])
+  def sandbox_policy(%Workspace{sandbox_policy: map}, opts), do: SandboxPolicy.from_map(map, opts)
+  def sandbox_policy(_, opts), do: SandboxPolicy.from_map(%{}, opts)
 
   @doc "Normalizes and persists a workspace's local sandbox and egress policy."
   @spec update_sandbox_policy(Workspace.t(), map() | SandboxPolicy.t()) ::

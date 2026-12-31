@@ -6,7 +6,7 @@ defmodule FactoryHarnessUi.WorkspaceSecrets do
   Security properties:
   - Values are encrypted with `FactoryHarnessUi.LocalVault` (AES-256-GCM) bound
     by AAD to `%{domain: "workspace_secret", workspace_id: ..., name: ...}`.
-  - Encrypted envelopes live under Tier-2 `<credentials_dir>/vault/workspace-<id>.json`
+  - Encrypted envelopes live under Tier-2 `<credentials_dir>/vault/workspace-<vault_id>.json`
     (`0700` dir, `0600` file, symlink-refused) — never in SQLite or repository `.env` files.
   - Write-only UI boundary: `list/2` returns only `{name, scope, masked, updated_at}`,
     never plaintext.
@@ -16,7 +16,10 @@ defmodule FactoryHarnessUi.WorkspaceSecrets do
     when explicitly scoped `"run_env"` (and are always added to output redaction).
   """
 
-  alias FactoryHarnessUi.{LocalVault, RuntimeConfig, Secret}
+  alias FactoryHarnessUi.{LocalVault, RuntimeConfig, Secret, Workspaces}
+  alias FactoryHarnessUi.Workspaces.Workspace
+
+  @type workspace :: %Workspace{} | integer() | String.t()
 
   @valid_scopes ~w(host_only run_env)
   @name_pattern ~r/\A[A-Z][A-Z0-9_]{1,63}\z/
@@ -65,8 +68,10 @@ defmodule FactoryHarnessUi.WorkspaceSecrets do
   def validate_name(_), do: {:error, :invalid_name}
 
   @doc "Returns non-sensitive metadata for all secrets stored for `workspace_id`."
-  @spec list(integer() | String.t(), keyword()) :: [secret_meta()]
+  @spec list(workspace, keyword()) :: [secret_meta()]
   def list(workspace_id, opts \\ []) do
+    workspace_id = vault_id(workspace_id)
+
     case read_store(workspace_id, opts) do
       {:ok, entries} ->
         entries
@@ -87,9 +92,10 @@ defmodule FactoryHarnessUi.WorkspaceSecrets do
   end
 
   @doc "Encrypts and stores a secret for `workspace_id`."
-  @spec put(integer() | String.t(), String.t(), String.t(), keyword()) ::
+  @spec put(workspace, String.t(), String.t(), keyword()) ::
           {:ok, secret_meta()} | {:error, term()}
   def put(workspace_id, raw_name, raw_value, opts \\ []) do
+    workspace_id = vault_id(workspace_id)
     scope = Keyword.get(opts, :scope, "host_only")
 
     with {:ok, name} <- validate_name(raw_name),
@@ -123,8 +129,10 @@ defmodule FactoryHarnessUi.WorkspaceSecrets do
   end
 
   @doc "Deletes a stored secret from `workspace_id`."
-  @spec delete(integer() | String.t(), String.t(), keyword()) :: :ok | {:error, term()}
+  @spec delete(workspace, String.t(), keyword()) :: :ok | {:error, term()}
   def delete(workspace_id, name, opts \\ []) when is_binary(name) do
+    workspace_id = vault_id(workspace_id)
+
     with {:ok, existing} <- read_store(workspace_id, opts) do
       if Map.has_key?(existing, name) do
         :ok = write_store!(workspace_id, Map.delete(existing, name), opts)
@@ -137,9 +145,11 @@ defmodule FactoryHarnessUi.WorkspaceSecrets do
   end
 
   @doc "Decrypts one secret by name wrapped in an opaque `%Secret{}`."
-  @spec get_secret(integer() | String.t(), String.t(), keyword()) ::
+  @spec get_secret(workspace, String.t(), keyword()) ::
           {:ok, Secret.t(), String.t()} | :error
   def get_secret(workspace_id, name, opts \\ []) when is_binary(name) do
+    workspace_id = vault_id(workspace_id)
+
     with {:ok, entries} <- read_store(workspace_id, opts),
          %{"key_id" => key_id, "ciphertext_b64" => ct, "scope" => scope} <- Map.get(entries, name),
          {:ok, %Secret{} = secret} <-
@@ -156,8 +166,10 @@ defmodule FactoryHarnessUi.WorkspaceSecrets do
   Returns `[{name, %Secret{}}]` sorted by name. `"host_only"` secrets are never
   returned here.
   """
-  @spec resolve_for_run(integer() | String.t(), keyword()) :: [{String.t(), Secret.t()}]
+  @spec resolve_for_run(workspace, keyword()) :: [{String.t(), Secret.t()}]
   def resolve_for_run(workspace_id, opts \\ []) do
+    workspace_id = vault_id(workspace_id)
+
     case read_store(workspace_id, opts) do
       {:ok, entries} ->
         entries
@@ -175,9 +187,34 @@ defmodule FactoryHarnessUi.WorkspaceSecrets do
     end
   end
 
+  @doc "Rebuilds the literal output filter when a run or trace resumes."
+  def redaction_pattern(workspace, opts \\ [], additional \\ []) do
+    values =
+      if workspace do
+        Enum.map(resolve_for_run(workspace, opts), fn {_, secret} -> Secret.expose(secret) end)
+      else
+        []
+      end
+
+    case Enum.reject(values ++ additional, &(&1 in [nil, ""])) do
+      [] -> nil
+      secrets -> :binary.compile_pattern(secrets)
+    end
+  end
+
   @doc "Path to the encrypted workspace secrets file under `<credentials_dir>/vault/`."
-  @spec store_path(integer() | String.t(), keyword()) :: String.t()
+  @spec store_path(workspace, keyword()) :: String.t()
   def store_path(workspace_id, opts \\ []) do
+    vault_path(vault_id(workspace_id), opts)
+  end
+
+  # SQLite row IDs can repeat across databases sharing one credentials directory.
+  defp vault_id(%Workspace{vault_id: id}) when is_binary(id) and id != "", do: id
+
+  defp vault_id(id) when is_integer(id) or is_binary(id),
+    do: id |> Workspaces.get_workspace!() |> vault_id()
+
+  defp vault_path(workspace_id, opts) do
     creds_dir = RuntimeConfig.default_credentials_dir(opts)
     safe_id = workspace_id |> to_string() |> String.replace(~r/[^a-zA-Z0-9_-]/, "_")
     Path.join([creds_dir, "vault", "workspace-#{safe_id}.json"])
@@ -194,7 +231,7 @@ defmodule FactoryHarnessUi.WorkspaceSecrets do
   end
 
   defp read_store(workspace_id, opts) do
-    path = store_path(workspace_id, opts)
+    path = vault_path(workspace_id, opts)
 
     case File.lstat(path) do
       {:ok, %File.Stat{type: :regular}} ->
@@ -218,7 +255,7 @@ defmodule FactoryHarnessUi.WorkspaceSecrets do
   end
 
   defp write_store!(workspace_id, secrets, opts) do
-    path = store_path(workspace_id, opts)
+    path = vault_path(workspace_id, opts)
     payload = %{"version" => 1, "secrets" => secrets}
     RuntimeConfig.atomic_write_private!(path, Jason.encode!(payload, pretty: true) <> "\n")
   end

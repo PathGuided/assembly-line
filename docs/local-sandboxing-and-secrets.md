@@ -61,7 +61,8 @@ Assembly Line uses sensible defaults and a non-secret local config file rather t
   - `secret_key_base` — Phoenix endpoint signing secret (automatically migrated from legacy `<state_dir>/secret_key_base`)
   - `providers.json` — local file fallback for inference provider keys (Keychain service `com.pathguided.assembly-line` is default on macOS, with seamless read fallback from archived `com.pathguided.factory-harness-ui` and legacy `~/.config/factory-harness-ui/credentials.json`)
   - `vault.key` — 32-byte AES-256-GCM master wrapping key ring (`LocalVault`)
-  - `vault/workspace-<id>.json` — AAD-bound encrypted workspace secret envelopes (`WorkspaceSecrets`)
+  - `disconnected-<account>` — disables fallback to the archived app for a removed provider without deleting its entry
+  - `vault/workspace-<vault_id>.json` — AAD-bound encrypted workspace secret envelopes (`WorkspaceSecrets`)
   - `verification-keys/` — Ed25519 receipt signing keypair (`VerificationKeys`, automatically migrated from legacy `<state_dir>/verification-keys`)
 - **Opaque in-memory wrapper:** `FactoryHarnessUi.Secret` hides values from `Inspect` (`#FactoryHarnessUi.Secret<>`) and refuses `Jason.Encoder` serialization.
 

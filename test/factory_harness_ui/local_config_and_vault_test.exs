@@ -46,6 +46,8 @@ defmodule FactoryHarnessUi.LocalConfigAndVaultTest do
              )
 
     assert saved["credentials_dir"] == custom_creds
+    assert FactoryHarnessUi.Runtime.SandboxPolicy.from_map(%{}, opts).mode == "seatbelt"
+    assert FactoryHarnessUi.Runtime.SandboxPolicy.from_map(%{"mode" => "auto"}, opts).mode == "auto"
     cfg_path = Path.join(tmp, ".config/assembly-line/config.json")
     assert File.regular?(cfg_path)
     {:ok, %File.Stat{mode: mode}} = File.stat(cfg_path)
@@ -119,47 +121,54 @@ defmodule FactoryHarnessUi.LocalConfigAndVaultTest do
        %{tmp: tmp} do
     opts = [home: tmp, get_env: fn _ -> nil end]
 
+    workspace = %FactoryHarnessUi.Workspaces.Workspace{id: 7, vault_id: Ecto.UUID.generate()}
+
     # Refuses invalid & reserved names
-    assert {:error, :invalid_name} = WorkspaceSecrets.put(7, "lowercase_bad", "secret1234", opts)
-    assert {:error, :reserved_name} = WorkspaceSecrets.put(7, "PATH", "/tmp/evil", opts)
-    assert {:error, :reserved_name} = WorkspaceSecrets.put(7, "LD_PRELOAD", "/tmp/evil.so", opts)
-    assert {:error, :reserved_name} = WorkspaceSecrets.put(7, "OPENROUTER_API_KEY", "sk-or-1", opts)
-    assert {:error, :reserved_name} = WorkspaceSecrets.put(7, "HTTP_PROXY", "http://evil", opts)
-    assert {:error, :reserved_name} = WorkspaceSecrets.put(7, "FACTORY_OPENROUTER_URL", "http://x", opts)
+    assert {:error, :invalid_name} = WorkspaceSecrets.put(workspace, "lowercase_bad", "secret1234", opts)
+    assert {:error, :reserved_name} = WorkspaceSecrets.put(workspace, "PATH", "/tmp/evil", opts)
+    assert {:error, :reserved_name} = WorkspaceSecrets.put(workspace, "LD_PRELOAD", "/tmp/evil.so", opts)
+    assert {:error, :reserved_name} = WorkspaceSecrets.put(workspace, "OPENROUTER_API_KEY", "sk-or-1", opts)
+    assert {:error, :reserved_name} = WorkspaceSecrets.put(workspace, "HTTP_PROXY", "http://evil", opts)
+    assert {:error, :reserved_name} = WorkspaceSecrets.put(workspace, "FACTORY_OPENROUTER_URL", "http://x", opts)
 
     # Stores host_only and run_env secrets encrypted
     assert {:ok, host_meta} =
-             WorkspaceSecrets.put(7, "JIRA_API_TOKEN", "jira-secret-9999", Keyword.put(opts, :scope, "host_only"))
+             WorkspaceSecrets.put(workspace, "JIRA_API_TOKEN", "jira-secret-9999", Keyword.put(opts, :scope, "host_only"))
 
     assert host_meta.scope == "host_only"
     assert host_meta.masked == "…9999"
 
     assert {:ok, run_meta} =
-             WorkspaceSecrets.put(7, "NPM_TOKEN", "npm-secret-4321", Keyword.put(opts, :scope, "run_env"))
+             WorkspaceSecrets.put(workspace, "NPM_TOKEN", "npm-secret-4321", Keyword.put(opts, :scope, "run_env"))
 
     assert run_meta.scope == "run_env"
     assert run_meta.masked == "…4321"
 
     # Disk file contains zero plaintext
-    store_file = WorkspaceSecrets.store_path(7, opts)
+    store_file = WorkspaceSecrets.store_path(workspace, opts)
     raw_disk = File.read!(store_file)
     refute raw_disk =~ "jira-secret-9999"
     refute raw_disk =~ "npm-secret-4321"
 
+    other = %{workspace | vault_id: Ecto.UUID.generate()}
+    assert WorkspaceSecrets.list(other, opts) == []
+    File.cp!(store_file, WorkspaceSecrets.store_path(other, opts))
+    assert WorkspaceSecrets.resolve_for_run(other, opts) == []
+
     # list/2 returns metadata only (no plaintext)
-    listed = WorkspaceSecrets.list(7, opts)
+    listed = WorkspaceSecrets.list(workspace, opts)
     assert Enum.map(listed, & &1.name) == ["JIRA_API_TOKEN", "NPM_TOKEN"]
     refute inspect(listed) =~ "jira-secret-9999"
     refute inspect(listed) =~ "npm-secret-4321"
 
     # resolve_for_run/2 returns ONLY run_env secrets
-    resolved = WorkspaceSecrets.resolve_for_run(7, opts)
+    resolved = WorkspaceSecrets.resolve_for_run(workspace, opts)
     assert [{"NPM_TOKEN", %Secret{} = npm_sec}] = resolved
     assert Secret.expose(npm_sec) == "npm-secret-4321"
 
     # delete/3 removes cleanly
-    assert :ok = WorkspaceSecrets.delete(7, "NPM_TOKEN", opts)
-    assert WorkspaceSecrets.resolve_for_run(7, opts) == []
+    assert :ok = WorkspaceSecrets.delete(workspace, "NPM_TOKEN", opts)
+    assert WorkspaceSecrets.resolve_for_run(workspace, opts) == []
   end
 
   test "VerificationKeys defaults to Tier-2 credentials_dir and migrates legacy state_dir keypairs",

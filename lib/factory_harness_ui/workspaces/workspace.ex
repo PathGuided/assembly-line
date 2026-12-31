@@ -36,6 +36,7 @@ defmodule FactoryHarnessUi.Workspaces.Workspace do
     belongs_to :default_design_system, FactoryHarnessUi.Design.DesignSystem
     field :repo_design_system_map, :map, default: %{}
     field :container_meta, :map, default: %{}
+    field :vault_id, :string, autogenerate: {Ecto.UUID, :generate, []}
     field :sandbox_policy, :map, default: %{}
 
     has_many :threads, FactoryHarnessUi.Threads.Thread

@@ -389,6 +389,7 @@ defmodule FactoryHarnessUi.Runtime.DetachedRunServerTest do
   end
 
   @tag :run_stream
+  @tag :workspace_redaction
   test "stopping RunServer in detached mode does NOT abort or kill child OS process, and attach_run replays only seq > last_event_seq with zero duplicates",
        %{
          tmp_root: tmp_root,
@@ -396,6 +397,11 @@ defmodule FactoryHarnessUi.Runtime.DetachedRunServerTest do
          base_opts: base_opts,
          tracked_pids: tracked_pids
        } do
+    {:ok, _} =
+      FactoryHarnessUi.WorkspaceSecrets.put(thread.workspace_id, "BUILD_TOKEN", "fixture-build-key",
+        scope: "run_env", home: base_opts[:home]
+      )
+
     trigger_file = Path.join(tmp_root, "emit_while_disconnected.trigger")
     bin = Path.join(tmp_root, "fake-factory-harness")
 
@@ -425,7 +431,7 @@ defmodule FactoryHarnessUi.Runtime.DetachedRunServerTest do
     while time.time() < deadline and not os.path.exists(#{inspect(trigger_file)}):
         time.sleep(0.03)
 
-    emit({"seq": 3, "time": 2002, "type": "message", "message": {"role": "assistant", "content": [{"type": "text", "text": "Phase 2 while UI was stopped"}]}})
+    emit({"seq": 3, "time": 2002, "type": "message", "message": {"role": "assistant", "content": [{"type": "text", "text": "Phase 2 while UI was stopped " + os.environ["BUILD_TOKEN"]}]}})
     emit({"seq": 4, "time": 2003, "type": "review_end", "number": 1, "verdict": "pass", "summary": "Looks solid.", "findings": [], "cost_usd": 0.05})
 
     # Wait for live steer command after re-attach
@@ -496,6 +502,7 @@ defmodule FactoryHarnessUi.Runtime.DetachedRunServerTest do
 
     assert {:ok, _attached} =
              Runtime.attach_run(refreshed_thread, %{run | last_event_seq: 0},
+               home: base_opts[:home],
                poll_interval_ms: 40
              )
 
@@ -506,7 +513,7 @@ defmodule FactoryHarnessUi.Runtime.DetachedRunServerTest do
 
     messages = Threads.list_messages(thread.id)
     phase1_msgs = Enum.filter(messages, &(&1.body == "Phase 1 before disconnect"))
-    phase2_msgs = Enum.filter(messages, &(&1.body == "Phase 2 while UI was stopped"))
+    phase2_msgs = Enum.filter(messages, &(&1.body == "Phase 2 while UI was stopped [REDACTED]"))
     review_msgs = Enum.filter(messages, &(&1.role == "reviewer" and &1.kind == "chat"))
 
     assert length(phase1_msgs) == 1
@@ -643,6 +650,7 @@ defmodule FactoryHarnessUi.Runtime.DetachedRunServerTest do
     assert Threads.get_thread!(thread.id).status == "blocked"
   end
 
+  @tag :workspace_redaction
   test "detects unexpected detached process crash without run_end, redacts stderr log, and cleans up PID files",
        %{
          tmp_root: tmp_root,
@@ -660,10 +668,15 @@ defmodule FactoryHarnessUi.Runtime.DetachedRunServerTest do
         sys.exit(0)
 
     key = os.environ.get("OPENROUTER_API_KEY", "")
-    sys.stderr.write(f"fatal provider error using {key}\\n")
+    sys.stderr.write(f"fatal provider error using {key} and {os.environ['BUILD_TOKEN']}\\n")
     sys.stderr.flush()
     sys.exit(1)
     """)
+
+    {:ok, _} =
+      FactoryHarnessUi.WorkspaceSecrets.put(thread.workspace_id, "BUILD_TOKEN", "fixture-build-key",
+        scope: "run_env", home: base_opts[:home]
+      )
 
     assert {:ok, run} =
              Runtime.start_run(
@@ -678,7 +691,8 @@ defmodule FactoryHarnessUi.Runtime.DetachedRunServerTest do
     assert errored.error_message =~ "fatal provider error using [REDACTED]"
     refute errored.error_message =~ @test_api_key
     log = File.read!(RunServer.stderr_log_path(run.run_dir))
-    assert log =~ "fatal provider error using [REDACTED]"
+    assert log =~ "fatal provider error using [REDACTED] and [REDACTED]"
+    refute log =~ "fixture-build-key"
     refute log =~ @test_api_key
     assert Threads.get_thread!(thread.id).status == "blocked"
     refute File.exists?(RunServer.sidecar_pid_path(run.run_dir))
@@ -994,6 +1008,7 @@ defmodule FactoryHarnessUi.Runtime.DetachedRunServerTest do
 
   @tag :detached_recovery
   @tag :run_stream
+  @tag :workspace_redaction
   test "offline completion after an answer saves only missed chat, review and result",
        %{thread: thread, tmp_root: root} do
     {:ok, thread} = Threads.update_thread_status(thread, "waiting_decision")
@@ -1006,22 +1021,28 @@ defmodule FactoryHarnessUi.Runtime.DetachedRunServerTest do
         decision_json: %{"request_id" => "req"}
       })
 
+    {:ok, _} =
+      FactoryHarnessUi.WorkspaceSecrets.put(thread.workspace_id, "BUILD_TOKEN", "fixture-build-key",
+        scope: "run_env", credentials_dir: root
+      )
+
     File.write!(RunServer.events_file_path(root), """
     {"seq":1,"type":"run_start"}
     {"seq":2,"type":"decision_request","request_id":"req"}
     {"seq":3,"type":"decision_answer","request_id":"req"}
-    {"seq":4,"type":"message","message":{"role":"assistant","content":"Finished work"}}
+    {"seq":4,"type":"message","message":{"role":"assistant","content":"Finished work fixture-build-key"}}
     {"seq":5,"type":"review_end","verdict":"pass","summary":"Verified"}
-    {"seq":6,"type":"run_end","result":{"outcome":"finished"}}
+    {"seq":6,"type":"run_end","result":{"outcome":"finished","report":"Done fixture-build-key"}}
     """)
 
-    assert {:ok, %{runs_hydrated: 1}} = Runtime.reconcile_orphaned_runs()
+    assert {:ok, %{runs_hydrated: 1}} = Runtime.reconcile_orphaned_runs(credentials_dir: root)
+    assert Threads.get_run!(run.id).result_json["report"] == "Done [REDACTED]"
     assert {:ok, %{runs_hydrated: 0}} = Runtime.reconcile_orphaned_runs()
     assert %{status: "finished", last_event_seq: 6, decision_json: nil} = Threads.get_run!(run.id)
     assert Threads.get_thread!(thread.id).status == "review"
 
     assert [
-             %{role: "builder", body: "Finished work"},
+             %{role: "builder", body: "Finished work [REDACTED]"},
              %{role: "reviewer", metadata: %{"verdict" => "pass"}},
              %{kind: "result", metadata: %{"verdict" => "pass"}}
            ] = Threads.list_messages(thread.id)

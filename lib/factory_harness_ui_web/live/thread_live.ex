@@ -431,7 +431,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           |> assign(:threads, threads)
           |> assign(:archived_threads, archived_threads)
           |> load_workspace_documents(workspace, thread, view_mode)
-          |> assign(:workspace_secrets, WorkspaceSecrets.list(workspace.id))
+          |> assign(:workspace_secrets, WorkspaceSecrets.list(workspace))
           |> assign(:epics, epics)
           |> assign(:epic_rollups, epic_rollups)
           |> assign(:active_epic_view, active_epic_view)
@@ -3470,7 +3470,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     end
   end
 
-  def handle_event("save_workspace_secret", %{"name" => name, "value" => value} = params, socket) do
+  def handle_event("save_workspace_secret", %{"name" => name, "secret_value" => value} = params, socket) do
     case socket.assigns.active_workspace do
       nil ->
         {:noreply, socket}
@@ -3478,11 +3478,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       ws ->
         scope = if params["scope"] == "run_env", do: "run_env", else: "host_only"
 
-        case WorkspaceSecrets.put(ws.id, name, value, scope: scope) do
+        case WorkspaceSecrets.put(ws, name, value, scope: scope) do
           {:ok, meta} ->
             {:noreply,
              socket
-             |> assign(:workspace_secrets, WorkspaceSecrets.list(ws.id))
+             |> assign(:workspace_secrets, WorkspaceSecrets.list(ws))
              |> put_flash(:info, "Saved encrypted secret #{meta.name} (#{meta.masked})")}
 
           {:error, :reserved_name} ->
@@ -3516,11 +3516,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         {:noreply, socket}
 
       ws ->
-        case WorkspaceSecrets.delete(ws.id, name) do
+        case WorkspaceSecrets.delete(ws, name) do
           :ok ->
             {:noreply,
              socket
-             |> assign(:workspace_secrets, WorkspaceSecrets.list(ws.id))
+             |> assign(:workspace_secrets, WorkspaceSecrets.list(ws))
              |> put_flash(:info, "Deleted workspace secret #{name}")}
 
           {:error, _} ->

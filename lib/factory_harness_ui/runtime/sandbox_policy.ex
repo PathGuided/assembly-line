@@ -63,11 +63,15 @@ defmodule FactoryHarnessUi.Runtime.SandboxPolicy do
   def preset_catalog, do: @presets
 
   @doc "Normalizes a persisted workspace `sandbox_policy` map (or nil) into a `%SandboxPolicy{}`."
-  @spec from_map(map() | nil) :: t()
-  def from_map(%__MODULE__{} = policy), do: policy
+  @spec from_map(map() | nil, keyword()) :: t()
+  def from_map(map, opts \\ [])
+  def from_map(%__MODULE__{} = policy, _opts), do: policy
 
-  def from_map(map) when is_map(map) do
-    mode = pick_enum(map, "mode", @modes, "auto")
+  def from_map(map, opts) when is_map(map) do
+    mode =
+      pick_enum(map, "mode", @modes, nil) ||
+        pick_enum(FactoryHarnessUi.LocalConfig.read(opts), "default_sandbox_mode", @modes, "auto")
+
     egress_mode = pick_enum(map, "egress_mode", @egress_modes, "proxy_allowlist")
 
     presets =
@@ -117,7 +121,7 @@ defmodule FactoryHarnessUi.Runtime.SandboxPolicy do
     }
   end
 
-  def from_map(_), do: %__MODULE__{}
+  def from_map(_, opts), do: from_map(%{}, opts)
 
   @doc "Serializes a `%SandboxPolicy{}` into a string-keyed map suitable for SQLite JSON storage."
   @spec to_map(t()) :: map()

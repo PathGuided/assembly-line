@@ -366,7 +366,10 @@ defmodule FactoryHarnessUi.Runtime.Reconciler do
 
         {:ok, result, start_commit, run_end_seq, max_seq, events} ->
           [result, start_commit, events] =
-            RunServer.redact_recovered_event([result, start_commit, events], opts)
+            RunServer.redact_recovered_event(
+              [result, start_commit, events],
+              Keyword.put(opts, :workspace_id, ws_id)
+            )
 
           live_thread? = MapSet.member?(acc.live_thread_ids, run.thread_id)
 
