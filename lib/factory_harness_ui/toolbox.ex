@@ -192,6 +192,7 @@ defmodule FactoryHarnessUi.Toolbox do
 
     model_items =
       preferred
+      |> Enum.reject(&Models.decision_model?(&1, catalog))
       |> Enum.map(fn key ->
         family = Models.family(key)
         alias_handle = family || (key |> String.split("/") |> List.last())
@@ -580,7 +581,8 @@ defmodule FactoryHarnessUi.Toolbox do
           nil
       end
 
-    if is_binary(resolved), do: %{alias: alias_name, resolved_key: resolved}, else: nil
+    if is_binary(resolved) and not Models.decision_model?(resolved, catalog),
+      do: %{alias: alias_name, resolved_key: resolved}
   end
 
   defp extract_inline_model_mentions(body, preferred, catalog) do

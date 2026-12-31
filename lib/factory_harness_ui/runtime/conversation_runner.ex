@@ -10,7 +10,7 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
   - Automatic background compaction when uncompacted turns pass threshold
   """
 
-  alias FactoryHarnessUi.{Models, Threads, Toolbox, UtilityModel, Workspaces}
+  alias FactoryHarnessUi.{Models, Threads, Toolbox, UtilityModel, WorkspaceDocs, Workspaces}
   alias FactoryHarnessUi.Threads.{Compaction, Thread}
 
   @max_tool_rounds 4
@@ -34,12 +34,60 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
         thread.conversation_model ||
         Workspaces.effective_conversation_model(workspace)
 
-    context = Compaction.assemble_context(thread, prompt, directives, opts)
-    system_prompt = build_system_prompt(workspace, thread, context, directives, summoned_alias)
+    routing_gates = Keyword.get(opts, :routing_gates)
+
+    include_rag? =
+      cond do
+        Keyword.has_key?(opts, :include_rag) ->
+          Keyword.get(opts, :include_rag)
+
+        is_map(routing_gates) and directives.thread_mentions == [] ->
+          Map.get(routing_gates, :include_rag?, true)
+
+        true ->
+          true
+      end
+
+    enable_tools? =
+      cond do
+        Keyword.has_key?(opts, :enable_tools) ->
+          Keyword.get(opts, :enable_tools)
+
+        Enum.any?(directives.skill_directives, &(&1.tier == :read_only)) ->
+          true
+
+        is_map(routing_gates) and directives.repo_mentions == [] ->
+          Map.get(routing_gates, :enable_tools?, true)
+
+        true ->
+          true
+      end
+
+    include_workspace_docs? =
+      is_map(routing_gates) and Map.get(routing_gates, :include_workspace_docs?, false)
+
+    context =
+      Compaction.assemble_context(
+        thread,
+        prompt,
+        directives,
+        Keyword.put(opts, :include_rag, include_rag?)
+      )
+
+    system_prompt =
+      build_system_prompt(
+        workspace,
+        thread,
+        context,
+        directives,
+        summoned_alias,
+        include_workspace_docs?
+      )
+
     messages = build_llm_messages(system_prompt, context, prompt)
 
     tools =
-      if Models.supports_tools?(target_model) and Keyword.get(opts, :enable_tools, true) do
+      if Models.supports_tools?(target_model) and enable_tools? do
         Toolbox.conversation_tool_definitions()
       else
         []
@@ -175,7 +223,14 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
   defp decode_args(%{} = map), do: map
   defp decode_args(_), do: %{}
 
-  defp build_system_prompt(workspace, thread, context, directives, summoned_alias) do
+  defp build_system_prompt(
+         workspace,
+         thread,
+         context,
+         directives,
+         summoned_alias,
+         include_workspace_docs?
+       ) do
     role_intro =
       if is_binary(summoned_alias) and summoned_alias != "" do
         "You were summoned via @#{summoned_alias} for a one-off second opinion inside ##{thread.slug} in workspace \"#{workspace.name}\". Give a direct, independent, concrete perspective; your reply will be folded into the thread context."
@@ -230,7 +285,42 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
           "## Referenced Channels\n" <> blocks
       end
 
-    [role_intro, repos_line, skill_section, summary_section, recalled_section, refs_section]
+    docs_section =
+      if include_workspace_docs? do
+        parts =
+          [
+            case WorkspaceDocs.read_todo(workspace) do
+              text when is_binary(text) and text != "" ->
+                "### Workspace todo.md\n" <> String.slice(String.trim(text), 0, 2_000)
+
+              _ ->
+                nil
+            end,
+            case WorkspaceDocs.read_containerfile(workspace) do
+              {:ok, text} when is_binary(text) and text != "" ->
+                "### Workspace Containerfile\n```dockerfile\n" <>
+                  String.slice(String.trim(text), 0, 1_500) <> "\n```"
+
+              _ ->
+                nil
+            end
+          ]
+          |> Enum.reject(&is_nil/1)
+
+        if parts != [], do: "## Workspace Documents\n\n" <> Enum.join(parts, "\n\n"), else: ""
+      else
+        ""
+      end
+
+    [
+      role_intro,
+      repos_line,
+      skill_section,
+      docs_section,
+      summary_section,
+      recalled_section,
+      refs_section
+    ]
     |> Enum.reject(&(&1 == ""))
     |> Enum.join("\n\n")
   end

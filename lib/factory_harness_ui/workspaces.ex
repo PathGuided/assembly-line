@@ -98,12 +98,14 @@ defmodule FactoryHarnessUi.Workspaces do
   def effective_vision_model(_), do: Models.default_vision_model()
 
   @spec effective_judgement_model(Workspace.t() | nil) :: String.t()
-  def effective_judgement_model(%Workspace{default_judgement: model}) when is_binary(model) do
+  def effective_judgement_model(%Workspace{default_judgement: model} = workspace)
+      when is_binary(model) do
     trimmed = String.trim(model)
-    if trimmed == "", do: Models.default_judgement_model(), else: trimmed
+    if trimmed == "", do: effective_decision_model(workspace), else: trimmed
   end
 
-  def effective_judgement_model(_), do: Models.default_judgement_model()
+  def effective_judgement_model(%Workspace{} = workspace), do: effective_decision_model(workspace)
+  def effective_judgement_model(_), do: Models.default_decision_model()
 
   def create_workspace(attrs) do
     %Workspace{}

@@ -35,7 +35,7 @@ defmodule FactoryHarnessUi.ModelsPageFixesTest do
   describe "Curated ModelRecommendations manifest & periodic pull" do
     test "loads current Dec 2026 defaults from bundled priv/model_recommendations.json" do
       manifest = ModelRecommendations.bundled()
-      assert manifest.version == 1
+      assert manifest.version == 2
       assert manifest.updated_at >= "2026-12-31"
       assert Models.default_vision_model() == "google/gemini-3.8-flash"
 
@@ -84,6 +84,78 @@ defmodule FactoryHarnessUi.ModelsPageFixesTest do
       # Invalid payload returns error and leaves current intact
       assert {:error, :invalid_manifest} =
                ModelRecommendations.sync(state_dir, payload: %{"version" => 999})
+    end
+  end
+
+  # mix test --only decision_routing test/factory_harness_ui/models_page_fixes_test.exs
+  describe "Decision model compatibility" do
+    @describetag :decision_routing
+
+    test "a legacy chat default still uses chat completions", %{state_dir: state_dir} do
+      legacy =
+        ModelRecommendations.bundled_path()
+        |> File.read!()
+        |> Jason.decode!()
+        |> Map.put("version", 1)
+        |> Map.put("updated_at", "2027-01-01")
+        |> Map.delete("recommended_decision_models")
+        |> put_in(["role_defaults", "decision"], "tencent/hy4.1-flash")
+
+      assert {:ok, _} = ModelRecommendations.sync(state_dir, payload: legacy)
+      assert Models.default_decision_model() == "tencent/hy4.1-flash"
+      refute Models.decision_model?(Models.default_decision_model())
+    end
+
+    test "each catalog feed retains its last good models independently" do
+      chat = %{key: "vendor/chat", capabilities: %{decisions: false}}
+      decision = %{key: "vendor/router", capabilities: %{decisions: true}}
+      previous = [chat, decision]
+      next_chat = %{chat | key: "vendor/new-chat"}
+      next_decision = %{decision | key: "vendor/new-router"}
+
+      assert ModelCatalog.merge_openrouter_feeds(previous, {:error, :timeout}, {:ok, [next_decision]}) ==
+               [chat, next_decision]
+
+      assert ModelCatalog.merge_openrouter_feeds(previous, {:ok, [next_chat]}, {:ok, []}) ==
+               [next_chat, decision]
+    end
+
+    test "decision models cannot become chat defaults or summons", %{workspace: workspace} do
+      alias FactoryHarnessUi.Toolbox
+
+      key = "vendor/gemini-9-routing"
+      model = %{key: key, id: key, capabilities: %{decisions: true}}
+      catalog = %{remote: %{openrouter: [model]}}
+      preferred = ["liquid/d1.3", key, "google/gemini-3.8-flash"]
+      opts = [model_catalog: catalog, preferred_models: preferred, threads: []]
+
+      assert {:ok, _} = Workspaces.set_role_default(workspace, :decision, %{model: "liquid/d1.3"})
+      assert {:error, _} = Workspaces.set_role_default(workspace, :conversation, %{model: "liquid/d1.3"})
+      assert {:error, _} = FactoryHarnessUi.PlannerSelection.planner_workhorse_value("liquid/d1.3")
+      refute Models.harness_supported?("pi:openrouter/" <> key, catalog)
+      refute ModelComponents.availability(:conversation, key, catalog).available?
+      assert {:ok, "google/gemini-3.8-flash"} = Models.resolve_alias("gemini", preferred, catalog)
+
+      assert [%{id: "google/gemini-3.8-flash"}] = Toolbox.autocomplete_catalog(workspace, opts).models
+      meta = %{"entities" => [%{"entity" => "model", "id" => "liquid/d1.3"}]}
+      assert Toolbox.parse_composer_directives("hello", meta, workspace, opts).target_model_override == nil
+    end
+
+    test "an unscored action choice cannot trigger a proposal", %{workspace: workspace} do
+      answers = %{
+        "stay_quiet" => %{"noul" => 0.01},
+        "propose_action" => %{"noul" => 0.99},
+        "run_planner" => %{"noul" => 0.01},
+        "action_kind" => %{"type" => "choice", "choice" => "create_spec"}
+      }
+
+      assert {:ok, {:reply, _}, _} =
+               FactoryHarnessUi.Runtime.DecisionRouter.classify_decisions_answers(
+                 answers,
+                 "Create a spec for billing",
+                 %{repo_mentions: []},
+                 workspace
+               )
     end
   end
 
@@ -376,17 +448,203 @@ defmodule FactoryHarnessUi.ModelsPageFixesTest do
     end
   end
 
-  describe "/models scrolling layout and provider filter chips" do
-    test "renders min-h-0 flex scroll chain and dynamic provider filter chips", %{
+  describe "/models scrolling layout, system roles disclosure, and Decision models" do
+    test "renders min-h-0 flex scroll chain, dynamic provider filter chips, and Decision chip", %{
       conn: conn,
       workspace: workspace
     } do
-      {:ok, _view, html} = live(conn, ~p"/models?workspace_id=#{workspace.id}")
+      {:ok, view, html} = live(conn, ~p"/models?workspace_id=#{workspace.id}")
 
       assert html =~ ~r/<main[^>]*min-h-0[^>]*overflow-hidden/
       assert html =~ ~s(id="models-page-scroll")
       assert html =~ "Recommendations #{ModelRecommendations.current().updated_at}"
       assert html =~ "SubQ ("
+      assert html =~ "Decision"
+
+      # Clicking dynamic provider chip and Decision chip updates filter cleanly
+      subq_html = render_click(view, "models_filter", %{"filter" => "subq"})
+      assert subq_html =~ "SubQ Savant 1.5"
+
+      dec_html = render_click(view, "models_filter", %{"filter" => "decisions"})
+      assert dec_html =~ ~s(phx-value-filter="decisions")
+    end
+
+    test "System & background roles disclosure stays open across :clock_tick and defaults to liquid/d1.3",
+         %{conn: conn, workspace: workspace} do
+      assert Models.default_decision_model() == "liquid/d1.3"
+      assert Models.decision_model?("liquid/d1.3")
+      refute Models.harness_supported?("liquid/d1.3")
+
+      {:ok, view, html} = live(conn, ~p"/models?workspace_id=#{workspace.id}")
+      refute html =~ ~s(id="models-system-roles-panel")
+
+      expanded = view |> element("#models-system-roles-toggle") |> render_click()
+      assert expanded =~ ~s(id="models-system-roles-panel")
+      assert expanded =~ "liquid/d1.3"
+      assert expanded =~ "Decision API"
+      refute expanded =~ "Verification &amp; eval scoring"
+
+      # Simulate the 1-second :clock_tick timer firing while expanded
+      send(view.pid, :clock_tick)
+      after_tick = render(view)
+      assert after_tick =~ ~s(id="models-system-roles-panel")
+
+      # Selecting a non-decision chat model for Decision shows a clear caution hint
+      {:ok, _} = Workspaces.set_role_default(workspace, :decision, %{model: "tencent/hy4.1-flash"})
+      send(view.pid, {:workspace_updated, workspace.id})
+      caution_html = render(view)
+      assert caution_html =~ "not a dedicated Decision model"
+    end
+
+    test "DecisionRouter calibrated thresholds only silence or propose when clearly confident", %{
+      workspace: workspace
+    } do
+      directives = %{
+        model_mentions: [],
+        person_mentions: [],
+        repo_mentions: [],
+        skill_directives: [],
+        thread_mentions: [],
+        target_model_override: nil,
+        requires_retrieval_prepass?: false
+      }
+
+      # Ambiguous stay_quiet (0.55 < 0.7) safely replies rather than staying silent
+      ambiguous = %{
+        "stay_quiet" => %{"type" => "noul", "noul" => 0.55},
+        "propose_action" => %{"type" => "noul", "noul" => 0.1},
+        "run_planner" => %{"type" => "noul", "noul" => 0.1},
+        "action_kind" => %{"type" => "choice", "choice" => "none", "confidence" => 0.9}
+      }
+
+      assert {:ok, {:reply, _}, _} =
+               FactoryHarnessUi.Runtime.DecisionRouter.classify_decisions_answers(
+                 ambiguous,
+                 "maybe we should check logs",
+                 directives,
+                 workspace
+               )
+
+      # High-confidence plan gate routes to :plan
+      plan_answers = %{
+        "stay_quiet" => %{"type" => "noul", "noul" => 0.02},
+        "propose_action" => %{"type" => "noul", "noul" => 0.1},
+        "run_planner" => %{"type" => "noul", "noul" => 0.88},
+        "action_kind" => %{"type" => "choice", "choice" => "none", "confidence" => 0.95}
+      }
+
+      assert {:ok, {:plan, %{confidence: 0.88}}, _} =
+               FactoryHarnessUi.Runtime.DecisionRouter.classify_decisions_answers(
+                 plan_answers,
+                 "revise the current spec to cover edge cases",
+                 directives,
+                 workspace
+               )
+
+      # Thread-type guard: start_run is proposed in a spec thread, never in #general
+      start_run_answers = %{
+        "stay_quiet" => %{"type" => "noul", "noul" => 0.05},
+        "propose_action" => %{"type" => "noul", "noul" => 0.96},
+        "run_planner" => %{"type" => "noul", "noul" => 0.02},
+        "action_kind" => %{"type" => "choice", "choice" => "start_run", "confidence" => 0.98},
+        "needs_code_search" => %{"type" => "noul", "noul" => 0.04},
+        "needs_workspace_docs" => %{"type" => "noul", "noul" => 0.01},
+        "needs_thread_history" => %{"type" => "noul", "noul" => 0.1}
+      }
+
+      spec_thread = %{slug: "oauth-pkce", thread_type: "spec"}
+      general_thread = %{slug: "general", thread_type: "general"}
+
+      assert {:ok, {:propose_action, %{kind: "start_run"}}, _} =
+               FactoryHarnessUi.Runtime.DecisionRouter.classify_decisions_answers(
+                 start_run_answers,
+                 "kick off the build run",
+                 directives,
+                 workspace,
+                 spec_thread
+               )
+
+      assert {:ok, {:reply, _}, _} =
+               FactoryHarnessUi.Runtime.DecisionRouter.classify_decisions_answers(
+                 start_run_answers,
+                 "kick off the build run",
+                 directives,
+                 workspace,
+                 general_thread
+               )
+    end
+
+    test "ConversationRunner honors DecisionRouter context & tool gates and archive_thread proposal executes only on click",
+         %{conn: conn, workspace: workspace, tmp: tmp} do
+      creds_file = Path.join(tmp, "conv_creds.json")
+
+      cred_opts = [
+        credential_store: {:local_file, creds_file},
+        pi_auth_path: nil,
+        pi_models_path: nil,
+        get_env: fn _ -> nil end
+      ]
+
+      {:ok, :local_file} = Credentials.put_key(:openrouter, "sk-or-test-9999", cred_opts)
+
+      ws_doc_dir = FactoryHarnessUi.WorkspaceDocs.workspace_dir(workspace)
+      on_exit(fn -> File.rm_rf(ws_doc_dir) end)
+      {:ok, _} = FactoryHarnessUi.WorkspaceDocs.write_todo(workspace, "# Todo\n\n- [ ] Ship D1.3 routing\n")
+
+      {:ok, thread} =
+        FactoryHarnessUi.Threads.create_thread(workspace, %{
+          title: "Decision Routing Spec",
+          repo_path: hd(workspace.repo_paths),
+          thread_type: "spec"
+        })
+
+      test_pid = self()
+
+      http_fun = fn _url, _headers, payload, _opts ->
+        send(test_pid, {:conv_payload, payload})
+        {:ok, 200, %{"choices" => [%{"message" => %{"content" => "Found it in todo.md"}}]}}
+      end
+
+      gates = %{enable_tools?: false, include_workspace_docs?: true, include_rag?: false}
+
+      assert {:ok, _msg} =
+               FactoryHarnessUi.Runtime.ConversationRunner.run_turn(
+                 thread,
+                 "What is in our todo.md?",
+                 Keyword.merge(cred_opts,
+                   workspace: workspace,
+                   routing_gates: gates,
+                   http_fun: http_fun,
+                   auto_compact: false
+                 )
+               )
+
+      assert_received {:conv_payload, payload}
+      refute Map.has_key?(payload, "tools")
+      system_msg = hd(payload["messages"])["content"]
+      assert system_msg =~ "Ship D1.3 routing"
+
+      # Proposal-only archive_thread card only archives when explicitly accepted
+      {:ok, prop} =
+        FactoryHarnessUi.Threads.create_message(thread, %{
+          role: "system",
+          author: "Decision Router",
+          kind: "action_proposal",
+          body: "Archive channel",
+          metadata: %{
+            "kind" => "archive_thread",
+            "title" => "Archive channel",
+            "summary" => "PR merged",
+            "proposal_status" => "pending"
+          }
+        })
+
+      {:ok, view, html} = live(conn, ~p"/workspaces/#{workspace.id}/threads/#{thread.id}")
+      assert html =~ "Archive channel"
+      assert is_nil(FactoryHarnessUi.Threads.get_thread!(thread.id).archived_at)
+
+      render_click(view, "accept_action_proposal", %{"id" => to_string(prop.id)})
+      assert FactoryHarnessUi.Threads.get_thread!(thread.id).archived_at != nil
     end
   end
 

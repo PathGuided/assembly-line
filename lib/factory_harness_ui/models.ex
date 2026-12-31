@@ -63,6 +63,13 @@ defmodule FactoryHarnessUi.Models do
   def starter_preferred_models, do: ModelRecommendations.current().starter_preferred
 
   @doc """
+  Returns the curated recommended System One decision models (used via
+  OpenRouter's Decisions API for fast routing and structured judgments).
+  """
+  @spec recommended_decision_models() :: [String.t()]
+  def recommended_decision_models, do: ModelRecommendations.current().recommended_decision_models
+
+  @doc """
   Returns the default fast, low-cost General / Utility model ID used for
   one-shot background tasks such as handoff synthesis and PR copy drafting.
   """
@@ -143,9 +150,14 @@ defmodule FactoryHarnessUi.Models do
   def family(_), do: nil
 
   @doc """
-  Returns capability flags (`vision`, `tools`, `structured_output`) for a model key.
+  Returns capability flags (`vision`, `tools`, `structured_output`, `decisions`) for a model key.
   """
-  @spec capabilities(term(), map() | nil) :: %{vision: boolean(), tools: boolean(), structured_output: boolean()}
+  @spec capabilities(term(), map() | nil) :: %{
+          vision: boolean(),
+          tools: boolean(),
+          structured_output: boolean(),
+          decisions: boolean()
+        }
   def capabilities(id, catalog \\ nil)
 
   def capabilities(id, catalog) when is_binary(id) do
@@ -153,13 +165,14 @@ defmodule FactoryHarnessUi.Models do
 
     cond do
       entry = find(trimmed) ->
-        entry.capabilities
+        Map.put_new(entry.capabilities, :decisions, false)
 
       remote = lookup_remote(trimmed, catalog) ->
-        remote.capabilities
+        Map.put_new(remote.capabilities, :decisions, decision_model_slug?(trimmed))
 
       true ->
         lower = String.downcase(trimmed)
+        decisions? = decision_model_slug?(trimmed)
 
         %{
           vision:
@@ -169,27 +182,65 @@ defmodule FactoryHarnessUi.Models do
               "claude-haiku",
               "claude-3",
               "claude-4",
+              "claude-5",
               "gemini",
               "gpt-4o",
               "gpt-5",
               "gpt-6",
+              "liquid/d1",
+              "subq-snap",
+              "typesafe/jev",
               "vision",
               "-vl",
               "pixtral"
             ]),
-          tools: true,
-          structured_output: true
+          tools: not decisions?,
+          structured_output: not decisions?,
+          decisions: decisions?
         }
     end
   end
 
-  def capabilities(_, _), do: %{vision: false, tools: false, structured_output: false}
+  def capabilities(_, _),
+    do: %{vision: false, tools: false, structured_output: false, decisions: false}
 
   @spec supports_vision?(term(), map() | nil) :: boolean()
   def supports_vision?(id, catalog \\ nil), do: capabilities(id, catalog).vision == true
 
   @spec supports_tools?(term(), map() | nil) :: boolean()
   def supports_tools?(id, catalog \\ nil), do: capabilities(id, catalog).tools == true
+
+  @doc """
+  Returns true when `id` is a dedicated System One decision model served via
+  OpenRouter's Decisions API (`POST /api/v1/decisions`).
+  """
+  @spec decision_model?(term(), map() | nil) :: boolean()
+  def decision_model?(id, catalog \\ nil)
+
+  def decision_model?(id, catalog) when is_binary(id) do
+    trimmed = normalize_id(id)
+
+    trimmed != "" and
+      (trimmed in recommended_decision_models() or
+         decision_model_slug?(trimmed) or
+         Enum.any?(FactoryHarnessUi.ModelCatalog.openrouter_models(catalog || []), fn model ->
+           model.key == trimmed and get_in(model, [:capabilities, :decisions]) == true
+         end))
+  end
+
+  def decision_model?(_, _), do: false
+
+  @doc false
+  def decision_model_slug?(id) when is_binary(id) do
+    lower = id |> normalize_id() |> String.downcase()
+
+    Regex.match?(
+      ~r{^(?:~)?(?:liquid/d1|subquadratic/subq-snap|typesafe/jev-|google/gemini-decision|openai/gpt-[^/]+-decisions|perplexity/.*decider|cloudflare/clef|cloudflare/clairic|microsoft/microsoft-decision|upstage/solar-decide|nvidia/.*-decision|celeris/.*-decision|parallel/decisions|nace-ai/drex|scaledown/classify|morph/prism|morph/reflex|levanto/sage|heygen/heygen-decision|antdigital/.*-decision)},
+      lower
+    )
+  end
+
+  def decision_model_slug?(_), do: false
 
   @doc """
   Resolves a short `@alias` (like `"opus"`, `"astra"`, `"neon"`, `"deepseek"`) to the
@@ -205,6 +256,7 @@ defmodule FactoryHarnessUi.Models do
     candidates =
       (preferred_models || [])
       |> Enum.filter(&(family(&1) == target_family or String.downcase(&1) == clean))
+      |> Enum.reject(&decision_model?(&1, catalog))
       |> sort_latest_keys()
 
     case candidates do
@@ -214,16 +266,19 @@ defmodule FactoryHarnessUi.Models do
       [] ->
         remote_keys = all_remote_keys(catalog)
 
-        curated_remote =
+        starters =
           starter_preferred_models()
-          |> Enum.filter(&(family(&1) == target_family and &1 in remote_keys))
-          |> List.first()
+          |> Enum.filter(&(family(&1) == target_family))
+          |> Enum.reject(&decision_model?(&1, catalog))
+
+        curated_remote = Enum.find(starters, &(&1 in remote_keys))
 
         remote_match =
           curated_remote ||
             remote_keys
             |> Enum.reject(&variant_key?/1)
             |> Enum.filter(&(family(&1) == target_family))
+            |> Enum.reject(&decision_model?(&1, catalog))
             |> sort_latest_keys()
             |> List.first()
 
@@ -232,8 +287,7 @@ defmodule FactoryHarnessUi.Models do
             {:ok, key}
 
           nil ->
-            starter_preferred_models()
-            |> Enum.filter(&(family(&1) == target_family))
+            starters
             |> sort_latest_keys()
             |> case do
               [starter | _] -> {:ok, starter}
@@ -336,7 +390,7 @@ defmodule FactoryHarnessUi.Models do
 
   # The harness currently has only an OpenRouter transport. Keep direct models
   # in the catalog so saved selections remain recognizable.
-  def harness_supported?(model) do
+  def harness_supported?(model, catalog \\ nil) do
     case find(model) do
       nil ->
         cond do
@@ -347,6 +401,9 @@ defmodule FactoryHarnessUi.Models do
             false
 
           direct_provider_key?(normalize_id(model)) ->
+            false
+
+          decision_model?(model, catalog) ->
             false
 
           true ->

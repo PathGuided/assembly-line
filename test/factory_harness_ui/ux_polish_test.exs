@@ -60,8 +60,9 @@ defmodule FactoryHarnessUi.UxPolishTest do
     } do
       {:ok, _} = Workspaces.update_workspace(ws, %{default_vision: "deepseek/deepseek-chat-v3"})
 
-      {:ok, _view, html} = live(conn, ~p"/models?workspace_id=#{ws.id}")
-      assert html =~ "not marked Vision-capable"
+      {:ok, view, _html} = live(conn, ~p"/models?workspace_id=#{ws.id}")
+      expanded = view |> element("#models-system-roles-toggle") |> render_click()
+      assert expanded =~ "not marked Vision-capable"
     end
 
     test "workspace rail surfaces freshness badge when alerts exist", %{workspace: ws} do

@@ -1,0 +1,127 @@
+[
+  {
+    "id": "quiet_teammate_pr",
+    "thread_type": "general",
+    "slug": "general",
+    "message": "Hey Alex, can you review my PR after lunch?",
+    "expect": "stay_quiet"
+  },
+  {
+    "id": "quiet_afk_fyi",
+    "thread_type": "spec",
+    "slug": "oauth-pkce",
+    "message": "FYI stepping away for 30 minutes, back soon.",
+    "expect": "stay_quiet"
+  },
+  {
+    "id": "reply_simple_conceptual",
+    "thread_type": "general",
+    "slug": "general",
+    "message": "What is the tradeoff between PKCE S256 and plain code challenges?",
+    "expect": "reply",
+    "expect_gates": {"enable_tools?": false, "include_workspace_docs?": false}
+  },
+  {
+    "id": "reply_code_search",
+    "thread_type": "spec",
+    "slug": "oauth-pkce",
+    "message": "Where in assembly-line do we validate OpenRouter API keys and store them?",
+    "expect": "reply",
+    "expect_gates": {"enable_tools?": true}
+  },
+  {
+    "id": "reply_workspace_docs_question",
+    "thread_type": "general",
+    "slug": "general",
+    "message": "What items are currently open in our workspace todo.md?",
+    "expect": "reply",
+    "expect_gates": {"include_workspace_docs?": true}
+  },
+  {
+    "id": "reply_containerfile_question",
+    "thread_type": "general",
+    "slug": "general",
+    "message": "Which base image and packages are in our Containerfile right now?",
+    "expect": "reply",
+    "expect_gates": {"include_workspace_docs?": true}
+  },
+  {
+    "id": "reply_thread_history",
+    "thread_type": "spec",
+    "slug": "oauth-pkce",
+    "message": "What did we decide earlier in this thread about refresh token rotation?",
+    "expect": "reply",
+    "expect_gates": {"include_rag?": true}
+  },
+  {
+    "id": "propose_create_spec",
+    "thread_type": "general",
+    "slug": "general",
+    "message": "Let's create a spec for adding webhook idempotency keys to billing-api.",
+    "expect": "propose_action",
+    "expect_kind": "create_spec"
+  },
+  {
+    "id": "propose_create_design",
+    "thread_type": "general",
+    "slug": "general",
+    "message": "Create a design thread for the new mobile onboarding flow.",
+    "expect": "propose_action",
+    "expect_kind": "create_design"
+  },
+  {
+    "id": "propose_create_epic",
+    "thread_type": "general",
+    "slug": "general",
+    "message": "Start an epic for migrating all background jobs to Oban.",
+    "expect": "propose_action",
+    "expect_kind": "create_epic"
+  },
+  {
+    "id": "propose_edit_todo",
+    "thread_type": "general",
+    "slug": "general",
+    "message": "Add 'benchmark liquid/d1.3 latency' to our workspace todo.md.",
+    "expect": "propose_action",
+    "expect_kind": "edit_todo"
+  },
+  {
+    "id": "propose_edit_containerfile",
+    "thread_type": "general",
+    "slug": "general",
+    "message": "Update the workspace Containerfile to install ripgrep and jq.",
+    "expect": "propose_action",
+    "expect_kind": "edit_containerfile"
+  },
+  {
+    "id": "propose_start_run",
+    "thread_type": "spec",
+    "slug": "oauth-pkce",
+    "message": "The spec looks ready — let's kick off the build run now.",
+    "expect": "propose_action",
+    "expect_kind": "start_run"
+  },
+  {
+    "id": "propose_run_verification",
+    "thread_type": "spec",
+    "slug": "oauth-pkce",
+    "message": "Go ahead and run verification gates on the finished build.",
+    "expect": "propose_action",
+    "expect_kind": "run_verification"
+  },
+  {
+    "id": "propose_archive_thread",
+    "thread_type": "spec",
+    "slug": "oauth-pkce",
+    "message": "This PR is merged and shipped, let's archive this channel.",
+    "expect": "propose_action",
+    "expect_kind": "archive_thread"
+  },
+  {
+    "id": "plan_revise_spec",
+    "thread_type": "spec",
+    "slug": "oauth-pkce",
+    "message": "Please run the planner to revise spec.md with edge-case tests for expired PKCE verifiers.",
+    "expect": "plan"
+  }
+]

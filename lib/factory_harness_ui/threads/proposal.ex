@@ -4,7 +4,7 @@ defmodule FactoryHarnessUi.Threads.Proposal do
   alias FactoryHarnessUi.Sync.DocBridge
   alias FactoryHarnessUi.Threads.{Message, Thread}
 
-  @supported_kinds ~w(create_design create_spec create_epic edit_todo edit_containerfile)
+  @supported_kinds ~w(create_design create_spec create_epic edit_todo edit_containerfile start_run run_verification archive_thread)
 
   def pending(%Thread{} = thread, id) do
     with true <- DocBridge.writable?(Workspaces.get_workspace(thread.workspace_id)),
@@ -39,6 +39,30 @@ defmodule FactoryHarnessUi.Threads.Proposal do
           instruction = present(meta["summary"]) || present(meta["title"])
           stage_document(thread, id, workspace, meta, instruction)
 
+        "archive_thread" ->
+          transact(thread, id, fn msg ->
+            with true <- msg.metadata == meta,
+                 {:ok, archived} <- Threads.archive_thread(thread),
+                 {:ok, _} <- update(msg, %{"proposal_status" => "accepted"}) do
+              {:ok, %{kind: :archive_thread, thread: archived, title: archived.title}}
+            else
+              false -> {:error, :invalid_proposal}
+              error -> error
+            end
+          end)
+
+        kind when kind in ["start_run", "run_verification"] ->
+          transact(thread, id, fn msg ->
+            with true <- msg.metadata == meta,
+                 true <- thread.thread_type == "spec",
+                 {:ok, claim} <- update(msg, %{"proposal_status" => "dispatching"}) do
+              {:ok, %{kind: String.to_existing_atom(kind), claim: claim}}
+            else
+              false -> {:error, :invalid_proposal}
+              error -> error
+            end
+          end)
+
         kind ->
           transact(thread, id, fn msg ->
             attrs = Map.put(attrs, "source_thread_id", thread.id)
@@ -56,6 +80,15 @@ defmodule FactoryHarnessUi.Threads.Proposal do
     else
       _ -> {:error, :invalid_proposal}
     end
+  end
+
+  # Claim under the write lock, then let the runtime use its own database connection.
+  def finish_dispatch(%Message{} = claim, :error),
+    do: update(claim, %{"proposal_status" => "pending"})
+
+  def finish_dispatch(%Message{} = claim, action)
+      when action in [:start_run, :plan_verification, :run_verification] do
+    update(claim, %{"proposal_status" => "accepted", "started_action" => Atom.to_string(action)})
   end
 
   defp stage_document(_, _, _, _, nil), do: {:error, :invalid_proposal}

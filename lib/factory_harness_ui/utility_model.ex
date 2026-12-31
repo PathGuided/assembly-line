@@ -27,6 +27,7 @@ defmodule FactoryHarnessUi.UtilityModel do
   alias FactoryHarnessUi.Workspaces.Workspace
 
   @openrouter_endpoint "https://openrouter.ai/api/v1/chat/completions"
+  @openrouter_decisions_endpoint "https://openrouter.ai/api/v1/decisions"
   @opencode_go_endpoint "https://opencode.ai/inference/go/openai/v1/chat/completions"
   @deepseek_endpoint "https://api.deepseek.com/chat/completions"
   @subq_endpoint "https://api.subq.ai/v1/chat/completions"
@@ -91,6 +92,84 @@ defmodule FactoryHarnessUi.UtilityModel do
       request_completion(route, reasoning, system_prompt, user_prompt, Keyword.put(opts, :raw_message, true))
     end
   end
+
+  @doc """
+  Executes a single-shot typed judgment request against OpenRouter's Decisions
+  API (`POST /api/v1/decisions`) using a System One decision model (such as
+  `liquid/d1.3`, `subquadratic/subq-snap-1.3`, or `typesafe/jev-1.16`).
+
+  Returns `{:ok, %{answers: map(), model: String.t()}}` or `{:error, reason}`.
+  """
+  @spec decide(Workspace.t() | String.t() | nil, String.t() | map() | list(), map(), keyword()) ::
+          {:ok, %{answers: map(), model: String.t()}} | {:error, term()}
+  def decide(workspace_or_model, state_payload, questions, opts \\ [])
+      when is_map(questions) and map_size(questions) > 0 do
+    model =
+      non_blank_or_nil(Keyword.get(opts, :model)) ||
+        case workspace_or_model do
+          %Workspace{} = ws -> Workspaces.effective_decision_model(ws)
+          m when is_binary(m) -> non_blank_or_nil(m) || Models.default_decision_model()
+          _ -> Models.default_decision_model()
+        end
+
+    with :ok <- Policy.permit_model_use(workspace_or_model),
+         {:ok, route} <- resolve_route(model, opts),
+         :openrouter <- route.provider do
+      request_decisions(route, state_payload, questions, opts)
+    else
+      {:error, _} = err -> err
+      _ -> {:error, :unsupported_model}
+    end
+  end
+
+  defp request_decisions(route, state_payload, questions, opts) do
+    case lookup_key(:openrouter, opts) do
+      :error ->
+        {:error, {:missing_api_key, :openrouter}}
+
+      {:ok, api_key, _source} ->
+        pattern = :binary.compile_pattern(api_key)
+
+        payload = %{
+          "model" => route.api_model,
+          "state" => state_payload,
+          "questions" => questions
+        }
+
+        headers = build_headers(route, api_key, opts)
+        timeout_ms = Keyword.get(opts, :timeout_ms, @default_timeout_ms)
+        req_opts = [timeout_ms: timeout_ms, provider: :openrouter, endpoint: :decisions]
+
+        case perform_http(@openrouter_decisions_endpoint, headers, payload, req_opts, opts) do
+          {:ok, status, resp_body} when status in 200..299 ->
+            case extract_decision_answers(resp_body) do
+              {:ok, answers} -> {:ok, %{answers: answers, model: route.api_model}}
+              {:error, reason} -> {:error, reason}
+            end
+
+          {:ok, status, resp_body} ->
+            detail =
+              extract_error_detail(resp_body) |> redact_secret(pattern) |> truncate_bytes(300)
+
+            {:error, {:http_error, status, detail}}
+
+          {:error, reason} ->
+            {:error, {:request_failed, redact_secret(format_reason(reason), pattern)}}
+        end
+    end
+  end
+
+  defp extract_decision_answers(body) when is_binary(body) do
+    case Jason.decode(body) do
+      {:ok, %{} = decoded} -> extract_decision_answers(decoded)
+      _ -> {:error, :invalid_response}
+    end
+  end
+
+  defp extract_decision_answers(%{"answers" => %{} = answers}) when map_size(answers) > 0,
+    do: {:ok, answers}
+
+  defp extract_decision_answers(_), do: {:error, :invalid_response}
 
   @doc "The provider that would receive an explicit utility request."
   def provider_for(model) do

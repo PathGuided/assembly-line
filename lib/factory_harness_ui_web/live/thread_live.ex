@@ -236,6 +236,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:preferred_models, ModelPreferences.list())
       |> assign(:models_search, "")
       |> assign(:models_filter, "all")
+      |> assign(:models_system_roles_open?, false)
       |> assign(:open_role, nil)
       |> assign(:control_view, "preferred")
       |> assign(:control_search, "")
@@ -830,6 +831,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 credential_statuses={@credential_statuses}
                 search={@models_search}
                 models_filter={@models_filter}
+                system_roles_open?={@models_system_roles_open?}
                 primary_cta={@primary_cta}
                 planner_other_open?={@planner_other_open?}
                 planner_other_value={@planner_other_value}
@@ -2451,7 +2453,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         all_params["workhorse_model"] || params["workhorse_model"] ||
           socket.assigns.planner_other_value
 
-      case PlannerSelection.workhorse_value(typed) do
+      case PlannerSelection.planner_workhorse_value(typed) do
         {:ok, stored} ->
           attrs = new_thread_attrs(ws, title, params, stored)
           create_thread_from_attrs(socket, ws, attrs, prompt, mode, params)
@@ -2863,9 +2865,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply, assign(socket, :models_search, "")}
   end
 
-  def handle_event("models_filter", %{"filter" => filter}, socket)
-      when filter in ~w(all preferred premium workhorse vision openrouter opencode_go cli) do
-    {:noreply, assign(socket, :models_filter, filter)}
+  def handle_event("toggle_models_system_roles", _params, socket) do
+    {:noreply, assign(socket, :models_system_roles_open?, not socket.assigns.models_system_roles_open?)}
+  end
+
+  def handle_event("models_filter", %{"filter" => filter}, socket) when is_binary(filter) do
+    trimmed = String.trim(filter)
+
+    if trimmed in ~w(all preferred premium workhorse vision decisions openrouter opencode_go cli) or
+         Regex.match?(~r/^[a-z][a-z0-9_-]{0,63}$/, trimmed) do
+      {:noreply, assign(socket, :models_filter, trimmed)}
+    else
+      {:noreply, socket}
+    end
   end
 
   def handle_event("models_filter", _params, socket), do: {:noreply, socket}
@@ -3258,7 +3270,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         true -> socket.assigns.planner_other_value
       end
 
-    case PlannerSelection.workhorse_value(typed) do
+    case PlannerSelection.planner_workhorse_value(typed) do
       {:error, message} ->
         {:noreply,
          socket
@@ -3542,7 +3554,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     end
   end
 
-  def handle_event("accept_action_proposal", %{"id" => id}, socket) do
+  def handle_event("accept_action_proposal", %{"id" => id} = params, socket) do
     thread = socket.assigns.active_thread
     workspace = socket.assigns.active_workspace
 
@@ -3572,6 +3584,36 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             |> push_patch(to: ~p"/workspaces/#{workspace.id}/environment")
 
           {:noreply, socket}
+
+        %{kind: :archive_thread, thread: archived} ->
+          socket =
+            socket
+            |> assign(:threads, Threads.list_threads(archived.workspace_id))
+            |> assign(
+              :archived_threads,
+              Threads.list_threads(archived.workspace_id, archived: :archived)
+            )
+            |> load_thread_details(archived.id)
+            |> put_flash(:info, "Archived ##{archived.slug}")
+
+          {:noreply, socket}
+
+        %{kind: kind, claim: claim} ->
+          socket = load_thread_details(socket, thread.id)
+
+          {outcome, socket} =
+            case kind do
+              :start_run -> start_run_result(socket, [])
+              :run_verification -> start_proposed_verification(socket, params)
+            end
+
+          case Proposal.finish_dispatch(claim, outcome) do
+            {:ok, _} ->
+              {:noreply, load_thread_details(socket, thread.id)}
+
+            {:error, _} ->
+              {:noreply, put_flash(socket, :error, "Could not update the proposal. Check run status.")}
+          end
 
         _ ->
           socket =
@@ -6119,7 +6161,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   defp apply_chat_decision(socket, thread, msg, {:reply, data}, _) do
-    start_reply(socket, thread, msg, data.directives, [])
+    opts =
+      case Map.get(data, :routing_gates) do
+        %{} = gates -> [routing_gates: gates]
+        _ -> []
+      end
+
+    start_reply(socket, thread, msg, data.directives, opts)
   end
 
   defp apply_chat_decision(socket, _thread, msg, {:stay_quiet, data}, _) do
@@ -6282,18 +6330,53 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       else: socket
   end
 
+  defp start_proposed_verification(%{assigns: assigns} = socket, params) do
+    run = assigns.latest_run
+    plan = run && assigns.verifications_by_run_id[run.id]
+
+    cond do
+      not match?(%{status: "finished"}, run) or assigns.run_active? or
+          assigns.planner_active? or assigns.verification_active? ->
+        {:error, put_flash(socket, :error, "Wait for a finished run and idle verification.")}
+
+      parse_int(params["run_id"]) != run.id or parse_int(params["verification_id"]) != (plan && plan.id) ->
+        {:error, put_flash(socket, :error, "The run or verification plan changed. Review it and retry.")}
+
+      plan && plan.status in ["planning", "running"] ->
+        {:error, put_flash(socket, :error, "Verification is already in progress.")}
+
+      true ->
+        {action, target, notice} =
+          if plan do
+            {:run_verification, plan, "Started local verification"}
+          else
+            {:plan_verification, run, "Started verification planning"}
+          end
+
+        case call_runtime(action, [assigns.active_thread, target]) do
+          {:ok, _} -> {action, put_flash(socket, :info, notice)}
+          {:error, reason} -> {:error, put_flash(socket, :error, format_runtime_error(reason))}
+        end
+    end
+  end
+
   defp do_start_run(socket, opts) do
+    {_outcome, socket} = start_run_result(socket, opts)
+    {:noreply, socket}
+  end
+
+  defp start_run_result(socket, opts) do
     thread = socket.assigns.active_thread
 
     cond do
       is_nil(thread) ->
-        {:noreply, put_flash(socket, :error, "Select a thread first.")}
+        {:error, put_flash(socket, :error, "Select a thread first.")}
 
       not Helpers.spec_thread?(thread) ->
-        {:noreply, put_flash(socket, :error, format_runtime_error(:not_a_spec_thread))}
+        {:error, put_flash(socket, :error, format_runtime_error(:not_a_spec_thread))}
 
       planner_active?(thread) ->
-        {:noreply,
+        {:error,
          put_flash(
            socket,
            :error,
@@ -6301,7 +6384,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
          )}
 
       not SpecFiles.spec_ready?(thread) ->
-        {:noreply,
+        {:error,
          put_flash(
            socket,
            :error,
@@ -6320,13 +6403,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
               |> assign(:composer_mode, :plan)
               |> put_flash(:info, "Factory Harness run started")
 
-            {:noreply, maybe_open_run_thread_url(socket, thread, latest_run_id(socket))}
+            {:start_run, maybe_open_run_thread_url(socket, thread, latest_run_id(socket))}
 
           {:error, :stale_result} ->
-            stale_drawer_action(socket)
+            {:noreply, socket} = stale_drawer_action(socket)
+            {:error, socket}
 
           {:error, reason} ->
-            {:noreply,
+            {:error,
              put_flash(socket, :error, "Could not start run: #{format_runtime_error(reason)}")}
         end
     end

@@ -20,7 +20,8 @@ defmodule FactoryHarnessUi.ModelRecommendations do
   alias FactoryHarnessUi.{Reasoning, RuntimeConfig}
 
   @default_remote_url "https://raw.githubusercontent.com/PathGuided/assembly-line/main/priv/model_recommendations.json"
-  @schema_version 1
+  # Version 1 readers send every routing default to chat completions.
+  @schema_version 2
   @cache_key {__MODULE__, :current}
   @bundled_cache_key {__MODULE__, :bundled}
   @default_timeout_ms 10_000
@@ -37,6 +38,7 @@ defmodule FactoryHarnessUi.ModelRecommendations do
             judgement: String.t(),
             utility: String.t()
           },
+          recommended_decision_models: [String.t()],
           starter_preferred: [String.t()],
           upgrades: %{String.t() => String.t()},
           lineages: %{String.t() => [String.t()]},
@@ -125,7 +127,7 @@ defmodule FactoryHarnessUi.ModelRecommendations do
 
     case read_and_validate_file(cache_path(state_dir), :remote_cache) do
       {:ok, cached} ->
-        if newer_or_equal_date?(cached.updated_at, base.updated_at), do: cached, else: base
+        if strictly_newer_date?(cached.updated_at, base.updated_at), do: cached, else: base
 
       {:error, _} ->
         base
@@ -178,7 +180,7 @@ defmodule FactoryHarnessUi.ModelRecommendations do
          {:ok, manifest} <- validate(raw, :remote_cache) do
       base = newest_local(state_dir)
 
-      if newer_or_equal_date?(manifest.updated_at, base.updated_at) do
+      if strictly_newer_date?(manifest.updated_at, base.updated_at) do
         persist!(state_dir, raw)
         put_current(manifest)
         {:ok, manifest}
@@ -194,21 +196,25 @@ defmodule FactoryHarnessUi.ModelRecommendations do
   Parses and validates a decoded JSON map into the internal manifest shape.
   """
   @spec validate(term(), :bundled | :remote_cache) :: {:ok, manifest()} | {:error, term()}
-  def validate(%{"version" => @schema_version} = raw, source) when source in [:bundled, :remote_cache] do
+  def validate(%{"version" => version} = raw, source)
+      when version in [1, @schema_version] and source in [:bundled, :remote_cache] do
     with {:ok, updated_at} <- validate_date(raw["updated_at"]),
          {:ok, standard} <- validate_standard(raw["standard_workhorses"]),
          {:ok, defaults} <- validate_role_defaults(raw["role_defaults"]),
+         {:ok, decision_models} <-
+           validate_optional_string_list(raw["recommended_decision_models"]),
          {:ok, starter} <- validate_string_list(raw["starter_preferred"], :starter_preferred),
          {:ok, upgrades} <- validate_string_map(raw["upgrades"] || %{}, :upgrades),
          {:ok, lineages} <- validate_lineages(raw["lineages"] || %{}),
          {:ok, fallbacks} <- validate_fallbacks(raw["fallback_replacements"] || %{}) do
       {:ok,
        %{
-         version: @schema_version,
+         version: version,
          updated_at: updated_at,
          source: source,
          standard_workhorses: standard,
          role_defaults: defaults,
+         recommended_decision_models: decision_models,
          starter_preferred: starter,
          upgrades: upgrades,
          lineages: lineages,
@@ -386,12 +392,12 @@ defmodule FactoryHarnessUi.ModelRecommendations do
 
   defp validate_date(_), do: {:error, :invalid_updated_at}
 
-  defp newer_or_equal_date?(candidate, baseline)
+  defp strictly_newer_date?(candidate, baseline)
        when is_binary(candidate) and is_binary(baseline) do
-    candidate >= baseline
+    candidate > baseline
   end
 
-  defp newer_or_equal_date?(_, _), do: false
+  defp strictly_newer_date?(_, _), do: false
 
   defp validate_standard(list) when is_list(list) and list != [] do
     parsed =
@@ -473,6 +479,19 @@ defmodule FactoryHarnessUi.ModelRecommendations do
   end
 
   defp validate_role_defaults(_), do: {:error, :invalid_role_defaults}
+
+  defp validate_optional_string_list(list) when is_list(list) do
+    cleaned =
+      list
+      |> Enum.map(&non_blank/1)
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq()
+
+    {:ok, cleaned}
+  end
+
+  defp validate_optional_string_list(nil), do: {:ok, []}
+  defp validate_optional_string_list(_), do: {:error, :invalid_recommended_decision_models}
 
   defp validate_string_list(list, _field) when is_list(list) and list != [] do
     cleaned =

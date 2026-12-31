@@ -390,9 +390,12 @@ defmodule FactoryHarnessUi.Wave1ModelsRolesHygieneTest do
       assert html =~ "Work role defaults"
       assert html =~ "Conversation"
       assert html =~ "System &amp; background roles"
-      assert html =~ "Decision / Router"
-      assert html =~ "Image analysis"
-      assert html =~ "Judgement"
+
+      expanded = view |> element("#models-system-roles-toggle") |> render_click()
+      assert expanded =~ "Decision API"
+      assert expanded =~ "Image analysis"
+      assert expanded =~ "General / Utility"
+      refute expanded =~ "Verification &amp; eval scoring"
 
       view |> element("button", "Seed starter models") |> render_click()
       assert length(ModelPreferences.list()) >= 5

@@ -190,6 +190,14 @@ defmodule FactoryHarnessUi.PlannerSelection do
   def workhorse_value(_other),
     do: {:error, "Enter a model as vendor/model, for example deepseek/deepseek-chat."}
 
+  def planner_workhorse_value(typed) do
+    with {:ok, stored} <- workhorse_value(typed) do
+      if FactoryHarnessUi.Models.decision_model?(stored),
+        do: {:error, "Decision models are unavailable for the Pi planner."},
+        else: {:ok, stored}
+    end
+  end
+
   defp workhorse_part?(part) do
     part != "" and
       not String.starts_with?(part, "-") and

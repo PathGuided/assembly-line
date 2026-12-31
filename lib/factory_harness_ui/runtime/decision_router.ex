@@ -10,8 +10,19 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
   - `:reply` — answer with the thread's Conversation model
   """
 
-  alias FactoryHarnessUi.{Threads, Toolbox, UtilityModel, Workspaces}
+  require Logger
+
+  alias FactoryHarnessUi.{Models, Threads, Toolbox, UtilityModel, Workspaces}
   alias FactoryHarnessUi.Threads.Thread
+
+  # Calibrated probability thresholds for System One decision models (e.g. liquid/d1.3,
+  # typesafe/jev-1.16, subquadratic/subq-snap-1.3). A route is taken only when clearly yes:
+  # a false silence or unwanted proposal disrupts chat, while an ambiguous turn safely gets
+  # a normal reply.
+  @route_threshold 0.7
+  @action_choice_threshold 0.6
+  @context_gate_threshold 0.55
+  @action_kinds ~w(none create_spec create_design create_epic edit_todo edit_containerfile start_run run_verification archive_thread)
 
   @system_prompt """
   You are the fast Decision Router for PathGuided Assembly Line, a Slack-like developer workspace.
@@ -136,6 +147,306 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
       """
       |> String.trim()
 
+    if Models.decision_model?(decision_model) do
+      state = build_decision_state(workspace, thread, body, directives)
+      classify_with_decisions_api(workspace, thread, body, directives, state, decision_model, opts)
+    else
+      classify_with_chat_json(workspace, body, directives, user_prompt, decision_model, opts)
+    end
+  end
+
+  @doc "Structured state payload sent to System One decision models via OpenRouter's Decisions API."
+  def build_decision_state(workspace, thread, body, directives) do
+    conversation =
+      thread.id
+      |> Threads.list_messages()
+      |> Enum.reject(&(&1.deleted_at != nil))
+      |> Enum.take(-4)
+      |> Enum.map(fn m ->
+        %{
+          "author" => m.author,
+          "role" => m.role,
+          "content" => String.slice(m.body || "", 0, 200)
+        }
+      end)
+
+    %{
+      "channel" => %{"slug" => thread.slug, "type" => thread.thread_type},
+      "repos" => Enum.map(workspace.repo_paths, &Path.basename/1),
+      "person_mentions" => Enum.map(directives.person_mentions, & &1.label),
+      "conversation" => conversation,
+      "latest_message" => body
+    }
+  end
+
+  @doc "Typed judgment questions (`noul` gates + `choice` disambiguator) for OpenRouter's Decisions API."
+  def decision_questions do
+    %{
+      "stay_quiet" => %{
+        "type" => "noul",
+        "instructions" =>
+          "Should the workspace AI stay quiet because `latest_message` is addressed to another human teammate or is a pure side note not expecting an AI reply?",
+        "criteria" => %{
+          "true" =>
+            "Addressed to a human teammate (e.g. '@alex can you review my PR?'), a quick status/AFK note ('fyi I pushed a fix', 'brb', 'back in an hour'), or human-to-human coordination.",
+          "false" =>
+            "Asks a question, requests analysis, code/spec/design/doc work, gives feedback to the AI, or is ambiguous."
+        }
+      },
+      "propose_action" => %{
+        "type" => "noul",
+        "instructions" =>
+          "Does `latest_message` explicitly ask to create a new spec, design, or epic, edit workspace todo.md or Containerfile, start a build run, run verification, or archive this channel?",
+        "criteria" => %{
+          "true" =>
+            "Explicit request to start/create/draft a NEW spec, design, or epic; edit/update/add to workspace todo.md or Containerfile; start/kick off a build run; run verification gates; or archive the current channel.",
+          "false" =>
+            "Ordinary questions, explanations, asking what is in todo.md or Containerfile, revising or updating the current thread's existing spec.md or design screens via the planner, or human side notes."
+        }
+      },
+      "action_kind" => %{
+        "type" => "choice",
+        "instructions" =>
+          "If `latest_message` asks to perform a concrete workspace or channel action, which kind is it? Otherwise choose none.",
+        "criteria" => %{
+          "none" => "No artifact creation, workspace doc edit, run start, verification, or archive requested.",
+          "create_spec" => "Create, start, or draft a new specification.",
+          "create_design" => "Create, start, or draft a new UI/UX design.",
+          "create_epic" => "Create or start a new multi-spec epic.",
+          "edit_todo" => "Modify, add items to, or update workspace todo.md.",
+          "edit_containerfile" => "Modify, install packages in, or update the workspace Containerfile.",
+          "start_run" => "Start or kick off the builder/implementation run for the current spec thread.",
+          "run_verification" => "Plan or run post-review verification gates for the current spec thread.",
+          "archive_thread" => "Archive or close out the current channel/thread."
+        }
+      },
+      "run_planner" => %{
+        "type" => "noul",
+        "instructions" =>
+          "Does `latest_message` explicitly ask to run the deep planner, revise the current spec, perform multi-step codebase research, or change a design?",
+        "criteria" => %{
+          "true" =>
+            "Explicit request to run the planner, revise spec.md, scout the codebase in depth, or modify design screens.",
+          "false" =>
+            "Quick question, casual chat, creating a new artifact, starting a build run, or a human side note."
+        }
+      },
+      "needs_code_search" => %{
+        "type" => "noul",
+        "instructions" =>
+          "Does answering `latest_message` require reading files or searching source code in the workspace repositories?",
+        "criteria" => %{
+          "true" =>
+            "Asks how something is implemented in the repo, where a function/route/bug lives, or asks to inspect code, configs, or git history.",
+          "false" =>
+            "General conceptual question, greetings, planning discussion, or questions answerable without opening repo files."
+        }
+      },
+      "needs_workspace_docs" => %{
+        "type" => "noul",
+        "instructions" =>
+          "Does `latest_message` ask about the workspace todo.md checklist or the workspace Containerfile?",
+        "criteria" => %{
+          "true" =>
+            "Asks what is on the workspace todo list, what packages/base image are in the Containerfile, or asks to review workspace docs.",
+          "false" =>
+            "Does not reference todo.md, the workspace checklist, or Containerfile."
+        }
+      },
+      "needs_thread_history" => %{
+        "type" => "noul",
+        "instructions" =>
+          "Does answering `latest_message` depend on recalling older messages or earlier decisions from this thread beyond the latest turn?",
+        "criteria" => %{
+          "true" =>
+            "Refers back to earlier discussion, asks 'what did we decide earlier?', 'summarize what we covered', or follows up on a prior topic.",
+          "false" =>
+            "Self-contained question or fresh topic that does not need older archived chat recall."
+        }
+      }
+    }
+  end
+
+  defp classify_with_decisions_api(workspace, thread, body, directives, state, decision_model, opts) do
+    case UtilityModel.decide(
+           workspace,
+           state,
+           decision_questions(),
+           Keyword.put(opts, :model, decision_model)
+         ) do
+      {:ok, %{answers: answers, model: used_model}} ->
+        case classify_decisions_answers(answers, body, directives, workspace, thread) do
+          {:ok, {disposition, _} = result, scores} ->
+            Logger.debug(fn ->
+              score_str =
+                Enum.map_join(scores, " ", fn {k, v} -> "#{k}=#{Float.round(v * 1.0, 3)}" end)
+
+              "decision_router #{inspect(disposition)} model=#{used_model} #{score_str}"
+            end)
+
+            result
+
+          :error ->
+            heuristic_fallback(body, directives, workspace)
+        end
+
+      {:error, :workspace_model_policy} = error ->
+        error
+
+      {:error, _} ->
+        heuristic_fallback(body, directives, workspace)
+    end
+  end
+
+  @doc false
+  def classify_decisions_answers(answers, body, directives, workspace, thread \\ nil)
+
+  def classify_decisions_answers(answers, body, directives, workspace, thread)
+      when is_map(answers) do
+    with {:ok, stay_quiet} <- extract_noul(answers["stay_quiet"]),
+         {:ok, propose_action} <- extract_noul(answers["propose_action"]),
+         {:ok, run_planner} <- extract_noul(answers["run_planner"]),
+         {:ok, {action_kind, action_prob}} <- extract_choice(answers["action_kind"], @action_kinds) do
+      needs_code_search = extract_optional_noul(answers["needs_code_search"], 1.0)
+      needs_workspace_docs = extract_optional_noul(answers["needs_workspace_docs"], 0.0)
+      needs_thread_history = extract_optional_noul(answers["needs_thread_history"], 1.0)
+
+      scores = %{
+        stay_quiet: stay_quiet,
+        propose_action: propose_action,
+        run_planner: run_planner,
+        action_prob: action_prob,
+        needs_code_search: needs_code_search,
+        needs_workspace_docs: needs_workspace_docs,
+        needs_thread_history: needs_thread_history
+      }
+
+      routing_gates = %{
+        enable_tools?: needs_code_search >= @context_gate_threshold,
+        include_workspace_docs?: needs_workspace_docs >= @context_gate_threshold,
+        include_rag?: needs_thread_history >= @context_gate_threshold,
+        scores: scores
+      }
+
+      default_repo =
+        case directives.repo_mentions do
+          [first | _] -> first.alias
+          [] -> workspace.repo_paths |> List.first() |> then(&if(&1, do: Path.basename(&1)))
+        end
+
+      result =
+        cond do
+          stay_quiet >= @route_threshold ->
+            {:stay_quiet,
+             %{
+               reason: "Not addressed to AI",
+               confidence: stay_quiet,
+               scores: scores,
+               directives: directives
+             }}
+
+          run_planner >= @route_threshold and run_planner > propose_action ->
+            {:plan, %{confidence: run_planner, scores: scores, directives: directives}}
+
+          propose_action >= @route_threshold and action_kind != "none" and
+              action_prob >= @action_choice_threshold and
+              action_allowed_for_thread?(action_kind, thread) ->
+            {title, repo_alias} =
+              case action_kind do
+                "edit_todo" -> {"Update todo.md", nil}
+                "edit_containerfile" -> {"Update Containerfile", nil}
+                "start_run" -> {"Start build run", nil}
+                "run_verification" -> {"Run verification", nil}
+                "archive_thread" -> {"Archive channel", nil}
+                "create_spec" -> {extract_title(body, "New spec"), default_repo}
+                "create_design" -> {extract_title(body, "New design"), default_repo}
+                "create_epic" -> {extract_title(body, "New epic"), default_repo}
+              end
+
+            {:propose_action,
+             %{
+               kind: action_kind,
+               title: title,
+               repo_alias: repo_alias,
+               summary: String.trim(body),
+               reason: "Detected action request",
+               confidence: min(propose_action, action_prob),
+               scores: scores,
+               directives: directives
+             }}
+
+          run_planner >= @route_threshold ->
+            {:plan, %{confidence: run_planner, scores: scores, directives: directives}}
+
+          true ->
+            {:reply,
+             %{
+               reason: "default_reply",
+               scores: scores,
+               routing_gates: routing_gates,
+               directives: directives
+             }}
+        end
+
+      {:ok, result, scores}
+    else
+      _ -> :error
+    end
+  end
+
+  def classify_decisions_answers(_, _, _, _, _), do: :error
+
+  defp action_allowed_for_thread?(kind, nil)
+       when kind in ~w(start_run run_verification archive_thread),
+       do: true
+
+  defp action_allowed_for_thread?(kind, %{thread_type: type})
+       when kind in ~w(start_run run_verification),
+       do: type == "spec"
+
+  defp action_allowed_for_thread?("archive_thread", %{thread_type: "general"}), do: false
+  defp action_allowed_for_thread?("archive_thread", %{slug: "general"}), do: false
+  defp action_allowed_for_thread?(_, _), do: true
+
+  defp extract_optional_noul(answer, default) do
+    case extract_noul(answer) do
+      {:ok, p} -> p
+      :error -> default
+    end
+  end
+
+  defp extract_noul(%{"type" => "noul", "noul" => p}) when is_number(p) and p >= 0 and p <= 1,
+    do: {:ok, p * 1.0}
+
+  defp extract_noul(%{"noul" => p}) when is_number(p) and p >= 0 and p <= 1,
+    do: {:ok, p * 1.0}
+
+  defp extract_noul(_), do: :error
+
+  defp extract_choice(%{"choice" => choice} = answer, allowed) when is_binary(choice) do
+    if choice in allowed do
+      prob =
+        cond do
+          is_map(answer["probabilities"]) and is_number(answer["probabilities"][choice]) ->
+            answer["probabilities"][choice] * 1.0
+
+          is_number(answer["confidence"]) ->
+            answer["confidence"] * 1.0
+
+          true ->
+            # An unscored choice cannot clear the proposal threshold.
+            0.0
+        end
+
+      if prob >= 0 and prob <= 1, do: {:ok, {choice, prob}}, else: :error
+    else
+      :error
+    end
+  end
+
+  defp extract_choice(_, _), do: :error
+
+  defp classify_with_chat_json(workspace, body, directives, user_prompt, decision_model, opts) do
     case UtilityModel.complete(
            workspace,
            String.trim(@system_prompt),
