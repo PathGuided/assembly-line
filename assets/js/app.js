@@ -33,6 +33,7 @@ import {RunStream} from "./run_stream"
 import {Dictation} from "./dictation.mjs"
 import {Readback} from "./readback.mjs"
 import {DiscardDialog, MarkdownEditor} from "./markdown_editor"
+import {ChatComposer} from "./chat_composer"
 import topbar from "../vendor/topbar"
 
 function safeStorage(getStorage) {
@@ -148,6 +149,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     WorkspaceGuard,
     DiscardDialog,
     MarkdownEditor,
+    ChatComposer,
     SearchInput,
     MessageScroller,
     RunStream,

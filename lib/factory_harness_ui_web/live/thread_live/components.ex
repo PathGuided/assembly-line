@@ -2630,6 +2630,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :shared_can_write, :boolean, default: false
   attr :editing_message_id, :integer, default: nil
   attr :editing_message_body, :string, default: ""
+  attr :attachments, :list, default: []
   attr :now, :any, default: nil
 
   def message_item(assigns) do
@@ -2834,6 +2835,51 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           <% end %>
         <% end %>
         <% end %>
+        <div
+          :if={@attachments != [] and is_nil(@message.deleted_at)}
+          class="mt-2 flex flex-wrap gap-2"
+        >
+          <div
+            :for={att <- @attachments}
+            class="flex max-w-[340px] flex-col gap-1 rounded-control border border-border bg-canvas p-2 text-[12.5px]"
+          >
+            <div class="flex items-center gap-2">
+              <a
+                href={~p"/chat-attachments/#{att.id}"}
+                target="_blank"
+                rel="noopener"
+                class="truncate font-mono font-medium text-pine hover:underline"
+              >
+                {att.filename}
+              </a>
+              <span class="shrink-0 font-mono text-[11px] text-muted">
+                {Float.round(att.byte_size / 1024, 1)} KB
+              </span>
+            </div>
+            <a
+              :if={FactoryHarnessUi.ChatAttachments.image?(att)}
+              href={~p"/chat-attachments/#{att.id}"}
+              target="_blank"
+              rel="noopener"
+              class="block overflow-hidden rounded border border-border"
+            >
+              <img
+                src={~p"/chat-attachments/#{att.id}"}
+                alt={att.filename}
+                class="max-h-36 w-auto object-contain"
+              />
+            </a>
+            <details
+              :if={is_binary(att.vision_summary) and att.vision_summary != ""}
+              class="text-[12px] text-ink-2"
+            >
+              <summary class="cursor-pointer font-medium text-pine hover:underline">
+                Vision summary ({att.vision_model || "Vision"})
+              </summary>
+              <p class="mt-1 whitespace-pre-wrap text-ink-2">{att.vision_summary}</p>
+            </details>
+          </div>
+        </div>
         <FactoryHarnessUiWeb.ThreadLive.SharedComponents.reactions
           :if={@shared_user_id && is_nil(@message.deleted_at)}
           message={@message}
@@ -3621,6 +3667,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :control_search, :string, default: ""
   attr :clamp_notice, :map, default: nil
   attr :latest_run, :map, default: nil
+  attr :composer_catalog_json, :string, default: "{}"
+  attr :chat_uploads, :any, default: nil
+  attr :staged_attachments, :list, default: []
 
   def composer(assigns) do
     build_blocked? =
@@ -3671,18 +3720,78 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               <% @composer_mode == :build -> %>
                 Start Factory Harness build
               <% true -> %>
-                Ask {Helpers.planner_label_with_harness(@thread.planner, @model_catalog)} to draft or revise the spec
+                Message ##{@thread.slug} · <span class="font-mono text-[11.5px]">@</span> models/repos/people · <span class="font-mono text-[11.5px]">#</span> channels · <span class="font-mono text-[11.5px]">/</span> skills
             <% end %>
           </label>
-          <.dictation_control id={"dictation-thread-#{@thread.id}"} editor="thread-composer" />
+          <div class="flex items-center gap-1">
+            <label
+              :if={@chat_uploads}
+              class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-control px-2 text-[12px] font-medium text-muted hover:bg-surface hover:text-ink"
+              title="Attach files or screenshots"
+            >
+              <span>Attach</span>
+              <.live_file_input upload={@chat_uploads} class="sr-only" />
+            </label>
+            <.dictation_control id={"dictation-thread-#{@thread.id}"} editor="thread-composer" />
+          </div>
         </div>
-        <textarea
-          id="thread-composer"
-          name="composer[body]"
-          rows="2"
-          placeholder={"Message ##{@thread.slug} or ask Planner…"}
-          class="block w-full resize-none bg-transparent px-3 pb-2 pt-0.5 text-[14.5px] leading-[1.5] text-ink placeholder:text-sublabel outline-none"
-        >{@composer_body}</textarea>
+
+        <div
+          :if={(@chat_uploads && @chat_uploads.entries != []) or @staged_attachments != []}
+          id="composer-attachments-strip"
+          class="flex flex-wrap items-center gap-1.5 border-b border-border bg-canvas px-3 py-1.5 text-[12px]"
+        >
+          <span
+            :for={entry <- (@chat_uploads && @chat_uploads.entries) || []}
+            class="inline-flex items-center gap-1.5 rounded-badge border border-pine-border bg-pine-bg px-2 py-0.5 font-mono text-pine-fg"
+          >
+            <span class="max-w-[180px] truncate">{entry.client_name}</span>
+            <span>{entry.progress}%</span>
+            <button
+              type="button"
+              phx-click="cancel_chat_upload"
+              phx-value-ref={entry.ref}
+              aria-label={"Remove #{entry.client_name}"}
+              class="font-sans font-bold hover:text-error-fg"
+            >
+              ×
+            </button>
+          </span>
+          <span
+            :for={att <- @staged_attachments}
+            class="inline-flex items-center gap-1.5 rounded-badge border border-border-strong bg-white px-2 py-0.5 font-mono text-ink-2"
+          >
+            <span class="max-w-[180px] truncate">{att.filename}</span>
+            <button
+              type="button"
+              phx-click="remove_staged_attachment"
+              phx-value-id={att.id}
+              aria-label={"Remove #{att.filename}"}
+              class="font-sans font-bold text-muted hover:text-error-fg"
+            >
+              ×
+            </button>
+          </span>
+        </div>
+
+        <div
+          id={"chat-composer-tiptap-#{@thread.id}"}
+          phx-hook="ChatComposer"
+          data-textarea-id="thread-composer"
+          data-entities-id="thread-composer-entities"
+          data-catalog={@composer_catalog_json}
+          class="relative"
+        >
+          <div id={"chat-composer-tiptap-mount-#{@thread.id}"} data-tiptap-mount phx-update="ignore"></div>
+          <input id="thread-composer-entities" type="hidden" name="composer[entities]" value="[]" />
+          <textarea
+            id="thread-composer"
+            name="composer[body]"
+            rows="2"
+            placeholder={"Message ##{@thread.slug} or ask Planner…"}
+            class="block w-full resize-none bg-transparent px-3 pb-2 pt-0.5 text-[14.5px] leading-[1.5] text-ink placeholder:text-sublabel outline-none"
+          >{@composer_body}</textarea>
+        </div>
 
         <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-canvas px-3 py-1.5 text-[12.5px]">
           <div class="flex min-w-0 items-center gap-1.5 text-ink-2">

@@ -10,6 +10,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   use FactoryHarnessUiWeb, :live_view
 
   alias FactoryHarnessUi.{
+    ChatAttachments,
     CloudAuth,
     Credentials,
     DesignArtifacts,
@@ -24,7 +25,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     Search,
     SpecFiles,
     Threads,
+    Toolbox,
     UtilityModel,
+    VisionAnalyzer,
     Workspaces
   }
 
@@ -76,6 +79,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:show_archived_threads, false)
       |> assign(:editing_message_id, nil)
       |> assign(:editing_message_body, "")
+      |> assign(:message_attachments, %{})
+      |> assign(:staged_attachments, [])
+      |> allow_upload(:chat_attachments,
+        accept: :any,
+        max_entries: 6,
+        max_file_size: ChatAttachments.max_bytes(),
+        auto_upload: true
+      )
       |> assign(:active_thread, nil)
       |> assign(:messages, [])
       |> assign(:runs, [])
@@ -997,6 +1008,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                               shared_can_write={@active_workspace.cloud_role in ["admin", "editor"]}
                               editing_message_id={@editing_message_id}
                               editing_message_body={@editing_message_body}
+                              attachments={Map.get(@message_attachments, msg.id, [])}
                               latest_verification_id={@latest_verification && @latest_verification.id}
                               verification_active?={@verification_active?}
                               now={@now}
@@ -1093,6 +1105,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                       control_search={@control_search}
                       clamp_notice={@clamp_notice}
                       latest_run={@latest_run}
+                      composer_catalog_json={
+                        Jason.encode!(
+                          Toolbox.autocomplete_catalog(@active_workspace,
+                            preferred_models: @preferred_models,
+                            model_catalog: @model_catalog,
+                            threads: @threads ++ @archived_threads
+                          )
+                        )
+                      }
+                      chat_uploads={@uploads.chat_attachments}
+                      staged_attachments={@staged_attachments}
                     />
                   <% else %>
                     <%= if @design_package do %>
@@ -3143,16 +3166,67 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply, assign(socket, :composer_mode, next_mode)}
   end
 
+  def handle_event("cancel_chat_upload", %{"ref" => ref}, socket) do
+    {:noreply, cancel_upload(socket, :chat_attachments, ref)}
+  end
+
+  def handle_event("remove_staged_attachment", %{"id" => id}, socket) do
+    with {att_id, ""} <- Integer.parse(to_string(id)),
+         %ChatAttachments{} = att <- ChatAttachments.get(att_id),
+         {:ok, _} <- ChatAttachments.delete_staged(att) do
+      staged =
+        if socket.assigns.active_thread,
+          do: ChatAttachments.list_staged_for_thread(socket.assigns.active_thread.id),
+          else: []
+
+      {:noreply, assign(socket, :staged_attachments, staged)}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
   def handle_event("composer_change", %{"composer" => %{"body" => body}}, socket) do
     {:noreply, socket |> assign(:composer_body, body) |> maybe_share_typing(body)}
   end
 
-  def handle_event("send_message", %{"composer" => %{"body" => raw_body}}, socket) do
-    body = String.trim(raw_body || "")
+  def handle_event("send_message", %{"composer" => composer_params}, socket) do
+    raw_body = composer_params["body"] || ""
+    body = String.trim(raw_body)
     thread = socket.assigns.active_thread
+    workspace = socket.assigns.active_workspace
+
+    entities =
+      case Jason.decode(composer_params["entities"] || "[]") do
+        {:ok, list} when is_list(list) -> list
+        _ -> []
+      end
+
+    uploaded_ids =
+      if thread && workspace do
+        consume_uploaded_entries(socket, :chat_attachments, fn %{path: tmp_path}, entry ->
+          case File.read(tmp_path) do
+            {:ok, bytes} ->
+              case ChatAttachments.store_bytes(workspace, thread, entry.client_name, bytes,
+                     content_type: entry.client_type
+                   ) do
+                {:ok, att} -> {:ok, att.id}
+                _ -> {:ok, nil}
+              end
+
+            _ ->
+              {:ok, nil}
+          end
+        end)
+        |> Enum.reject(&is_nil/1)
+      else
+        []
+      end
+
+    staged_ids = Enum.map(socket.assigns.staged_attachments, & &1.id)
+    attachment_ids = Enum.uniq(staged_ids ++ uploaded_ids)
 
     cond do
-      body == "" or is_nil(thread) ->
+      (body == "" and attachment_ids == []) or is_nil(thread) ->
         {:noreply, socket}
 
       not workspace_writable?(thread) ->
@@ -3165,12 +3239,26 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         end
 
       true ->
-        case save_composer_message(socket, thread, body) do
-          {:ok, _message} ->
+        directives =
+          if workspace do
+            Toolbox.parse_composer_directives(body, %{"entities" => entities}, workspace,
+              preferred_models: socket.assigns.preferred_models,
+              model_catalog: socket.assigns.model_catalog
+            )
+          else
+            nil
+          end
+
+        case save_composer_message(socket, thread, body, entities, directives) do
+          {:ok, message} ->
+            {:ok, attached} = ChatAttachments.attach_to_message(attachment_ids, message)
+            Enum.each(attached, &VisionAnalyzer.analyze_async/1)
+
             socket =
               socket
               |> assign(:composer_body, "")
               |> assign(:design_chips, [])
+              |> assign(:staged_attachments, [])
               |> dispatch_planner_message(
                 thread,
                 DesignStudio.prompt(body, socket.assigns.design_chips)
@@ -4601,6 +4689,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply, socket}
   end
 
+  def handle_info({:attachment_analyzed, thread_id, _attachment}, socket) do
+    if match?(%Thread{id: ^thread_id}, socket.assigns.active_thread) do
+      {:noreply, assign(socket, :message_attachments, ChatAttachments.grouped_by_message(thread_id))}
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_info({:thread_deleted, thread_id}, socket) do
     socket = refresh_workspace_threads(socket)
 
@@ -5044,12 +5140,34 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
   defp maybe_scroll_to_pending_target(socket, _thread), do: socket
 
-  defp save_composer_message(socket, thread, body) do
+  defp save_composer_message(socket, thread, body, entities \\ [], directives \\ nil) do
+    metadata =
+      %{}
+      |> then(fn m -> if entities != [], do: Map.put(m, "entities", entities), else: m end)
+      |> then(fn m ->
+        if is_map(directives) do
+          refs =
+            %{
+              "models" => Enum.map(directives.model_mentions, & &1.resolved_key),
+              "repos" => Enum.map(directives.repo_mentions, & &1.alias),
+              "threads" => Enum.map(directives.thread_mentions, & &1.slug),
+              "skills" => Enum.map(directives.skill_directives, & &1.id)
+            }
+
+          if Enum.any?(Map.values(refs), &(&1 != [])),
+            do: Map.put(m, "references", refs),
+            else: m
+        else
+          m
+        end
+      end)
+
     Threads.create_message(thread, %{
       role: "user",
       author: current_user_author(socket),
       kind: "chat",
-      body: body
+      body: body,
+      metadata: metadata
     })
   end
 
@@ -5327,6 +5445,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> DesignStudio.load(thread, design_package)
       |> assign(:design_path_input, thread.design_package_path || "")
       |> assign(:messages, thread.messages)
+      |> assign(:message_attachments, ChatAttachments.grouped_by_message(thread.id))
+      |> assign(:staged_attachments, ChatAttachments.list_staged_for_thread(thread.id))
       |> assign(:runs, thread.runs)
       |> assign(:latest_run, latest_run)
       |> assign(:verifications, verifications)
