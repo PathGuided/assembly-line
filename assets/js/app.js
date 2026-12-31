@@ -121,6 +121,22 @@ const SearchInput = {
   },
 }
 
+const CopyCheckoutPath = {
+  mounted() {
+    this.el.onclick = async () => {
+      let copied = false
+      try {
+        await navigator.clipboard.writeText(this.el.dataset.copyText)
+        copied = true
+      } catch {
+        // The checkout inspector supports manual selection when access is denied.
+      }
+      if (this.el.isConnected) this.pushEvent("copy_checkout_path", {copied})
+    }
+  },
+  destroyed() { this.el.onclick = null },
+}
+
 const MessageScroller = {
   mounted() {
     this.handleEvent("scroll_to_message", ({id}) => this.scrollToMessage(id))
@@ -149,6 +165,9 @@ const MessageScroller = {
       if (event.key === "Escape") {
         if (document.getElementById("thread-type-filter-bar") || document.getElementById("rail-profile-popover")) {
           this.pushEvent("close_sidebar_popovers", {})
+        }
+        if (document.querySelector("[data-header-popover-panel]")) {
+          this.pushEvent("close_header_popover", {})
         }
       }
     }
@@ -183,6 +202,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     MarkdownEditor,
     ChatComposer,
     SearchInput,
+    CopyCheckoutPath,
     MessageScroller,
     RunStream,
     Dictation,

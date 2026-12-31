@@ -353,10 +353,12 @@ defmodule FactoryHarnessUiWeb.MultiTypeThreadsLiveTest do
     refute html =~ "role-model-trigger-builder"
     refute html =~ "role-model-trigger-reviewer"
 
-    # Single model picker + Research header actions + file:line refs + Pin button
+    # Single model picker + Research header split handoff menu + file:line refs + Pin button
     assert has_element?(view, "#role-model-trigger-planner", "Model")
     assert has_element?(view, "#research-create-spec-btn", "Create spec")
+    view |> element("#research-handoff-menu-btn") |> render_click()
     assert has_element?(view, "#research-start-design-btn", "Start design")
+    view |> element("#research-handoff-menu-btn") |> render_click()
     assert html =~ "lib/harbor/auth/session_store.ex:142"
     assert has_element?(view, "#pin-to-findings-#{assistant_msg.id}", "Pin to findings.md")
     assert length(Regex.scan(~r/<h1\b/, html)) == 1
@@ -549,10 +551,9 @@ defmodule FactoryHarnessUiWeb.MultiTypeThreadsLiveTest do
     assert {:error, :enoent} = SpecFiles.read_file(spawned, "notes.md")
     refute SpecFiles.spec_ready?(spawned)
 
-    # Spawned Spec thread UI: provenance pill, carried file pinned, Write spec / gated Run spec, full 3-model composer
+    # Spawned Spec thread UI: Lineage popover with provenance backlink, carried file pinned, Write spec / gated Run spec, full 3-model composer
     spec_html = render(view)
-    assert has_element?(view, "#provenance-backlink", "auth-token-lifecycle")
-    assert spec_html =~ "From research:"
+    assert has_element?(view, "#thread-lineage-trigger")
     assert spec_html =~ "findings.md"
     assert spec_html =~ "Write spec"
     assert spec_html =~ "Fast spec"
@@ -563,11 +564,16 @@ defmodule FactoryHarnessUiWeb.MultiTypeThreadsLiveTest do
     assert length(Regex.scan(~r/<h1\b/, spec_html)) == 1
     assert length(Regex.scan(~r/bg-cta text-white/, spec_html)) == 1
 
-    # Click provenance backlink -> back to intact Research thread with Spawned spec pill!
+    # Open Lineage popover -> see provenance backlink -> click back to intact Research thread with Spawned spec backlink!
+    view |> element("#thread-lineage-trigger") |> render_click()
+    assert has_element?(view, "#provenance-backlink", "auth-token-lifecycle")
+    assert render(view) =~ "From research:"
+
     view |> element("#provenance-backlink") |> render_click()
 
     back_html = render(view)
     assert back_html =~ "auth-token-lifecycle"
+    view |> element("#thread-lineage-trigger") |> render_click()
     assert has_element?(view, "#spawned-backlink-#{spawned.id}", "#token-refresh-spec")
     assert Threads.get_thread!(research.id).thread_type == "research"
     assert {:ok, _} = SpecFiles.read_file(research, "notes.md")
@@ -611,9 +617,10 @@ defmodule FactoryHarnessUiWeb.MultiTypeThreadsLiveTest do
     assert brief =~ "Multi-Type Threads Brief"
 
     spec_html = render(view)
-    assert has_element?(view, "#provenance-backlink", "thread-types-ux")
-    assert spec_html =~ "From design:"
     assert spec_html =~ "brief.md"
+    view |> element("#thread-lineage-trigger") |> render_click()
+    assert has_element?(view, "#provenance-backlink", "thread-types-ux")
+    assert render(view) =~ "From design:"
   end
 
   test "research progress card shows Research, Stop research, live tool activity & preview while running and collapses on completion",

@@ -1792,13 +1792,17 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
     # 2. Explicit review status pill (never silent)
     assert html =~ "Not reviewed yet"
 
-    # 3. Checkout & branch visibility in header and result card
-    assert html =~ ~s(id="run-checkout-info")
-    assert html =~ "Isolated clone"
-    assert html =~ "fix/runserver-stderr-and-flag-probe"
-    assert html =~ "@ fe7e748"
-    assert html =~ "spec/usage-alerts"
-    assert html =~ checkout_dir
+    # 3. Checkout & branch visibility in header checkout popover and result card
+    assert has_element?(view, "#header-checkout-trigger")
+    view |> element("#header-checkout-trigger") |> render_click()
+    checkout_html = render(view)
+    assert checkout_html =~ ~s(id="run-checkout-info")
+    assert checkout_html =~ "Isolated clone"
+    assert checkout_html =~ "fix/runserver-stderr-and-flag-probe"
+    assert checkout_html =~ "@ fe7e748"
+    assert checkout_html =~ "spec/usage-alerts"
+    assert checkout_html =~ checkout_dir
+    view |> element("#header-checkout-trigger") |> render_click()
 
     # 4. Recovery actions: primary Resume run + secondary Open PR anyway + Open thread
     assert html =~ "Resume run"
@@ -2010,11 +2014,13 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
       })
 
     {:ok, view, html} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
-    assert html =~ "Refresh PR status"
     assert html =~ "PR #418 open"
 
+    view |> element("#header-more-btn") |> render_click()
+    assert render(view) =~ "Refresh PR status"
+
     view
-    |> element("div[aria-label='Pinned to thread'] button", "Refresh PR status")
+    |> element("#header-sync-pr-btn")
     |> render_click()
 
     updated_html = render(view)
@@ -2023,7 +2029,8 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
     assert updated_html =~ "PR status updated: Merged"
     assert has_element?(view, "#sidebar-working-count", "0")
     assert has_element?(view, "#sidebar-needs-count", "0")
-    refute updated_html =~ "Refresh PR status"
+    view |> element("#header-more-btn") |> render_click()
+    refute render(view) =~ "Refresh PR status"
 
     assert Threads.get_thread!(thread.id).status == "merged"
   end

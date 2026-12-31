@@ -351,7 +351,7 @@ defmodule FactoryHarnessUi.Wave1ModelsRolesHygieneTest do
 
       {:ok, view, html} = live(conn, ~p"/workspaces/#{workspace.id}/threads/#{thread.id}")
       assert html =~ "Initial comment"
-      assert html =~ "Archive"
+      assert has_element?(view, "#header-more-btn")
 
       # Edit message inline
       view |> element("#message-#{msg.id} button", "Edit") |> render_click()
@@ -370,7 +370,8 @@ defmodule FactoryHarnessUi.Wave1ModelsRolesHygieneTest do
       view |> element("#message-#{msg.id} button", "Undo") |> render_click()
       assert render(view) =~ "Edited comment text"
 
-      # Archive thread -> disappears from active list, appears under Archived toggle
+      # Archive thread via ⋯ overflow menu -> disappears from active list, appears under Archived toggle
+      view |> element("#header-more-btn") |> render_click()
       view |> element("#archive-thread-btn") |> render_click()
       assert Threads.list_threads(workspace.id) == []
       assert length(Threads.list_threads(workspace.id, archived: :archived)) == 1
