@@ -6,6 +6,7 @@ defmodule FactoryHarnessUi.RunnerImages do
   alias FactoryHarnessUi.Workspaces.Workspace
 
   @chunk_bytes 256 * 1024
+  @log_limit 64 * 1024
   @build_timeout 10 * 60 * 1000
   @upload_timeout 15 * 60 * 1000
 
@@ -57,23 +58,53 @@ defmodule FactoryHarnessUi.RunnerImages do
         {:error, %{reason: :podman_missing, output: "Podman executable not found on PATH."}}
 
       not File.regular?(recipe) ->
-        {:error, %{reason: :containerfile_missing, output: "Generate or save a workspace Containerfile first."}}
+        {:error,
+         %{
+           reason: :containerfile_missing,
+           output: "Generate or save a workspace Containerfile first."
+         }}
 
       true ->
-        context_dir = Path.join(WorkspaceDocs.workspace_dir(workspace, opts), "build-context")
-        File.mkdir_p!(context_dir)
-        tag = "localhost/pal-workspace-#{workspace.id}:latest"
-
-        case run_with_log.(
-               configured,
-               ["build", "--file", recipe, "--tag", tag, "--", context_dir],
-               @build_timeout
-             ) do
-          {:ok, log} -> {:ok, %{tag: tag, output: log}}
-          {:error, reason, log} -> {:error, %{reason: reason, output: log}}
+        with {:ok, content} <- File.read(recipe),
+             true <- content == Keyword.get(opts, :expected, content) do
+          build_snapshot(workspace, content, configured, run_with_log, opts)
+        else
+          _ ->
+            {:error, %{reason: :stale, output: "Containerfile changed. Reload before building."}}
         end
     end
   end
+
+  defp build_snapshot(workspace, content, configured, run_with_log, opts) do
+    directory = Path.join(WorkspaceDocs.workspace_dir(workspace, opts), Id.generate())
+    context_dir = Path.join(directory, "context")
+    recipe = Path.join(directory, "Containerfile")
+    tag = "localhost/pal-workspace-#{workspace.id}:latest"
+
+    try do
+      File.mkdir_p!(context_dir)
+      File.write!(recipe, content)
+
+      case run_with_log.(
+             configured,
+             ["build", "--file", recipe, "--tag", tag, "--", context_dir],
+             @build_timeout
+           ) do
+        {:ok, log} ->
+          {:ok, %{tag: tag, output: String.replace_invalid(log_tail(log))}}
+
+        {:error, reason, log} ->
+          {:error, %{reason: reason, output: String.replace_invalid(log_tail(log))}}
+      end
+    after
+      File.rm_rf(directory)
+    end
+  end
+
+  defp log_tail(log) when byte_size(log) > @log_limit,
+    do: :binary.copy(binary_part(log, byte_size(log) - @log_limit, @log_limit))
+
+  defp log_tail(log), do: log
 
   def publish(org_id, repo, opts \\ []) do
     configured = Keyword.get(opts, :podman, System.find_executable("podman"))
@@ -327,25 +358,25 @@ defmodule FactoryHarnessUi.RunnerImages do
         {:args, args}
       ])
 
-    await_exit_log(port, System.monotonic_time(:millisecond) + timeout, [])
+    await_exit_log(port, System.monotonic_time(:millisecond) + timeout, "")
   rescue
     _ in [ArgumentError, ErlangError] -> {:error, :podman_failed, "Could not launch podman."}
   end
 
-  defp await_exit_log(port, deadline, chunks) do
+  defp await_exit_log(port, deadline, log) do
     receive do
       {^port, {:data, data}} ->
-        await_exit_log(port, deadline, [data | chunks])
+        await_exit_log(port, deadline, log_tail(log <> data))
 
       {^port, {:exit_status, 0}} ->
-        {:ok, chunks |> Enum.reverse() |> IO.iodata_to_binary()}
+        {:ok, log}
 
       {^port, {:exit_status, _}} ->
-        {:error, :build_failed, chunks |> Enum.reverse() |> IO.iodata_to_binary()}
+        {:error, :build_failed, log}
     after
       max(0, deadline - System.monotonic_time(:millisecond)) ->
         Port.close(port)
-        {:error, :timeout, chunks |> Enum.reverse() |> IO.iodata_to_binary()}
+        {:error, :timeout, log}
     end
   end
 

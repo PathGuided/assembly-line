@@ -31,6 +31,99 @@ defmodule FactoryHarnessUi.Wave4GeneralAndContainersTest do
     {:ok, workspace: workspace, tmp: tmp}
   end
 
+  # mix test --only workspace_documents test/factory_harness_ui/wave4_general_and_containers_test.exs
+  @tag :workspace_documents
+  test "a spec with the general slug remains separate from the pinned channel", %{workspace: ws} do
+    {:ok, spec} = Threads.create_thread(ws, %{title: "General"})
+    {:ok, channel} = Threads.ensure_general_thread(ws)
+    assert channel.thread_type == "general" and channel.pinned
+    assert {:ok, ^channel} = Threads.ensure_general_thread(ws)
+    assert Threads.get_thread_by_slug(ws.id, "general").id == spec.id
+  end
+
+  @tag :workspace_documents
+  test "a moved checklist row cannot be toggled, promoted or overwritten by a pending proposal",
+       %{conn: conn, workspace: ws} do
+    {:ok, _} = WorkspaceDocs.write_todo(ws, "- [ ] Plan billing")
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/general")
+    render_submit(view, "ai_edit_workspace_todo", %{"instruction" => "Review"})
+    revised = "- [ ] Plan shipping\n- [ ] Plan billing"
+    {:ok, _} = WorkspaceDocs.write_todo(ws, revised)
+    render_click(view, "toggle_workspace_todo_item", %{"line" => "0"})
+    render_click(view, "promote_todo_to_spec", %{"line" => "0"})
+    render_click(view, "apply_todo_ai_proposal")
+    assert WorkspaceDocs.read_todo(ws) == revised
+    assert Threads.list_threads(ws.id, thread_type: :spec) == []
+  end
+
+  @tag :workspace_documents
+  test "a container proposal cannot overwrite a newer recipe or follow a workspace switch", %{
+    conn: conn,
+    workspace: ws
+  } do
+    {:ok, other} = Workspaces.create_workspace(%{name: "Other", repo_paths: ws.repo_paths})
+    on_exit(fn -> File.rm_rf(WorkspaceDocs.workspace_dir(other)) end)
+    {:ok, _} = WorkspaceDocs.write_containerfile(ws, "FROM first")
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/environment")
+    render_submit(view, "refine_workspace_containerfile", %{"instruction" => "Add tools"})
+    {:ok, _} = WorkspaceDocs.write_containerfile(ws, "FROM second")
+    render_click(view, "apply_containerfile_proposal")
+    assert {:ok, "FROM second"} = WorkspaceDocs.read_containerfile(ws)
+    {:ok, _} = WorkspaceDocs.write_containerfile(other, "FROM second")
+    render_submit(view, "refine_workspace_containerfile", %{"instruction" => "Only for first"})
+    render_patch(view, ~p"/workspaces/#{other.id}/environment")
+    render_click(view, "apply_containerfile_proposal")
+    assert {:ok, "FROM second"} = WorkspaceDocs.read_containerfile(other)
+  end
+
+  @tag :workspace_documents
+  test "manifest excerpts ignore symlinks and stay valid at a multibyte boundary", %{
+    workspace: ws,
+    tmp: tmp
+  } do
+    [root | _] = ws.repo_paths
+    outside = Path.join(tmp, "outside")
+    File.write!(outside, "unrelated")
+    File.ln_s!(outside, Path.join(root, "package.json"))
+    File.write!(Path.join(root, "mix.exs"), String.duplicate("a", 1499) <> "π" <> "tail")
+    [first | _] = ContainerGenerator.scan_workspace_manifests(ws)
+    assert [%{file: "mix.exs", excerpt: text}] = first.manifests
+    assert String.valid?(text)
+    refute text =~ "tail"
+  end
+
+  @tag :workspace_documents
+  test "offline repairs keep build output out of the recipe and multiline feedback inert", %{
+    workspace: ws
+  } do
+    {:ok, _} = WorkspaceDocs.write_containerfile(ws, "FROM base")
+
+    assert {:error, :repair_unavailable} =
+             ContainerGenerator.repair_from_error(ws, "error\nSTEP 2")
+
+    assert {:ok, %{proposed: "FROM base\n# Requested adjustment: one\n# two\n"}} =
+             ContainerGenerator.refine(ws, "one\ntwo")
+  end
+
+  @tag :workspace_documents
+  test "a build uses its original recipe in an empty context and retains only the end of a verbose log",
+       %{workspace: ws} do
+    {:ok, _} = WorkspaceDocs.write_containerfile(ws, "FROM base")
+
+    run = fn _, ["build", "--file", recipe, "--tag", _, "--", dir], _ ->
+      assert File.ls!(dir) == []
+      {:ok, _} = WorkspaceDocs.write_containerfile(ws, "FROM newer")
+      assert File.read!(recipe) == "FROM base"
+      {:error, :build_failed, String.duplicate("x", 100_000) <> "last error"}
+    end
+
+    opts = [expected: "FROM base", podman: "stub", run_with_log: run]
+    assert {:error, %{output: log}} = RunnerImages.build_workspace_local(ws, opts)
+    assert byte_size(log) <= 65_536
+    assert String.ends_with?(log, "last error")
+    assert {:error, %{reason: :stale}} = RunnerImages.build_workspace_local(ws, opts)
+  end
+
   describe "#general channel & Workspace todo.md" do
     test "provisions pinned #general, refuses archiving, edits todo.md directly & with AI, and promotes item to Spec", %{
       conn: conn,

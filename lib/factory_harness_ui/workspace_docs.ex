@@ -10,6 +10,7 @@ defmodule FactoryHarnessUi.WorkspaceDocs do
 
   alias FactoryHarnessUi.{RuntimeConfig, SpecFiles, UtilityModel, Workspaces}
   alias FactoryHarnessUi.Workspaces.Workspace
+  alias FactoryHarnessUi.Sync.DocBridge
 
   @default_todo """
   # Workspace Plan & Todo
@@ -45,8 +46,10 @@ defmodule FactoryHarnessUi.WorkspaceDocs do
         content
 
       {:error, :enoent} ->
-        _ = write_todo(workspace, @default_todo, opts)
-        @default_todo
+        case write_todo(workspace, @default_todo, Keyword.put(opts, :expected, nil)) do
+          {:error, :stale} -> File.read!(path)
+          _ -> @default_todo
+        end
 
       {:error, _} ->
         @default_todo
@@ -54,13 +57,7 @@ defmodule FactoryHarnessUi.WorkspaceDocs do
   end
 
   def write_todo(%Workspace{} = workspace, content, opts \\ []) when is_binary(content) do
-    path = todo_path(workspace, opts)
-    File.mkdir_p!(Path.dirname(path))
-    RuntimeConfig.atomic_write_private!(path, content)
-    Workspaces.broadcast(workspace.id, {:workspace_doc_updated, workspace.id, :todo})
-    {:ok, content}
-  rescue
-    e -> {:error, Exception.message(e)}
+    save(workspace, todo_path(workspace, opts), :todo, content, opts)
   end
 
   @doc "Parses GFM task list items from `todo.md` with line numbers and linked `#thread` slugs."
@@ -97,7 +94,9 @@ defmodule FactoryHarnessUi.WorkspaceDocs do
   @doc "Toggles a single checklist item by 0-based line index."
   def toggle_todo_item(%Workspace{} = workspace, line_index, opts \\ [])
       when is_integer(line_index) do
-    lines = workspace |> read_todo(opts) |> String.split("\n")
+    previous = read_todo(workspace, opts)
+    opts = Keyword.put_new(opts, :expected, previous)
+    lines = String.split(previous, "\n")
 
     case Enum.at(lines, line_index) do
       nil ->
@@ -124,7 +123,9 @@ defmodule FactoryHarnessUi.WorkspaceDocs do
   @doc "Appends a `#slug` link onto a checklist line when promoted to a Spec/Design/Epic."
   def link_todo_item(%Workspace{} = workspace, line_index, slug, opts \\ [])
       when is_integer(line_index) and is_binary(slug) do
-    lines = workspace |> read_todo(opts) |> String.split("\n")
+    previous = read_todo(workspace, opts)
+    opts = Keyword.put_new(opts, :expected, previous)
+    lines = String.split(previous, "\n")
 
     case Enum.at(lines, line_index) do
       nil ->
@@ -132,7 +133,10 @@ defmodule FactoryHarnessUi.WorkspaceDocs do
 
       line ->
         tag = "##{slug}"
-        updated_line = if String.contains?(line, tag), do: line, else: "#{String.trim_trailing(line)} (#{tag})"
+
+        updated_line =
+          if String.contains?(line, tag), do: line, else: "#{String.trim_trailing(line)} (#{tag})"
+
         updated = lines |> List.replace_at(line_index, updated_line) |> Enum.join("\n")
         write_todo(workspace, updated, opts)
     end
@@ -142,7 +146,8 @@ defmodule FactoryHarnessUi.WorkspaceDocs do
   Uses the workspace Conversation model to propose an updated `todo.md` from a
   natural-language instruction (falling back cleanly to appending a new task item when offline).
   """
-  def ai_edit_todo(%Workspace{} = workspace, instruction, opts \\ []) when is_binary(instruction) do
+  def ai_edit_todo(%Workspace{} = workspace, instruction, opts \\ [])
+      when is_binary(instruction) do
     previous = read_todo(workspace, opts)
     model = Keyword.get(opts, :model) || Workspaces.effective_conversation_model(workspace)
 
@@ -154,9 +159,15 @@ defmodule FactoryHarnessUi.WorkspaceDocs do
       """
       |> String.trim()
 
-    user = "Current todo.md:\n\n#{previous}\n\n---\nRequested update:\n#{String.trim(instruction)}"
+    user =
+      "Current todo.md:\n\n#{previous}\n\n---\nRequested update:\n#{String.trim(instruction)}"
 
-    case UtilityModel.complete(model, sys, user, Keyword.put_new(opts, :max_tokens, 1_400)) do
+    case UtilityModel.complete(
+           workspace,
+           sys,
+           user,
+           opts |> Keyword.put(:model, model) |> Keyword.put_new(:max_tokens, 1_400)
+         ) do
       {:ok, %{content: proposed, model: used_model}} ->
         cleaned = strip_fences(proposed)
         {:ok, %{previous: previous, proposed: cleaned, model: used_model}}
@@ -181,12 +192,36 @@ defmodule FactoryHarnessUi.WorkspaceDocs do
     end
   end
 
-  def write_containerfile(%Workspace{} = workspace, content, opts \\ []) when is_binary(content) do
-    path = containerfile_path(workspace, opts)
-    File.mkdir_p!(Path.dirname(path))
-    RuntimeConfig.atomic_write_private!(path, content)
-    Workspaces.broadcast(workspace.id, {:workspace_doc_updated, workspace.id, :containerfile})
-    {:ok, content}
+  def write_containerfile(%Workspace{} = workspace, content, opts \\ [])
+      when is_binary(content) do
+    save(workspace, containerfile_path(workspace, opts), :containerfile, content, opts)
+  end
+
+  def writable?(%Workspace{id: id}), do: DocBridge.writable?(Workspaces.get_workspace(id))
+
+  defp save(workspace, path, kind, content, opts) do
+    if writable?(workspace) do
+      # Serialize the version check and rename across LiveViews on this desktop.
+      :global.trans(
+        {{__MODULE__, path}, self()},
+        fn ->
+          expected = Keyword.get(opts, :expected, :any)
+
+          version = if is_nil(expected), do: {:error, :enoent}, else: {:ok, expected}
+
+          if expected == :any or File.read(path) == version do
+            RuntimeConfig.atomic_write_private!(path, content)
+            Workspaces.broadcast(workspace.id, {:workspace_doc_updated, workspace.id, kind})
+            {:ok, content}
+          else
+            {:error, :stale}
+          end
+        end,
+        [node()]
+      )
+    else
+      {:error, :read_only}
+    end
   rescue
     e -> {:error, Exception.message(e)}
   end

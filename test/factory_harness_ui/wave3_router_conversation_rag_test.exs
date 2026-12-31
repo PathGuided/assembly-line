@@ -422,6 +422,17 @@ defmodule FactoryHarnessUi.Wave3RouterConversationRagTest do
              ConversationRunner.run_turn(ctx.thread, "Hello", opts)
 
     assert {:ok, %{model_used: "deterministic"}} = Compaction.compact(ctx.thread, opts)
+
+    opts = Keyword.merge(opts, model: "openai/gpt-4o-mini", state_dir: ctx.tmp)
+
+    assert {:ok, %{model: "deterministic"}} =
+             FactoryHarnessUi.WorkspaceDocs.ai_edit_todo(ctx.workspace, "Add task", opts)
+
+    assert {:ok, %{model: "deterministic"}} =
+             FactoryHarnessUi.ContainerGenerator.refine(ctx.workspace, "Add tools", opts)
+
+    assert {:error, :read_only} =
+             FactoryHarnessUi.ContainerGenerator.generate(ctx.workspace, opts)
   end
 
   # mix test --only chat_gateway test/factory_harness_ui/wave3_router_conversation_rag_test.exs

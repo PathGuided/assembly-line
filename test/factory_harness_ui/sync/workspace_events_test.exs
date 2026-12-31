@@ -557,6 +557,74 @@ defmodule FactoryHarnessUi.WorkspaceEventsTest do
     end)
   end
 
+  # mix test --only general_sync test/factory_harness_ui/sync/workspace_events_test.exs
+  @tag :general_sync
+  test "linking a workspace seeds general without binding it to a repository" do
+    actor = actor("Owner")
+    id = Id.generate()
+    {:ok, ws} = Workspaces.create_workspace(%{name: "Local", repo_paths: ["/local/demo"]})
+    {:ok, original} = Threads.ensure_general_thread(ws)
+    cloud = %{"id" => id, "entitled" => true, "role" => "editor", "repositories" => []}
+    # Let the coordinator consume the link notification only after the fake account is gone.
+    coordinator = FactoryHarnessUi.Sync.Coordinator
+    :sys.suspend(coordinator)
+
+    try do
+      signed_in_as(actor, fn ->
+        :sys.replace_state(CloudAuth, &put_in(&1.saved["account"]["workspaces"], [cloud]))
+        assert {:ok, linked} = FactoryHarnessUi.Sync.Link.create(ws.id, id)
+        assert {:ok, channel} = Threads.ensure_general_thread(linked)
+        assert channel.id == original.id and channel.sync_id == id
+        assert channel.repo_path == "" and channel.pinned
+
+        assert [%{"entity_id" => ^id, "payload" => %{"thread_type" => "general"}}] =
+                 events(linked)
+      end)
+    after
+      :sys.resume(coordinator)
+      :sys.get_state(coordinator)
+    end
+  end
+
+  @tag :general_sync
+  @tag :tmp_dir
+  test "general projects on another checkout and rejects signed-out edits", %{tmp_dir: scratch} do
+    actor = actor("Editor")
+    ws = linked("Linked", Id.generate(), actor, "/local/demo")
+
+    signed_in_as(actor, fn ->
+      assert {:ok, channel} = Threads.ensure_general_thread(ws)
+      assert channel.pinned and channel.repo_path == ""
+      assert channel.sync_id == ws.cloud_workspace_id
+    end)
+
+    batch = events(ws)
+
+    {:ok, peer} =
+      start_supervised(
+        {Repo,
+         name: nil,
+         database: Path.join(scratch, "general.db"),
+         pool: DBConnection.ConnectionPool,
+         pool_size: 1}
+      )
+
+    Ecto.Migrator.run(Repo, :up, all: true, dynamic_repo: peer, log: false)
+
+    in_repo(peer, fn ->
+      other = linked("Peer", ws.cloud_workspace_id, actor, "/other/demo")
+      assert :ok = Events.project(other, batch, manifest(actor), 1)
+      [projected] = Threads.list_threads(other.id)
+      assert projected.pinned and projected.repo_path == ""
+      assert {:ok, ^projected} = Threads.ensure_general_thread(other)
+    end)
+
+    assert {:error, :read_only} = FactoryHarnessUi.WorkspaceDocs.write_todo(ws, "overwritten")
+
+    assert {:error, :read_only} =
+             FactoryHarnessUi.WorkspaceDocs.write_containerfile(ws, "FROM lost")
+  end
+
   defp actor(name),
     do: %{user: %{"id" => Id.generate(), "name" => name}, device_id: Id.generate()}
 

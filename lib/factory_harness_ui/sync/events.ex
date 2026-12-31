@@ -533,17 +533,17 @@ defmodule FactoryHarnessUi.Sync.Events do
     id = get_field(changeset, :sync_id) || Id.generate()
     path = get_field(changeset, :repo_path)
 
-    case Enum.find(workspace.repo_bindings, fn {_, directory} -> directory == path end) do
-      {repo_alias, _} ->
-        {:ok,
-         changeset
-         |> put_change(:sync_id, id)
-         |> put_change(:repo_alias, repo_alias)
-         |> put_change(:spec_rel_path, "specs/#{id}")
-         |> stable_slug(id)}
-
-      _ ->
-        {:error, add_error(changeset, :repo_path, "Bind this checkout to a shared repository")}
+    if get_field(changeset, :thread_type) == "general" do
+      # Peers may open the channel independently before either sees the other's events.
+      # Use the shared workspace UUID as the channel identity on both create and seed.
+      {:ok,
+       changeset
+       |> put_change(:sync_id, workspace.cloud_workspace_id)
+       |> put_change(:repo_alias, nil)
+       |> put_change(:repo_path, "")
+       |> put_change(:pinned, true)}
+    else
+      prepare_repo_thread(changeset, id, workspace.repo_bindings, path)
     end
   end
 
@@ -565,6 +565,21 @@ defmodule FactoryHarnessUi.Sync.Events do
   end
 
   defp prepare(_, changeset, _, _), do: {:ok, changeset}
+
+  defp prepare_repo_thread(changeset, id, bindings, path) do
+    case Enum.find(bindings, fn {_, directory} -> directory == path end) do
+      {repo_alias, _} ->
+        {:ok,
+         changeset
+         |> put_change(:sync_id, id)
+         |> put_change(:repo_alias, repo_alias)
+         |> put_change(:spec_rel_path, "specs/#{id}")
+         |> stable_slug(id)}
+
+      _ ->
+        {:error, add_error(changeset, :repo_path, "Bind this checkout to a shared repository")}
+    end
+  end
 
   defp stable_slug(changeset, id) do
     slug = get_field(changeset, :slug)
@@ -956,10 +971,15 @@ defmodule FactoryHarnessUi.Sync.Events do
       |> project_slug(Thread, current, workspace.id, id)
 
     attrs =
-      if alias_name = attrs[:repo_alias] do
-        Map.put(attrs, :repo_path, Map.get(workspace.repo_bindings, alias_name, ""))
-      else
-        attrs
+      cond do
+        attrs[:thread_type] == "general" or match?(%Thread{thread_type: "general"}, current) ->
+          Map.merge(attrs, %{repo_path: "", repo_alias: nil, pinned: true})
+
+        alias_name = attrs[:repo_alias] ->
+          Map.put(attrs, :repo_path, Map.get(workspace.repo_bindings, alias_name, ""))
+
+        true ->
+          attrs
       end
 
     if current,

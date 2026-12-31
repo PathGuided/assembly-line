@@ -159,13 +159,28 @@ defmodule FactoryHarnessUi.Threads do
   idempotently if it does not exist yet.
   """
   def ensure_general_thread(%Workspace{} = workspace) do
-    case Repo.get_by(Thread, workspace_id: workspace.id, slug: "general") do
+    :global.trans(
+      {{__MODULE__, :general, workspace.id}, self()},
+      fn ->
+        ensure_general(workspace)
+      end,
+      [node()]
+    )
+  end
+
+  defp ensure_general(workspace) do
+    case general_thread(workspace) do
       %Thread{} = existing ->
         {:ok, existing}
 
       nil ->
         spec_dir =
-          Path.join([SpecFiles.state_dir(), "workspaces", Integer.to_string(workspace.id), "general"])
+          Path.join([
+            SpecFiles.state_dir(),
+            "workspaces",
+            Integer.to_string(workspace.id),
+            "general"
+          ])
 
         File.mkdir_p!(spec_dir)
 
@@ -173,7 +188,7 @@ defmodule FactoryHarnessUi.Threads do
           "workspace_id" => workspace.id,
           "thread_type" => "general",
           "pinned" => true,
-          "slug" => "general",
+          "slug" => unique_slug(workspace.id, "general"),
           "title" => "General planning",
           "repo_path" => "",
           "spec_dir" => spec_dir,
@@ -188,19 +203,26 @@ defmodule FactoryHarnessUi.Threads do
           "status" => "draft"
         }
 
-        case %Thread{} |> Thread.changeset(attrs) |> Events.insert() do
+        case %Thread{}
+             |> Thread.changeset(attrs)
+             |> Ecto.Changeset.unique_constraint(:sync_id)
+             |> Events.insert() do
           {:ok, thread} ->
             _ = FactoryHarnessUi.WorkspaceDocs.read_todo(workspace)
             broadcast_thread_updated(thread)
             {:ok, thread}
 
           {:error, _} ->
-            case Repo.get_by(Thread, workspace_id: workspace.id, slug: "general") do
+            case general_thread(workspace) do
               %Thread{} = raced -> {:ok, raced}
               nil -> {:error, :could_not_create_general}
             end
         end
     end
+  end
+
+  defp general_thread(workspace) do
+    Repo.get_by(Thread, workspace_id: workspace.id, thread_type: "general", pinned: true)
   end
 
   defp maybe_filter_archived(query, :active), do: where(query, [t], is_nil(t.archived_at))

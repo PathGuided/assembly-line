@@ -14,15 +14,17 @@ defmodule FactoryHarnessUi.ContainerGenerator do
     Enum.map(paths, fn repo ->
       found =
         @manifest_files
-        |> Enum.filter(&File.regular?(Path.join(repo, &1)))
-        |> Enum.map(fn name ->
-          excerpt =
-            case File.read(Path.join(repo, name)) do
-              {:ok, bytes} -> binary_part(bytes, 0, min(byte_size(bytes), 1_500))
-              _ -> ""
-            end
+        |> Enum.flat_map(fn name ->
+          path = Path.join(repo, name)
 
-          %{file: name, excerpt: excerpt}
+          with {:ok, %{type: :regular}} <- File.lstat(path),
+               {:ok, bytes} when is_binary(bytes) <-
+                 File.open(path, [:binary, :read], &IO.binread(&1, 1_500)) do
+            [%{file: name, excerpt: String.replace_invalid(bytes)}]
+          else
+            {:ok, :eof} -> [%{file: name, excerpt: ""}]
+            _ -> []
+          end
         end)
 
       stacks = detect_stacks(Enum.map(found, & &1.file))
@@ -69,7 +71,12 @@ defmodule FactoryHarnessUi.ContainerGenerator do
       end)
 
     {content, used_model} =
-      case UtilityModel.complete(model, sys, "Workspace: #{workspace.name}\n\n#{summary}", Keyword.put_new(opts, :max_tokens, 1_400)) do
+      case UtilityModel.complete(
+             workspace,
+             sys,
+             "Workspace: #{workspace.name}\n\n#{summary}",
+             opts |> Keyword.put(:model, model) |> Keyword.put_new(:max_tokens, 1_400)
+           ) do
         {:ok, %{content: generated, model: m}} ->
           {clean_containerfile(generated), m}
 
@@ -82,7 +89,8 @@ defmodule FactoryHarnessUi.ContainerGenerator do
         Map.merge(workspace.container_meta || %{}, %{
           "source_repos" => Enum.map(scan, & &1.repo),
           "detected_stacks" => stacks,
-          "last_generated_at" => DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601(),
+          "last_generated_at" =>
+            DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601(),
           "last_generator_model" => used_model
         })
 
@@ -109,26 +117,44 @@ defmodule FactoryHarnessUi.ContainerGenerator do
       """
       |> String.trim()
 
-    user = "Current Containerfile:\n\n#{current}\n\n---\nRequested change:\n#{String.trim(instruction)}"
+    user =
+      "Current Containerfile:\n\n#{current}\n\n---\nRequested change:\n#{String.trim(instruction)}"
 
-    case UtilityModel.complete(model, sys, user, Keyword.put_new(opts, :max_tokens, 1_400)) do
+    case UtilityModel.complete(
+           workspace,
+           sys,
+           user,
+           opts |> Keyword.put(:model, model) |> Keyword.put_new(:max_tokens, 1_400)
+         ) do
       {:ok, %{content: updated, model: used_model}} ->
         cleaned = clean_containerfile(updated)
         {:ok, %{previous: current, proposed: cleaned, model: used_model}}
 
       {:error, _} ->
-        comment = "# Requested adjustment: #{String.trim(instruction)}\n"
-        {:ok, %{previous: current, proposed: String.trim_trailing(current) <> "\n" <> comment, model: "deterministic"}}
+        comment =
+          "# Requested adjustment: " <>
+            String.replace(String.trim(instruction), ~r/\R/u, "\n# ") <> "\n"
+
+        {:ok,
+         %{
+           previous: current,
+           proposed: String.trim_trailing(current) <> "\n" <> comment,
+           model: "deterministic"
+         }}
     end
   end
 
   @doc "Asks AI to repair the workspace `Containerfile` given a failing Podman build log."
-  def repair_from_error(%Workspace{} = workspace, build_log, opts \\ []) when is_binary(build_log) do
-    refine(
-      workspace,
-      "Fix the following Podman build failure while keeping all required workspace toolchains:\n\n#{String.slice(build_log, -3_000, 3_000)}",
-      opts
-    )
+  def repair_from_error(%Workspace{} = workspace, build_log, opts \\ [])
+      when is_binary(build_log) do
+    case refine(
+           workspace,
+           "Fix the following Podman build failure while keeping all required workspace toolchains:\n\n#{String.slice(build_log, -3_000, 3_000)}",
+           opts
+         ) do
+      {:ok, %{model: "deterministic"}} -> {:error, :repair_unavailable}
+      result -> result
+    end
   end
 
   defp update_container_meta(workspace, meta) do
@@ -142,7 +168,11 @@ defmodule FactoryHarnessUi.ContainerGenerator do
     |> then(fn s -> if "mix.exs" in filenames, do: ["Elixir / Erlang" | s], else: s end)
     |> then(fn s -> if "Cargo.toml" in filenames, do: ["Rust" | s], else: s end)
     |> then(fn s -> if "package.json" in filenames, do: ["Node.js" | s], else: s end)
-    |> then(fn s -> if "pyproject.toml" in filenames or "requirements.txt" in filenames, do: ["Python" | s], else: s end)
+    |> then(fn s ->
+      if "pyproject.toml" in filenames or "requirements.txt" in filenames,
+        do: ["Python" | s],
+        else: s
+    end)
     |> then(fn s -> if "go.mod" in filenames, do: ["Go" | s], else: s end)
     |> then(fn s -> if "Gemfile" in filenames, do: ["Ruby" | s], else: s end)
     |> Enum.reverse()
