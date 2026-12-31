@@ -36,6 +36,7 @@ defmodule FactoryHarnessUi.Workspaces.Workspace do
     belongs_to :default_design_system, FactoryHarnessUi.Design.DesignSystem
     field :repo_design_system_map, :map, default: %{}
     field :container_meta, :map, default: %{}
+    field :sandbox_policy, :map, default: %{}
 
     has_many :threads, FactoryHarnessUi.Threads.Thread
 
@@ -69,7 +70,8 @@ defmodule FactoryHarnessUi.Workspaces.Workspace do
       :default_builder_reasoning,
       :default_reviewer_reasoning,
       :default_utility_reasoning,
-      :default_budget_usd
+      :default_budget_usd,
+      :sandbox_policy
     ])
     |> validate_gateway_models([:default_utility, :default_decision, :default_vision, :default_judgement])
     |> validate_conversation_model()

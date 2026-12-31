@@ -27,6 +27,10 @@ defmodule FactoryHarnessUi.Threads.Run do
     field :steps_json, {:array, :map}
     field :error_message, :string
     field :last_event_seq, :integer, default: 0
+    field :inference_lease_hash, :string
+    field :inference_lease_expires_at, :utc_datetime
+    field :sandbox_mode, :string
+    field :egress_proxy_port, :integer
 
     belongs_to :thread, FactoryHarnessUi.Threads.Thread
 
@@ -57,7 +61,11 @@ defmodule FactoryHarnessUi.Threads.Run do
       :result_json,
       :steps_json,
       :error_message,
-      :last_event_seq
+      :last_event_seq,
+      :inference_lease_hash,
+      :inference_lease_expires_at,
+      :sandbox_mode,
+      :egress_proxy_port
     ])
     |> validate_required([:thread_id, :repo_path, :builder_model, :budget_usd, :status])
     |> validate_inclusion(:status, @statuses)

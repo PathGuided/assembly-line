@@ -35,7 +35,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   }
 
   alias FactoryHarnessUi.LocalSearch.{IndexManager, Settings}
-  alias FactoryHarnessUi.Runtime.{ConversationRunner, DecisionRouter}
+  alias FactoryHarnessUi.Runtime.{ConversationRunner, DecisionRouter, SandboxPolicy}
   alias FactoryHarnessUi.Sync.{Attachments, Connection, DocBridge, Events, Link, RunMirror}
   alias FactoryHarnessUi.Threads.{Compaction, Message, Proposal, Thread}
 
@@ -3365,6 +3365,104 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
       true ->
         {:noreply, socket}
+    end
+  end
+
+  def handle_event("save_workspace_sandbox_policy", params, socket) do
+    case socket.assigns.active_workspace do
+      nil ->
+        {:noreply, socket}
+
+      ws ->
+        existing = Workspaces.sandbox_policy(ws)
+
+        presets =
+          []
+          |> then(fn acc ->
+            if params["preset_package_registries"] == "true",
+              do: ["package_registries" | acc],
+              else: acc
+          end)
+          |> then(fn acc ->
+            if params["preset_github_readonly"] == "true",
+              do: ["github_readonly" | acc],
+              else: acc
+          end)
+          |> Enum.reverse()
+
+        next_attrs = %{
+          "mode" => params["mode"] || existing.mode,
+          "egress_mode" => params["egress_mode"] || existing.egress_mode,
+          "egress_presets" => presets,
+          "allowed_domains" => existing.allowed_domains,
+          "allow_loopback_tests" => params["allow_loopback_tests"] == "true"
+        }
+
+        case Workspaces.update_sandbox_policy(ws, next_attrs) do
+          {:ok, updated} ->
+            {:noreply,
+             socket
+             |> assign(:active_workspace, updated)
+             |> put_flash(:info, "Saved local sandbox and egress policy")}
+
+          {:error, _} ->
+            {:noreply, put_flash(socket, :error, "Could not save sandbox policy")}
+        end
+    end
+  end
+
+  def handle_event("add_workspace_egress_domain", %{"domain" => raw}, socket) do
+    case socket.assigns.active_workspace do
+      nil ->
+        {:noreply, socket}
+
+      ws ->
+        case SandboxPolicy.normalize_domain(raw) do
+          {:ok, domain} ->
+            policy = Workspaces.sandbox_policy(ws)
+            updated_domains = Enum.uniq(policy.allowed_domains ++ [domain])
+
+            case Workspaces.update_sandbox_policy(ws, %{policy | allowed_domains: updated_domains}) do
+              {:ok, updated} ->
+                {:noreply,
+                 socket
+                 |> assign(:active_workspace, updated)
+                 |> put_flash(:info, "Approved egress domain #{domain}")}
+
+              {:error, _} ->
+                {:noreply, put_flash(socket, :error, "Could not save egress domain")}
+            end
+
+          :error ->
+            {:noreply,
+             put_flash(
+               socket,
+               :error,
+               "Enter a valid public hostname (no IP addresses, localhost, or private suffixes)"
+             )}
+        end
+    end
+  end
+
+  def handle_event("remove_workspace_egress_domain", %{"domain" => domain}, socket) do
+    case socket.assigns.active_workspace do
+      nil ->
+        {:noreply, socket}
+
+      ws ->
+        policy = Workspaces.sandbox_policy(ws)
+        updated_domains = Enum.reject(policy.allowed_domains, &(&1 == domain))
+
+        case Workspaces.update_sandbox_policy(ws, %{policy | allowed_domains: updated_domains}) do
+          {:ok, updated} ->
+            {:noreply,
+             socket
+             |> assign(:active_workspace, updated)
+             |> put_flash(:info, "Removed egress domain #{domain}")}
+
+          {:error, _} ->
+            {:noreply, put_flash(socket, :error, "Could not update egress domains")}
+        end
     end
   end
 

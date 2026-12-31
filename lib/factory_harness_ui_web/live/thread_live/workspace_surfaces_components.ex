@@ -6,7 +6,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
   """
   use FactoryHarnessUiWeb, :html
 
-  alias FactoryHarnessUi.{ContainerGenerator, WorkspaceDocs}
+  alias FactoryHarnessUi.{ContainerGenerator, RuntimeConfig, SpecFiles, WorkspaceDocs}
+  alias FactoryHarnessUi.Runtime.SandboxPolicy
 
   attr :workspace, :map, required: true
   attr :todo_content, :string, required: true
@@ -250,12 +251,32 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
     scan = ContainerGenerator.scan_workspace_manifests(assigns.workspace)
     detected_stacks = scan |> Enum.flat_map(& &1.stacks) |> Enum.uniq()
     meta = assigns.workspace.container_meta || %{}
+    sandbox_policy = SandboxPolicy.from_map(assigns.workspace.sandbox_policy)
+    seatbelt_available? = SandboxPolicy.seatbelt_available?()
+    home = System.user_home() || "/Users/developer"
+
+    seatbelt_preview =
+      SandboxPolicy.compile_seatbelt(sandbox_policy, %{
+        home: home,
+        checkout_dir: Path.join([SpecFiles.state_dir(), "checkouts", "<run>"]),
+        run_dir: Path.join([SpecFiles.state_dir(), "runs", "<run>"]),
+        cache_dir: Path.join([SpecFiles.state_dir(), "caches", "workspace-#{assigns.workspace.id}"]),
+        state_dir: SpecFiles.state_dir(),
+        credentials_dir: RuntimeConfig.default_credentials_dir(),
+        egress_port: 49_000
+      })
+
+    openshell_preview = SandboxPolicy.compile_openshell(sandbox_policy, checkout_dir: "/workspace")
 
     assigns =
       assigns
       |> assign(:scan, scan)
       |> assign(:detected_stacks, detected_stacks)
       |> assign(:meta, meta)
+      |> assign(:sandbox_policy, sandbox_policy)
+      |> assign(:seatbelt_available?, seatbelt_available?)
+      |> assign(:seatbelt_preview, seatbelt_preview)
+      |> assign(:openshell_preview, openshell_preview)
 
     ~H"""
     <div class="flex min-w-0 flex-1 flex-col bg-white">
@@ -489,6 +510,187 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
               <pre class="max-h-64 overflow-auto p-3.5 font-mono text-[12px] leading-relaxed text-term-ink">{@container_build_log}</pre>
             </section>
           <% end %>
+
+          <section
+            id="workspace-sandbox-policy-section"
+            class="rounded-panel border border-border bg-white p-5 space-y-4"
+          >
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 class="text-[15.5px] font-semibold text-ink">Local Sandbox &amp; Egress Policy</h2>
+                <p class="mt-0.5 text-[13px] text-muted">
+                  Isolates local <code class="font-mono">factory-harness</code> tool execution without Docker Desktop or a background VM, and compiles to the same egress contract for Linux OpenShell and cloud runs.
+                </p>
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5 text-[11.5px] font-mono">
+                <span class="inline-flex rounded-badge bg-pine-bg px-2 py-0.5 font-medium text-pine-fg">
+                  Inference Proxy · Zero raw keys in harness
+                </span>
+                <span class={[
+                  "inline-flex rounded-badge px-2 py-0.5 font-medium",
+                  @seatbelt_available? && "bg-surface text-ink-2",
+                  not @seatbelt_available? && "bg-amber-bg text-amber-fg"
+                ]}>
+                  {if @seatbelt_available?, do: "macOS Seatbelt ready", else: "Seatbelt unavailable on host"}
+                </span>
+              </div>
+            </div>
+
+            <form
+              id="workspace-sandbox-policy-form"
+              phx-submit="save_workspace_sandbox_policy"
+              class="space-y-4"
+            >
+              <div class="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label for="sandbox-mode-select" class="block text-[12.5px] font-semibold text-ink">
+                    Local isolation mode
+                  </label>
+                  <select
+                    id="sandbox-mode-select"
+                    name="mode"
+                    class="mt-1 h-9 w-full rounded-control border border-input-border bg-white px-2.5 text-[13px] text-ink focus:border-pine focus:outline-none"
+                  >
+                    <option value="auto" selected={@sandbox_policy.mode == "auto"}>
+                      Auto (macOS Seatbelt when supported)
+                    </option>
+                    <option value="seatbelt" selected={@sandbox_policy.mode == "seatbelt"}>
+                      Seatbelt required (fail closed if unavailable)
+                    </option>
+                    <option value="disabled" selected={@sandbox_policy.mode == "disabled"}>
+                      Disabled (host process only)
+                    </option>
+                  </select>
+                </div>
+
+                <div>
+                  <label for="sandbox-egress-select" class="block text-[12.5px] font-semibold text-ink">
+                    Outbound network policy
+                  </label>
+                  <select
+                    id="sandbox-egress-select"
+                    name="egress_mode"
+                    class="mt-1 h-9 w-full rounded-control border border-input-border bg-white px-2.5 text-[13px] text-ink focus:border-pine focus:outline-none"
+                  >
+                    <option value="proxy_allowlist" selected={@sandbox_policy.egress_mode == "proxy_allowlist"}>
+                      Loopback allowlist proxy (recommended)
+                    </option>
+                    <option value="offline" selected={@sandbox_policy.egress_mode == "offline"}>
+                      Offline (deny all outbound internet)
+                    </option>
+                    <option value="unrestricted" selected={@sandbox_policy.egress_mode == "unrestricted"}>
+                      Unrestricted network
+                    </option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-5 text-[13px] text-ink">
+                <label class="inline-flex items-center gap-2">
+                  <input type="hidden" name="preset_package_registries" value="false" />
+                  <input
+                    type="checkbox"
+                    name="preset_package_registries"
+                    value="true"
+                    checked={"package_registries" in @sandbox_policy.egress_presets}
+                    class="h-4 w-4 rounded border-input-border"
+                  />
+                  <span>Package registries preset (npm, Hex, Crates, PyPI, Go)</span>
+                </label>
+                <label class="inline-flex items-center gap-2">
+                  <input type="hidden" name="preset_github_readonly" value="false" />
+                  <input
+                    type="checkbox"
+                    name="preset_github_readonly"
+                    value="true"
+                    checked={"github_readonly" in @sandbox_policy.egress_presets}
+                    class="h-4 w-4 rounded border-input-border"
+                  />
+                  <span>GitHub tarballs preset (read-only; no GitHub API)</span>
+                </label>
+                <label class="inline-flex items-center gap-2">
+                  <input type="hidden" name="allow_loopback_tests" value="false" />
+                  <input
+                    type="checkbox"
+                    name="allow_loopback_tests"
+                    value="true"
+                    checked={@sandbox_policy.allow_loopback_tests}
+                    class="h-4 w-4 rounded border-input-border"
+                  />
+                  <span>Allow loopback test servers (127.0.0.1)</span>
+                </label>
+              </div>
+
+              <div>
+                <button
+                  type="submit"
+                  class="inline-flex h-8 items-center rounded-control bg-cta px-3.5 text-[13px] font-semibold text-white hover:bg-cta-hover"
+                >
+                  Save sandbox policy
+                </button>
+              </div>
+            </form>
+
+            <div class="border-t border-border pt-4 space-y-2.5">
+              <h3 class="text-[13px] font-semibold text-ink">Approved custom egress domains</h3>
+              <p class="text-[12.5px] text-muted">
+                Public hostnames only (e.g. <code class="font-mono">builds.example.com</code> or <code class="font-mono">*.cdn.example.org</code>). IP literals, <code class="font-mono">localhost</code>, and private/Tailscale suffixes are rejected, and DNS answers resolving to private IPs are blocked at connect time.
+              </p>
+
+              <div :if={@sandbox_policy.allowed_domains != []} class="flex flex-wrap gap-1.5">
+                <span
+                  :for={domain <- @sandbox_policy.allowed_domains}
+                  class="inline-flex items-center gap-1.5 rounded-badge border border-border bg-canvas px-2.5 py-1 font-mono text-[12px] text-ink"
+                >
+                  {domain}
+                  <button
+                    type="button"
+                    phx-click="remove_workspace_egress_domain"
+                    phx-value-domain={domain}
+                    aria-label={"Remove #{domain}"}
+                    class="text-muted hover:text-ink"
+                  >
+                    ×
+                  </button>
+                </span>
+              </div>
+
+              <form
+                id="workspace-egress-domain-form"
+                phx-submit="add_workspace_egress_domain"
+                class="flex items-center gap-2"
+              >
+                <input
+                  id="workspace-egress-domain-input"
+                  type="text"
+                  name="domain"
+                  placeholder="builds.example.com"
+                  class="h-8 min-w-0 flex-1 rounded-control border border-input-border bg-white px-2.5 font-mono text-[12.5px] text-ink focus:border-pine focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  class="inline-flex h-8 shrink-0 items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-surface"
+                >
+                  Add domain
+                </button>
+              </form>
+            </div>
+
+            <div class="grid gap-3 border-t border-border pt-4 sm:grid-cols-2">
+              <details class="rounded-control border border-border bg-canvas p-3">
+                <summary class="cursor-pointer text-[12.5px] font-semibold text-ink">
+                  Preview compiled macOS Seatbelt (.sb)
+                </summary>
+                <pre class="mt-2 max-h-56 overflow-auto rounded border border-border bg-white p-2.5 font-mono text-[11px] leading-relaxed text-ink-2">{@seatbelt_preview}</pre>
+              </details>
+              <details class="rounded-control border border-border bg-canvas p-3">
+                <summary class="cursor-pointer text-[12.5px] font-semibold text-ink">
+                  Preview equivalent OpenShell YAML (Linux / Cloud)
+                </summary>
+                <pre class="mt-2 max-h-56 overflow-auto rounded border border-border bg-white p-2.5 font-mono text-[11px] leading-relaxed text-ink-2">{@openshell_preview}</pre>
+              </details>
+            </div>
+          </section>
         </div>
       </div>
     </div>

@@ -18,7 +18,7 @@ defmodule FactoryHarnessUi.Credentials do
   3. Passive environment variables (`OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `SUBQ_API_KEY`)
   """
 
-  alias FactoryHarnessUi.RuntimeConfig
+  alias FactoryHarnessUi.{RuntimeConfig, Secret}
 
   @service_name "com.pathguided.factory-harness-ui"
   @default_providers [:openrouter, :opencode_go, :deepseek, :subq]
@@ -142,6 +142,31 @@ defmodule FactoryHarnessUi.Credentials do
   @doc "Reads an app-managed secret without provider or environment fallbacks."
   def get_stored_key(provider, opts \\ []) do
     read_app_store(provider_info(provider), opts)
+  end
+
+  @doc """
+  Resolves the credential for `provider` wrapped in an opaque `FactoryHarnessUi.Secret`
+  so callers can pass it safely without accidental `Inspect` or JSON leaks.
+  """
+  @spec get_secret(provider(), keyword()) :: {:ok, Secret.t(), source()} | :error
+  def get_secret(provider, opts \\ []) do
+    with {:ok, raw, source} <- get_key(provider, opts),
+         {:ok, secret} <- Secret.new(raw) do
+      {:ok, secret, source}
+    else
+      _ -> :error
+    end
+  end
+
+  @doc "Reads an app-managed credential wrapped in an opaque `FactoryHarnessUi.Secret`."
+  @spec get_stored_secret(provider(), keyword()) :: {:ok, Secret.t(), source()} | :error
+  def get_stored_secret(provider, opts \\ []) do
+    with {:ok, raw, source} <- get_stored_key(provider, opts),
+         {:ok, secret} <- Secret.new(raw) do
+      {:ok, secret, source}
+    else
+      _ -> :error
+    end
   end
 
   @doc """
@@ -305,12 +330,23 @@ defmodule FactoryHarnessUi.Credentials do
     find_exec = Keyword.get(opts, :find_executable, &System.find_executable/1)
     file_exists? = Keyword.get(opts, :file_exists?, &File.exists?/1)
     security_bin = Keyword.get(opts, :security_bin, "/usr/bin/security")
+    get_env = Keyword.get(opts, :get_env, &System.get_env/1)
+
+    creds_dir_override? =
+      is_binary(safe_get_env(get_env, "CREDENTIALS_DIRECTORY")) or
+        is_binary(safe_get_env(get_env, "FACTORY_HARNESS_UI_CREDENTIALS_DIR"))
+
+    headless_ssh? =
+      is_binary(safe_get_env(get_env, "SSH_CONNECTION")) and
+        is_nil(safe_get_env(get_env, "DBUS_SESSION_BUS_ADDRESS"))
 
     cond do
-      os_type == {:unix, :darwin} and file_exists?.(security_bin) ->
+      os_type == {:unix, :darwin} and not creds_dir_override? and file_exists?.(security_bin) ->
         :keychain
 
-      os_type == {:unix, :linux} and is_binary(find_exec.("secret-tool")) ->
+      os_type == {:unix, :linux} and not creds_dir_override? and not headless_ssh? and
+        Keyword.get(opts, :headless, false) != true and
+          is_binary(find_exec.("secret-tool")) ->
         :secret_service
 
       true ->
@@ -324,19 +360,40 @@ defmodule FactoryHarnessUi.Credentials do
         Path.expand(path)
 
       _ ->
-        get_env = Keyword.get(opts, :get_env, &System.get_env/1)
-        home = Keyword.get(opts, :home) || non_blank(get_env.("HOME")) || System.user_home!()
-        Path.join(home, ".config/factory-harness-ui/credentials.json")
+        Path.join(RuntimeConfig.default_credentials_dir(opts), "providers.json")
     end
+  end
+
+  defp legacy_credentials_path(opts) do
+    get_env = Keyword.get(opts, :get_env, &System.get_env/1)
+    home = resolve_home(opts, get_env)
+    Path.join(home, ".config/factory-harness-ui/credentials.json")
   end
 
   # --- App store read/write/delete ---
 
   defp read_app_store(info, opts) do
     case resolve_backend(opts) do
-      :keychain -> read_keychain(info, opts)
-      :secret_service -> read_secret_service(info, opts)
-      {:local_file, path} -> read_local_file(path, info)
+      :keychain ->
+        read_keychain(info, opts)
+
+      :secret_service ->
+        read_secret_service(info, opts)
+
+      {:local_file, path} ->
+        case read_local_file(path, info) do
+          {:ok, _, _} = ok ->
+            ok
+
+          :error ->
+            # Backwards-compatible read fallback for pre-migration ~/.config credentials.json
+            if Keyword.has_key?(opts, :credentials_file) do
+              :error
+            else
+              legacy = legacy_credentials_path(opts)
+              if legacy != path, do: read_local_file(legacy, info), else: :error
+            end
+        end
     end
   end
 
