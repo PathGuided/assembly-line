@@ -18,25 +18,29 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
 
   # --- SVG Icons ---
 
-  attr :class, :string, default: "h-7 w-7 shrink-0"
+  attr :class, :string, default: "h-8 w-8 shrink-0"
 
   def brand_mark(assigns) do
     ~H"""
     <svg
       class={@class}
-      viewBox="8.5 8.5 110 111"
+      viewBox="0 0 128 128"
       fill="none"
-      stroke="currentColor"
-      stroke-width="11"
-      stroke-linejoin="round"
       aria-hidden="true"
     >
-      <path d="M46 30 V98" />
-      <path d="M46 30 C46 10 14 10 14 30 C14 40 20 46 30 46 H31" />
-      <path d="M46 98 C46 118 14 118 14 98 C14 88 20 82 30 82 H31" />
-      <path d="M61 46 H98 C118 46 118 14 98 14 C88 14 82 20 82 30" />
-      <path d="M61 82 H98 C118 82 118 114 98 114 C88 114 82 108 82 98" />
-      <path d="M82 30 V98" />
+      <rect width="128" height="128" rx="28" fill="#196456" />
+      <g
+        fill="none"
+        stroke="#F4F1EA"
+        stroke-width="9.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M28 62 V26 H43 C55 26 55 46 43 46 H28" />
+        <path d="M74 62 L84 31 C86 25 90 25 92 31 L102 62" />
+        <path d="M78 50 H98" />
+        <path d="M28 76 V91 C28 100 35 104 47 104 H88 C96 104 100 99 102 92" />
+      </g>
     </svg>
     """
   end
@@ -310,8 +314,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       <header class="border-b border-border bg-white">
         <div class="mx-auto flex h-14 max-w-[920px] items-center justify-between px-6">
           <.link patch={~p"/"} class="flex items-center gap-2.5 text-ink">
-            <span class="text-pine"><.brand_mark /></span>
-            <span class="font-mono text-[17px] font-semibold tracking-[-0.035em]">Factory Harness</span>
+            <.brand_mark />
+            <span class="font-mono text-[17px] font-semibold tracking-[-0.035em]">
+              PathGuided Assembly Line <span class="font-medium text-muted">(PAL)</span>
+            </span>
           </.link>
           <div class="flex items-center gap-3 text-[13.5px] text-muted">
             <button
@@ -466,8 +472,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     >
       <.link
         patch={~p"/"}
-        aria-label="Factory Harness home"
-        class="mb-4 text-dark-pine-text hover:text-white"
+        aria-label="PathGuided Assembly Line (PAL) home"
+        title="PathGuided Assembly Line (PAL)"
+        class="mb-4 rounded-[8px] transition-opacity hover:opacity-90"
       >
         <.brand_mark />
       </.link>

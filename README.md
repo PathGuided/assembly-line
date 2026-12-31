@@ -1,6 +1,10 @@
-# Assembly Line
+<p>
+  <img src="priv/static/images/logo.svg" alt="PathGuided Assembly Line (PAL)" width="64" height="64" />
+</p>
 
-Assembly Line is the repository for Factory Harness UI, a local-first web application for spec-driven development built on top of [Factory Harness](https://github.com/PathGuided/factory-harness).
+# PathGuided Assembly Line (PAL)
+
+PathGuided Assembly Line (PAL) is a local-first web application for spec-driven development built on top of [Factory Harness](https://github.com/PathGuided/factory-harness).
 
 ## Quickstart
 
