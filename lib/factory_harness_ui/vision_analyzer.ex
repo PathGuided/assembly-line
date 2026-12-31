@@ -31,10 +31,12 @@ defmodule FactoryHarnessUi.VisionAnalyzer do
       with {:ok, bytes} <- ChatAttachments.read_bytes(attachment, opts),
            {:ok, %{content: summary, model: used_model}} <-
              UtilityModel.complete(
-               vision_model,
+               workspace,
                String.trim(@system_prompt),
                question,
                opts
+               |> Keyword.put(:model, vision_model)
+               |> Keyword.put_new(:reasoning, nil)
                |> Keyword.put(:images, [%{content_type: attachment.content_type, bytes: bytes}])
                |> Keyword.put_new(:max_tokens, 500)
              ),

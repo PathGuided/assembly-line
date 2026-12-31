@@ -5,7 +5,7 @@ defmodule FactoryHarnessUi.ModelFreshness do
   OpenRouter / OpenCode Go / local CLI catalog.
   """
 
-  alias FactoryHarnessUi.{ModelCatalog, ModelPreferences, Models, PlannerSelection, Workspaces}
+  alias FactoryHarnessUi.{ModelCatalog, ModelPreferences, Models, PlannerSelection, Repo, Workspaces}
 
   @type status :: :unavailable | :outdated
 
@@ -45,6 +45,7 @@ defmodule FactoryHarnessUi.ModelFreshness do
       []
     else
       remote_by_key = Map.new(remote_models, &{&1.key, &1})
+      by_provider = Enum.group_by(remote_models, & &1.provider)
       pref_set = MapSet.new(preferred_models || [])
       role_map = workspace_role_usage(workspaces || [])
 
@@ -55,7 +56,16 @@ defmodule FactoryHarnessUi.ModelFreshness do
 
       candidate_keys
       |> Enum.map(fn key ->
-        inspect_key(key, remote_by_key, remote_models, MapSet.member?(pref_set, key), Map.get(role_map, key, []))
+        # An absent catalog says nothing about that provider's saved models.
+        if models = by_provider[provider(key)] do
+          inspect_key(
+            key,
+            remote_by_key,
+            models,
+            MapSet.member?(pref_set, key),
+            Map.get(role_map, key, [])
+          )
+        end
       end)
       |> Enum.reject(&is_nil/1)
       |> Enum.sort_by(fn alert ->
@@ -68,33 +78,36 @@ defmodule FactoryHarnessUi.ModelFreshness do
   Upgrades `old_key` to `new_key` across `ModelPreferences` and every workspace's
   matching role defaults, preserving historical threads and messages unchanged.
   """
-  @spec upgrade_model(String.t(), String.t()) :: {:ok, %{preferred_updated: boolean(), workspaces_updated: non_neg_integer()}} | {:error, term()}
+  @spec upgrade_model(String.t(), String.t()) ::
+          {:ok, %{preferred_updated: boolean(), workspaces_updated: non_neg_integer()}}
+          | {:error, term()}
   def upgrade_model(old_key, new_key) when is_binary(old_key) and is_binary(new_key) do
-    with {:ok, canonical_new} <- ModelPreferences.key(new_key) do
-      pref_updated? =
-        case ModelPreferences.replace(old_key, canonical_new) do
-          {:ok, changed?} -> changed?
-          _ -> false
-        end
+    with {:ok, old} <- ModelPreferences.key(old_key),
+         {:ok, new} <- ModelPreferences.key(new_key),
+         false <- ModelPreferences.cli_key?(new) or ModelPreferences.cli_key?(old),
+         false <- direct_non_gateway_key?(new) or direct_non_gateway_key?(old),
+         true <- old != new and provider(old) == provider(new) do
+      Repo.transact(
+        fn ->
+          count = Enum.count(Workspaces.list_workspaces(), &upgrade_roles(&1, old, new))
 
-      ws_count =
-        Workspaces.list_workspaces()
-        |> Enum.reduce(0, fn workspace, acc ->
-          changes = matching_workspace_role_changes(workspace, old_key, canonical_new)
-
-          if map_size(changes) > 0 do
-            case Workspaces.update_model_defaults(workspace, changes) do
-              {:ok, _} -> acc + 1
-              _ -> acc
+          with {:ok, changed?} <- ModelPreferences.replace(old, new) do
+            if changed? or count > 0 do
+              {:ok, %{preferred_updated: changed?, workspaces_updated: count}}
+            else
+              {:error, :no_matching_model}
             end
-          else
-            acc
           end
-        end)
-
-      {:ok, %{preferred_updated: pref_updated?, workspaces_updated: ws_count}}
+        end,
+        mode: :immediate
+      )
+    else
+      _ -> {:error, :invalid_replacement}
     end
   end
+
+  defp provider("opencode-go/" <> _), do: :opencode_go
+  defp provider(_), do: :openrouter
 
   @doc """
   Upgrades every alert that has a non-nil `recommended_key`.
@@ -146,7 +159,8 @@ defmodule FactoryHarnessUi.ModelFreshness do
               model_key: key,
               display_name: current.display_name,
               status: :outdated,
-              reason: "Newer #{current.family || "model"} release available (#{newer.display_name}).",
+              reason:
+                "Newer #{current.family || "model"} release available (#{newer.display_name}).",
               recommended_key: newer.key,
               recommended_label: newer.display_name,
               in_preferred?: in_preferred?,
@@ -247,23 +261,23 @@ defmodule FactoryHarnessUi.ModelFreshness do
     end)
   end
 
-  defp matching_workspace_role_changes(workspace, old_key, new_key) do
-    Enum.reduce(@workspace_role_fields, %{}, fn {role, field, _label}, acc ->
-      raw = Map.get(workspace, field)
+  defp upgrade_roles(workspace, old_key, new_key) do
+    # Explicit role writes allow Pi defaults. Thread inheritance intentionally skips them.
+    updated =
+      Enum.reduce(@workspace_role_fields, workspace, fn {role, field, _}, ws ->
+        if canonical_workspace_value(Map.get(ws, field)) == old_key do
+          model = if role == :planner, do: "pi:openrouter/" <> new_key, else: new_key
 
-      if canonical_workspace_value(raw) == old_key do
-        replacement =
-          if role == :planner and is_binary(raw) and String.starts_with?(raw, "pi:") do
-            "pi:openrouter/" <> new_key
-          else
-            new_key
+          case Workspaces.set_role_default(ws, role, %{model: model}) do
+            {:ok, saved} -> saved
+            {:error, reason} -> Repo.rollback(reason)
           end
+        else
+          ws
+        end
+      end)
 
-        Map.put(acc, field, replacement)
-      else
-        acc
-      end
-    end)
+    updated != workspace
   end
 
   defp canonical_workspace_value(nil), do: nil

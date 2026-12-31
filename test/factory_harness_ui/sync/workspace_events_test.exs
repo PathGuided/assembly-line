@@ -99,6 +99,30 @@ defmodule FactoryHarnessUi.WorkspaceEventsTest do
     end)
   end
 
+  # mix test --only wave1_regression test/factory_harness_ui/sync/workspace_events_test.exs
+  @tag :wave1_regression
+  test "linked editors may change only their own chat comments" do
+    alice = actor("Alice")
+    bob = actor("Bob")
+    workspace = linked("Comments", Id.generate(), alice, "/local/a")
+
+    signed_in_as(alice, fn ->
+      {:ok, thread} = Threads.create_thread(workspace, %{title: "Shared"})
+
+      {:ok, message} =
+        Threads.create_message(thread, %{role: "user", author: "Alice", body: "First"})
+
+      assert {:ok, edited} = Threads.edit_message(message, "Second")
+      assert {:ok, deleted} = Threads.soft_delete_message(edited)
+      assert {:ok, _} = Threads.restore_message(deleted)
+      peer = Repo.update!(change(edited, actor_user_id: bob.user["id"], author: "Bob"))
+      assert {:error, :forbidden} = Threads.edit_message(peer, "Rewritten")
+      assert {:error, :forbidden} = Threads.soft_delete_message(peer)
+      tombstone = Repo.update!(change(peer, deleted_at: DateTime.utc_now(:second)))
+      assert {:error, :forbidden} = Threads.restore_message(tombstone)
+    end)
+  end
+
   test "catch-up advances past a late message for an archived thread" do
     alice = actor("Alice")
     workspace = linked("Replica", Id.generate(), alice, "/local/a")
@@ -447,6 +471,90 @@ defmodule FactoryHarnessUi.WorkspaceEventsTest do
     after
       Repo.put_dynamic_repo(previous)
     end
+  end
+
+  # mix test --only chat_replica test/factory_harness_ui/sync/workspace_events_test.exs
+  @tag :chat_replica
+  @tag :tmp_dir
+  test "a peer closes accepted proposals and invalidates summaries on deletion", %{
+    tmp_dir: scratch
+  } do
+    alice = actor("Alice")
+    cloud = Id.generate()
+    left = linked("Left", cloud, alice, "/local/a")
+
+    {:ok, peer} =
+      start_supervised(
+        {Repo,
+         name: nil,
+         database: Path.join(scratch, "chat.db"),
+         pool: DBConnection.ConnectionPool,
+         pool_size: 1}
+      )
+
+    Ecto.Migrator.run(Repo, :up, all: true, dynamic_repo: peer, log: false)
+
+    {thread, first, card} =
+      signed_in_as(alice, fn ->
+        {:ok, thread} = Threads.create_thread(left, %{title: "Source"})
+
+        {:ok, first} =
+          Threads.create_message(thread, %{role: "user", author: "Alice", body: "Earlier"})
+
+        {:ok, _} = Threads.create_message(thread, %{role: "user", author: "Alice", body: "Later"})
+
+        {:ok, card} =
+          Threads.create_message(thread, %{
+            role: "system",
+            author: "Router",
+            kind: "action_proposal",
+            body: "New spec",
+            metadata: %{
+              "kind" => "create_spec",
+              "proposal_status" => "pending",
+              "repo_alias" => "repo"
+            }
+          })
+
+        {thread, first, card}
+      end)
+
+    initial = events(left)
+
+    {right, source} =
+      in_repo(peer, fn ->
+        right = linked("Peer", cloud, actor("Bob"), "/local/b")
+        assert :ok = Events.project(right, initial, manifest(alice), 1)
+        [source] = Threads.list_threads(right.id)
+
+        assert {:ok, %{stale: false}} =
+                 Threads.Compaction.compact(source, workspace: right, recent_window: 1)
+
+        {right, source}
+      end)
+
+    signed_in_as(alice, fn ->
+      assert {:ok, _} =
+               Threads.Proposal.accept(thread, card.id, left, %{
+                 "thread_type" => "spec",
+                 "title" => "Child"
+               })
+
+      assert {:ok, _} = Threads.soft_delete_message(first)
+    end)
+
+    changes = Enum.drop(events(left), length(initial))
+
+    in_repo(peer, fn ->
+      assert :ok = Events.project(right, changes, manifest(alice), 2)
+      assert Threads.Compaction.get_for_thread(source.id).stale
+      [_, _, replica] = Threads.list_messages(source.id)
+      assert replica.metadata["proposal_status"] == "accepted"
+      assert replica.metadata["repo_alias"] == "repo"
+      child = Threads.get_thread!(replica.metadata["created_thread_id"])
+      assert child.source_thread_id == source.id
+      assert child.title == "Child"
+    end)
   end
 
   defp actor(name),
