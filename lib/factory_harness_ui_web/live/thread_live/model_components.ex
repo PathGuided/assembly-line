@@ -72,7 +72,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
 
   def availability(role, value, catalog) do
     cond do
-      role in [:builder, :reviewer] and not Models.harness_supported?(value) ->
+      role in [:conversation, :vision, :utility] and Models.decision_model?(value, catalog) ->
+        %{available?: false, reason: :unavailable}
+
+      role in [:builder, :reviewer] and not Models.harness_supported?(value, catalog) ->
         %{available?: false, reason: :unavailable}
 
       role in [:utility, :decision, :vision, :judgement] and not UtilityModel.supported_model?(value) ->
@@ -100,7 +103,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
           "pi" ->
             case selection.model do
               "openrouter/" <> id ->
-                if Models.harness_supported?(id),
+                if Models.harness_supported?(id, catalog),
                   do: pi_availability(catalog),
                   else: %{available?: false, reason: :unavailable}
 
@@ -348,7 +351,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
           |> Map.put(:missing_key?, false)
 
         :workhorse ->
-          unsupported? = not Models.harness_supported?(row.value)
+          unsupported? = not Models.harness_supported?(row.value, catalog)
           utility_ok? = UtilityModel.supported_model?(row.value)
 
           row_missing_key? =
@@ -551,6 +554,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
       ) do
     pref_set = MapSet.new(preferred_models)
     catalog = catalog || %{}
+    preferred_models = Enum.reject(preferred_models, &Models.decision_model?(&1, catalog))
 
     options =
       case {role, view} do

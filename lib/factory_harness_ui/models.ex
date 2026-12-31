@@ -222,8 +222,10 @@ defmodule FactoryHarnessUi.Models do
 
     trimmed != "" and
       (trimmed in recommended_decision_models() or
-         capabilities(trimmed, catalog)[:decisions] == true or
-         decision_model_slug?(trimmed))
+         decision_model_slug?(trimmed) or
+         Enum.any?(FactoryHarnessUi.ModelCatalog.openrouter_models(catalog || []), fn model ->
+           model.key == trimmed and get_in(model, [:capabilities, :decisions]) == true
+         end))
   end
 
   def decision_model?(_, _), do: false
@@ -254,6 +256,7 @@ defmodule FactoryHarnessUi.Models do
     candidates =
       (preferred_models || [])
       |> Enum.filter(&(family(&1) == target_family or String.downcase(&1) == clean))
+      |> Enum.reject(&decision_model?(&1, catalog))
       |> sort_latest_keys()
 
     case candidates do
@@ -263,16 +266,19 @@ defmodule FactoryHarnessUi.Models do
       [] ->
         remote_keys = all_remote_keys(catalog)
 
-        curated_remote =
+        starters =
           starter_preferred_models()
-          |> Enum.filter(&(family(&1) == target_family and &1 in remote_keys))
-          |> List.first()
+          |> Enum.filter(&(family(&1) == target_family))
+          |> Enum.reject(&decision_model?(&1, catalog))
+
+        curated_remote = Enum.find(starters, &(&1 in remote_keys))
 
         remote_match =
           curated_remote ||
             remote_keys
             |> Enum.reject(&variant_key?/1)
             |> Enum.filter(&(family(&1) == target_family))
+            |> Enum.reject(&decision_model?(&1, catalog))
             |> sort_latest_keys()
             |> List.first()
 
@@ -281,8 +287,7 @@ defmodule FactoryHarnessUi.Models do
             {:ok, key}
 
           nil ->
-            starter_preferred_models()
-            |> Enum.filter(&(family(&1) == target_family))
+            starters
             |> sort_latest_keys()
             |> case do
               [starter | _] -> {:ok, starter}
@@ -385,7 +390,7 @@ defmodule FactoryHarnessUi.Models do
 
   # The harness currently has only an OpenRouter transport. Keep direct models
   # in the catalog so saved selections remain recognizable.
-  def harness_supported?(model) do
+  def harness_supported?(model, catalog \\ nil) do
     case find(model) do
       nil ->
         cond do
@@ -398,7 +403,7 @@ defmodule FactoryHarnessUi.Models do
           direct_provider_key?(normalize_id(model)) ->
             false
 
-          decision_model_slug?(normalize_id(model)) ->
+          decision_model?(model, catalog) ->
             false
 
           true ->

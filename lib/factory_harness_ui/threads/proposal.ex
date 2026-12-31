@@ -55,8 +55,8 @@ defmodule FactoryHarnessUi.Threads.Proposal do
           transact(thread, id, fn msg ->
             with true <- msg.metadata == meta,
                  true <- thread.thread_type == "spec",
-                 {:ok, _} <- update(msg, %{"proposal_status" => "accepted"}) do
-              {:ok, %{kind: String.to_existing_atom(kind), title: thread.title}}
+                 {:ok, claim} <- update(msg, %{"proposal_status" => "dispatching"}) do
+              {:ok, %{kind: String.to_existing_atom(kind), claim: claim}}
             else
               false -> {:error, :invalid_proposal}
               error -> error
@@ -80,6 +80,15 @@ defmodule FactoryHarnessUi.Threads.Proposal do
     else
       _ -> {:error, :invalid_proposal}
     end
+  end
+
+  # Claim under the write lock, then let the runtime use its own database connection.
+  def finish_dispatch(%Message{} = claim, :error),
+    do: update(claim, %{"proposal_status" => "pending"})
+
+  def finish_dispatch(%Message{} = claim, action)
+      when action in [:start_run, :plan_verification, :run_verification] do
+    update(claim, %{"proposal_status" => "accepted", "started_action" => Atom.to_string(action)})
   end
 
   defp stage_document(_, _, _, _, nil), do: {:error, :invalid_proposal}

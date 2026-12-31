@@ -2840,6 +2840,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           <% "action_proposal" -> %>
             <% proposal = @message.metadata || %{} %>
             <% status = proposal["proposal_status"] || "pending" %>
+            <% plan = @latest_run && @verifications_by_run_id[@latest_run.id] %>
             <div
               id={"action-proposal-#{@message.id}"}
               class="mt-1.5 max-w-[640px] rounded-panel border border-pine-border bg-canvas p-3.5"
@@ -2862,7 +2863,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               <%= cond do %>
                 <% status == "accepted" -> %>
                   <div class="mt-2.5 flex items-center gap-2 text-[13px] text-pine-fg">
-                    <span class="font-semibold">Created</span>
+                    <span class="font-semibold">
+                      {case proposal["started_action"] || proposal["kind"] do
+                        "start_run" -> "Build started"
+                        "plan_verification" -> "Verification planning started"
+                        "run_verification" -> "Verification started"
+                        "archive_thread" -> "Channel archived"
+                        _ -> "Created"
+                      end}
+                    </span>
                     <.link
                       :if={is_integer(proposal["created_thread_id"])}
                       patch={~p"/workspaces/#{@thread.workspace_id}/threads/#{proposal["created_thread_id"]}"}
@@ -2878,6 +2887,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                       Open epic →
                     </.link>
                   </div>
+                <% status == "dispatching" -> %>
+                  <p class="mt-2 text-[12.5px] text-muted">Starting…</p>
                 <% status == "dismissed" -> %>
                   <p class="mt-2 text-[12.5px] italic text-muted">Dismissed</p>
                 <% true -> %>
@@ -2885,6 +2896,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                     <button
                       type="button"
                       phx-click="accept_action_proposal"
+                      phx-value-run_id={@latest_run && @latest_run.id}
+                      phx-value-verification_id={plan && plan.id}
                       phx-value-id={@message.id}
                       class="inline-flex h-8 items-center rounded-control bg-cta px-3 text-[13px] font-semibold text-white hover:bg-cta-hover"
                     >
@@ -2894,7 +2907,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                         "edit_todo" -> "Stage todo.md update"
                         "edit_containerfile" -> "Stage Containerfile update"
                         "start_run" -> "Start build run"
-                        "run_verification" -> "Run verification"
+                        "run_verification" -> if(plan, do: "Run verification", else: "Plan verification")
                         "archive_thread" -> "Archive channel"
                         _ -> "Create spec thread"
                       end}

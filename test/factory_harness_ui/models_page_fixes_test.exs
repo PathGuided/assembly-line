@@ -35,7 +35,7 @@ defmodule FactoryHarnessUi.ModelsPageFixesTest do
   describe "Curated ModelRecommendations manifest & periodic pull" do
     test "loads current Dec 2026 defaults from bundled priv/model_recommendations.json" do
       manifest = ModelRecommendations.bundled()
-      assert manifest.version == 1
+      assert manifest.version == 2
       assert manifest.updated_at >= "2026-12-31"
       assert Models.default_vision_model() == "google/gemini-3.8-flash"
 
@@ -84,6 +84,78 @@ defmodule FactoryHarnessUi.ModelsPageFixesTest do
       # Invalid payload returns error and leaves current intact
       assert {:error, :invalid_manifest} =
                ModelRecommendations.sync(state_dir, payload: %{"version" => 999})
+    end
+  end
+
+  # mix test --only decision_routing test/factory_harness_ui/models_page_fixes_test.exs
+  describe "Decision model compatibility" do
+    @describetag :decision_routing
+
+    test "a legacy chat default still uses chat completions", %{state_dir: state_dir} do
+      legacy =
+        ModelRecommendations.bundled_path()
+        |> File.read!()
+        |> Jason.decode!()
+        |> Map.put("version", 1)
+        |> Map.put("updated_at", "2027-01-01")
+        |> Map.delete("recommended_decision_models")
+        |> put_in(["role_defaults", "decision"], "tencent/hy4.1-flash")
+
+      assert {:ok, _} = ModelRecommendations.sync(state_dir, payload: legacy)
+      assert Models.default_decision_model() == "tencent/hy4.1-flash"
+      refute Models.decision_model?(Models.default_decision_model())
+    end
+
+    test "each catalog feed retains its last good models independently" do
+      chat = %{key: "vendor/chat", capabilities: %{decisions: false}}
+      decision = %{key: "vendor/router", capabilities: %{decisions: true}}
+      previous = [chat, decision]
+      next_chat = %{chat | key: "vendor/new-chat"}
+      next_decision = %{decision | key: "vendor/new-router"}
+
+      assert ModelCatalog.merge_openrouter_feeds(previous, {:error, :timeout}, {:ok, [next_decision]}) ==
+               [chat, next_decision]
+
+      assert ModelCatalog.merge_openrouter_feeds(previous, {:ok, [next_chat]}, {:ok, []}) ==
+               [next_chat, decision]
+    end
+
+    test "decision models cannot become chat defaults or summons", %{workspace: workspace} do
+      alias FactoryHarnessUi.Toolbox
+
+      key = "vendor/gemini-9-routing"
+      model = %{key: key, id: key, capabilities: %{decisions: true}}
+      catalog = %{remote: %{openrouter: [model]}}
+      preferred = ["liquid/d1.3", key, "google/gemini-3.8-flash"]
+      opts = [model_catalog: catalog, preferred_models: preferred, threads: []]
+
+      assert {:ok, _} = Workspaces.set_role_default(workspace, :decision, %{model: "liquid/d1.3"})
+      assert {:error, _} = Workspaces.set_role_default(workspace, :conversation, %{model: "liquid/d1.3"})
+      assert {:error, _} = FactoryHarnessUi.PlannerSelection.planner_workhorse_value("liquid/d1.3")
+      refute Models.harness_supported?("pi:openrouter/" <> key, catalog)
+      refute ModelComponents.availability(:conversation, key, catalog).available?
+      assert {:ok, "google/gemini-3.8-flash"} = Models.resolve_alias("gemini", preferred, catalog)
+
+      assert [%{id: "google/gemini-3.8-flash"}] = Toolbox.autocomplete_catalog(workspace, opts).models
+      meta = %{"entities" => [%{"entity" => "model", "id" => "liquid/d1.3"}]}
+      assert Toolbox.parse_composer_directives("hello", meta, workspace, opts).target_model_override == nil
+    end
+
+    test "an unscored action choice cannot trigger a proposal", %{workspace: workspace} do
+      answers = %{
+        "stay_quiet" => %{"noul" => 0.01},
+        "propose_action" => %{"noul" => 0.99},
+        "run_planner" => %{"noul" => 0.01},
+        "action_kind" => %{"type" => "choice", "choice" => "create_spec"}
+      }
+
+      assert {:ok, {:reply, _}, _} =
+               FactoryHarnessUi.Runtime.DecisionRouter.classify_decisions_answers(
+                 answers,
+                 "Create a spec for billing",
+                 %{repo_mentions: []},
+                 workspace
+               )
     end
   end
 

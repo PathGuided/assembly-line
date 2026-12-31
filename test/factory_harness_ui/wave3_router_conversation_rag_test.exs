@@ -45,6 +45,25 @@ defmodule FactoryHarnessUi.Wave3RouterConversationRagTest do
     {:ok, workspace: workspace, thread: thread, cred_opts: cred_opts, tmp: tmp}
   end
 
+  # mix test --only decision_routing test/factory_harness_ui/wave3_router_conversation_rag_test.exs
+  @tag :decision_routing
+  test "an explicit thread search keeps tools when the code search score is low", ctx do
+    http = fn _, _, payload, _ ->
+      assert Enum.any?(payload["tools"], &(&1["function"]["name"] == "search_thread_history"))
+      completion("Found the discussion")
+    end
+
+    opts =
+      Keyword.merge(ctx.cred_opts,
+        workspace: ctx.workspace,
+        routing_gates: %{enable_tools?: false},
+        http_fun: http,
+        auto_compact: false
+      )
+
+    assert {:ok, _} = ConversationRunner.run_turn(ctx.thread, "/thread-search billing", opts)
+  end
+
   describe "DecisionRouter" do
     test "deterministically routes @model summons and /create-spec directives without calling LLM",
          %{

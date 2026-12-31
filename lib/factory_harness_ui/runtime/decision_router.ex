@@ -434,7 +434,8 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
             answer["confidence"] * 1.0
 
           true ->
-            1.0
+            # An unscored choice cannot clear the proposal threshold.
+            0.0
         end
 
       if prob >= 0 and prob <= 1, do: {:ok, {choice, prob}}, else: :error

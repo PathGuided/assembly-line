@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "updated_at": "2026-12-31T09:20:00Z",
   "notes": "Curated PathGuided Assembly Line model recommendations. Edit this file in PathGuided/assembly-line to update defaults, starter models, and upgrade paths; local apps periodically pull it from main.",
   "standard_workhorses": [

@@ -20,6 +20,11 @@ defmodule FactoryHarnessUiWeb.VerificationLiveTest do
     def format_error(reason) when is_binary(reason), do: reason
     def format_error(reason), do: inspect(reason)
 
+    def start_run(thread, _opts) do
+      notify({:start_run, thread.id})
+      {:error, :already_running}
+    end
+
     def plan_verification(thread, run) do
       notify({:plan_verification, thread.id, run.id})
       {:ok, Threads.latest_verification_for_run(run.id)}
@@ -229,6 +234,43 @@ defmodule FactoryHarnessUiWeb.VerificationLiveTest do
       })
 
     {v, msg}
+  end
+
+  # mix test --only decision_routing test/factory_harness_ui_web/live/verification_live_test.exs
+  @tag :decision_routing
+  test "a rejected build remains retryable and a verification click runs the existing plan once",
+       %{conn: conn, ws: ws, thread: thread, run: run} do
+    {plan, _} = create_verification_with_message!(thread, run, %{status: "planned", plan_json: sample_plan()})
+
+    [build, verify] =
+      for kind <- ["start_run", "run_verification"] do
+        {:ok, card} =
+          Threads.create_message(thread, %{
+            role: "system",
+            author: "Decision Router",
+            kind: "action_proposal",
+            body: kind,
+            metadata: %{"kind" => kind, "proposal_status" => "pending"}
+          })
+
+        card
+      end
+
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
+    render_click(view, "accept_action_proposal", %{"id" => to_string(build.id)})
+    assert_received {:start_run, _}
+    assert Threads.Proposal.pending(thread, build.id)
+
+    view
+    |> element("#action-proposal-#{verify.id} button[phx-click=accept_action_proposal]")
+    |> render_click()
+
+    assert_received {:run_verification, _, plan_id}
+    assert plan_id == plan.id
+    refute_received {:plan_verification, _, _}
+    refute Threads.Proposal.pending(thread, verify.id)
+    render_click(view, "accept_action_proposal", %{"id" => to_string(verify.id)})
+    refute_received {:run_verification, _, _}
   end
 
   test "planned card, Inspect plan drawer (Claims & Gates + Edit JSON + validation + save), and Run verification",

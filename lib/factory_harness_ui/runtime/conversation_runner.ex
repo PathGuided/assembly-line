@@ -53,6 +53,9 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
         Keyword.has_key?(opts, :enable_tools) ->
           Keyword.get(opts, :enable_tools)
 
+        Enum.any?(directives.skill_directives, &(&1.tier == :read_only)) ->
+          true
+
         is_map(routing_gates) and directives.repo_mentions == [] ->
           Map.get(routing_gates, :enable_tools?, true)
 

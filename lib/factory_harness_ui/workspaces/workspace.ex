@@ -151,8 +151,9 @@ defmodule FactoryHarnessUi.Workspaces.Workspace do
         end
     end)
     |> validate_change(:default_conversation, fn :default_conversation, model ->
-      if FactoryHarnessUi.UtilityModel.supported_model?(model) or
-           FactoryHarnessUi.PlannerSelection.validate(model) == :ok,
+      if not FactoryHarnessUi.Models.decision_model?(model) and
+           (FactoryHarnessUi.UtilityModel.supported_model?(model) or
+              FactoryHarnessUi.PlannerSelection.validate(model) == :ok),
          do: [],
          else: [{:default_conversation, "is not supported"}]
     end)

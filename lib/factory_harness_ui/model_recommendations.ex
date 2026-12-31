@@ -20,7 +20,8 @@ defmodule FactoryHarnessUi.ModelRecommendations do
   alias FactoryHarnessUi.{Reasoning, RuntimeConfig}
 
   @default_remote_url "https://raw.githubusercontent.com/PathGuided/assembly-line/main/priv/model_recommendations.json"
-  @schema_version 1
+  # Version 1 readers send every routing default to chat completions.
+  @schema_version 2
   @cache_key {__MODULE__, :current}
   @bundled_cache_key {__MODULE__, :bundled}
   @default_timeout_ms 10_000
@@ -195,7 +196,8 @@ defmodule FactoryHarnessUi.ModelRecommendations do
   Parses and validates a decoded JSON map into the internal manifest shape.
   """
   @spec validate(term(), :bundled | :remote_cache) :: {:ok, manifest()} | {:error, term()}
-  def validate(%{"version" => @schema_version} = raw, source) when source in [:bundled, :remote_cache] do
+  def validate(%{"version" => version} = raw, source)
+      when version in [1, @schema_version] and source in [:bundled, :remote_cache] do
     with {:ok, updated_at} <- validate_date(raw["updated_at"]),
          {:ok, standard} <- validate_standard(raw["standard_workhorses"]),
          {:ok, defaults} <- validate_role_defaults(raw["role_defaults"]),
@@ -207,13 +209,12 @@ defmodule FactoryHarnessUi.ModelRecommendations do
          {:ok, fallbacks} <- validate_fallbacks(raw["fallback_replacements"] || %{}) do
       {:ok,
        %{
-         version: @schema_version,
+         version: version,
          updated_at: updated_at,
          source: source,
          standard_workhorses: standard,
          role_defaults: defaults,
-         recommended_decision_models:
-           if(decision_models == [], do: [defaults.decision], else: decision_models),
+         recommended_decision_models: decision_models,
          starter_preferred: starter,
          upgrades: upgrades,
          lineages: lineages,

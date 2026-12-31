@@ -524,6 +524,9 @@ defmodule FactoryHarnessUi.ModelCatalog do
         atom_key = String.to_atom(provider)
 
         case Map.get(remote_results, provider) do
+          {:openrouter_feeds, chat, decisions} ->
+            Map.put(acc, :openrouter, merge_openrouter_feeds(previous.openrouter, chat, decisions))
+
           {:ok, models} when is_list(models) and models != [] ->
             Map.put(acc, atom_key, models)
 
@@ -1009,20 +1012,21 @@ defmodule FactoryHarnessUi.ModelCatalog do
         _ -> {:error, :timeout}
       end)
 
-    models =
-      results
-      |> Enum.flat_map(fn
-        {:ok, list} when is_list(list) -> list
-        _ -> []
-      end)
-      |> Enum.uniq_by(& &1.key)
-
-    if models != [] do
-      {:ok, models}
-    else
-      Enum.find(results, {:error, :remote_failed}, &match?({:error, _}, &1))
-    end
+    [chat, decisions] = results
+    {:openrouter_feeds, chat, decisions}
   end
+
+  @doc false
+  def merge_openrouter_feeds(previous, chat, decisions) do
+    {old_decisions, old_chat} = Enum.split_with(previous, & &1.capabilities[:decisions])
+    chat_models = refreshed_feed(chat, old_chat)
+    decision_models = refreshed_feed(decisions, old_decisions)
+
+    Enum.uniq_by(chat_models ++ decision_models, & &1.key)
+  end
+
+  defp refreshed_feed({:ok, [_ | _] = models}, _previous), do: models
+  defp refreshed_feed(_, previous), do: previous
 
   defp fetch_remote_json(url, bearer_token, timeout_ms) do
     extra_headers =
