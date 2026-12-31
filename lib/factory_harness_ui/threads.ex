@@ -155,6 +155,100 @@ defmodule FactoryHarnessUi.Threads do
   end
 
   @doc """
+  Stamps `last_read_at` on `thread_id` to clear any unread indicator without
+  emitting a sync/PubSub storm.
+  """
+  def mark_thread_read(nil), do: :ok
+
+  def mark_thread_read(thread_id) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    from(t in Thread, where: t.id == ^thread_id)
+    |> Repo.update_all(set: [last_read_at: now])
+
+    :ok
+  end
+
+  @doc """
+  Returns the `MapSet` of active thread IDs in `workspace_id` that have received
+  a non-deleted message or run update strictly after `thread.last_read_at`.
+  Threads with `last_read_at == nil` (pre-existing rows before unread tracking)
+  are treated as read until opened or updated live.
+  """
+  def unread_thread_ids_for_workspace(workspace_id) do
+    msg_unread =
+      from(t in Thread,
+        join: m in Message,
+        on: m.thread_id == t.id and is_nil(m.deleted_at),
+        where:
+          t.workspace_id == ^workspace_id and is_nil(t.archived_at) and
+            not is_nil(t.last_read_at) and m.inserted_at > t.last_read_at,
+        select: t.id,
+        distinct: true
+      )
+      |> Repo.all()
+
+    run_unread =
+      from(t in Thread,
+        join: r in Run,
+        on: r.thread_id == t.id,
+        where:
+          t.workspace_id == ^workspace_id and is_nil(t.archived_at) and
+            not is_nil(t.last_read_at) and r.updated_at > t.last_read_at,
+        select: t.id,
+        distinct: true
+      )
+      |> Repo.all()
+
+    MapSet.new(msg_unread ++ run_unread)
+  end
+
+  @doc """
+  Returns the `MapSet` of workspace IDs that currently contain at least one
+  unread active thread.
+  """
+  def unread_workspace_ids do
+    msg_ws =
+      from(t in Thread,
+        join: m in Message,
+        on: m.thread_id == t.id and is_nil(m.deleted_at),
+        where:
+          is_nil(t.archived_at) and not is_nil(t.last_read_at) and
+            m.inserted_at > t.last_read_at,
+        select: t.workspace_id,
+        distinct: true
+      )
+      |> Repo.all()
+
+    run_ws =
+      from(t in Thread,
+        join: r in Run,
+        on: r.thread_id == t.id,
+        where:
+          is_nil(t.archived_at) and not is_nil(t.last_read_at) and
+            r.updated_at > t.last_read_at,
+        select: t.workspace_id,
+        distinct: true
+      )
+      |> Repo.all()
+
+    MapSet.new(msg_ws ++ run_ws)
+  end
+
+  @doc """
+  Lists active non-archived threads across all workspaces for Global Activity
+  triage, preloaded with `:workspace`.
+  """
+  def list_all_active_threads do
+    from(t in Thread,
+      where: is_nil(t.archived_at) and t.thread_type != "general",
+      preload: [:workspace],
+      order_by: [desc: t.updated_at, desc: t.id]
+    )
+    |> Repo.all()
+  end
+
+  @doc """
   Returns the workspace's pinned `#general` planning channel, creating it
   idempotently if it does not exist yet.
   """
@@ -323,6 +417,7 @@ defmodule FactoryHarnessUi.Threads do
       |> Map.put("slug", slug)
       |> Map.put("repo_path", repo_path)
       |> Map.put("spec_dir", spec_dir)
+      |> Map.put_new("last_read_at", DateTime.utc_now() |> DateTime.truncate(:second))
       |> Map.put("conversation_model", Workspaces.effective_conversation_model(workspace))
       |> Map.put("conversation_reasoning", workspace.default_conversation_reasoning)
       |> Map.put("planner", workspace.default_planner)

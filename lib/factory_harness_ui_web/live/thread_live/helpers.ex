@@ -360,6 +360,40 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Helpers do
   def thread_type_label("general"), do: "General"
   def thread_type_label(_), do: "Spec"
 
+  @doc """
+  Returns `{prefix, name}` for uniform `#` channel rendering with automatic
+  type prefixes (`spec-`, `research-`, `design-`). Avoids double-prefixing
+  slugs that already begin with their type prefix.
+  """
+  def display_thread_parts(%Thread{slug: slug} = thread) when is_binary(slug) do
+    case thread_type(thread) do
+      "general" ->
+        {"", slug}
+
+      type when type in ["spec", "research", "design"] ->
+        prefix = "#{type}-"
+
+        if String.starts_with?(slug, prefix) do
+          {prefix, String.replace_prefix(slug, prefix, "")}
+        else
+          {prefix, slug}
+        end
+    end
+  end
+
+  def display_thread_parts(_), do: {"", ""}
+
+  def git_change_letter(:added), do: "A"
+  def git_change_letter(:untracked), do: "A"
+  def git_change_letter(:deleted), do: "D"
+  def git_change_letter(:renamed), do: "R"
+  def git_change_letter(:copied), do: "C"
+  def git_change_letter(:conflicted), do: "U"
+  def git_change_letter("A"), do: "A"
+  def git_change_letter("D"), do: "D"
+  def git_change_letter("R"), do: "R"
+  def git_change_letter(_), do: "M"
+
   def needs_attention?(%Thread{thread_type: type}) when type in ["research", "design", "general"],
     do: false
 

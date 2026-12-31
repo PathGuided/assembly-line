@@ -49,6 +49,7 @@
   --color-caution-bg: #FCF1DB;
   --color-caution-border: #E5D49A;
   --color-caution-fg: #7A4C08;
+  --color-waypoint: #C45B2C;
 
   /* Modal scrims and high-contrast slate surfaces */
   --color-dark: #132030;
@@ -108,8 +109,8 @@
 /* Resizable workspace sidebars. Limits are declared only here; the client reads
    the resolved min-width and max-width values from computed style. */
 .left-sidebar {
-  width: var(--left-sidebar-width, 228px);
-  min-width: 200px;
+  width: var(--left-sidebar-width, 248px);
+  min-width: 212px;
   max-width: 400px;
 }
 
@@ -118,7 +119,7 @@
   min-width: 360px;
   max-width: max(
     360px,
-    calc(100vw - 56px - clamp(200px, var(--left-sidebar-width, 228px), 400px) - 400px)
+    calc(100vw - 52px - clamp(212px, var(--left-sidebar-width, 248px), 400px) - 400px)
   );
 }
 

@@ -83,6 +83,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:threads, [])
       |> assign(:archived_threads, [])
       |> assign(:show_archived_threads, false)
+      |> assign(:show_finished_threads, false)
+      |> assign(:unread_thread_ids, MapSet.new())
+      |> assign(:unread_workspace_ids, MapSet.new())
+      |> assign(:global_activity_items, [])
+      |> assign(:global_needs_count, 0)
+      |> assign(:unread_filter, false)
+      |> assign(:thread_filter_menu_open?, false)
+      |> assign(:profile_popover_open?, false)
+      |> assign(:git_panel_open?, false)
+      |> assign(:sidebar_git_changes, nil)
       |> assign(:editing_message_id, nil)
       |> assign(:editing_message_body, "")
       |> assign(:message_attachments, %{})
@@ -447,6 +457,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           )
           |> assign(:live_working_ids, compute_live_working_ids(threads))
           |> assign(:view_mode, view_mode)
+          |> assign(:thread_filter_menu_open?, false)
+          |> assign(:profile_popover_open?, false)
+          |> refresh_unread_and_global_counts(workspace.id)
           |> then(fn s ->
             if view_mode != :epic do
               assign(s, :selected_lineage_node_id, nil)
@@ -493,6 +506,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
               |> assign(:runs, [])
               |> assign(:latest_run, nil)
               |> assign(:verifications, [])
+              |> refresh_sidebar_git_changes()
               |> assign(:verifications_by_id, %{})
               |> assign(:verifications_by_run_id, %{})
               |> assign(:latest_verification, nil)
@@ -729,33 +743,38 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         data-file-dirty={to_string(assigns.editor_content != assigns.editor_saved_content)}
         class="relative flex h-screen w-screen overflow-hidden bg-white"
       >
+        <% freshness_count =
+          length(ModelFreshness.analyze(@preferred_models, @workspaces, @model_catalog)) %>
         <Components.workspace_rail
           workspaces={@workspaces}
           active_workspace={@active_workspace}
           active_thread={@active_thread}
           github_user={@github_user}
+          cloud_account={@cloud_account}
           view_mode={@view_mode}
-          epics_count={length(@epics)}
-          freshness_count={length(ModelFreshness.analyze(@preferred_models, @workspaces, @model_catalog))}
+          freshness_count={freshness_count}
+          global_needs_count={@global_needs_count}
+          unread_workspace_ids={@unread_workspace_ids}
+          profile_popover_open?={@profile_popover_open?}
         />
 
         <%= cond do %>
-          <% @view_mode == :models -> %>
-            <ModelComponents.local_setup_sidebar
+          <% @view_mode in [:models, :accounts, :environment] -> %>
+            <Components.settings_sidebar
               workspace={@active_workspace}
-              threads={@threads}
               active_thread={@active_thread}
               github_user={@github_user}
               view_mode={@view_mode}
               preferred_models={@preferred_models}
+              freshness_count={freshness_count}
             />
-          <% @view_mode in [:epics, :epic] -> %>
-            <EpicComponents.epics_sidebar
+          <% @view_mode == :activity -> %>
+            <Components.activity_sidebar
               workspace={@active_workspace}
-              threads={@threads}
-              epic_rollups={@epic_rollups}
-              active_epic_slug={@active_epic_view && @active_epic_view.epic.slug}
-              view_mode={@view_mode}
+              active_thread={@active_thread}
+              activity_items={@global_activity_items}
+              unread_thread_ids={@unread_thread_ids}
+              live_working_ids={@live_working_ids}
             />
           <% true -> %>
             <Components.thread_sidebar
@@ -763,12 +782,22 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
               threads={@threads}
               archived_threads={@archived_threads}
               show_archived_threads={@show_archived_threads}
+              show_finished_threads={@show_finished_threads}
               active_thread={@active_thread}
               live_working_ids={@live_working_ids}
+              unread_thread_ids={@unread_thread_ids}
               view_mode={@view_mode}
               needs_filter={@needs_filter}
+              unread_filter={@unread_filter}
               type_filter={@type_filter}
+              thread_filter_menu_open?={@thread_filter_menu_open?}
               epics_count={length(@epics)}
+              epic_rollups={@epic_rollups}
+              active_epic_slug={@active_epic_view && @active_epic_view.epic.slug}
+              git_panel_open?={@git_panel_open?}
+              sidebar_git_changes={@sidebar_git_changes}
+              sidebar_mode={@sidebar_mode}
+              selected_diff_path={@selected_diff_path}
             />
         <% end %>
 
@@ -781,6 +810,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
         <main class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
           <%= cond do %>
+            <% @view_mode == :activity -> %>
+              <Components.activity_view
+                activity_items={@global_activity_items}
+                unread_thread_ids={@unread_thread_ids}
+                live_working_ids={@live_working_ids}
+              />
             <% @view_mode == :accounts -> %>
               <Components.accounts_view
                 github_user={@github_user}
@@ -1873,12 +1908,132 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   # --- Sidebar & Thread Navigation Events ---
 
   def handle_event("toggle_needs_filter", _params, socket) do
-    {:noreply, assign(socket, :needs_filter, !socket.assigns.needs_filter)}
+    {:noreply,
+     socket
+     |> assign(:needs_filter, !socket.assigns.needs_filter)
+     |> assign(:unread_filter, false)
+     |> assign(:thread_filter_menu_open?, false)}
   end
 
   def handle_event("set_thread_type_filter", %{"type" => type}, socket) do
     filter = if type in ["all", "spec", "research", "design"], do: type, else: "all"
-    {:noreply, assign(socket, :type_filter, filter)}
+
+    {:noreply,
+     socket
+     |> assign(:type_filter, filter)
+     |> assign(:thread_filter_menu_open?, false)}
+  end
+
+  def handle_event("toggle_thread_filter_menu", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:thread_filter_menu_open?, not socket.assigns.thread_filter_menu_open?)
+     |> assign(:profile_popover_open?, false)}
+  end
+
+  def handle_event("set_sidebar_filter", %{"filter" => filter}, socket) do
+    socket =
+      case filter do
+        "all" ->
+          socket
+          |> assign(:type_filter, "all")
+          |> assign(:needs_filter, false)
+          |> assign(:unread_filter, false)
+
+        "unread" ->
+          socket
+          |> assign(:type_filter, "all")
+          |> assign(:needs_filter, false)
+          |> assign(:unread_filter, true)
+
+        "needs" ->
+          socket
+          |> assign(:type_filter, "all")
+          |> assign(:needs_filter, true)
+          |> assign(:unread_filter, false)
+
+        type when type in ["spec", "research", "design"] ->
+          socket
+          |> assign(:type_filter, type)
+          |> assign(:needs_filter, false)
+          |> assign(:unread_filter, false)
+
+        _ ->
+          socket
+      end
+
+    {:noreply, assign(socket, :thread_filter_menu_open?, false)}
+  end
+
+  def handle_event("clear_sidebar_filter", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:type_filter, "all")
+     |> assign(:needs_filter, false)
+     |> assign(:unread_filter, false)
+     |> assign(:thread_filter_menu_open?, false)}
+  end
+
+  def handle_event("toggle_profile_popover", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:profile_popover_open?, not socket.assigns.profile_popover_open?)
+     |> assign(:thread_filter_menu_open?, false)}
+  end
+
+  def handle_event("close_sidebar_popovers", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:thread_filter_menu_open?, false)
+     |> assign(:profile_popover_open?, false)}
+  end
+
+  def handle_event("open_activity", _params, socket) do
+    socket =
+      socket
+      |> assign(:thread_filter_menu_open?, false)
+      |> assign(:profile_popover_open?, false)
+      |> refresh_global_activity()
+      |> assign(:view_mode, :activity)
+      |> assign(:page_title, "Global Activity")
+
+    {:noreply, socket}
+  end
+
+  def handle_event("toggle_finished_threads", _params, socket) do
+    {:noreply, assign(socket, :show_finished_threads, not socket.assigns.show_finished_threads)}
+  end
+
+  def handle_event("toggle_git_changes_panel", _params, socket) do
+    next_open? = not socket.assigns.git_panel_open?
+
+    socket =
+      socket
+      |> assign(:git_panel_open?, next_open?)
+      |> then(fn s -> if next_open?, do: refresh_sidebar_git_changes(s), else: s end)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("open_sidebar_git_file", %{"path" => path}, socket) do
+    clean_path = non_blank(path)
+    git_changes = socket.assigns.sidebar_git_changes || %{}
+
+    case {git_changes[:source], git_changes[:run_id], clean_path} do
+      {:run, run_id, path_str} when not is_nil(run_id) and is_binary(path_str) ->
+        handle_event("open_diff", %{"run_id" => to_string(run_id), "path" => path_str}, socket)
+
+      {:workspace, _nil, _} ->
+        target =
+          if is_binary(git_changes[:checkout_id]),
+            do: %{checkout_id: git_changes[:checkout_id]},
+            else: nil
+
+        {:noreply, show_workspace_view(socket, :changes, target)}
+
+      _ ->
+        {:noreply, show_workspace_view(socket, :changes, nil)}
+    end
   end
 
   # --- Research Notes, Design Artifacts & Linked Handoff Events ---
@@ -6464,10 +6619,202 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         socket
       end
 
-    if socket.assigns.active_thread && socket.assigns.active_thread.id == thread_id do
-      load_thread_details(socket, thread_id)
+    active_viewing? =
+      socket.assigns.view_mode == :thread and
+        not is_nil(socket.assigns.active_thread) and
+        socket.assigns.active_thread.id == thread_id
+
+    socket =
+      if active_viewing? do
+        Threads.mark_thread_read(thread_id)
+
+        socket
+        |> assign(:unread_thread_ids, MapSet.delete(socket.assigns.unread_thread_ids, thread_id))
+        |> load_thread_details(thread_id)
+      else
+        ws_id = socket.assigns.active_workspace && socket.assigns.active_workspace.id
+
+        socket
+        |> assign(:unread_thread_ids, MapSet.put(socket.assigns.unread_thread_ids, thread_id))
+        |> then(fn s ->
+          if ws_id, do: refresh_unread_and_global_counts(s, ws_id), else: s
+        end)
+      end
+
+    if socket.assigns.view_mode == :activity do
+      refresh_global_activity(socket)
     else
       socket
+    end
+  end
+
+  defp refresh_unread_and_global_counts(socket, workspace_id) do
+    db_unread = Threads.unread_thread_ids_for_workspace(workspace_id)
+    merged_unread = MapSet.union(socket.assigns.unread_thread_ids, db_unread)
+    unread_ws = Threads.unread_workspace_ids()
+    all_active = Threads.list_all_active_threads()
+    global_needs = Enum.count(all_active, &Helpers.needs_attention?/1)
+
+    socket
+    |> assign(:unread_thread_ids, merged_unread)
+    |> assign(:unread_workspace_ids, unread_ws)
+    |> assign(:global_needs_count, global_needs)
+  end
+
+  defp refresh_global_activity(socket) do
+    all_active = Threads.list_all_active_threads()
+    live_working = compute_live_working_ids(all_active)
+    unread_ws = Threads.unread_workspace_ids()
+
+    db_unread_all =
+      unread_ws
+      |> Enum.reduce(socket.assigns.unread_thread_ids, fn ws_id, acc ->
+        MapSet.union(acc, Threads.unread_thread_ids_for_workspace(ws_id))
+      end)
+
+    items =
+      all_active
+      |> Enum.filter(fn t ->
+        Helpers.needs_attention?(t) or Helpers.working_thread?(t, live_working) or
+          MapSet.member?(db_unread_all, t.id)
+      end)
+      |> Enum.sort_by(fn t ->
+        cond do
+          Helpers.needs_attention?(t) -> 0
+          Helpers.working_thread?(t, live_working) -> 1
+          true -> 2
+        end
+      end)
+
+    global_needs = Enum.count(all_active, &Helpers.needs_attention?/1)
+
+    socket
+    |> assign(:global_activity_items, items)
+    |> assign(:global_needs_count, global_needs)
+    |> assign(:unread_thread_ids, db_unread_all)
+    |> assign(:unread_workspace_ids, unread_ws)
+    |> assign(:live_working_ids, MapSet.union(socket.assigns.live_working_ids, live_working))
+  end
+
+  defp refresh_sidebar_git_changes(socket) do
+    changes =
+      compute_sidebar_git_changes(
+        socket.assigns.active_workspace,
+        socket.assigns.latest_run,
+        socket.assigns.checkout_info
+      )
+
+    assign(socket, :sidebar_git_changes, changes)
+  end
+
+  defp compute_sidebar_git_changes(workspace, latest_run, checkout_info) do
+    empty = %{files: [], count: 0, branch: nil, total_add: 0, total_del: 0, source: nil}
+
+    run_result =
+      if latest_run && is_binary(latest_run.checkout_dir) && File.dir?(latest_run.checkout_dir) do
+        mod = runtime_mod()
+
+        summary =
+          cond do
+            function_exported?(mod, :draft_summary, 1) -> mod.draft_summary(latest_run)
+            function_exported?(mod, :diff_summary, 1) -> mod.diff_summary(latest_run)
+            true -> :error
+          end
+
+        case summary do
+          {:ok, %{files: files}} when is_list(files) ->
+            normalized =
+              Enum.map(files, fn f ->
+                add = Map.get(f, :additions) || 0
+                del = Map.get(f, :deletions) || 0
+
+                status =
+                  cond do
+                    Map.get(f, :untracked) -> "A"
+                    add > 0 and del == 0 -> "A"
+                    del > 0 and add == 0 -> "D"
+                    true -> "M"
+                  end
+
+                %{path: f.path, status: status, additions: add, deletions: del}
+              end)
+
+            total_add = Enum.reduce(normalized, 0, &(&1.additions + &2))
+            total_del = Enum.reduce(normalized, 0, &(&1.deletions + &2))
+            branch = (checkout_info && checkout_info[:branch]) || nil
+
+            %{
+              source: :run,
+              run_id: latest_run.id,
+              branch: branch,
+              files: normalized,
+              count: length(normalized),
+              total_add: total_add,
+              total_del: total_del
+            }
+
+          _ ->
+            nil
+        end
+      else
+        nil
+      end
+
+    case run_result do
+      %{} = result ->
+        result
+
+      nil ->
+        compute_workspace_repo_git_changes(workspace) || empty
+    end
+  rescue
+    _ -> %{files: [], count: 0, branch: nil, total_add: 0, total_del: 0, source: nil}
+  end
+
+  defp compute_workspace_repo_git_changes(nil), do: nil
+
+  defp compute_workspace_repo_git_changes(workspace) do
+    case FactoryHarnessUi.WorkspaceFiles.workspace_checkouts(workspace.id) do
+      [checkout | _] ->
+        branch =
+          case FactoryHarnessUi.WorkspaceFiles.Git.branch(checkout.root) do
+            {:ok, b} -> b
+            _ -> checkout.repo
+          end
+
+        case FactoryHarnessUi.WorkspaceFiles.changes(checkout) do
+          {:ok, entries} when is_list(entries) ->
+            normalized =
+              entries
+              |> Enum.uniq_by(& &1.path)
+              |> Enum.map(fn e ->
+                %{path: e.path, status: e.status, additions: 0, deletions: 0}
+              end)
+
+            %{
+              source: :workspace,
+              checkout_id: checkout.id,
+              branch: branch,
+              files: normalized,
+              count: length(normalized),
+              total_add: 0,
+              total_del: 0
+            }
+
+          _ ->
+            %{
+              source: :workspace,
+              checkout_id: checkout.id,
+              branch: branch,
+              files: [],
+              count: 0,
+              total_add: 0,
+              total_del: 0
+            }
+        end
+
+      _ ->
+        nil
     end
   end
 
@@ -6548,10 +6895,22 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         nil
       end
 
+    if socket.assigns.view_mode == :thread do
+      Threads.mark_thread_read(thread.id)
+    end
+
+    unread_ids =
+      if socket.assigns.view_mode == :thread do
+        MapSet.delete(socket.assigns.unread_thread_ids, thread.id)
+      else
+        socket.assigns.unread_thread_ids
+      end
+
     socket =
       socket
       |> assign(:page_title, page_title)
       |> assign(:active_thread, thread)
+      |> assign(:unread_thread_ids, unread_ids)
       |> assign(:source_thread, source_thread)
       |> assign(:spawned_threads, spawned_threads)
       |> assign(:lineage_chain, lineage_chain)
@@ -6575,6 +6934,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:now, DateTime.utc_now())
       |> refresh_spec_files(thread)
       |> refresh_verification_drawer_buffer()
+      |> refresh_sidebar_git_changes()
 
     if Keyword.get(opts, :reset_composer_mode?, false) or run_active? do
       assign(socket, :composer_mode, :plan)

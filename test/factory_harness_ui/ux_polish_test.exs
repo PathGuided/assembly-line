@@ -73,12 +73,11 @@ defmodule FactoryHarnessUi.UxPolishTest do
           active_thread: nil,
           github_user: %{authenticated: false, login: nil, source: nil},
           view_mode: :thread,
-          epics_count: 0,
           freshness_count: 2
         )
 
       assert html =~ "rail-models-freshness-badge"
-      assert html =~ "Models (2 updates available)"
+      assert html =~ "Settings (2 model updates available)"
     end
   end
 

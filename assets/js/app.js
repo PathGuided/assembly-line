@@ -124,6 +124,35 @@ const SearchInput = {
 const MessageScroller = {
   mounted() {
     this.handleEvent("scroll_to_message", ({id}) => this.scrollToMessage(id))
+    this.onGlobalKeydown = event => {
+      if (event.defaultPrevented) return
+      const mod = event.metaKey || event.ctrlKey
+      if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k") {
+        // Leave Cmd+K alone inside the rich markdown editor (where it inserts links)
+        if (event.target && event.target.closest && event.target.closest(".ProseMirror")) return
+        event.preventDefault()
+        this.pushEvent("open_search", {})
+        return
+      }
+      if (mod && !event.altKey && !event.shiftKey && /^[1-9]$/.test(event.key)) {
+        const idx = Number(event.key) - 1
+        const tiles = document.querySelectorAll("[data-workspace-tile]")
+        if (tiles[idx]) {
+          event.preventDefault()
+          tiles[idx].click()
+        }
+        return
+      }
+      if (event.key === "Escape") {
+        if (document.getElementById("thread-type-filter-bar") || document.getElementById("rail-profile-popover")) {
+          this.pushEvent("close_sidebar_popovers", {})
+        }
+      }
+    }
+    window.addEventListener("keydown", this.onGlobalKeydown)
+  },
+  destroyed() {
+    if (this.onGlobalKeydown) window.removeEventListener("keydown", this.onGlobalKeydown)
   },
   scrollToMessage(id) {
     if (!id) return
