@@ -90,7 +90,7 @@ defmodule FactoryHarnessUiWeb.EpicsLiveTest do
       {:ok, view, html} = live(conn, ~p"/workspaces/#{ws.id}/epics")
 
       assert html =~ "No epics in #{ws.name} yet"
-      assert has_element?(view, "#rail-epics-link")
+      assert has_element?(view, "#sidebar-epics-link")
       assert_single_h1_and_single_primary_cta(html)
 
       view |> element("#new-epic-btn") |> render_click()

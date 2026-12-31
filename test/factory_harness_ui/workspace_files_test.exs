@@ -154,6 +154,9 @@ defmodule FactoryHarnessUi.WorkspaceFilesTest do
 
     assert {:ok, changes} = WorkspaceFiles.changes(c)
     assert length(changes) == 5
+    assert {:ok, summary} = WorkspaceFiles.change_summary(c)
+    assert Enum.sum(Enum.map(summary, & &1.additions)) == 3
+    assert Enum.sum(Enum.map(summary, & &1.deletions)) == 3
     find = fn group, path -> Enum.find(changes, &(&1.group == group and &1.path == path)) end
     assert %{old_path: "old name.md", status: :renamed} = find.(:staged, "new name.md")
 

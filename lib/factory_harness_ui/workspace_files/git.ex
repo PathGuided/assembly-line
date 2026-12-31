@@ -2,7 +2,7 @@ defmodule FactoryHarnessUi.WorkspaceFiles.Git do
   @moduledoc false
 
   @options ~w(--no-pager --no-optional-locks --git-dir=.git --work-tree=. -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotePath=false -c core.bigFileThreshold=1048576)
-  @diff_options ~w(--no-color --no-ext-diff --no-textconv --ignore-submodules=all --unified=3)
+  @diff_options ~w(--no-color --no-ext-diff --no-textconv --ignore-submodules=all)
 
   def branch(root) do
     case run(root, ~w(symbolic-ref --short HEAD)) do
@@ -112,6 +112,39 @@ defmodule FactoryHarnessUi.WorkspaceFiles.Git do
   defp status(?T), do: :type_changed
   defp status(_), do: :modified
 
+  # Ask Git once per tracked group, then join the counts only to visible changes.
+  def line_counts(root, group) when group in [:staged, :unstaged] do
+    options = if group == :staged, do: ["--cached"], else: []
+    args = ~w(diff --numstat -z --find-renames) ++ options ++ @diff_options
+
+    case run(root, args) do
+      {:ok, output} -> parse_counts(fields(output), %{})
+      _ -> %{}
+    end
+  end
+
+  defp parse_counts([], acc), do: acc
+
+  defp parse_counts([row | rest], acc) do
+    case :binary.split(row, "\t", [:global]) do
+      [added, deleted, path] ->
+        # A rename has an empty path field followed by two NUL-delimited paths.
+        {path, rest} =
+          case {path, rest} do
+            {"", [_old, new | tail]} -> {new, tail}
+            _ -> {path, rest}
+          end
+
+        parse_counts(rest, Map.put(acc, path, {count(added), count(deleted)}))
+
+      _ ->
+        parse_counts(rest, acc)
+    end
+  end
+
+  defp count("-"), do: 0
+  defp count(n), do: String.to_integer(n)
+
   def diff(root, %{group: group, path: path, old_path: old}) do
     {options, files, codes} =
       case group do
@@ -120,7 +153,8 @@ defmodule FactoryHarnessUi.WorkspaceFiles.Git do
         :unstaged -> {["--find-renames"], Enum.reject([old, path], &is_nil/1), [0]}
       end
 
-    args = ["--literal-pathspecs", "diff"] ++ options ++ @diff_options ++ ["--" | files]
+    args =
+      ["--literal-pathspecs", "diff"] ++ options ++ @diff_options ++ ["--unified=3", "--" | files]
 
     with {:ok, diff} <- run(root, args, codes, 1_048_576) do
       if String.valid?(diff), do: {:ok, diff}, else: {:error, :binary}

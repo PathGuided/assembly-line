@@ -203,6 +203,8 @@ defmodule FactoryHarnessUiWeb.MultiTypeThreadsLiveTest do
     assert has_element?(view, "#sidebar-needs-count", "1")
     assert has_element?(view, "#sidebar-working-count", "0")
 
+    view |> element("#sidebar-thread-filter-btn") |> render_click()
+
     view
     |> element("#thread-type-filter-bar button", "Research")
     |> render_click()
@@ -211,12 +213,16 @@ defmodule FactoryHarnessUiWeb.MultiTypeThreadsLiveTest do
     refute has_element?(view, "#left-sidebar", "usage-alerts")
     refute has_element?(view, "#left-sidebar", "thread-types-ux")
 
+    view |> element("#sidebar-thread-filter-btn") |> render_click()
+
     view
     |> element("#thread-type-filter-bar button", "Design")
     |> render_click()
 
     assert has_element?(view, "#left-sidebar", "thread-types-ux")
     refute has_element?(view, "#left-sidebar", "auth-token-lifecycle")
+
+    view |> element("#sidebar-thread-filter-btn") |> render_click()
 
     view
     |> element("#thread-type-filter-bar button", "Specs")

@@ -856,7 +856,7 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
     assert length(Regex.scan(~r/<h1\b/, accounts_from_empty)) == 1
     assert length(Regex.scan(~r/bg-cta text-white/, accounts_from_empty)) <= 1
 
-    # 2. Verify inside workspace shell via bottom-left Settings gear button
+    # 2. Verify inside workspace shell via unified bottom-left Settings gear -> Accounts & API Keys
     {:ok, ws} =
       Workspaces.create_workspace(%{name: "Harbor Billing", repo_paths: ["/tmp/harbor-api"]})
 
@@ -864,9 +864,8 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
 
     {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
 
-    view
-    |> element("button[aria-label='Accounts and credentials settings']")
-    |> render_click()
+    view |> element("#rail-settings-link") |> render_click()
+    view |> element("#settings-accounts-btn") |> render_click()
 
     html = render_async(view)
     assert html =~ "Accounts &amp; credentials"

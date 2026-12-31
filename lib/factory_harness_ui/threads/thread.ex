@@ -26,6 +26,7 @@ defmodule FactoryHarnessUi.Threads.Thread do
     field :reviewer_reasoning, :string
     field :status, :string, default: "draft"
     field :archived_at, :utc_datetime
+    field :last_read_at, :utc_datetime
     field :pr_url, :string
     field :pr_number, :integer
 
@@ -68,6 +69,7 @@ defmodule FactoryHarnessUi.Threads.Thread do
       :reviewer_reasoning,
       :status,
       :archived_at,
+      :last_read_at,
       :pr_url,
       :pr_number
     ])

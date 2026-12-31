@@ -181,6 +181,48 @@ defmodule FactoryHarnessUi.WorkspaceFiles do
     end
   end
 
+  def change_summary(checkout) do
+    with {:ok, entries} <- changes(checkout) do
+      counts =
+        entries
+        |> Enum.map(& &1.group)
+        |> Enum.uniq()
+        |> Enum.reject(&(&1 == :untracked))
+        |> Map.new(&{&1, Git.line_counts(checkout.root, &1)})
+
+      files =
+        Enum.with_index(entries, fn entry, index ->
+          {added, deleted} =
+            case entry.group do
+              # Git omits untracked files from numstat. Bound individual reads to the drawer rows.
+              :untracked when index < 40 -> {untracked_lines(checkout.root, entry.path), 0}
+              :untracked -> {0, 0}
+              group -> Map.get(counts[group], entry.path, {0, 0})
+            end
+
+          %{
+            change: entry,
+            path: entry.path,
+            status: entry.status,
+            additions: added,
+            deletions: deleted
+          }
+        end)
+
+      {:ok, files}
+    end
+  end
+
+  defp untracked_lines(root, path) do
+    case Contents.read(root, path) do
+      {:ok, %{kind: :text, content: text}} when text != "" ->
+        length(:binary.matches(text, "\n")) + if(String.ends_with?(text, "\n"), do: 0, else: 1)
+
+      _ ->
+        0
+    end
+  end
+
   def diff(checkout, change) do
     with {:ok, current} <- changes(checkout),
          true <- change in current do

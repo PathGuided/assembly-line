@@ -26,6 +26,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
         ><.icon name="hero-bars-3" class="size-4" /></button>
         <h1 class="text-base font-semibold">{label(@mode)}</h1>
         <span class="hidden max-w-44 truncate text-muted lg:inline">/ &nbsp;{@workspace.name}</span>
+        <nav aria-label="Workspace views" class="flex items-center gap-1">
+          <button
+            :for={mode <- [:files, :architecture, :changes] -- [@mode]}
+            type="button"
+            class="wb-btn"
+            phx-click="open_workspace_view"
+            phx-value-view={mode}
+            disabled={@busy}
+          >{label(mode)}</button>
+        </nav>
         <div class="ml-auto flex items-center gap-1">
           <button :if={@request.target} phx-click="open_search" class="wb-btn" disabled={@busy}>← Search</button>
           <button
