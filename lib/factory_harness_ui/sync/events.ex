@@ -42,10 +42,12 @@ defmodule FactoryHarnessUi.Sync.Events do
     url pr_url pr_number label step phase message outcome answer reason id seq type kind
     event maker details answered answer_choice answer_summary preferred recommended text
     index value duration_ms name scope decision action role content exit_code cost_usd
-    started_at completed_at finished_at start_commit head_commit)
+    started_at completed_at finished_at start_commit head_commit
+    proposal_status repo_alias created_slug created_epic_slug router_disposition router_reason)
   @message_links [
     {"run_id", "message_run_sync_id", Run},
     {"verification_id", "message_verification_sync_id", Verification},
+    {"created_thread_id", "message_created_thread_sync_id", Thread},
     {"spawned_thread_id", "message_spawned_thread_sync_id", Thread}
   ]
   @emoji ~w(👍 ❤️ 🎉 🙌 👀)
@@ -59,22 +61,36 @@ defmodule FactoryHarnessUi.Sync.Events do
   defp persist(action, changeset) do
     Repo.transact(
       fn ->
-        case workspace(changeset) do
-          %Workspace{sync_mode: "linked"} = workspace ->
-            with {:ok, identity} <- write_identity(workspace, changeset),
-                 {:ok, prepared} <- prepare(action, changeset, workspace, identity),
-                 {:ok, row} <- apply(Repo, action, [prepared]) do
-              emit(workspace, action, row, Map.keys(prepared.changes), identity)
-              {:ok, row}
-            end
+        result =
+          case workspace(changeset) do
+            %Workspace{sync_mode: "linked"} = workspace ->
+              with {:ok, identity} <- write_identity(workspace, changeset),
+                   {:ok, prepared} <- prepare(action, changeset, workspace, identity),
+                   {:ok, row} <- apply(Repo, action, [prepared]) do
+                emit(workspace, action, row, Map.keys(prepared.changes), identity)
+                {:ok, row}
+              end
 
-          _ ->
-            apply(Repo, action, [changeset])
+            _ ->
+              apply(Repo, action, [changeset])
+          end
+
+        with {:ok, row} <- result do
+          invalidate_summary(row, changeset.changes)
+          {:ok, row}
         end
       end,
       mode: :immediate
     )
   end
+
+  defp invalidate_summary(%Message{kind: "chat"} = row, attrs) do
+    if Map.has_key?(attrs, :body) or Map.has_key?(attrs, :deleted_at) do
+      {:ok, _} = Threads.Compaction.mark_stale_if_affected(row.thread_id, row.id)
+    end
+  end
+
+  defp invalidate_summary(_, _), do: :ok
 
   def seed(workspace, identity) do
     epics = Repo.all(from e in Epic, where: e.workspace_id == ^workspace.id)
@@ -420,6 +436,7 @@ defmodule FactoryHarnessUi.Sync.Events do
               do: Repo.update!(change(row, attrs_local)),
               else: Repo.insert!(change(row, attrs_local))
 
+          invalidate_summary(row, attrs_local)
           Enum.each(Map.keys(attrs), &HLC.remember(workspace.id, id, [&1], entity_clocks[&1]))
           {schema, row}
         end
@@ -870,6 +887,7 @@ defmodule FactoryHarnessUi.Sync.Events do
         row =
           if current, do: Repo.update!(change(row, attrs)), else: Repo.insert!(change(row, attrs))
 
+        invalidate_summary(row, attrs)
         HLC.remember(workspace.id, id, winning, clock)
         {schema, row}
     end

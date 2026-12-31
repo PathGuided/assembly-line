@@ -32,8 +32,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   }
 
   alias FactoryHarnessUi.LocalSearch.{IndexManager, Settings}
+  alias FactoryHarnessUi.Runtime.{ConversationRunner, DecisionRouter}
   alias FactoryHarnessUi.Sync.{Attachments, Connection, DocBridge, Events, Link, RunMirror}
-  alias FactoryHarnessUi.Threads.Thread
+  alias FactoryHarnessUi.Threads.{Compaction, Message, Proposal, Thread}
 
   alias FactoryHarnessUiWeb.ThreadLive.{
     Components,
@@ -81,6 +82,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:editing_message_body, "")
       |> assign(:message_attachments, %{})
       |> assign(:staged_attachments, [])
+      |> assign(:thread_compaction, nil)
       |> allow_upload(:chat_attachments,
         accept: :any,
         max_entries: 6,
@@ -152,6 +154,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:lineage_chain, [])
       |> reset_spawn_epic_modal()
       |> assign(:inspector_handoff_id, nil)
+      |> assign(:customizing_proposal, nil)
       |> assign(:pending_new_thread_epic_id, nil)
       |> assign(:drafting_pr_copy?, false)
       |> assign(:pr_draft_token, 0)
@@ -267,6 +270,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> reset_model_control()
       |> assign(:keep_files_on_thread_delete, false)
       |> assign(:inspector_handoff_id, nil)
+      |> assign(:customizing_proposal, nil)
       |> assign(:pending_new_thread_epic_id, nil)
 
     case workspaces do
@@ -976,6 +980,32 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                           sidebar_file={@sidebar_file}
                           primary_cta={@primary_cta}
                         />
+                      </li>
+
+                      <li
+                        :if={@thread_compaction != nil}
+                        id="thread-compaction-banner"
+                        class="mx-6 my-2 rounded-control border border-border bg-canvas px-3.5 py-2 text-[12.5px] text-ink-2"
+                      >
+                        <details>
+                          <summary class="flex cursor-pointer items-center justify-between gap-2 font-medium text-ink">
+                            <span>
+                              Earlier {@thread_compaction.compacted_message_count} messages compacted · full history searchable via RAG
+                            </span>
+                            <span
+                              :if={@thread_compaction.stale}
+                              class="rounded-badge bg-caution-bg px-1.5 py-0.5 font-mono text-[11px] text-caution-fg"
+                            >
+                              Refresh pending
+                            </span>
+                          </summary>
+                          <div
+                            :if={!@thread_compaction.stale}
+                            class="mt-2 whitespace-pre-wrap border-t border-border pt-2 text-[13px] text-ink-2"
+                          >
+                            {@thread_compaction.summary_markdown}
+                          </div>
+                        </details>
                       </li>
 
                       <%= for item <- @channel_feed do %>
@@ -2222,6 +2252,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
      |> reset_model_control()
      |> assign(:active_workspace, ws)
      |> assign(:view_mode, :new_thread)
+     |> assign(:customizing_proposal, nil)
      |> assign(:pending_new_thread_epic_id, nil)
      |> assign(:new_thread_form, form)
      |> assign(:new_thread_error, nil)
@@ -2238,6 +2269,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply,
      socket
      |> assign(:view_mode, :thread)
+     |> assign(:customizing_proposal, nil)
      |> assign(:pending_new_thread_epic_id, nil)
      |> assign(:page_title, title)}
   end
@@ -3175,6 +3207,86 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply, assign(socket, :composer_mode, next_mode)}
   end
 
+  def handle_event("ask_ai_reply", %{"id" => id}, socket) do
+    with %Thread{} = thread <- socket.assigns.active_thread,
+         true <- workspace_writable?(thread),
+         %Message{} = msg <- current_chat(thread, id) do
+      ws = socket.assigns.active_workspace
+      directives = Toolbox.parse_composer_directives(msg.body, msg.metadata, ws)
+      {:noreply, start_reply(socket, thread, msg, directives, [])}
+    else
+      false -> {:noreply, read_only_notice(socket)}
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("accept_action_proposal", %{"id" => id}, socket) do
+    thread = socket.assigns.active_thread
+    workspace = socket.assigns.active_workspace
+
+    with %Message{metadata: meta} <- Proposal.pending(thread, id),
+         attrs = proposal_attrs(workspace, meta),
+         {:ok, destination} <- Proposal.accept(thread, id, workspace, attrs, meta["summary"]) do
+      socket =
+        socket
+        |> refresh_workspace_threads()
+        |> refresh_epics_state(workspace.id)
+        |> load_thread_details(thread.id)
+
+      {:noreply, put_flash(socket, :info, "Created #{destination.title}")}
+    else
+      _ ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Could not apply this proposal. Refresh the thread and try again."
+         )}
+    end
+  end
+
+  def handle_event("customize_action_proposal", %{"id" => id}, socket) do
+    case Proposal.pending(socket.assigns.active_thread, id) do
+      %Message{metadata: meta} = msg ->
+        attrs = proposal_attrs(socket.assigns.active_workspace, meta)
+
+        socket =
+          if meta["kind"] == "create_epic" do
+            {:noreply, socket} = handle_event("open_new_epic_modal", %{}, socket)
+            assign(socket, :new_epic_form, Map.merge(socket.assigns.new_epic_form, attrs))
+          else
+            {:noreply, socket} = handle_event("start_new_thread", %{}, socket)
+            prefill = Map.put(attrs, "prompt", meta["summary"] || "")
+            assign(socket, :new_thread_form, Map.merge(socket.assigns.new_thread_form, prefill))
+          end
+
+        {:noreply, assign(socket, :customizing_proposal, msg.id)}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("dismiss_action_proposal", %{"id" => id}, socket) do
+    thread = socket.assigns.active_thread
+
+    case Proposal.dismiss(thread, id) do
+      {:ok, _} -> {:noreply, load_thread_details(socket, thread.id)}
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("compact_thread_now", _params, socket) do
+    thread = socket.assigns.active_thread
+
+    if workspace_writable?(thread) do
+      _ = Compaction.compact(thread, workspace: socket.assigns.active_workspace)
+      {:noreply, assign(socket, :thread_compaction, Compaction.get_for_thread(thread.id))}
+    else
+      {:noreply, read_only_notice(socket)}
+    end
+  end
+
   def handle_event("cancel_chat_upload", %{"ref" => ref}, socket) do
     {:noreply, cancel_upload(socket, :chat_attachments, ref)}
   end
@@ -4028,6 +4140,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply,
      socket
      |> reset_model_control()
+     |> assign(:customizing_proposal, nil)
      |> assign(:new_epic_modal_open, true)
      |> assign(:new_epic_form, %{"title" => "", "slug" => "", "goal" => ""})
      |> assign(:new_epic_error, nil)}
@@ -4036,6 +4149,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   def handle_event("close_new_epic_modal", _params, socket) do
     {:noreply,
      socket
+     |> assign(:customizing_proposal, nil)
      |> assign(:new_epic_modal_open, false)
      |> assign(:new_epic_error, nil)}
   end
@@ -4062,10 +4176,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         "goal" => String.trim(params["goal"] || "")
       }
 
-      case Epics.create_epic(ws, attrs) do
+      case create_destination(socket, ws, attrs, &Epics.create_epic/2) do
         {:ok, epic} ->
           {:noreply,
            socket
+           |> assign(:customizing_proposal, nil)
            |> assign(:new_epic_modal_open, false)
            |> assign(:new_epic_error, nil)
            |> refresh_epics_state(ws.id)
@@ -4243,6 +4358,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
        |> reset_model_control()
        |> assign(:active_workspace, ws)
        |> assign(:view_mode, :new_thread)
+       |> assign(:customizing_proposal, nil)
        |> assign(:pending_new_thread_epic_id, epic && epic.id)
        |> assign(:new_thread_form, form)
        |> assign(:new_thread_error, nil)
@@ -5147,14 +5263,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       {:ok, attached} = ChatAttachments.attach_to_message(Enum.map(staged, & &1.id), message)
       Enum.each(attached, &VisionAnalyzer.analyze_async/1)
 
-      prompt = DesignStudio.prompt(body, socket.assigns.design_chips)
+      design_chips = socket.assigns.design_chips
 
       {:noreply,
        socket
        |> clear_composer()
        |> assign(:design_chips, [])
        |> assign(:staged_attachments, [])
-       |> dispatch_planner_message(thread, prompt)
+       |> route_composer_turn(thread, message, body, directives, design_chips)
        |> load_thread_details(thread.id)}
     else
       [{:failed, name} | _] ->
@@ -5209,6 +5325,144 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       goal ->
         with {:ok, _} <- save_composer_message(socket, thread, goal), do: {:ok, goal}
     end
+  end
+
+  defp proposal_attrs(_, %{"kind" => "create_epic"} = meta) do
+    %{"title" => meta["title"], "goal" => meta["summary"] || ""}
+  end
+
+  defp proposal_attrs(workspace, meta) do
+    %{
+      "title" => meta["title"],
+      "thread_type" => if(meta["kind"] == "create_design", do: "design", else: "spec"),
+      "repo_path" => resolve_proposal_repo_path(workspace, meta["repo_alias"])
+    }
+  end
+
+  defp create_destination(socket, workspace, attrs, create) do
+    case socket.assigns.customizing_proposal do
+      nil -> create.(workspace, attrs)
+      id -> Proposal.accept(socket.assigns.active_thread, id, workspace, attrs)
+    end
+  end
+
+  defp resolve_proposal_repo_path(workspace, alias_name) when is_binary(alias_name) do
+    Map.get(workspace.repo_bindings || %{}, alias_name) ||
+      Enum.find(workspace.repo_paths, fn p -> Path.basename(p) == alias_name end) ||
+      List.first(workspace.repo_paths)
+  end
+
+  defp resolve_proposal_repo_path(workspace, _), do: List.first(workspace.repo_paths)
+
+  defp current_chat(thread, id) do
+    with id when is_integer(id) <- parse_int(id),
+         %Message{deleted_at: nil} = msg <-
+           FactoryHarnessUi.Repo.get_by(Message,
+             id: id,
+             thread_id: thread.id,
+             role: "user",
+             kind: "chat"
+           ) do
+      msg
+    else
+      _ -> nil
+    end
+  end
+
+  defp route_composer_turn(socket, thread, message, body, directives, design_chips) do
+    workspace = socket.assigns.active_workspace
+    opts = Keyword.put(credentials_opts(), :workspace, workspace)
+
+    decision =
+      DecisionRouter.route(
+        thread,
+        body,
+        directives,
+        Keyword.put(opts, :defer_classification, true)
+      )
+
+    case decision do
+      :classify when design_chips != [] ->
+        dispatch_planner_message(socket, thread, DesignStudio.prompt(body, design_chips))
+
+      :classify ->
+        start_async(socket, {:route_chat, thread.id, message.id}, fn ->
+          if workspace_writable?(thread) and
+               match?(%Message{body: ^body}, current_chat(thread, message.id)) do
+            {body, DecisionRouter.route(thread, body, directives, opts)}
+          end
+        end)
+
+      _ ->
+        apply_chat_decision(socket, thread, message, decision, design_chips)
+    end
+  end
+
+  defp apply_chat_decision(socket, thread, msg, {action, _}, chips)
+       when action in [:plan, :invoke_skill] do
+    dispatch_planner_message(socket, thread, DesignStudio.prompt(msg.body, chips))
+  end
+
+  defp apply_chat_decision(socket, thread, msg, {:summon_model, data}, _) do
+    start_reply(socket, thread, msg, data.directives,
+      model: data.model,
+      summoned_alias: data.alias
+    )
+  end
+
+  defp apply_chat_decision(socket, thread, msg, {:reply, data}, _) do
+    start_reply(socket, thread, msg, data.directives, [])
+  end
+
+  defp apply_chat_decision(socket, _thread, msg, {:stay_quiet, data}, _) do
+    reason = if is_binary(data.reason), do: data.reason, else: "Team discussion"
+
+    metadata =
+      Map.merge(msg.metadata || %{}, %{
+        "router_disposition" => "stay_quiet",
+        "router_reason" => reason
+      })
+
+    case Threads.update_message(msg, %{metadata: metadata}) do
+      {:ok, _} -> socket
+      _ -> read_only_notice(socket)
+    end
+  end
+
+  defp apply_chat_decision(socket, thread, _, {:propose_action, proposal}, _) do
+    case Threads.create_message(thread, %{
+           role: "system",
+           author: "Decision Router",
+           kind: "action_proposal",
+           body: proposal.title,
+           metadata: %{
+             "kind" => proposal.kind,
+             "title" => proposal.title,
+             "repo_alias" => proposal.repo_alias,
+             "summary" => proposal.summary,
+             "proposal_status" => "pending"
+           }
+         }) do
+      {:ok, _} -> socket
+      _ -> put_flash(socket, :error, "Could not save the proposal.")
+    end
+  end
+
+  defp apply_chat_decision(socket, _, _, {:error, reason}, _) do
+    put_flash(socket, :error, format_runtime_error(reason))
+  end
+
+  defp start_reply(socket, thread, msg, directives, opts) do
+    opts = credentials_opts() |> Keyword.merge(opts) |> Keyword.put(:directives, directives)
+
+    start_async(socket, {:chat_reply, thread.id, msg.id}, fn ->
+      with true <- workspace_writable?(thread),
+           %Message{body: body} when body == msg.body <- current_chat(thread, msg.id) do
+        ConversationRunner.run_turn(thread, body, opts)
+      else
+        _ -> {:error, :unavailable}
+      end
+    end)
   end
 
   defp dispatch_planner_message(socket, thread, body) do
@@ -5472,6 +5726,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:messages, thread.messages)
       |> assign(:message_attachments, ChatAttachments.grouped_by_message(thread.id))
       |> assign(:staged_attachments, ChatAttachments.list_staged_for_thread(thread.id))
+      |> assign(:thread_compaction, Compaction.get_for_thread(thread.id))
       |> assign(:runs, thread.runs)
       |> assign(:latest_run, latest_run)
       |> assign(:verifications, verifications)
@@ -6339,6 +6594,31 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   @impl true
+  def handle_async({:route_chat, tid, id}, {:ok, {body, decision}}, socket) do
+    with %Thread{} = thread <- Threads.get_thread(tid),
+         true <- workspace_writable?(thread),
+         %Message{body: ^body} = msg <- current_chat(thread, id) do
+      {:noreply, apply_chat_decision(socket, thread, msg, decision, [])}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_async({:chat_reply, _, _}, {:ok, {:ok, _}}, socket), do: {:noreply, socket}
+
+  def handle_async({kind, tid, _}, _, socket) when kind in [:route_chat, :chat_reply] do
+    if match?(%Thread{id: ^tid}, socket.assigns.active_thread) do
+      {:noreply,
+       put_flash(
+         socket,
+         :error,
+         "No reply was generated. Check workspace model access and try again."
+       )}
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_async({:shared_attachment, id}, {:ok, {:ok, _}}, socket) do
     if match?(%{id: ^id}, socket.assigns.active_thread) do
       {:noreply,
@@ -6851,6 +7131,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   defp create_thread_from_attrs(socket, ws, attrs, prompt, mode, params) do
+    id = socket.assigns.customizing_proposal
+
+    if id && is_nil(Proposal.pending(socket.assigns.active_thread, id)) do
+      {:noreply, assign(socket, :new_thread_error, format_changeset_errors(:invalid_proposal))}
+    else
+      prepare_destination(socket, ws, attrs, prompt, mode, params)
+    end
+  end
+
+  defp prepare_destination(socket, ws, attrs, prompt, mode, params) do
     case DesignStudio.prepare(ws, attrs, prompt, params) do
       {:ok, prepared, direction} ->
         create_prepared_thread(socket, ws, prepared, direction, mode, params)
@@ -6867,9 +7157,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         _ -> attrs
       end
 
-    case Threads.create_thread(ws, attrs) do
+    case create_destination(socket, ws, attrs, &Threads.create_thread/2) do
       {:ok, thread} ->
-        socket = assign(socket, :pending_new_thread_epic_id, nil)
+        socket = assign(socket, pending_new_thread_epic_id: nil, customizing_proposal: nil)
 
         effective_mode =
           case Helpers.thread_type(thread) do
@@ -6987,6 +7277,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
   defp maybe_put(map, _key, nil), do: map
   defp maybe_put(map, key, val), do: Map.put(map, key, val)
+
+  defp format_changeset_errors(:invalid_proposal), do: "This proposal is no longer available."
 
   defp format_changeset_errors(changeset) do
     Ecto.Changeset.traverse_errors(changeset, fn {msg, opts} ->

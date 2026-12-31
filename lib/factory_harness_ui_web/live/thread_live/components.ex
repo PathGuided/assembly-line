@@ -2647,6 +2647,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           >
             {role_badge_label(@message.role, @message.kind, @thread)}
           </span>
+          <span
+            :if={is_binary((@message.metadata || %{})["summoned_alias"])}
+            class="rounded-badge bg-ink px-1.5 font-mono text-[11px] font-medium leading-5 text-white"
+          >
+            @{@message.metadata["summoned_alias"]} · Second opinion
+          </span>
           <time class="text-[12.5px] font-normal tabular-nums text-muted">
             {Helpers.format_time(@message.inserted_at)}
           </time>
@@ -2657,6 +2663,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             :if={@own_comment and is_nil(@message.deleted_at) and @editing_message_id != @message.id}
             class="ml-auto flex items-center gap-1 opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100"
           >
+            <button
+              type="button"
+              phx-click="ask_ai_reply"
+              phx-value-id={@message.id}
+              class="rounded-control px-1.5 py-0.5 text-[12px] font-medium text-pine hover:bg-pine-bg"
+            >
+              Ask AI to reply
+            </button>
             <button
               type="button"
               phx-click="start_edit_message"
@@ -2780,6 +2794,82 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             />
           <% "pr" -> %>
             <.pr_opened_card message={@message} thread={@thread} />
+          <% "action_proposal" -> %>
+            <% proposal = @message.metadata || %{} %>
+            <% status = proposal["proposal_status"] || "pending" %>
+            <div
+              id={"action-proposal-#{@message.id}"}
+              class="mt-1.5 max-w-[640px] rounded-panel border border-pine-border bg-canvas p-3.5"
+            >
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="font-mono text-[11.5px] font-semibold uppercase tracking-wide text-pine-fg">
+                  Decision Router · {proposal["kind"] || "action"}
+                </span>
+                <span
+                  :if={proposal["repo_alias"]}
+                  class="rounded-badge bg-surface-2 px-1.5 py-0.5 font-mono text-[11.5px] text-ink-2"
+                >
+                  @{proposal["repo_alias"]}
+                </span>
+              </div>
+              <p class="mt-1 text-[14.5px] font-semibold text-ink">{proposal["title"] || @message.body}</p>
+              <p :if={is_binary(proposal["summary"]) and proposal["summary"] != ""} class="mt-0.5 text-[13.5px] text-ink-2">
+                {proposal["summary"]}
+              </p>
+              <%= cond do %>
+                <% status == "accepted" -> %>
+                  <div class="mt-2.5 flex items-center gap-2 text-[13px] text-pine-fg">
+                    <span class="font-semibold">Created</span>
+                    <.link
+                      :if={is_integer(proposal["created_thread_id"])}
+                      patch={~p"/workspaces/#{@thread.workspace_id}/threads/#{proposal["created_thread_id"]}"}
+                      class="font-mono font-semibold underline"
+                    >
+                      Open #{proposal["created_slug"]} →
+                    </.link>
+                    <.link
+                      :if={is_binary(proposal["created_epic_slug"])}
+                      patch={~p"/workspaces/#{@thread.workspace_id}/epics/#{proposal["created_epic_slug"]}"}
+                      class="font-mono font-semibold underline"
+                    >
+                      Open epic →
+                    </.link>
+                  </div>
+                <% status == "dismissed" -> %>
+                  <p class="mt-2 text-[12.5px] italic text-muted">Dismissed</p>
+                <% true -> %>
+                  <div class="mt-3 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      phx-click="accept_action_proposal"
+                      phx-value-id={@message.id}
+                      class="inline-flex h-8 items-center rounded-control bg-cta px-3 text-[13px] font-semibold text-white hover:bg-cta-hover"
+                    >
+                      {case proposal["kind"] do
+                        "create_design" -> "Create design thread"
+                        "create_epic" -> "Create epic"
+                        _ -> "Create spec thread"
+                      end}
+                    </button>
+                    <button
+                      type="button"
+                      phx-click="customize_action_proposal"
+                      phx-value-id={@message.id}
+                      class="inline-flex h-8 items-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-medium text-ink hover:bg-surface"
+                    >
+                      Customize…
+                    </button>
+                    <button
+                      type="button"
+                      phx-click="dismiss_action_proposal"
+                      phx-value-id={@message.id}
+                      class="inline-flex h-8 items-center rounded-control px-2.5 text-[13px] font-medium text-muted hover:bg-surface hover:text-ink"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+              <% end %>
+            </div>
           <% "error" -> %>
             <div
               role="alert"
@@ -2808,6 +2898,32 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             <%= if @message.kind == "chat" do %>
               <div class="mt-0.5 text-[14.5px] leading-[1.5] text-ink-2">
                 <RunThreadComponents.chat_body message={@message} />
+              </div>
+              <div
+                :if={is_list((@message.metadata || %{})["recalled_sources"]) and @message.metadata["recalled_sources"] != []}
+                class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-muted"
+              >
+                <span class="font-medium">Recalled via RAG:</span>
+                <span
+                  :for={src <- Enum.take(@message.metadata["recalled_sources"], 4)}
+                  class="rounded-badge bg-surface px-1.5 py-0.5 font-mono text-ink-2"
+                >
+                  {src}
+                </span>
+              </div>
+              <div
+                :if={(@message.metadata || %{})["router_disposition"] == "stay_quiet"}
+                class="mt-1.5 flex items-center gap-2 text-[12px] text-muted"
+              >
+                <span>AI stayed quiet ({@message.metadata["router_reason"] || "comment/discussion"}).</span>
+                <button
+                  type="button"
+                  phx-click="ask_ai_reply"
+                  phx-value-id={@message.id}
+                  class="font-semibold text-pine hover:underline"
+                >
+                  Ask AI to reply
+                </button>
               </div>
               <.readback message={@message} />
               <.link
@@ -3802,7 +3918,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             <span class="truncate">
               Routes to
               <b class="font-semibold text-ink">
-                {if @composer_mode == :plan, do: "Planner", else: "Build"}
+                {if @composer_mode == :plan, do: "Chat or Planner", else: "Build"}
               </b>
               <span class="text-muted">
                 {if @composer_mode == :plan,

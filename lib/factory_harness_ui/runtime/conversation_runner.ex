@@ -1,0 +1,270 @@
+defmodule FactoryHarnessUi.Runtime.ConversationRunner do
+  @moduledoc """
+  Fast conversational model runner separate from the heavy agentic `PlannerRunner`.
+
+  Supports:
+  - Thread-configured `conversation_model` (falling back to workspace default)
+  - One-off `@opus` / `@astra` / `@neon` summons folded directly into the thread timeline
+  - 3-layer compacted + lightweight RAG + `#referenced` thread context assembly
+  - Bounded Tier 1 read-only tool loop (up to 4 rounds) via `Toolbox`
+  - Automatic background compaction when uncompacted turns pass threshold
+  """
+
+  alias FactoryHarnessUi.{Models, Threads, Toolbox, UtilityModel, Workspaces}
+  alias FactoryHarnessUi.Threads.{Compaction, Thread}
+
+  @max_tool_rounds 4
+
+  @doc """
+  Runs a conversational reply (or one-off `@model` summon) for `thread`,
+  persists the resulting reply message into the thread timeline so future turns
+  inherit it, and triggers compaction when needed.
+  """
+  def run_turn(%Thread{} = thread, prompt, opts \\ []) when is_binary(prompt) do
+    workspace = Keyword.get(opts, :workspace) || Workspaces.get_workspace!(thread.workspace_id)
+
+    directives =
+      Keyword.get(opts, :directives) || Toolbox.parse_composer_directives(prompt, %{}, workspace)
+
+    summoned_alias = Keyword.get(opts, :summoned_alias)
+
+    target_model =
+      Keyword.get(opts, :model) ||
+        directives.target_model_override ||
+        thread.conversation_model ||
+        Workspaces.effective_conversation_model(workspace)
+
+    context = Compaction.assemble_context(thread, prompt, directives, opts)
+    system_prompt = build_system_prompt(workspace, thread, context, directives, summoned_alias)
+    messages = build_llm_messages(system_prompt, context, prompt)
+
+    tools =
+      if Models.supports_tools?(target_model) and Keyword.get(opts, :enable_tools, true) do
+        Toolbox.conversation_tool_definitions()
+      else
+        []
+      end
+
+    case run_tool_loop(
+           target_model,
+           messages,
+           tools,
+           %{workspace: workspace, thread: thread},
+           opts,
+           0,
+           []
+         ) do
+      {:ok, %{content: content, model: used_model, tools_used: tools_used}} ->
+        recalled_sources =
+          Enum.map(context.recalled_messages, & &1.source) ++
+            Enum.map(context.referenced_threads, &"##{&1.slug}")
+
+        author =
+          if is_binary(summoned_alias) and summoned_alias != "" do
+            "@#{summoned_alias} · #{Models.display_name(used_model)}"
+          else
+            Models.display_name(used_model)
+          end
+
+        metadata =
+          %{
+            "conversation_reply" => true,
+            "model" => used_model,
+            "tier" => Atom.to_string(Models.tier(used_model)),
+            "recalled_sources" => recalled_sources,
+            "tools_used" => tools_used
+          }
+          |> then(fn m ->
+            if is_binary(summoned_alias) and summoned_alias != "",
+              do: Map.put(m, "summoned_alias", summoned_alias),
+              else: m
+          end)
+
+        with {:ok, message} <-
+               Threads.create_message(thread, %{
+                 role: "planner",
+                 author: author,
+                 kind: "chat",
+                 body: content,
+                 metadata: metadata
+               }) do
+          if Keyword.get(opts, :auto_compact, true) and Compaction.needs_compaction?(thread.id) do
+            Task.start(fn -> _ = Compaction.compact(thread, workspace: workspace) end)
+          end
+
+          {:ok, message}
+        end
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp run_tool_loop(model, messages, tools, ctx, opts, round, tools_used) do
+    call_opts =
+      opts
+      |> Keyword.put_new(:reasoning, ctx.thread.conversation_reasoning)
+      |> Keyword.put(:messages, messages)
+      |> Keyword.put(:tools, if(round < @max_tool_rounds, do: tools, else: []))
+      |> Keyword.put_new(:session_id, "ses_#{ctx.thread.sync_id}")
+      |> Keyword.put_new(:max_tokens, 1_600)
+
+    case UtilityModel.complete_message(
+           ctx.workspace,
+           "",
+           "",
+           Keyword.put(call_opts, :model, model)
+         ) do
+      {:ok, %{tool_calls: calls} = msg}
+      when is_list(calls) and calls != [] and round < @max_tool_rounds ->
+        assistant_msg = %{
+          "role" => "assistant",
+          "content" => msg.content || "",
+          "tool_calls" => calls
+        }
+
+        {tool_messages, used_names} =
+          Enum.map_reduce(calls, tools_used, fn call, acc ->
+            name = get_in(call, ["function", "name"]) || ""
+            raw_args = get_in(call, ["function", "arguments"]) || "{}"
+            args = decode_args(raw_args)
+
+            result =
+              case Toolbox.execute_read_tool(name, args, ctx) do
+                {:ok, data} -> Jason.encode!(data)
+                {:error, err} -> Jason.encode!(%{error: inspect(err)})
+              end
+
+            tool_msg = %{
+              "role" => "tool",
+              "tool_call_id" => call["id"] || "call_#{round}",
+              "content" => result
+            }
+
+            {tool_msg, acc ++ [name]}
+          end)
+
+        run_tool_loop(
+          model,
+          messages ++ [assistant_msg | tool_messages],
+          tools,
+          ctx,
+          opts,
+          round + 1,
+          Enum.uniq(used_names)
+        )
+
+      {:ok, %{content: content, model: used_model}} when is_binary(content) and content != "" ->
+        {:ok, %{content: content, model: used_model, tools_used: tools_used}}
+
+      {:error, reason} ->
+        {:error, reason}
+
+      _ ->
+        {:error, :empty_response}
+    end
+  end
+
+  defp decode_args(raw) when is_binary(raw) do
+    case Jason.decode(raw) do
+      {:ok, %{} = map} -> map
+      _ -> %{}
+    end
+  end
+
+  defp decode_args(%{} = map), do: map
+  defp decode_args(_), do: %{}
+
+  defp build_system_prompt(workspace, thread, context, directives, summoned_alias) do
+    role_intro =
+      if is_binary(summoned_alias) and summoned_alias != "" do
+        "You were summoned via @#{summoned_alias} for a one-off second opinion inside ##{thread.slug} in workspace \"#{workspace.name}\". Give a direct, independent, concrete perspective; your reply will be folded into the thread context."
+      else
+        "You are the Conversation assistant for channel ##{thread.slug} (#{thread.title}) in PathGuided Assembly Line workspace \"#{workspace.name}\"."
+      end
+
+    repos_line =
+      "Bound workspace repositories: " <>
+        Enum.map_join(workspace.repo_paths, ", ", &Path.basename/1)
+
+    skill_section =
+      case directives.skill_directives do
+        [] ->
+          ""
+
+        list ->
+          "Requested skills/tools: " <>
+            Enum.map_join(list, ", ", &"/#{&1.id} (#{&1.description})")
+      end
+
+    summary_section =
+      if is_binary(context.summary_markdown) and context.summary_markdown != "" do
+        "## Compacted Earlier Thread Summary\n" <> context.summary_markdown
+      else
+        ""
+      end
+
+    recalled_section =
+      case context.recalled_messages do
+        [] ->
+          ""
+
+        list ->
+          lines = Enum.map_join(list, "\n", &"- [#{&1.source}] #{&1.author}: #{&1.excerpt}")
+          "## Recalled Older History (RAG)\n" <> lines
+      end
+
+    refs_section =
+      case context.referenced_threads do
+        [] ->
+          ""
+
+        list ->
+          blocks =
+            Enum.map_join(
+              list,
+              "\n\n",
+              &"### Referenced Channel ##{&1.slug} (#{&1.title})\n#{&1.summary}"
+            )
+
+          "## Referenced Channels\n" <> blocks
+      end
+
+    [role_intro, repos_line, skill_section, summary_section, recalled_section, refs_section]
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.join("\n\n")
+  end
+
+  defp build_llm_messages(system_prompt, context, prompt) do
+    history =
+      Enum.map(context.recent_messages, fn msg ->
+        role = if msg.role == "user", do: "user", else: "assistant"
+
+        att_text =
+          msg.attachments
+          |> Enum.map(fn att ->
+            if is_binary(att.vision_summary) and att.vision_summary != "",
+              do: "\n[Attachment #{att.filename} — Vision summary: #{att.vision_summary}]",
+              else: "\n[Attachment #{att.filename}]"
+          end)
+          |> Enum.join("")
+
+        prefix = if role == "assistant", do: "[#{msg.author}] ", else: ""
+        %{"role" => role, "content" => prefix <> String.trim(msg.body || "") <> att_text}
+      end)
+
+    # Avoid duplicating the latest prompt if it was already persisted as the last recent message
+    already_last? =
+      case List.last(history) do
+        %{"role" => "user", "content" => c} ->
+          c == String.trim(prompt) or
+            String.starts_with?(c, String.trim(prompt) <> "\n[Attachment ")
+
+        _ ->
+          false
+      end
+
+    tail = if already_last?, do: [], else: [%{"role" => "user", "content" => prompt}]
+    [%{"role" => "system", "content" => system_prompt} | history] ++ tail
+  end
+end

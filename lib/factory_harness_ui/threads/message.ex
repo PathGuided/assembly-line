@@ -3,7 +3,7 @@ defmodule FactoryHarnessUi.Threads.Message do
   import Ecto.Changeset
 
   @roles ~w(user planner builder reviewer system)
-  @kinds ~w(chat spec_card progress decision result pr error verification)
+  @kinds ~w(chat spec_card progress decision result pr error verification action_proposal)
 
   schema "messages" do
     field :sync_id, :string, autogenerate: {FactoryHarnessUi.Sync.Id, :generate, []}
