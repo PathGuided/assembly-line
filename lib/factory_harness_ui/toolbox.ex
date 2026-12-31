@@ -279,6 +279,20 @@ defmodule FactoryHarnessUi.Toolbox do
     meta = if is_map(metadata), do: metadata, else: %{}
     chips = Map.get(meta, "entities") || Map.get(meta, :entities) || []
 
+    # A typed chip already identifies its target. Only resolve untyped @names as prose.
+    typed_aliases =
+      for chip <- chips,
+          entity_type(chip) in ~w(model person repo),
+          name = chip["alias"] || chip[:alias],
+          is_binary(name),
+          into: MapSet.new(),
+          do: String.downcase(name)
+
+    prose =
+      Regex.replace(~r/@([a-zA-Z0-9._-]+)\b/, body, fn match, name ->
+        if MapSet.member?(typed_aliases, String.downcase(name)), do: "", else: match
+      end)
+
     model_chips =
       chips
       |> Enum.filter(&(entity_type(&1) == "model"))
@@ -287,7 +301,7 @@ defmodule FactoryHarnessUi.Toolbox do
 
     inline_models =
       if model_chips == [] do
-        extract_inline_model_mentions(body, preferred, catalog)
+        extract_inline_model_mentions(prose, preferred, catalog)
       else
         []
       end
@@ -295,7 +309,7 @@ defmodule FactoryHarnessUi.Toolbox do
     model_mentions = Enum.uniq_by(model_chips ++ inline_models, & &1.resolved_key)
 
     repo_mentions =
-      resolve_repo_mentions(body, chips, workspace)
+      resolve_repo_mentions(prose, chips, workspace)
 
     thread_mentions =
       resolve_thread_mentions(body, chips, workspace)
@@ -477,7 +491,11 @@ defmodule FactoryHarnessUi.Toolbox do
         end
 
       thread && is_binary(thread.repo_path) and thread.repo_path != "" ->
-        {:ok, Path.expand(thread.repo_path)}
+        root = Path.expand(thread.repo_path)
+
+        if Enum.any?(paths, &(Path.expand(&1) == root)),
+          do: {:ok, root},
+          else: {:error, :repo_not_in_workspace}
 
       first = List.first(paths) ->
         {:ok, Path.expand(first)}
@@ -488,13 +506,10 @@ defmodule FactoryHarnessUi.Toolbox do
   end
 
   defp safe_join_repo(repo_root, rel_path) when is_binary(rel_path) do
-    expanded_root = Path.expand(repo_root)
-    candidate = Path.expand(rel_path, expanded_root)
-
-    if candidate == expanded_root or String.starts_with?(candidate, expanded_root <> "/") do
-      {:ok, candidate}
-    else
-      {:error, :path_outside_repo}
+    case :filelib.safe_relative_path(rel_path, repo_root) do
+      :unsafe -> {:error, :path_outside_repo}
+      [] -> {:ok, repo_root}
+      relative -> {:ok, Path.join(repo_root, relative)}
     end
   end
 

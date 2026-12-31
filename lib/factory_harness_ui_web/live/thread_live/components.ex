@@ -3778,6 +3778,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         <div
           id={"chat-composer-tiptap-#{@thread.id}"}
           phx-hook="ChatComposer"
+          phx-update="ignore"
+          data-thread-id={@thread.id}
           data-textarea-id="thread-composer"
           data-entities-id="thread-composer-entities"
           data-catalog={@composer_catalog_json}

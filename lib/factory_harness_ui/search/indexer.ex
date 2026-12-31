@@ -7,7 +7,7 @@ defmodule FactoryHarnessUi.Search.Indexer do
 
   import Ecto.Query, warn: false
 
-  alias FactoryHarnessUi.{Repo, SpecFiles}
+  alias FactoryHarnessUi.{ChatAttachments, Repo, SpecFiles}
   alias FactoryHarnessUi.Search
   alias FactoryHarnessUi.Search.{Chunk, Chunker, Embedder}
   alias FactoryHarnessUi.Threads.{Message, Thread}
@@ -328,11 +328,24 @@ defmodule FactoryHarnessUi.Search.Indexer do
           order_by: [asc: m.inserted_at, asc: m.id]
       )
 
+    summaries =
+      Repo.all(
+        from a in ChatAttachments,
+          where:
+            a.thread_id == ^thread.id and not is_nil(a.message_id) and
+              not is_nil(a.vision_summary),
+          order_by: a.id,
+          select: {a.message_id, a.vision_summary}
+      )
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
     eligible =
-      Enum.filter(messages, fn message ->
-        is_nil(message.deleted_at) and message.kind in @indexed_message_kinds and
-          eligible_body?(message.body)
-      end)
+      for message <- messages,
+          is_nil(message.deleted_at) and message.kind in @indexed_message_kinds,
+          parts = [message.body | Map.get(summaries, message.id, [])],
+          body = parts |> Enum.filter(&eligible_body?/1) |> Enum.join("\n\n"),
+          body != "",
+          do: {message.id, body}
 
     existing_keys =
       Repo.all(
@@ -342,7 +355,7 @@ defmodule FactoryHarnessUi.Search.Indexer do
           distinct: true
       )
 
-    eligible_keys = MapSet.new(eligible, fn message -> to_string(message.id) end)
+    eligible_keys = MapSet.new(eligible, fn {id, _} -> to_string(id) end)
 
     stale_keys = Enum.reject(existing_keys, fn key -> MapSet.member?(eligible_keys, key) end)
 
@@ -352,14 +365,13 @@ defmodule FactoryHarnessUi.Search.Indexer do
       end)
     end)
 
-    Enum.each(eligible, fn message ->
-      guarded(thread.id, "message", fn -> process_message(thread.id, message) end)
+    Enum.each(eligible, fn {id, body} ->
+      guarded(thread.id, "message", fn -> process_message(thread.id, id, body) end)
     end)
   end
 
-  defp process_message(thread_id, %Message{} = message) do
-    body = message.body
-    key = to_string(message.id)
+  defp process_message(thread_id, id, body) do
+    key = to_string(id)
     hash = hash(body)
     chunks = Chunker.chunk(body)
 

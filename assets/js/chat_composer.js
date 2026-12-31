@@ -42,6 +42,16 @@ function parseCatalog(el) {
   }
 }
 
+function draftDocument(value) {
+  return {
+    type: "doc",
+    content: value.split("\n").map(line => ({
+      type: "paragraph",
+      content: line ? [{type: "text", text: line}] : [],
+    })),
+  }
+}
+
 export const ChatComposer = {
   mounted() {
     this.editor = null
@@ -54,19 +64,38 @@ export const ChatComposer = {
     this.textarea = document.getElementById(this.el.dataset.textareaId || "thread-composer")
     this.entitiesInput = document.getElementById(this.el.dataset.entitiesId || "thread-composer-entities")
     this.form = this.textarea ? this.textarea.closest("form") : null
+    this.onInput = () => {
+      if (!this.editor || this.syncing) return
+      const {body} = serializeEditorDocument(this.editor.getJSON())
+      const value = this.textarea.value
+      if (value === body) return
+
+      if (value.startsWith(body)) {
+        // Dictation appends to the textarea. Keep existing atomic chips intact.
+        const {state, view} = this.editor
+        view.dispatch(state.tr.insertText(value.slice(body.length), state.doc.content.size - 1))
+      } else {
+        this.editor.commands.setContent(draftDocument(value))
+      }
+    }
+    this.textarea?.addEventListener("input", this.onInput)
+    this.handleEvent("composer:clear", ({thread_id}) => {
+      if (String(thread_id) !== this.el.dataset.threadId) return
+      this.editor?.commands.clearContent(false)
+      if (this.textarea) this.textarea.value = ""
+      if (this.entitiesInput) this.entitiesInput.value = "[]"
+      this.closeMenu()
+    })
     this.initEditor()
   },
 
   updated() {
     this.catalog = parseCatalog(this.el)
-    if (this.editor && this.textarea && this.textarea.value === "" && this.editor.getText().trim() !== "") {
-      this.editor.commands.clearContent(true)
-      if (this.entitiesInput) this.entitiesInput.value = "[]"
-    }
   },
 
   destroyed() {
     this.destroyedHook = true
+    this.textarea?.removeEventListener("input", this.onInput)
     this.closeMenu()
     if (this.editor) {
       this.editor.destroy()
@@ -131,7 +160,7 @@ export const ChatComposer = {
           }),
           EntityChip,
         ],
-        content: this.textarea.value ? `<p>${this.textarea.value}</p>` : "",
+        content: draftDocument(this.textarea.value),
         editorProps: {
           attributes: {
             class: "min-h-[48px] max-h-[200px] overflow-y-auto px-3 pb-2 pt-1 text-[14.5px] leading-[1.5] text-ink outline-none",
@@ -161,9 +190,15 @@ export const ChatComposer = {
   syncHiddenInputs() {
     if (!this.editor || !this.textarea) return
     const {body, entities} = serializeEditorDocument(this.editor.getJSON())
+    const encoded = JSON.stringify(entities)
+    if (this.textarea.value === body && this.entitiesInput?.value === encoded) return
     this.textarea.value = body
-    if (this.entitiesInput) {
-      this.entitiesInput.value = JSON.stringify(entities)
+    if (this.entitiesInput) this.entitiesInput.value = encoded
+    this.syncing = true
+    try {
+      this.textarea.dispatchEvent(new Event("input", {bubbles: true}))
+    } finally {
+      this.syncing = false
     }
   },
 
