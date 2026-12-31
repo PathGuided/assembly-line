@@ -131,7 +131,10 @@ const MessageScroller = {
         // Leave Cmd+K alone inside the rich markdown editor (where it inserts links)
         if (event.target && event.target.closest && event.target.closest(".ProseMirror")) return
         event.preventDefault()
-        this.pushEvent("open_search", {})
+        // Use the same guarded navigation as a click while editing a workspace file.
+        const search = document.querySelector('#left-sidebar [phx-click="open_search"]')
+        if (search) search.click()
+        else this.pushEvent("open_search", {})
         return
       }
       if (mod && !event.altKey && !event.shiftKey && /^[1-9]$/.test(event.key)) {

@@ -26,6 +26,8 @@ defmodule FactoryHarnessUi.Threads do
   def thread_topic(thread_id), do: "thread:#{thread_id}"
   def workspace_topic(workspace_id), do: Workspaces.workspace_topic(workspace_id)
 
+  def subscribe_activity, do: Phoenix.PubSub.subscribe(@pubsub, "workspace_activity")
+
   def subscribe_thread(thread_id) do
     Phoenix.PubSub.subscribe(@pubsub, thread_topic(thread_id))
   end
@@ -46,6 +48,12 @@ defmodule FactoryHarnessUi.Threads do
         @pubsub,
         workspace_topic(workspace_id),
         {:thread_updated, thread_id}
+      )
+
+      Phoenix.PubSub.broadcast(
+        @pubsub,
+        "workspace_activity",
+        {:workspace_activity, workspace_id, thread_id}
       )
 
       FactoryHarnessUi.Search.reindex_thread(thread_id)

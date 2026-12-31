@@ -138,24 +138,92 @@ defmodule FactoryHarnessUiWeb.SidebarExperienceLiveTest do
     assert has_element?(view, "#left-sidebar", "Audio & Voice")
   end
 
-  test "VS Code-style slide-up Git Changes panel shows modified files and opens diff", %{conn: conn} do
+  defp state(view), do: :sys.get_state(view.pid).socket.assigns
+
+  test "returning from Files loads the latest reply and clears the selected thread's unread state",
+       %{conn: conn} do
+    {:ok, ws} = Workspaces.create_workspace(%{name: "Files", repo_paths: ["/tmp/demo"]})
+    {:ok, thread} = Threads.create_thread(ws, %{title: "Active", slug: "active"})
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
+
+    view |> element("#sidebar-files-arch-btn") |> render_click()
+    view |> element(".workspace-browser [phx-value-view=architecture]") |> render_click()
+    assert state(view).browser_request.mode == :architecture
+    view |> element(".workspace-browser [phx-value-view=changes]") |> render_click()
+    assert state(view).browser_request.mode == :changes
+    view |> element(".workspace-browser [phx-value-view=files]") |> render_click()
+    {:ok, reply} = Threads.create_message(thread, %{role: "planner", author: "Planner", body: "Ready"})
+    assert thread.id in state(view).unread_thread_ids
+
+    render_click(view, "close_search")
+    assert Enum.any?(state(view).messages, &(&1.id == reply.id))
+    refute thread.id in state(view).unread_thread_ids
+  end
+
+  test "live activity updates the active badge and other workspaces without navigating",
+       %{conn: conn} do
+    {:ok, ws} = Workspaces.create_workspace(%{name: "Local", repo_paths: ["/tmp/demo1"]})
+    {:ok, other} = Workspaces.create_workspace(%{name: "Remote", repo_paths: ["/tmp/demo2"]})
+    {:ok, active} = Threads.create_thread(ws, %{title: "Active", slug: "active"})
+    {:ok, bg} = Threads.create_thread(other, %{title: "Background", slug: "background"})
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{active.id}")
+
+    {:ok, _} = Threads.update_thread_status(active, "waiting_decision")
+    assert state(view).global_needs_count == 1
+
+    render_click(view, "open_activity")
+    {:ok, _} = Threads.update_thread_status(bg, "waiting_decision")
+    assert state(view).global_needs_count == 2
+    assert other.id in state(view).unread_workspace_ids
+    assert Enum.any?(state(view).global_activity_items, &(&1.id == bg.id))
+  end
+
+  test "workspace changes open the selected patch beside the thread, preserving staging",
+       %{conn: conn} do
     repo_dir = init_temp_git_repo("panel")
-    File.write!(Path.join(repo_dir, "README.md"), "# Demo\nUpdated line\n")
+    File.write!(Path.join(repo_dir, "README.md"), "# Demo\nStaged\n")
+    {_, 0} = System.cmd("git", ["add", "README.md"], cd: repo_dir)
+    File.write!(Path.join(repo_dir, "README.md"), "# Demo\nStaged\nPending\n")
     File.write!(Path.join(repo_dir, "new_file.txt"), "hello\n")
 
     {:ok, ws} = Workspaces.create_workspace(%{name: "Git Demo", repo_paths: [repo_dir]})
     {:ok, thread} = Threads.create_thread(ws, %{title: "Git Panel Spec", slug: "git-panel"})
-
-    {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
-
-    assert has_element?(view, "#sidebar-git-changes-toggle", "Git Changes")
-    assert has_element?(view, "#sidebar-git-changes-toggle", "2")
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
 
     view |> element("#sidebar-git-changes-toggle") |> render_click()
-    assert has_element?(view, "#sidebar-git-changes-list", "README.md")
-    assert has_element?(view, "#sidebar-git-changes-list", "new_file.txt")
+    assert %{count: 2, total_add: 3, total_del: 0} = state(view).sidebar_git_changes
 
-    view |> element("#sidebar-git-changes-list button", "README.md") |> render_click()
-    assert render(view) =~ "Changes"
+    view |> element("#sidebar-git-changes-list [phx-value-group=staged]") |> render_click()
+    assert %{view_mode: :thread, sidebar_mode: :diff, selected_diff_path: "README.md"} = state(view)
+    assert state(view).diff_data.raw =~ "+Staged"
+    refute state(view).diff_data.raw =~ "+Pending"
+
+    view |> element("#sidebar-git-changes-list [phx-value-group=unstaged]") |> render_click()
+    assert state(view).diff_data.raw =~ "+Pending"
+
+    render_click(view, "open_workspace_view", %{"view" => "files"})
+    render_click(view, "open_sidebar_git_file", %{"path" => "new_file.txt"})
+    assert %{mode: :changes, target: %{change: %{group: :untracked, path: "new_file.txt"}}} =
+             state(view).browser_request
+  end
+
+  test "run changes distinguish appends from additions and open from Files", %{conn: conn} do
+    dir = init_temp_git_repo("run")
+    File.write!(Path.join(dir, "README.md"), "# Demo\nMore\n")
+    File.write!(Path.join(dir, "added.txt"), "new\n")
+    {_, 0} = System.cmd("git", ["add", "added.txt"], cd: dir)
+    {:ok, ws} = Workspaces.create_workspace(%{name: "Run", repo_paths: [dir]})
+    {:ok, thread} = Threads.create_thread(ws, %{title: "Run", slug: "run"})
+    {:ok, run} = Threads.create_run(thread, %{checkout_dir: dir, status: "finished"})
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
+
+    assert Map.new(state(view).sidebar_git_changes.files, &{&1.path, &1.status}) ==
+             %{"README.md" => "M", "added.txt" => "A"}
+
+    render_click(view, "open_workspace_view", %{"view" => "files"})
+    render_click(view, "open_sidebar_git_file", %{"path" => "README.md"})
+    assert state(view).view_mode == :thread
+    assert state(view).diff_run_id == run.id
+    assert state(view).selected_diff_path == "README.md"
   end
 end

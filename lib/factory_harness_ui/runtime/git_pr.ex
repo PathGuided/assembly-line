@@ -92,13 +92,23 @@ defmodule FactoryHarnessUi.Runtime.GitPr do
     with :ok <- validate_checkout(dir),
          base = resolve_diff_base(dir, run),
          {:ok, stats} <- git(dir, ["diff", "--numstat", base]),
+         {:ok, changes} <- git(dir, ["diff", "--name-status", "--diff-filter=AD", base]),
          {:ok, untracked} <- git(dir, ["ls-files", "--others", "--exclude-standard", "-z"]) do
       new_files =
         untracked
         |> String.split(<<0>>, trim: true)
         |> Enum.map(&%{path: &1, untracked: true})
 
-      {:ok, %{files: parse_numstat(stats) ++ new_files}}
+      # Line counts alone cannot distinguish an append from a new file.
+      statuses =
+        for <<status, ?\t, path::binary>> <- String.split(changes, "\n", trim: true),
+            into: %{},
+            do: {path, <<status>>}
+
+      tracked =
+        Enum.map(parse_numstat(stats), &Map.put(&1, :status, Map.get(statuses, &1.path, "M")))
+
+      {:ok, %{files: tracked ++ new_files}}
     end
   end
 

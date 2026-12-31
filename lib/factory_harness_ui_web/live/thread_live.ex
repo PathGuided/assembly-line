@@ -31,6 +31,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     UtilityModel,
     VisionAnalyzer,
     WorkspaceDocs,
+    WorkspaceFiles,
     WorkspaceSecrets,
     Workspaces
   }
@@ -259,6 +260,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     if connected?(socket) do
       Process.send_after(self(), :clock_tick, 1_000)
       CloudAuth.subscribe()
+      Threads.subscribe_activity()
 
       try do
         Search.subscribe()
@@ -1576,7 +1578,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
     {:noreply,
      socket
-     |> assign(:view_mode, :thread)
+     |> return_to_thread()
      |> assign(:page_title, title)}
   end
 
@@ -1676,7 +1678,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
     {:noreply,
      socket
-     |> assign(:view_mode, :thread)
+     |> return_to_thread()
      |> assign(:open_role, nil)
      |> assign(:control_search, "")
      |> assign(:editing_credential_provider, nil)
@@ -2015,24 +2017,39 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply, socket}
   end
 
-  def handle_event("open_sidebar_git_file", %{"path" => path}, socket) do
-    clean_path = non_blank(path)
-    git_changes = socket.assigns.sidebar_git_changes || %{}
+  def handle_event("open_sidebar_git_file", %{"path" => path} = params, socket) do
+    case socket.assigns.sidebar_git_changes do
+      %{source: :run, run_id: run_id} ->
+        socket =
+          if socket.assigns.view_mode == :thread do
+            socket
+          else
+            socket |> cancel_search_timer() |> invalidate_search_submission() |> return_to_thread()
+          end
 
-    case {git_changes[:source], git_changes[:run_id], clean_path} do
-      {:run, run_id, path_str} when not is_nil(run_id) and is_binary(path_str) ->
-        handle_event("open_diff", %{"run_id" => to_string(run_id), "path" => path_str}, socket)
+        handle_event("open_diff", %{"run_id" => to_string(run_id), "path" => path}, socket)
 
-      {:workspace, _nil, _} ->
-        target =
-          if is_binary(git_changes[:checkout_id]),
-            do: %{checkout_id: git_changes[:checkout_id]},
-            else: nil
+      %{source: :workspace, checkout: checkout, files: files} ->
+        file =
+          Enum.find(files, fn file ->
+            file.path == path and
+              (is_nil(params["group"]) or to_string(file.change.group) == params["group"])
+          end)
 
-        {:noreply, show_workspace_view(socket, :changes, target)}
+        cond do
+          is_nil(file) ->
+            {:noreply, refresh_sidebar_git_changes(socket)}
+
+          socket.assigns.view_mode == :thread and not is_nil(socket.assigns.active_thread) ->
+            {:noreply, open_workspace_diff(socket, checkout, file)}
+
+          true ->
+            target = %{checkout_id: checkout.id, change: file.change}
+            {:noreply, show_workspace_view(socket, :changes, target)}
+        end
 
       _ ->
-        {:noreply, show_workspace_view(socket, :changes, nil)}
+        {:noreply, socket}
     end
   end
 
@@ -2544,7 +2561,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
     {:noreply,
      socket
-     |> assign(:view_mode, :thread)
+     |> return_to_thread()
      |> assign(:customizing_proposal, nil)
      |> assign(:pending_new_thread_epic_id, nil)
      |> assign(:page_title, title)}
@@ -5615,6 +5632,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
      |> assign(:model_catalog_fingerprint, fingerprint)}
   end
 
+  def handle_info({:workspace_activity, workspace_id, thread_id}, socket) do
+    case socket.assigns.active_workspace do
+      nil -> {:noreply, socket}
+      %{id: ^workspace_id} -> {:noreply, socket}
+      _ -> {:noreply, refresh_background_activity(socket, thread_id)}
+    end
+  end
+
   def handle_info({event, thread_id}, socket)
       when event in [:thread_updated] do
     {:noreply, handle_thread_pubsub_update(socket, thread_id)}
@@ -5990,6 +6015,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     |> assign(:search_loading_visible, false)
     |> assign(:search_error, :failed)
     |> assign(:search_pending_rerun, false)
+  end
+
+  defp return_to_thread(socket) do
+    socket = assign(socket, :view_mode, :thread)
+
+    case socket.assigns.active_thread do
+      nil -> socket
+      thread -> load_thread_details(socket, thread.id)
+    end
   end
 
   defp show_workspace_view(socket, mode, target) do
@@ -6624,35 +6658,37 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         not is_nil(socket.assigns.active_thread) and
         socket.assigns.active_thread.id == thread_id
 
-    socket =
-      if active_viewing? do
-        Threads.mark_thread_read(thread_id)
-
-        socket
-        |> assign(:unread_thread_ids, MapSet.delete(socket.assigns.unread_thread_ids, thread_id))
-        |> load_thread_details(thread_id)
-      else
-        ws_id = socket.assigns.active_workspace && socket.assigns.active_workspace.id
-
-        socket
-        |> assign(:unread_thread_ids, MapSet.put(socket.assigns.unread_thread_ids, thread_id))
-        |> then(fn s ->
-          if ws_id, do: refresh_unread_and_global_counts(s, ws_id), else: s
-        end)
-      end
-
-    if socket.assigns.view_mode == :activity do
-      refresh_global_activity(socket)
-    else
+    if active_viewing? do
       socket
+      |> load_thread_details(thread_id)
+      |> refresh_unread_and_global_counts(socket.assigns.active_workspace.id)
+    else
+      refresh_background_activity(socket, thread_id)
     end
+  end
+
+  defp refresh_background_activity(socket, thread_id) do
+    socket = update(socket, :unread_thread_ids, &MapSet.put(&1, thread_id))
+
+    case socket.assigns do
+      %{view_mode: :activity} -> refresh_global_activity(socket)
+      %{active_workspace: nil} -> socket
+      %{active_workspace: workspace} -> refresh_unread_and_global_counts(socket, workspace.id)
+    end
+  end
+
+  # Include live events even when they fall in the same second as last_read_at.
+  defp unread_workspaces(all_active, unread_ids) do
+    Enum.reduce(all_active, Threads.unread_workspace_ids(), fn thread, ids ->
+      if MapSet.member?(unread_ids, thread.id), do: MapSet.put(ids, thread.workspace_id), else: ids
+    end)
   end
 
   defp refresh_unread_and_global_counts(socket, workspace_id) do
     db_unread = Threads.unread_thread_ids_for_workspace(workspace_id)
     merged_unread = MapSet.union(socket.assigns.unread_thread_ids, db_unread)
-    unread_ws = Threads.unread_workspace_ids()
     all_active = Threads.list_all_active_threads()
+    unread_ws = unread_workspaces(all_active, merged_unread)
     global_needs = Enum.count(all_active, &Helpers.needs_attention?/1)
 
     socket
@@ -6664,7 +6700,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   defp refresh_global_activity(socket) do
     all_active = Threads.list_all_active_threads()
     live_working = compute_live_working_ids(all_active)
-    unread_ws = Threads.unread_workspace_ids()
+    unread_ws = unread_workspaces(all_active, socket.assigns.unread_thread_ids)
 
     db_unread_all =
       unread_ws
@@ -6693,7 +6729,26 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     |> assign(:global_needs_count, global_needs)
     |> assign(:unread_thread_ids, db_unread_all)
     |> assign(:unread_workspace_ids, unread_ws)
-    |> assign(:live_working_ids, MapSet.union(socket.assigns.live_working_ids, live_working))
+    |> assign(:live_working_ids, live_working)
+  end
+
+  defp open_workspace_diff(socket, checkout, file) do
+    socket =
+      socket
+      |> enter_diff_drawer()
+      |> assign(diff_run_id: nil, selected_diff_path: file.path)
+      |> clear_run_param()
+
+    case WorkspaceFiles.diff(checkout, file.change) do
+      {:ok, raw} ->
+        assign(socket, diff_data: %{raw: raw, files: [file]}, diff_error: nil)
+
+      {:error, _} ->
+        assign(socket,
+          diff_data: nil,
+          diff_error: "Change unavailable. Refresh Git Changes and try again."
+        )
+    end
   end
 
   defp refresh_sidebar_git_changes(socket) do
@@ -6728,13 +6783,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 add = Map.get(f, :additions) || 0
                 del = Map.get(f, :deletions) || 0
 
-                status =
-                  cond do
-                    Map.get(f, :untracked) -> "A"
-                    add > 0 and del == 0 -> "A"
-                    del > 0 and add == 0 -> "D"
-                    true -> "M"
-                  end
+                status = if f[:untracked], do: "A", else: Map.get(f, :status, "M")
 
                 %{path: f.path, status: status, additions: add, deletions: del}
               end)
@@ -6774,43 +6823,28 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   defp compute_workspace_repo_git_changes(nil), do: nil
 
   defp compute_workspace_repo_git_changes(workspace) do
-    case FactoryHarnessUi.WorkspaceFiles.workspace_checkouts(workspace.id) do
+    case WorkspaceFiles.workspace_checkouts(workspace.id) do
       [checkout | _] ->
         branch =
-          case FactoryHarnessUi.WorkspaceFiles.Git.branch(checkout.root) do
+          case WorkspaceFiles.Git.branch(checkout.root) do
             {:ok, b} -> b
             _ -> checkout.repo
           end
 
-        case FactoryHarnessUi.WorkspaceFiles.changes(checkout) do
-          {:ok, entries} when is_list(entries) ->
-            normalized =
-              entries
-              |> Enum.uniq_by(& &1.path)
-              |> Enum.map(fn e ->
-                %{path: e.path, status: e.status, additions: 0, deletions: 0}
-              end)
-
+        case WorkspaceFiles.change_summary(checkout) do
+          {:ok, files} ->
             %{
               source: :workspace,
-              checkout_id: checkout.id,
+              checkout: checkout,
               branch: branch,
-              files: normalized,
-              count: length(normalized),
-              total_add: 0,
-              total_del: 0
+              files: files,
+              count: length(Enum.uniq_by(files, & &1.path)),
+              total_add: Enum.reduce(files, 0, &(&1.additions + &2)),
+              total_del: Enum.reduce(files, 0, &(&1.deletions + &2))
             }
 
           _ ->
-            %{
-              source: :workspace,
-              checkout_id: checkout.id,
-              branch: branch,
-              files: [],
-              count: 0,
-              total_add: 0,
-              total_del: 0
-            }
+            nil
         end
 
       _ ->

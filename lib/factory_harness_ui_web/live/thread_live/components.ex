@@ -1729,6 +1729,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                   type="button"
                   phx-click="open_sidebar_git_file"
                   phx-value-path={file.path}
+                  phx-value-group={file[:change] && file.change.group}
                   title={file.path}
                   class={[
                     "flex w-full items-center justify-between gap-1.5 rounded-[6px] px-2 py-1.5 text-left transition-colors",
@@ -1746,6 +1747,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                       {letter}
                     </span>
                     <span class="truncate">{Path.basename(file.path)}</span>
+                    <span :if={file[:change] && file.change.group == :staged} class="text-muted">
+                      Staged
+                    </span>
                   </span>
                   <span
                     :if={(file[:additions] || 0) > 0 or (file[:deletions] || 0) > 0}
