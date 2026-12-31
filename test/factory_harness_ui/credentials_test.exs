@@ -201,7 +201,7 @@ defmodule FactoryHarnessUi.CredentialsTest do
     assert_receive {:stdin_cmd, "/usr/bin/security", ["-i"], stdin_payload}
 
     assert stdin_payload ==
-             ~s(add-generic-password -U -s "com.pathguided.factory-harness-ui" -a "openrouter_api_key" -w "sk-or-test-\\"quoted\\"-7777"\n)
+             ~s(add-generic-password -U -s "com.pathguided.assembly-line" -a "openrouter_api_key" -w "sk-or-test-\\"quoted\\"-7777"\n)
 
     assert {:ok, "sk-or-keychain-7777", :keychain} = Credentials.get_key(:openrouter, opts)
 
@@ -209,7 +209,7 @@ defmodule FactoryHarnessUi.CredentialsTest do
                     [
                       "find-generic-password",
                       "-s",
-                      "com.pathguided.factory-harness-ui",
+                      "com.pathguided.assembly-line",
                       "-a",
                       "openrouter_api_key",
                       "-w"
@@ -221,7 +221,7 @@ defmodule FactoryHarnessUi.CredentialsTest do
                     [
                       "delete-generic-password",
                       "-s",
-                      "com.pathguided.factory-harness-ui",
+                      "com.pathguided.assembly-line",
                       "-a",
                       "openrouter_api_key"
                     ]}

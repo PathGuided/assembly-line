@@ -88,22 +88,25 @@ defmodule FactoryHarnessUiWeb.InternalInferenceController do
   # --- Authorization & policy ---
 
   defp authorize_lease(conn) do
-    case get_req_header(conn, "authorization") do
-      [header | _] ->
-        case String.split(String.trim(header), ~r/\s+/, parts: 2) do
-          [scheme, token] ->
-            if String.downcase(scheme) == "bearer" do
-              InferenceLease.verify(token)
-            else
-              {:error, :unauthorized}
-            end
+    with :ok <- verify_loopback_non_browser(conn),
+         [header | _] <- get_req_header(conn, "authorization"),
+         [scheme, token] <- String.split(String.trim(header), ~r/\s+/, parts: 2),
+         true <- String.downcase(scheme) == "bearer" do
+      InferenceLease.verify(token)
+    else
+      {:error, :forbidden_origin} -> {:error, :unauthorized}
+      _ -> {:error, :unauthorized}
+    end
+  end
 
-          _ ->
-            {:error, :unauthorized}
-        end
+  defp verify_loopback_non_browser(conn) do
+    loopback? = conn.remote_ip in [{127, 0, 0, 1}, {0, 0, 0, 0, 0, 0, 0, 1}]
+    has_origin? = get_req_header(conn, "origin") != []
 
-      [] ->
-        {:error, :unauthorized}
+    if loopback? and not has_origin? do
+      :ok
+    else
+      {:error, :forbidden_origin}
     end
   end
 

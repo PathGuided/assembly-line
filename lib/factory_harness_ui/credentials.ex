@@ -18,9 +18,10 @@ defmodule FactoryHarnessUi.Credentials do
   3. Passive environment variables (`OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `SUBQ_API_KEY`)
   """
 
-  alias FactoryHarnessUi.{RuntimeConfig, Secret}
+  alias FactoryHarnessUi.{LocalConfig, RuntimeConfig, Secret}
 
-  @service_name "com.pathguided.factory-harness-ui"
+  @service_name "com.pathguided.assembly-line"
+  @legacy_service_name "com.pathguided.factory-harness-ui"
   @default_providers [:openrouter, :opencode_go, :deepseek, :subq]
 
   @provider_meta %{
@@ -334,7 +335,7 @@ defmodule FactoryHarnessUi.Credentials do
 
     creds_dir_override? =
       is_binary(safe_get_env(get_env, "CREDENTIALS_DIRECTORY")) or
-        is_binary(safe_get_env(get_env, "FACTORY_HARNESS_UI_CREDENTIALS_DIR"))
+        is_binary(LocalConfig.get(:credentials_dir, opts))
 
     headless_ssh? =
       is_binary(safe_get_env(get_env, "SSH_CONNECTION")) and
@@ -364,10 +365,14 @@ defmodule FactoryHarnessUi.Credentials do
     end
   end
 
-  defp legacy_credentials_path(opts) do
+  defp legacy_credentials_paths(opts) do
     get_env = Keyword.get(opts, :get_env, &System.get_env/1)
     home = resolve_home(opts, get_env)
-    Path.join(home, ".config/factory-harness-ui/credentials.json")
+
+    [
+      Path.join(RuntimeConfig.legacy_credentials_dir(opts), "providers.json"),
+      Path.join(home, ".config/factory-harness-ui/credentials.json")
+    ]
   end
 
   # --- App store read/write/delete ---
@@ -386,12 +391,18 @@ defmodule FactoryHarnessUi.Credentials do
             ok
 
           :error ->
-            # Backwards-compatible read fallback for pre-migration ~/.config credentials.json
+            # Backwards-compatible read fallback for archived factory-harness-ui paths
             if Keyword.has_key?(opts, :credentials_file) do
               :error
             else
-              legacy = legacy_credentials_path(opts)
-              if legacy != path, do: read_local_file(legacy, info), else: :error
+              Enum.find_value(legacy_credentials_paths(opts), :error, fn legacy ->
+                if legacy != path do
+                  case read_local_file(legacy, info) do
+                    {:ok, _, _} = ok -> ok
+                    :error -> nil
+                  end
+                end
+              end)
             end
         end
     end
@@ -401,9 +412,19 @@ defmodule FactoryHarnessUi.Credentials do
     security_bin = Keyword.get(opts, :security_bin, "/usr/bin/security")
     cmd_runner = Keyword.get(opts, :cmd_runner, &default_cmd_runner/3)
 
+    case read_keychain_service(cmd_runner, security_bin, @service_name, info.account_name) do
+      {:ok, _, _} = ok ->
+        ok
+
+      :error ->
+        read_keychain_service(cmd_runner, security_bin, @legacy_service_name, info.account_name)
+    end
+  end
+
+  defp read_keychain_service(cmd_runner, security_bin, service, account) do
     case cmd_runner.(
            security_bin,
-           ["find-generic-password", "-s", @service_name, "-a", info.account_name, "-w"],
+           ["find-generic-password", "-s", service, "-a", account, "-w"],
            stderr_to_stdout: true
          ) do
       {output, 0} ->
@@ -450,19 +471,26 @@ defmodule FactoryHarnessUi.Credentials do
 
     case Keyword.get(opts, :secret_tool_bin) || find_exec.("secret-tool") do
       bin when is_binary(bin) ->
-        case cmd_runner.(
-               bin,
-               ["lookup", "service", @service_name, "account", info.account_name],
-               stderr_to_stdout: true
-             ) do
-          {output, 0} ->
-            case non_blank(output) do
-              nil -> :error
-              secret -> {:ok, secret, :secret_service}
-            end
+        case read_secret_service_entry(cmd_runner, bin, @service_name, info.account_name) do
+          {:ok, _, _} = ok -> ok
+          :error -> read_secret_service_entry(cmd_runner, bin, @legacy_service_name, info.account_name)
+        end
 
-          _ ->
-            :error
+      _ ->
+        :error
+    end
+  end
+
+  defp read_secret_service_entry(cmd_runner, bin, service, account) do
+    case cmd_runner.(
+           bin,
+           ["lookup", "service", service, "account", account],
+           stderr_to_stdout: true
+         ) do
+      {output, 0} ->
+        case non_blank(output) do
+          nil -> :error
+          secret -> {:ok, secret, :secret_service}
         end
 
       _ ->

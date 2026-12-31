@@ -28,8 +28,10 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
     Reasoning,
     Repo,
     RuntimeConfig,
+    Secret,
     SpecFiles,
     Threads,
+    WorkspaceSecrets,
     Workspaces
   }
 
@@ -1748,9 +1750,29 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
       # A resumed run keeps the original repository even if the thread changed.
       source = %{workspace_id: state.thread.workspace_id, repo_path: state.run.repo_path}
       search = SearchAgent.builder(source, supports_explicit_flag?(flags, "--local-search"))
-      secrets = Enum.filter([secret | lease_secrets ++ search.secrets], &non_blank?/1)
+
+      ws_cred_opts = Keyword.take(opts, [:credentials_dir, :home, :get_env, :vault_key_path])
+      ws_run_secrets = WorkspaceSecrets.resolve_for_run(state.thread.workspace_id, ws_cred_opts)
+
+      ws_secret_env =
+        Enum.map(ws_run_secrets, fn {name, %Secret{} = ws_secret} ->
+          {String.to_charlist(name), String.to_charlist(Secret.expose(ws_secret))}
+        end)
+
+      ws_secret_values = Enum.map(ws_run_secrets, fn {_name, ws_secret} -> Secret.expose(ws_secret) end)
+
+      ws_allow_env_args =
+        if supports_explicit_flag?(flags, "--allow-env") and ws_run_secrets != [] do
+          Enum.flat_map(ws_run_secrets, fn {name, _secret} -> ["--allow-env", name] end)
+        else
+          []
+        end
+
+      secrets =
+        Enum.filter([secret | lease_secrets ++ ws_secret_values ++ search.secrets], &non_blank?/1)
+
       pattern = if secrets != [], do: :binary.compile_pattern(secrets)
-      {:ok, state, openrouter_env ++ formatted_custom ++ search.env, pattern, search.args}
+      {:ok, state, openrouter_env ++ formatted_custom ++ ws_secret_env ++ search.env, pattern, search.args ++ ws_allow_env_args}
     end
   end
 
@@ -1782,37 +1804,45 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
 
   defp prepare_sandbox(state, supported_flags, opts) do
     policy = resolve_sandbox_policy(state, opts)
-    harness_supports? = supports_explicit_flag?(supported_flags, "--sandbox-profile")
+    harness_seatbelt? = supports_explicit_flag?(supported_flags, "--sandbox-profile")
+    harness_bwrap? = supports_explicit_flag?(supported_flags, "--sandbox-bwrap")
 
     sandbox_opts =
       Keyword.take(opts, [:os_type, :file_exists?])
-      |> Keyword.put(:harness_supports_sandbox?, harness_supports?)
+      |> Keyword.put(:harness_supports_seatbelt?, harness_seatbelt?)
+      |> Keyword.put(:harness_supports_bwrap?, harness_bwrap?)
 
     case SandboxPolicy.resolve_backend(policy, sandbox_opts) do
       {:error, :seatbelt_unavailable} ->
         {:error, :seatbelt_unavailable}
 
+      {:error, :bwrap_unavailable} ->
+        {:error, :bwrap_unavailable}
+
       {:ok, :disabled} ->
         {:ok, %{state | sandbox_mode: "disabled"}, [], []}
 
       {:ok, :seatbelt} ->
-        setup_seatbelt_sandbox(state, policy, opts)
+        setup_os_sandbox(state, policy, :seatbelt, opts)
+
+      {:ok, :bwrap} ->
+        setup_os_sandbox(state, policy, :bwrap, opts)
     end
   end
 
-  defp setup_seatbelt_sandbox(state, policy, opts) do
+  defp setup_os_sandbox(state, policy, backend, opts) when backend in [:seatbelt, :bwrap] do
     run_dir = state.run.run_dir
-    tmp_dir = Path.join(run_dir, "tmp")
-    workbench_dir = Path.join(run_dir, "workbench")
-    scratch_dir = Path.join(run_dir, "scratch")
+    # Keep run_dir strictly empty before `factory-harness run` starts (the harness
+    # refuses a non-empty --run-dir). Store sandbox profile & TMPDIR in a sibling sidecar dir.
+    sandbox_dir = run_dir <> ".sandbox"
+    tmp_dir = Path.join(sandbox_dir, "tmp")
     state_dir = SpecFiles.state_dir()
     cache_dir = Path.join([state_dir, "caches", "workspace-#{state.thread.workspace_id}"])
 
     Enum.each(
       [
+        sandbox_dir,
         tmp_dir,
-        workbench_dir,
-        scratch_dir,
         cache_dir,
         Path.join(cache_dir, "mix"),
         Path.join(cache_dir, "hex"),
@@ -1822,31 +1852,47 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
       &File.mkdir_p!/1
     )
 
+    _ = File.chmod(sandbox_dir, 0o700)
+
     with {:ok, proxy_pid, egress_port} <- maybe_start_egress_proxy(policy, state.run.id, opts) do
       get_env = Keyword.get(opts, :get_env, &System.get_env/1)
       home = Keyword.get(opts, :home) || non_blank_or_nil(get_env.("HOME")) || System.user_home!()
       creds_dir = RuntimeConfig.default_credentials_dir(Keyword.take(opts, [:credentials_dir, :home, :get_env]))
       git_common_dir = detect_git_common_dir(state.run.checkout_dir)
 
-      sb_text =
-        SandboxPolicy.compile_seatbelt(policy, %{
-          home: home,
-          checkout_dir: state.run.checkout_dir,
-          run_dir: run_dir,
-          tmp_dir: tmp_dir,
-          cache_dir: cache_dir,
-          state_dir: state_dir,
-          credentials_dir: creds_dir,
-          egress_port: egress_port,
-          git_common_dir: git_common_dir
-        })
+      ctx = %{
+        home: home,
+        checkout_dir: state.run.checkout_dir,
+        run_dir: run_dir,
+        tmp_dir: tmp_dir,
+        cache_dir: cache_dir,
+        state_dir: state_dir,
+        credentials_dir: creds_dir,
+        egress_port: egress_port,
+        git_common_dir: git_common_dir
+      }
 
-      sb_path = Path.join(run_dir, "sandbox.sb")
-      RuntimeConfig.atomic_write_private!(sb_path, sb_text)
+      {mode_str, sandbox_args} =
+        case backend do
+          :seatbelt ->
+            sb_path = Path.join(sandbox_dir, "sandbox.sb")
+            RuntimeConfig.atomic_write_private!(sb_path, SandboxPolicy.compile_seatbelt(policy, ctx))
+            {"seatbelt", ["--sandbox-profile", sb_path]}
+
+          :bwrap ->
+            bwrap_path = Path.join(sandbox_dir, "sandbox-bwrap.json")
+
+            RuntimeConfig.atomic_write_private!(
+              bwrap_path,
+              Jason.encode!(SandboxPolicy.compile_bwrap(policy, ctx), pretty: true) <> "\n"
+            )
+
+            {"bwrap", ["--sandbox-bwrap", bwrap_path]}
+        end
 
       updated_run =
         case Threads.update_run(state.run, %{
-               sandbox_mode: "seatbelt",
+               sandbox_mode: mode_str,
                egress_proxy_port: egress_port
              }) do
           {:ok, r} -> r
@@ -1884,12 +1930,12 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
       next_state = %{
         state
         | run: updated_run,
-          sandbox_mode: "seatbelt",
+          sandbox_mode: mode_str,
           egress_proxy_pid: proxy_pid,
           egress_proxy_port: egress_port
       }
 
-      {:ok, next_state, ["--sandbox-profile", sb_path], base_env ++ proxy_env}
+      {:ok, next_state, sandbox_args, base_env ++ proxy_env}
     end
   end
 
@@ -2472,12 +2518,18 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
         _ -> state.last_event_seq
       end
 
+    sandbox_summary = collect_sandbox_summary(state)
+
     result_with_commit =
-      if is_binary(state.start_commit) and not Map.has_key?(result, "start_commit") do
-        Map.put(result, "start_commit", state.start_commit)
-      else
-        result
-      end
+      result
+      |> then(fn r ->
+        if is_binary(state.start_commit) and not Map.has_key?(r, "start_commit"),
+          do: Map.put(r, "start_commit", state.start_commit),
+          else: r
+      end)
+      |> then(fn r ->
+        if sandbox_summary, do: Map.put(r, "sandbox", sandbox_summary), else: r
+      end)
 
     decision_json =
       if outcome == "needs-decision" do
@@ -2535,6 +2587,25 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
           "deletions" => total_deletions
         }
       })
+
+    if is_map(sandbox_summary) and (sandbox_summary["blocked_egress_count"] || 0) > 0 do
+      domains_text = Enum.join(sandbox_summary["blocked_domains"] || [], ", ")
+
+      _ =
+        Threads.create_message(thread, %{
+          role: "system",
+          author: "Sandbox",
+          kind: "progress",
+          body:
+            "Sandbox egress proxy blocked #{sandbox_summary["blocked_egress_count"]} outbound request(s) (#{domains_text}). Approve trusted public domains in Environment -> Local Sandbox & Egress Policy if the build requires them.",
+          metadata: %{
+            "run_id" => run.id,
+            "kind" => "egress_blocked_summary",
+            "blocked_egress_count" => sandbox_summary["blocked_egress_count"],
+            "blocked_domains" => sandbox_summary["blocked_domains"] || []
+          }
+        })
+    end
 
     broadcast_workspace_update(thread)
 
@@ -3767,10 +3838,42 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
   defp pluralize(1, singular), do: "1 #{singular}"
   defp pluralize(n, singular), do: "#{n} #{singular}s"
 
+  defp collect_sandbox_summary(state) do
+    egress_stats =
+      if is_pid(state.egress_proxy_pid) and Process.alive?(state.egress_proxy_pid) do
+        try do
+          EgressProxy.stats(state.egress_proxy_pid)
+        catch
+          :exit, _ -> nil
+        end
+      end
+
+    if state.sandbox_mode || egress_stats do
+      blocked = (egress_stats && egress_stats.recent_blocked) || []
+
+      domains =
+        blocked
+        |> Enum.map(&"#{&1.host}:#{&1.port}")
+        |> Enum.uniq()
+
+      %{
+        "mode" => state.sandbox_mode || "disabled",
+        "blocked_egress_count" => (egress_stats && egress_stats.blocked_count) || 0,
+        "blocked_domains" => domains
+      }
+    else
+      nil
+    end
+  end
+
   defp format_boot_error({:missing_api_key, msg}) when is_binary(msg), do: msg
 
   defp format_boot_error(:seatbelt_unavailable) do
     "macOS Seatbelt isolation was explicitly required by this workspace's sandbox policy, but /usr/bin/sandbox-exec or factory-harness --sandbox-profile is unavailable on this host."
+  end
+
+  defp format_boot_error(:bwrap_unavailable) do
+    "Linux bubblewrap isolation was explicitly required by this workspace's sandbox policy, but /usr/bin/bwrap or factory-harness --sandbox-bwrap is unavailable on this host."
   end
 
   defp format_boot_error({:egress_proxy_failed, reason}) do

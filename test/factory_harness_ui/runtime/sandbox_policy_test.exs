@@ -115,7 +115,18 @@ defmodule FactoryHarnessUi.Runtime.SandboxPolicyTest do
     assert sb =~ ~s{(subpath "#{Path.join(canonical_run, "workbench")}")}
     assert sb =~ ~s{(subpath "#{Path.join(canonical_run, "scratch")}")}
     refute sb =~ ~s{(subpath "#{canonical_run}")}
-    assert sb =~ ~s{(allow network-outbound (remote ip "localhost:49123"))}
+    assert sb =~ ~s{(allow network-outbound (remote tcp "localhost:49123"))}
+
+    bwrap =
+      SandboxPolicy.compile_bwrap(policy, %{
+        home: home,
+        checkout_dir: checkout,
+        run_dir: run_dir
+      })
+
+    assert bwrap["version"] == 1
+    assert bwrap["unshare_net"] == false
+    assert canonical_checkout in bwrap["writable_paths"]
 
     yaml = SandboxPolicy.compile_openshell(policy, checkout_dir: "/workspace")
     assert yaml =~ "version: 1"

@@ -48,7 +48,7 @@ defmodule FactoryHarnessUi.RuntimeConfigTest do
     assert is_binary(secret1)
     assert byte_size(secret1) >= 64
 
-    creds_dir = Path.join(tmp, ".local/share/factory-harness-ui/credentials")
+    creds_dir = Path.join(tmp, ".local/share/assembly-line/credentials")
     secret_path = Path.join(creds_dir, "secret_key_base")
     assert File.regular?(secret_path)
     refute File.exists?(Path.join(tmp, ".local/state/factory-harness-ui/secret_key_base"))
@@ -84,23 +84,14 @@ defmodule FactoryHarnessUi.RuntimeConfigTest do
     resolved = RuntimeConfig.ensure_secret_key_base(home: tmp, get_env: fn _ -> nil end)
     assert resolved == legacy_secret
 
-    migrated_path = Path.join(tmp, ".local/share/factory-harness-ui/credentials/secret_key_base")
+    migrated_path = Path.join(tmp, ".local/share/assembly-line/credentials/secret_key_base")
     assert File.regular?(migrated_path)
     assert String.trim(File.read!(migrated_path)) == legacy_secret
   end
 
-  test "default_credentials_dir respects env precedence and refuses symlink directories", %{
+  test "default_credentials_dir respects systemd CREDENTIALS_DIRECTORY, LocalConfig, and refuses symlink directories", %{
     tmp: tmp
   } do
-    assert RuntimeConfig.default_credentials_dir(
-             home: tmp,
-             get_env: fn
-               "FACTORY_HARNESS_UI_CREDENTIALS_DIR" -> Path.join(tmp, "explicit-creds")
-               "CREDENTIALS_DIRECTORY" -> Path.join(tmp, "systemd-creds")
-               _ -> nil
-             end
-           ) == Path.join(tmp, "explicit-creds")
-
     assert RuntimeConfig.default_credentials_dir(
              home: tmp,
              get_env: fn
@@ -108,6 +99,11 @@ defmodule FactoryHarnessUi.RuntimeConfigTest do
                _ -> nil
              end
            ) == Path.join(tmp, "systemd-creds")
+
+    assert RuntimeConfig.default_credentials_dir(
+             home: tmp,
+             get_env: fn _ -> nil end
+           ) == Path.join(tmp, ".local/share/assembly-line/credentials")
 
     target = Path.join(tmp, "real_dir")
     link = Path.join(tmp, "symlink_creds")

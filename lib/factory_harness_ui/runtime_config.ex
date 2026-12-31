@@ -10,6 +10,8 @@ defmodule FactoryHarnessUi.RuntimeConfig do
   - Production/dev server & reload flags
   """
 
+  alias FactoryHarnessUi.LocalConfig
+
   @default_port 4000
   @default_port_span 20
 
@@ -34,30 +36,50 @@ defmodule FactoryHarnessUi.RuntimeConfig do
     expanded
   end
 
+  @doc """
+  Resolves the Tier-2 credentials root with sensible defaults and zero custom
+  environment variables required:
+  1. Explicit `:credentials_dir` option (tests/internal callers)
+  2. `CREDENTIALS_DIRECTORY` (Linux `systemd-creds` / `LoadCredentialEncrypted=`)
+  3. `credentials_dir` in `~/.config/assembly-line/config.json`
+  4. `$XDG_DATA_HOME/assembly-line/credentials` (when absolute)
+  5. `~/.local/share/assembly-line/credentials`
+  """
   @spec default_credentials_dir(keyword()) :: String.t()
   def default_credentials_dir(opts \\ []) do
     get_env = Keyword.get(opts, :get_env, &System.get_env/1)
+    app_creds = if Keyword.has_key?(opts, :home), do: nil, else: Application.get_env(:factory_harness_ui, :credentials_dir)
 
     cond do
       dir = non_blank(Keyword.get(opts, :credentials_dir)) ->
         Path.expand(dir)
 
-      dir = non_blank(get_env.("FACTORY_HARNESS_UI_CREDENTIALS_DIR")) ->
+      dir = non_blank(app_creds) ->
         Path.expand(dir)
 
-      dir = non_blank(get_env.("CREDENTIALS_DIRECTORY")) ->
+      dir = non_blank(safe_get_env(get_env, "CREDENTIALS_DIRECTORY")) ->
         Path.expand(dir)
 
-      xdg = non_blank(get_env.("XDG_DATA_HOME")) ->
+      dir = non_blank(LocalConfig.get(:credentials_dir, opts)) ->
+        Path.expand(dir)
+
+      xdg = non_blank(safe_get_env(get_env, "XDG_DATA_HOME")) ->
         if Path.type(xdg) == :absolute do
-          Path.join([xdg, "factory-harness-ui", "credentials"])
+          Path.join([xdg, "assembly-line", "credentials"])
         else
-          Path.join(home_dir(opts, get_env), ".local/share/factory-harness-ui/credentials")
+          Path.join(home_dir(opts, get_env), ".local/share/assembly-line/credentials")
         end
 
       true ->
-        Path.join(home_dir(opts, get_env), ".local/share/factory-harness-ui/credentials")
+        Path.join(home_dir(opts, get_env), ".local/share/assembly-line/credentials")
     end
+  end
+
+  @doc "Legacy Tier-2 credentials dir from archived `factory-harness-ui` for read/migration fallback."
+  @spec legacy_credentials_dir(keyword()) :: String.t()
+  def legacy_credentials_dir(opts \\ []) do
+    get_env = Keyword.get(opts, :get_env, &System.get_env/1)
+    Path.join(home_dir(opts, get_env), ".local/share/factory-harness-ui/credentials")
   end
 
   @spec ensure_credentials_dir!(String.t()) :: String.t()
@@ -106,7 +128,11 @@ defmodule FactoryHarnessUi.RuntimeConfig do
       nil ->
         creds_dir = ensure_credentials_dir!(default_credentials_dir(opts))
         path = Path.join(creds_dir, "secret_key_base")
-        legacy_path = Path.join(default_state_dir(opts), "secret_key_base")
+
+        legacy_paths = [
+          Path.join(legacy_credentials_dir(opts), "secret_key_base"),
+          Path.join(default_state_dir(opts), "secret_key_base")
+        ]
 
         case read_existing_secret(path) do
           {:ok, existing} ->
@@ -114,12 +140,17 @@ defmodule FactoryHarnessUi.RuntimeConfig do
             existing
 
           :error ->
-            case read_existing_secret(legacy_path) do
-              {:ok, migrated} ->
+            case Enum.find_value(legacy_paths, fn p ->
+                   case read_existing_secret(p) do
+                     {:ok, migrated} -> migrated
+                     :error -> nil
+                   end
+                 end) do
+              migrated when is_binary(migrated) ->
                 atomic_write_private!(path, migrated <> "\n")
                 migrated
 
-              :error ->
+              nil ->
                 secret = :crypto.strong_rand_bytes(64) |> Base.encode64()
                 atomic_write_private!(path, secret <> "\n")
                 secret
@@ -254,8 +285,16 @@ defmodule FactoryHarnessUi.RuntimeConfig do
 
   defp home_dir(opts, get_env) do
     Keyword.get(opts, :home) ||
-      non_blank(get_env.("HOME")) ||
+      non_blank(safe_get_env(get_env, "HOME")) ||
       System.user_home!()
+  end
+
+  defp safe_get_env(get_env, key) do
+    try do
+      get_env.(key)
+    rescue
+      FunctionClauseError -> nil
+    end
   end
 
   defp non_blank(val) when is_binary(val) do

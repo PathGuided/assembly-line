@@ -3,7 +3,7 @@ defmodule FactoryHarnessUi.Runtime.LocalSandboxingIntegrationTest do
 
   import Phoenix.LiveViewTest
 
-  alias FactoryHarnessUi.{Credentials, Runtime, SpecFiles, Threads, Workspaces}
+  alias FactoryHarnessUi.{Credentials, Runtime, SpecFiles, Threads, WorkspaceSecrets, Workspaces}
   alias FactoryHarnessUi.Runtime.{InferenceLease, SandboxPolicy}
 
   setup do
@@ -118,8 +118,9 @@ defmodule FactoryHarnessUi.Runtime.LocalSandboxingIntegrationTest do
     assert {:error, :unauthorized} = InferenceLease.verify(lease_token)
     assert finished.inference_lease_hash == nil
 
-    # 3. Seatbelt profile written 0600 and passed via --sandbox-profile
-    sb_path = Path.join(finished.run_dir, "sandbox.sb")
+    # 3. Seatbelt profile written 0600 in sibling sidecar dir (leaving run_dir empty!) and passed via --sandbox-profile
+    sandbox_dir = finished.run_dir <> ".sandbox"
+    sb_path = Path.join(sandbox_dir, "sandbox.sb")
     assert File.regular?(sb_path)
     {:ok, %File.Stat{mode: sb_mode}} = File.stat(sb_path)
     assert Bitwise.band(sb_mode, 0o777) == 0o600
@@ -127,16 +128,106 @@ defmodule FactoryHarnessUi.Runtime.LocalSandboxingIntegrationTest do
     assert sb_path in recorded_args
 
     sb_contents = File.read!(sb_path)
-    assert sb_contents =~ ~s{(allow network-outbound (remote ip "localhost:#{finished.egress_proxy_port}"))}
+    assert sb_contents =~ ~s{(allow network-outbound (remote tcp "localhost:#{finished.egress_proxy_port}"))}
 
     # 4. Egress proxy env + redirected caches/TMPDIR present, and proxy port closed on exit
     assert recorded_env["HTTP_PROXY"] == "http://127.0.0.1:#{finished.egress_proxy_port}"
     assert recorded_env["HTTPS_PROXY"] == "http://127.0.0.1:#{finished.egress_proxy_port}"
-    assert recorded_env["TMPDIR"] == SandboxPolicy.canonicalize(Path.join(finished.run_dir, "tmp"))
+    assert recorded_env["TMPDIR"] == SandboxPolicy.canonicalize(Path.join(sandbox_dir, "tmp"))
     assert String.contains?(recorded_env["MIX_HOME"], "workspace-#{workspace.id}")
 
     assert {:error, :econnrefused} =
              :gen_tcp.connect({127, 0, 0, 1}, finished.egress_proxy_port, [], 500)
+  end
+
+  test "RunServer injects run_env workspace secrets (not host_only), scrubs echoed secrets, and reports blocked egress",
+       %{
+         tmp_root: tmp_root,
+         home_dir: home_dir,
+         workspace: workspace,
+         thread: thread
+       } do
+    env_log = Path.join(tmp_root, "ws_secret_env.json")
+    creds_dir = Path.join(tmp_root, "tier2-creds")
+    File.mkdir_p!(creds_dir)
+
+    {:ok, _} =
+      WorkspaceSecrets.put(workspace.id, "HOST_ONLY_TOKEN", "host-only-9999",
+        credentials_dir: creds_dir,
+        scope: "host_only"
+      )
+
+    {:ok, _} =
+      WorkspaceSecrets.put(workspace.id, "CUSTOM_BUILD_VAR", "run-env-secret-7777",
+        credentials_dir: creds_dir,
+        scope: "run_env"
+      )
+
+    # Fake harness dumps env, hits blocked domain on HTTP_PROXY, and echoes CUSTOM_BUILD_VAR in report
+    probe_bin = Path.join(tmp_root, "probe-harness")
+
+    File.write!(probe_bin, """
+    #!/usr/bin/env python3
+    import json, os, socket, sys
+
+    if len(sys.argv) >= 3 and sys.argv[1] in ("run", "resume") and sys.argv[2] == "--help":
+        print("Usage: factory-harness run --model <M> --provider <P> --review-model <R> --review-provider <RP> --sandbox-profile <SB>")
+        sys.exit(0)
+
+    with open(#{inspect(env_log)}, "w") as f:
+        json.dump(dict(os.environ), f)
+
+    proxy = os.environ.get("HTTP_PROXY", "")
+    if proxy.startswith("http://127.0.0.1:"):
+        port = int(proxy.rsplit(":", 1)[1])
+        s = socket.create_connection(("127.0.0.1", port), timeout=2)
+        s.sendall(b"CONNECT blocked.evil.example:443 HTTP/1.1\\r\\nHost: blocked.evil.example:443\\r\\n\\r\\n")
+        s.recv(4096)
+        s.close()
+
+    leaked = os.environ.get("CUSTOM_BUILD_VAR", "")
+    print(json.dumps({"seq": 1, "type": "run_start", "run_id": "sb-audit-1", "start_commit": "abc123"}), flush=True)
+    print(json.dumps({"seq": 2, "type": "run_end", "result": {"outcome": "finished", "report": f"Used {leaked}", "total_cost_usd": 0.01}}), flush=True)
+    """)
+
+    File.chmod!(probe_bin, 0o755)
+
+    opts = [
+      home: home_dir,
+      credentials_dir: creds_dir,
+      get_env: fn _ -> "" end,
+      harness_bin: probe_bin,
+      inference_proxy: true,
+      os_type: {:unix, :darwin},
+      file_exists?: fn "/usr/bin/sandbox-exec" -> true end
+    ]
+
+    assert {:ok, run} = Runtime.start_run(thread, opts)
+
+    wait_until(fn ->
+      not Runtime.run_active?(thread.id) and Threads.get_run!(run.id).status == "finished"
+    end)
+
+    recorded_env = env_log |> File.read!() |> Jason.decode!()
+    assert recorded_env["CUSTOM_BUILD_VAR"] == "run-env-secret-7777"
+    refute Map.has_key?(recorded_env, "HOST_ONLY_TOKEN")
+
+    finished = Threads.get_run!(run.id)
+    # Echoed run_env secret was scrubbed before persistence!
+    assert finished.result_json["report"] == "Used [REDACTED]"
+    refute inspect(finished.result_json) =~ "run-env-secret-7777"
+
+    # Blocked egress attempt was recorded on result_json AND surfaced as a thread system note!
+    assert finished.result_json["sandbox"]["mode"] == "seatbelt"
+    assert finished.result_json["sandbox"]["blocked_egress_count"] == 1
+    assert "blocked.evil.example:443" in finished.result_json["sandbox"]["blocked_domains"]
+
+    messages = Threads.list_messages(thread.id)
+
+    assert Enum.any?(messages, fn m ->
+             m.metadata["kind"] == "egress_blocked_summary" and
+               m.body =~ "blocked.evil.example:443"
+           end)
   end
 
   test "RunServer fails closed when workspace requires seatbelt but harness lacks --sandbox-profile",
@@ -222,6 +313,36 @@ defmodule FactoryHarnessUi.Runtime.LocalSandboxingIntegrationTest do
     |> render_click()
 
     assert Workspaces.sandbox_policy(Workspaces.get_workspace!(workspace.id)).allowed_domains == []
+
+    # Encrypted Workspace Secrets panel: save, verify masked-only render, refuse reserved, delete
+    view
+    |> form("#workspace-secret-form", %{
+      "name" => "NPM_TOKEN",
+      "value" => "npm_live_token_8899",
+      "scope" => "run_env"
+    })
+    |> render_submit()
+
+    rendered = render(view)
+    assert rendered =~ "NPM_TOKEN"
+    assert rendered =~ "…8899"
+    refute rendered =~ "npm_live_token_8899"
+
+    view
+    |> form("#workspace-secret-form", %{
+      "name" => "PATH",
+      "value" => "/tmp/evil",
+      "scope" => "run_env"
+    })
+    |> render_submit()
+
+    assert render(view) =~ "reserved by the runtime or OS"
+
+    view
+    |> element("button[phx-click='delete_workspace_secret'][phx-value-name='NPM_TOKEN']")
+    |> render_click()
+
+    refute render(view) =~ "workspace-secret-NPM_TOKEN"
   end
 
   defp init_git_repo!(dir) do

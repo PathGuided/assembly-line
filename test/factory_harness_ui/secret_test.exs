@@ -52,7 +52,7 @@ defmodule FactoryHarnessUi.SecretTest do
 
     # Writes go to the new Tier-2 credentials_dir, not ~/.config
     assert {:ok, :local_file} = Credentials.put_key(:openrouter, "sk-or-tier2-5678", opts)
-    new_path = Path.join(tmp, ".local/share/factory-harness-ui/credentials/providers.json")
+    new_path = Path.join(tmp, ".local/share/assembly-line/credentials/providers.json")
     assert File.regular?(new_path)
     assert {:ok, %Secret{} = updated, :local_file} = Credentials.get_secret(:openrouter, opts)
     assert Secret.expose(updated) == "sk-or-tier2-5678"

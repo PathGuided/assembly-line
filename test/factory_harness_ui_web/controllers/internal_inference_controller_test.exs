@@ -65,6 +65,17 @@ defmodule FactoryHarnessUiWeb.InternalInferenceControllerTest do
       |> get(~p"/internal/inference/v1/models/tencent/hy4.1-flash/endpoints")
 
     assert json_response(conn4, 401)
+
+    # Browser Origin header is always rejected (blocks cross-origin DNS rebinding)
+    {:ok, valid} = InferenceLease.issue(run_id: 1000, cred_opts: cred_opts)
+
+    conn5 =
+      conn
+      |> put_req_header("authorization", "Bearer #{valid.token}")
+      |> put_req_header("origin", "http://evil.example")
+      |> get(~p"/internal/inference/v1/models/tencent/hy4.1-flash/endpoints")
+
+    assert json_response(conn5, 401)
   end
 
   test "injects real OpenRouter API key on /models/*path and enforces model allowlist on /chat/completions",

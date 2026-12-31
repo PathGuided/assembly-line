@@ -6,7 +6,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
   """
   use FactoryHarnessUiWeb, :html
 
-  alias FactoryHarnessUi.{ContainerGenerator, RuntimeConfig, SpecFiles, WorkspaceDocs}
+  alias FactoryHarnessUi.{ContainerGenerator, RuntimeConfig, SpecFiles, WorkspaceDocs, WorkspaceSecrets}
   alias FactoryHarnessUi.Runtime.SandboxPolicy
 
   attr :workspace, :map, required: true
@@ -246,6 +246,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
   attr :container_build_log, :string, default: nil
   attr :cloud_runner_orgs, :list, default: []
   attr :cloud_user_id, :string, default: nil
+  attr :workspace_secrets, :list, default: nil
 
   def workspace_environment_view(assigns) do
     scan = ContainerGenerator.scan_workspace_manifests(assigns.workspace)
@@ -253,6 +254,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
     meta = assigns.workspace.container_meta || %{}
     sandbox_policy = SandboxPolicy.from_map(assigns.workspace.sandbox_policy)
     seatbelt_available? = SandboxPolicy.seatbelt_available?()
+    bwrap_available? = SandboxPolicy.bwrap_available?()
+    workspace_secrets = assigns.workspace_secrets || WorkspaceSecrets.list(assigns.workspace.id)
     home = System.user_home() || "/Users/developer"
 
     seatbelt_preview =
@@ -275,6 +278,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
       |> assign(:meta, meta)
       |> assign(:sandbox_policy, sandbox_policy)
       |> assign(:seatbelt_available?, seatbelt_available?)
+      |> assign(:bwrap_available?, bwrap_available?)
+      |> assign(:workspace_secrets, workspace_secrets)
       |> assign(:seatbelt_preview, seatbelt_preview)
       |> assign(:openshell_preview, openshell_preview)
 
@@ -528,10 +533,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                 </span>
                 <span class={[
                   "inline-flex rounded-badge px-2 py-0.5 font-medium",
-                  @seatbelt_available? && "bg-surface text-ink-2",
-                  not @seatbelt_available? && "bg-amber-bg text-amber-fg"
+                  (@seatbelt_available? or @bwrap_available?) && "bg-surface text-ink-2",
+                  not (@seatbelt_available? or @bwrap_available?) && "bg-amber-bg text-amber-fg"
                 ]}>
-                  {if @seatbelt_available?, do: "macOS Seatbelt ready", else: "Seatbelt unavailable on host"}
+                  {cond do
+                    @seatbelt_available? -> "macOS Seatbelt ready"
+                    @bwrap_available? -> "Linux bubblewrap ready"
+                    true -> "OS sandbox unavailable on host"
+                  end}
                 </span>
               </div>
             </div>
@@ -552,10 +561,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                     class="mt-1 h-9 w-full rounded-control border border-input-border bg-white px-2.5 text-[13px] text-ink focus:border-pine focus:outline-none"
                   >
                     <option value="auto" selected={@sandbox_policy.mode == "auto"}>
-                      Auto (macOS Seatbelt when supported)
+                      Auto (Seatbelt on macOS, bubblewrap on Linux)
                     </option>
                     <option value="seatbelt" selected={@sandbox_policy.mode == "seatbelt"}>
-                      Seatbelt required (fail closed if unavailable)
+                      macOS Seatbelt required (fail closed if unavailable)
+                    </option>
+                    <option value="bwrap" selected={@sandbox_policy.mode == "bwrap"}>
+                      Linux bubblewrap required (fail closed if unavailable)
                     </option>
                     <option value="disabled" selected={@sandbox_policy.mode == "disabled"}>
                       Disabled (host process only)
@@ -617,7 +629,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                     checked={@sandbox_policy.allow_loopback_tests}
                     class="h-4 w-4 rounded border-input-border"
                   />
-                  <span>Allow loopback test servers (127.0.0.1)</span>
+                  <span>Allow loopback test servers (off by default: pins Seatbelt TCP strictly to egress proxy port)</span>
                 </label>
               </div>
 
@@ -690,6 +702,91 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                 <pre class="mt-2 max-h-56 overflow-auto rounded border border-border bg-white p-2.5 font-mono text-[11px] leading-relaxed text-ink-2">{@openshell_preview}</pre>
               </details>
             </div>
+          </section>
+
+          <section
+            id="workspace-encrypted-secrets-section"
+            class="rounded-panel border border-border bg-white p-5 space-y-4"
+          >
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 class="text-[15.5px] font-semibold text-ink">Encrypted Workspace Secrets</h2>
+                <p class="mt-0.5 text-[13px] text-muted">
+                  Encrypted at rest with AES-256-GCM (<code class="font-mono">LocalVault</code>) under Tier-2 credentials storage — never saved in SQLite or repository <code class="font-mono">.env</code> files. Write-only: values are never displayed again after saving.
+                </p>
+              </div>
+              <span class="inline-flex rounded-badge bg-surface px-2 py-0.5 font-mono text-[11.5px] text-ink-2">
+                AES-256-GCM · AAD workspace-bound
+              </span>
+            </div>
+
+            <div :if={@workspace_secrets == []} class="rounded-control border border-border bg-canvas px-3.5 py-3 text-[13px] text-muted">
+              No workspace secrets stored yet.
+            </div>
+
+            <ul :if={@workspace_secrets != []} class="divide-y divide-border rounded-control border border-border bg-canvas">
+              <li
+                :for={sec <- @workspace_secrets}
+                id={"workspace-secret-#{sec.name}"}
+                class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-[13px]"
+              >
+                <div class="flex items-center gap-2.5">
+                  <code class="font-mono font-semibold text-ink">{sec.name}</code>
+                  <span class="font-mono text-[12px] text-muted">{sec.masked}</span>
+                  <span class={[
+                    "rounded-badge px-1.5 py-0.5 font-mono text-[11px] font-medium",
+                    sec.scope == "run_env" && "bg-amber-bg text-amber-fg",
+                    sec.scope != "run_env" && "bg-pine-bg text-pine-fg"
+                  ]}>
+                    {if sec.scope == "run_env", do: "Run env (redacted)", else: "Host only"}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  phx-click="delete_workspace_secret"
+                  phx-value-name={sec.name}
+                  class="rounded-control border border-border-strong bg-white px-2.5 py-1 text-[12px] font-medium text-ink hover:bg-surface"
+                >
+                  Delete
+                </button>
+              </li>
+            </ul>
+
+            <form
+              id="workspace-secret-form"
+              phx-submit="save_workspace_secret"
+              class="grid gap-2.5 sm:grid-cols-[1fr_1fr_auto_auto]"
+            >
+              <input
+                id="workspace-secret-name-input"
+                type="text"
+                name="name"
+                placeholder="NPM_TOKEN"
+                class="h-8 rounded-control border border-input-border bg-white px-2.5 font-mono text-[12.5px] text-ink focus:border-pine focus:outline-none"
+              />
+              <input
+                id="workspace-secret-value-input"
+                type="password"
+                name="value"
+                placeholder="Secret value (write-only)"
+                autocomplete="off"
+                class="h-8 rounded-control border border-input-border bg-white px-2.5 font-mono text-[12.5px] text-ink focus:border-pine focus:outline-none"
+              />
+              <select
+                id="workspace-secret-scope-select"
+                name="scope"
+                class="h-8 rounded-control border border-input-border bg-white px-2 text-[12.5px] text-ink focus:border-pine focus:outline-none"
+              >
+                <option value="host_only">Host only</option>
+                <option value="run_env">Run env (redacted)</option>
+              </select>
+              <button
+                type="submit"
+                class="inline-flex h-8 items-center rounded-control bg-cta px-3 text-[12.5px] font-semibold text-white hover:bg-cta-hover"
+              >
+                Save secret
+              </button>
+            </form>
           </section>
         </div>
       </div>

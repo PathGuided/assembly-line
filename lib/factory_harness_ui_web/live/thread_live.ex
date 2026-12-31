@@ -31,6 +31,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     UtilityModel,
     VisionAnalyzer,
     WorkspaceDocs,
+    WorkspaceSecrets,
     Workspaces
   }
 
@@ -88,6 +89,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:staged_attachments, [])
       |> assign(:thread_compaction, nil)
       |> assign(:chat_thinking, nil)
+      |> assign(:workspace_secrets, [])
       |> reset_workspace_documents()
       |> allow_upload(:chat_attachments,
         accept: :any,
@@ -429,6 +431,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           |> assign(:threads, threads)
           |> assign(:archived_threads, archived_threads)
           |> load_workspace_documents(workspace, thread, view_mode)
+          |> assign(:workspace_secrets, WorkspaceSecrets.list(workspace.id))
           |> assign(:epics, epics)
           |> assign(:epic_rollups, epic_rollups)
           |> assign(:active_epic_view, active_epic_view)
@@ -816,6 +819,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 container_build_log={@workspace_container_build_log}
                 cloud_runner_orgs={runner_images_orgs(@cloud_account)}
                 cloud_user_id={get_in(@cloud_account, ["user", "id"])}
+                workspace_secrets={@workspace_secrets}
               />
             <% @view_mode == :models -> %>
               <ModelComponents.models_page
@@ -3462,6 +3466,65 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
           {:error, _} ->
             {:noreply, put_flash(socket, :error, "Could not update egress domains")}
+        end
+    end
+  end
+
+  def handle_event("save_workspace_secret", %{"name" => name, "value" => value} = params, socket) do
+    case socket.assigns.active_workspace do
+      nil ->
+        {:noreply, socket}
+
+      ws ->
+        scope = if params["scope"] == "run_env", do: "run_env", else: "host_only"
+
+        case WorkspaceSecrets.put(ws.id, name, value, scope: scope) do
+          {:ok, meta} ->
+            {:noreply,
+             socket
+             |> assign(:workspace_secrets, WorkspaceSecrets.list(ws.id))
+             |> put_flash(:info, "Saved encrypted secret #{meta.name} (#{meta.masked})")}
+
+          {:error, :reserved_name} ->
+            {:noreply,
+             put_flash(
+               socket,
+               :error,
+               "That variable name is reserved by the runtime or OS and cannot be overridden."
+             )}
+
+          {:error, :invalid_name} ->
+            {:noreply,
+             put_flash(
+               socket,
+               :error,
+               "Secret names must be uppercase environment identifiers (e.g. NPM_TOKEN)."
+             )}
+
+          {:error, :invalid_secret} ->
+            {:noreply, put_flash(socket, :error, "Secret value cannot be empty or contain newlines.")}
+
+          {:error, _} ->
+            {:noreply, put_flash(socket, :error, "Could not save encrypted workspace secret.")}
+        end
+    end
+  end
+
+  def handle_event("delete_workspace_secret", %{"name" => name}, socket) do
+    case socket.assigns.active_workspace do
+      nil ->
+        {:noreply, socket}
+
+      ws ->
+        case WorkspaceSecrets.delete(ws.id, name) do
+          :ok ->
+            {:noreply,
+             socket
+             |> assign(:workspace_secrets, WorkspaceSecrets.list(ws.id))
+             |> put_flash(:info, "Deleted workspace secret #{name}")}
+
+          {:error, _} ->
+            {:noreply, put_flash(socket, :error, "Could not delete workspace secret.")}
         end
     end
   end

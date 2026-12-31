@@ -8,7 +8,7 @@ defmodule FactoryHarnessUi.Runtime.SandboxPolicy do
   - **OpenShell YAML** policy previews for Linux execution hosts and cloud parity
   """
 
-  @modes ~w(auto seatbelt disabled)
+  @modes ~w(auto seatbelt bwrap disabled)
   @egress_modes ~w(proxy_allowlist offline unrestricted)
   @presets %{
     "package_registries" => [
@@ -37,12 +37,13 @@ defmodule FactoryHarnessUi.Runtime.SandboxPolicy do
   @default_presets ~w(package_registries github_readonly)
   @private_host_suffixes ~w(.local .localhost .internal .ts.net .arpa .home .lan .corp)
   @seatbelt_bin "/usr/bin/sandbox-exec"
+  @bwrap_bin "/usr/bin/bwrap"
 
   defstruct mode: "auto",
             egress_mode: "proxy_allowlist",
             egress_presets: @default_presets,
             allowed_domains: [],
-            allow_loopback_tests: true
+            allow_loopback_tests: false
 
   @type t :: %__MODULE__{
           mode: String.t(),
@@ -104,7 +105,7 @@ defmodule FactoryHarnessUi.Runtime.SandboxPolicy do
         val when is_boolean(val) -> val
         "false" -> false
         "true" -> true
-        _ -> true
+        _ -> false
       end
 
     %__MODULE__{
@@ -220,26 +221,45 @@ defmodule FactoryHarnessUi.Runtime.SandboxPolicy do
   Resolves the effective local sandbox backend for this host and harness binary.
 
   - `"disabled"` -> `{:ok, :disabled}`
-  - `"auto"` -> `{:ok, :seatbelt}` on macOS when `/usr/bin/sandbox-exec` exists and
-    `harness_supports_sandbox?` is true, else `{:ok, :disabled}`
+  - `"auto"` -> `{:ok, :seatbelt}` on macOS when `/usr/bin/sandbox-exec` and
+    `--sandbox-profile` are available; `{:ok, :bwrap}` on Linux when `/usr/bin/bwrap`
+    and `--sandbox-bwrap` are available; else `{:ok, :disabled}`
   - `"seatbelt"` -> `{:ok, :seatbelt}` when supported, else `{:error, :seatbelt_unavailable}`
-    (fail-closed when explicitly requested)
+  - `"bwrap"` -> `{:ok, :bwrap}` when supported, else `{:error, :bwrap_unavailable}`
   """
-  @spec resolve_backend(t(), keyword()) :: {:ok, :seatbelt | :disabled} | {:error, :seatbelt_unavailable}
+  @spec resolve_backend(t(), keyword()) ::
+          {:ok, :seatbelt | :bwrap | :disabled}
+          | {:error, :seatbelt_unavailable | :bwrap_unavailable}
   def resolve_backend(%__MODULE__{mode: "disabled"}, _opts), do: {:ok, :disabled}
 
   def resolve_backend(%__MODULE__{mode: mode}, opts) do
     os_type = Keyword.get(opts, :os_type, :os.type())
     file_exists? = Keyword.get(opts, :file_exists?, &File.regular?/1)
-    harness_supports? = Keyword.get(opts, :harness_supports_sandbox?, true)
+
+    harness_seatbelt? =
+      Keyword.get(opts, :harness_supports_seatbelt?, Keyword.get(opts, :harness_supports_sandbox?, true))
+
+    harness_bwrap? = Keyword.get(opts, :harness_supports_bwrap?, true)
 
     seatbelt_ready? =
-      os_type == {:unix, :darwin} and file_exists?.(@seatbelt_bin) and harness_supports?
+      os_type == {:unix, :darwin} and file_exists?.(@seatbelt_bin) and harness_seatbelt?
 
-    case {mode, seatbelt_ready?} do
-      {_, true} -> {:ok, :seatbelt}
-      {"seatbelt", false} -> {:error, :seatbelt_unavailable}
-      {"auto", false} -> {:ok, :disabled}
+    bwrap_ready? =
+      os_type == {:unix, :linux} and file_exists?.(@bwrap_bin) and harness_bwrap?
+
+    case mode do
+      "seatbelt" ->
+        if seatbelt_ready?, do: {:ok, :seatbelt}, else: {:error, :seatbelt_unavailable}
+
+      "bwrap" ->
+        if bwrap_ready?, do: {:ok, :bwrap}, else: {:error, :bwrap_unavailable}
+
+      "auto" ->
+        cond do
+          seatbelt_ready? -> {:ok, :seatbelt}
+          bwrap_ready? -> {:ok, :bwrap}
+          true -> {:ok, :disabled}
+        end
     end
   end
 
@@ -249,6 +269,14 @@ defmodule FactoryHarnessUi.Runtime.SandboxPolicy do
     os_type = Keyword.get(opts, :os_type, :os.type())
     file_exists? = Keyword.get(opts, :file_exists?, &File.regular?/1)
     os_type == {:unix, :darwin} and file_exists?.(@seatbelt_bin)
+  end
+
+  @doc "Returns whether Linux bubblewrap (`/usr/bin/bwrap`) is natively available on this host."
+  @spec bwrap_available?(keyword()) :: boolean()
+  def bwrap_available?(opts \\ []) do
+    os_type = Keyword.get(opts, :os_type, :os.type())
+    file_exists? = Keyword.get(opts, :file_exists?, &File.regular?/1)
+    os_type == {:unix, :linux} and file_exists?.(@bwrap_bin)
   end
 
   @doc """
@@ -265,7 +293,11 @@ defmodule FactoryHarnessUi.Runtime.SandboxPolicy do
     tmp_dir = canonicalize(Map.get(ctx, :tmp_dir) || Path.join(run_dir, "tmp"))
     cache_dir = canonicalize(Map.get(ctx, :cache_dir) || Path.join(run_dir, "cache"))
     state_dir = canonicalize(Map.get(ctx, :state_dir) || Path.join(home, ".local/state/factory-harness-ui"))
-    creds_dir = canonicalize(Map.get(ctx, :credentials_dir) || Path.join(home, ".local/share/factory-harness-ui/credentials"))
+    creds_dir =
+      canonicalize(
+        Map.get(ctx, :credentials_dir) || Path.join(home, ".local/share/assembly-line/credentials")
+      )
+
     workbench_dir = Path.join(run_dir, "workbench")
     scratch_dir = Path.join(run_dir, "scratch")
     git_common_dir = if dir = Map.get(ctx, :git_common_dir), do: canonicalize(dir), else: nil
@@ -283,7 +315,10 @@ defmodule FactoryHarnessUi.Runtime.SandboxPolicy do
         Path.join(home, ".claude"),
         Path.join(home, ".codex"),
         Path.join(home, "Library/Keychains"),
+        Path.join(home, ".config/assembly-line"),
         Path.join(home, ".config/factory-harness-ui"),
+        Path.join(home, ".local/share/assembly-line/credentials"),
+        Path.join(home, ".local/share/factory-harness-ui/credentials"),
         Path.join(home, ".local/share/pathguided/credentials"),
         creds_dir,
         state_dir,
@@ -354,8 +389,9 @@ defmodule FactoryHarnessUi.Runtime.SandboxPolicy do
 
             is_integer(egress_port) and egress_port > 0 ->
               """
-              ;; Egress mode: proxy_allowlist (strictly pinned to run egress proxy port)
-              (allow network-outbound (remote ip "localhost:#{egress_port}"))
+              ;; Egress mode: proxy_allowlist (strictly pinned to run egress proxy TCP port;
+              ;; all other localhost ports including Assembly Line UI / Inference Proxy are denied)
+              (allow network-outbound (remote tcp "localhost:#{egress_port}"))
               """
 
             true ->
@@ -400,6 +436,38 @@ defmodule FactoryHarnessUi.Runtime.SandboxPolicy do
 
     #{String.trim(network_block)}
     """
+  end
+
+  @doc """
+  Compiles a `%SandboxPolicy{}` and concrete run paths into a Linux `bubblewrap`
+  JSON specification for `factory-harness --sandbox-bwrap <path>`.
+  """
+  @spec compile_bwrap(t(), map()) :: map()
+  def compile_bwrap(%__MODULE__{} = policy, ctx) when is_map(ctx) do
+    home = canonicalize(Map.fetch!(ctx, :home))
+    checkout = canonicalize(Map.fetch!(ctx, :checkout_dir))
+    run_dir = canonicalize(Map.fetch!(ctx, :run_dir))
+    tmp_dir = canonicalize(Map.get(ctx, :tmp_dir) || Path.join(run_dir, "tmp"))
+    cache_dir = canonicalize(Map.get(ctx, :cache_dir) || Path.join(run_dir, "cache"))
+    git_common_dir = if dir = Map.get(ctx, :git_common_dir), do: canonicalize(dir), else: nil
+
+    %{
+      "version" => 1,
+      "home" => home,
+      "unshare_net" => policy.egress_mode == "offline",
+      "writable_paths" =>
+        Enum.uniq([
+          checkout,
+          Path.join(run_dir, "workbench"),
+          Path.join(run_dir, "scratch"),
+          tmp_dir,
+          cache_dir
+        ]),
+      "readonly_paths" =>
+        [git_common_dir]
+        |> Enum.reject(&is_nil/1)
+        |> Enum.uniq()
+    }
   end
 
   @doc """
