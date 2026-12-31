@@ -507,7 +507,7 @@ defmodule FactoryHarnessUi.Search do
       if message_ids == [] do
         %{}
       else
-        Repo.all(from m in Message, where: m.id in ^message_ids)
+        Repo.all(from m in Message, where: m.id in ^message_ids and is_nil(m.deleted_at))
         |> Map.new(fn message -> {message.id, message} end)
       end
 

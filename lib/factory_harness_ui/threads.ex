@@ -860,11 +860,7 @@ defmodule FactoryHarnessUi.Threads do
   defp build_chat_highlights_section(%Thread{id: thread_id}) do
     messages =
       thread_id
-      |> list_messages()
-      |> Enum.filter(fn msg ->
-        msg.kind == "chat" and msg.role in ["user", "planner"] and
-          is_binary(msg.body) and String.trim(msg.body) != ""
-      end)
+      |> chat_context()
       |> Enum.take(-6)
 
     case messages do
@@ -986,6 +982,16 @@ defmodule FactoryHarnessUi.Threads do
     |> Repo.all()
   end
 
+  @doc "Visible discussion for new prompts and handoffs, excluding deleted comments."
+  def chat_context(thread_id) do
+    Message
+    |> where([m], m.thread_id == ^thread_id and is_nil(m.deleted_at))
+    |> where([m], m.kind == "chat" and m.role in ["user", "planner"])
+    |> order_by([m], asc: m.inserted_at, asc: m.id)
+    |> Repo.all()
+    |> Enum.reject(&(String.trim(&1.body || "") == ""))
+  end
+
   def create_message(%Thread{} = thread, attrs) when is_map(attrs) do
     attrs =
       attrs
@@ -1032,41 +1038,55 @@ defmodule FactoryHarnessUi.Threads do
     end
   end
 
-  @doc "Edits a chat message body and stamps `edited_at`."
-  def edit_message(%Message{deleted_at: deleted}, _body) when not is_nil(deleted) do
-    {:error, :message_deleted}
+  def own_comment?(%Message{role: "user", kind: "chat"} = message, workspace, user_id) do
+    workspace.sync_mode == "local" or
+      (workspace.sync_mode == "linked" and workspace.cloud_role in ["admin", "editor"] and
+         is_binary(user_id) and workspace.cloud_user_id == user_id and
+         message.actor_user_id == user_id)
   end
+
+  def own_comment?(_, _, _), do: false
 
   def edit_message(%Message{} = message, body) when is_binary(body) do
-    trimmed = String.trim(body)
-
-    if trimmed == "" do
-      {:error, :blank_body}
-    else
-      now = DateTime.utc_now() |> DateTime.truncate(:second)
-
-      with {:ok, updated} <- update_message(message, %{body: trimmed, edited_at: now}) do
-        _ = FactoryHarnessUi.Threads.Compaction.mark_stale_if_affected(updated.thread_id, updated.id)
-        {:ok, updated}
-      end
+    case String.trim(body) do
+      "" -> {:error, :blank_body}
+      trimmed -> update_comment(message, %{body: trimmed, edited_at: DateTime.utc_now(:second)})
     end
   end
 
-  @doc "Soft-deletes a message by setting `deleted_at` (preserves sync_id tombstone and allows Undo)."
   def soft_delete_message(%Message{} = message) do
-    now = DateTime.utc_now() |> DateTime.truncate(:second)
-
-    with {:ok, deleted} <- update_message(message, %{deleted_at: now}) do
-      _ = FactoryHarnessUi.Threads.Compaction.mark_stale_if_affected(deleted.thread_id, deleted.id)
-      {:ok, deleted}
-    end
+    update_comment(message, %{deleted_at: DateTime.utc_now(:second)})
   end
 
-  @doc "Restores a soft-deleted message (Undo)."
-  def restore_message(%Message{} = message) do
-    with {:ok, restored} <- update_message(message, %{deleted_at: nil}) do
-      _ = FactoryHarnessUi.Threads.Compaction.mark_stale_if_affected(restored.thread_id, restored.id)
-      {:ok, restored}
+  def restore_message(%Message{} = message), do: update_comment(message, %{deleted_at: nil})
+
+  defp update_comment(message, attrs) do
+    # Use current ownership and deletion state even when a LiveView still has an old row.
+    query =
+      from m in Message,
+        join: t in Thread,
+        on: t.id == m.thread_id,
+        join: w in Workspace,
+        on: w.id == t.workspace_id,
+        where: m.id == ^message.id and m.thread_id == ^message.thread_id,
+        select: {m, w}
+
+    with {current, workspace} <- Repo.one(query),
+         user_id =
+           if(workspace.sync_mode == "linked",
+             do: get_in(FactoryHarnessUi.CloudAuth.account(), ["user", "id"])
+           ),
+         true <- own_comment?(current, workspace, user_id) do
+      if current.deleted_at && Map.has_key?(attrs, :body) do
+        {:error, :message_deleted}
+      else
+        with {:ok, updated} <- update_message(current, attrs) do
+          _ = FactoryHarnessUi.Threads.Compaction.mark_stale_if_affected(updated.thread_id, updated.id)
+          {:ok, updated}
+        end
+      end
+    else
+      _ -> {:error, :forbidden}
     end
   end
 

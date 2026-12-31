@@ -293,7 +293,7 @@ defmodule FactoryHarnessUi.UtilityModel do
           inner = String.replace_prefix(trimmed, "openrouter/", "")
 
           cond do
-            String.starts_with?(inner, "subq/") ->
+            String.starts_with?(inner, ["subq/", "opencode-go/"]) ->
               nil
 
             entry = Models.find(inner) ->
@@ -678,11 +678,7 @@ defmodule FactoryHarnessUi.UtilityModel do
   defp gather_bounded_chat(%Thread{id: thread_id}) do
     messages =
       thread_id
-      |> Threads.list_messages()
-      |> Enum.filter(fn msg ->
-        msg.kind == "chat" and msg.role in ["user", "planner"] and
-          is_binary(msg.body) and String.trim(msg.body) != ""
-      end)
+      |> Threads.chat_context()
 
     case messages do
       [] ->
