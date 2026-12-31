@@ -27,6 +27,7 @@ defmodule FactoryHarnessUi.UtilityModel do
   alias FactoryHarnessUi.Workspaces.Workspace
 
   @openrouter_endpoint "https://openrouter.ai/api/v1/chat/completions"
+  @opencode_go_endpoint "https://opencode.ai/inference/go/openai/v1/chat/completions"
   @deepseek_endpoint "https://api.deepseek.com/chat/completions"
   @subq_endpoint "https://api.subq.ai/v1/chat/completions"
 
@@ -112,7 +113,7 @@ defmodule FactoryHarnessUi.UtilityModel do
       {:ok, api_key, _source} ->
         pattern = :binary.compile_pattern(api_key)
         payload = build_request_payload(route, reasoning, system_prompt, user_prompt, opts)
-        headers = build_headers(route.provider, api_key)
+        headers = build_headers(route.provider, api_key, opts)
         timeout_ms = Keyword.get(opts, :timeout_ms, @default_timeout_ms)
         req_opts = [timeout_ms: timeout_ms, provider: route.provider]
 
@@ -254,10 +255,36 @@ defmodule FactoryHarnessUi.UtilityModel do
 
     route =
       cond do
+        trimmed == "" ->
+          nil
+
+        String.starts_with?(trimmed, ["claude:", "codex:", "agy:"]) ->
+          nil
+
+        String.starts_with?(trimmed, "opencode-go/") ->
+          api_model = String.replace_prefix(trimmed, "opencode-go/", "")
+
+          if valid_gateway_model_id?(api_model) do
+            %{provider: :opencode_go, url: @opencode_go_endpoint, api_model: api_model, provider_pin: nil}
+          else
+            nil
+          end
+
         String.starts_with?(trimmed, "openrouter/") ->
-          case Models.find(String.replace_prefix(trimmed, "openrouter/", "")) do
-            %{route: :openrouter} = entry -> catalog_route(entry)
-            _ -> nil
+          inner = String.replace_prefix(trimmed, "openrouter/", "")
+
+          cond do
+            String.starts_with?(inner, ["subq/", "opencode-go/"]) ->
+              nil
+
+            entry = Models.find(inner) ->
+              if entry.route == :openrouter, do: catalog_route(entry), else: nil
+
+            valid_openrouter_slug?(inner) ->
+              %{provider: :openrouter, url: @openrouter_endpoint, api_model: inner, provider_pin: nil}
+
+            true ->
+              nil
           end
 
         entry = Models.find(trimmed) ->
@@ -275,6 +302,9 @@ defmodule FactoryHarnessUi.UtilityModel do
             provider_pin: nil
           }
 
+        valid_openrouter_slug?(trimmed) ->
+          %{provider: :openrouter, url: @openrouter_endpoint, api_model: trimmed, provider_pin: nil}
+
         true ->
           nil
       end
@@ -284,6 +314,17 @@ defmodule FactoryHarnessUi.UtilityModel do
     else
       {:error, :unsupported_model}
     end
+  end
+
+  defp valid_openrouter_slug?(slug) when is_binary(slug) do
+    case FactoryHarnessUi.PlannerSelection.workhorse_value(slug) do
+      {:ok, _} -> true
+      _ -> false
+    end
+  end
+
+  defp valid_gateway_model_id?(id) when is_binary(id) do
+    id != "" and FactoryHarnessUi.PlannerSelection.validate("x:" <> id) == :ok
   end
 
   defp catalog_route(%{route: :openrouter, provider_pin: pin} = entry)
@@ -298,18 +339,57 @@ defmodule FactoryHarnessUi.UtilityModel do
   defp catalog_route(_), do: nil
 
   defp build_request_payload(route, reasoning, system_prompt, user_prompt, opts) do
+    messages =
+      case Keyword.get(opts, :messages) do
+        list when is_list(list) and list != [] ->
+          list
+
+        _ ->
+          user_content = build_user_content(user_prompt, Keyword.get(opts, :images, []))
+
+          [
+            %{"role" => "system", "content" => system_prompt},
+            %{"role" => "user", "content" => user_content}
+          ]
+      end
+
     %{
       "model" => route.api_model,
-      "messages" => [
-        %{"role" => "system", "content" => system_prompt},
-        %{"role" => "user", "content" => user_prompt}
-      ],
+      "messages" => messages,
       "max_tokens" => Keyword.get(opts, :max_tokens, @default_max_tokens)
     }
     |> maybe_put_temperature(Keyword.get(opts, :temperature))
+    |> maybe_put_response_format(Keyword.get(opts, :response_format))
+    |> maybe_put_tools(Keyword.get(opts, :tools))
     |> maybe_put_provider_pin(route.provider, route.provider_pin)
     |> maybe_put_reasoning(route.api_model, reasoning)
   end
+
+  defp build_user_content(text, []), do: text
+
+  defp build_user_content(text, images) when is_list(images) do
+    image_parts =
+      Enum.map(images, fn
+        %{data_url: url} when is_binary(url) ->
+          %{"type" => "image_url", "image_url" => %{"url" => url}}
+
+        %{content_type: ct, bytes: bytes} when is_binary(ct) and is_binary(bytes) ->
+          %{"type" => "image_url", "image_url" => %{"url" => "data:#{ct};base64,#{Base.encode64(bytes)}"}}
+
+        url when is_binary(url) ->
+          %{"type" => "image_url", "image_url" => %{"url" => url}}
+      end)
+
+    [%{"type" => "text", "text" => text} | image_parts]
+  end
+
+  defp maybe_put_response_format(payload, %{} = fmt), do: Map.put(payload, "response_format", fmt)
+  defp maybe_put_response_format(payload, _), do: payload
+
+  defp maybe_put_tools(payload, tools) when is_list(tools) and tools != [],
+    do: Map.put(payload, "tools", tools)
+
+  defp maybe_put_tools(payload, _), do: payload
 
   defp maybe_put_temperature(payload, temp) when is_number(temp),
     do: Map.put(payload, "temperature", temp)
@@ -340,21 +420,27 @@ defmodule FactoryHarnessUi.UtilityModel do
     end
   end
 
-  defp build_headers(provider, api_key) do
+  defp build_headers(provider, api_key, opts) do
     base = [
       {"authorization", "Bearer #{api_key}"},
       {"content-type", "application/json"},
       {"accept", "application/json"}
     ]
 
-    if provider == :openrouter do
-      base ++
-        [
-          {"http-referer", "https://pathguided.com"},
-          {"x-title", "Factory Harness UI"}
-        ]
-    else
-      base
+    case provider do
+      :openrouter ->
+        base ++
+          [
+            {"http-referer", "https://pathguided.com"},
+            {"x-title", "PathGuided Assembly Line"}
+          ]
+
+      :opencode_go ->
+        session_id = Keyword.get(opts, :session_id) || "ses_pal_default"
+        base ++ [{"x-opencode-session", session_id}]
+
+      _ ->
+        base
     end
   end
 
@@ -553,11 +639,7 @@ defmodule FactoryHarnessUi.UtilityModel do
   defp gather_bounded_chat(%Thread{id: thread_id}) do
     messages =
       thread_id
-      |> Threads.list_messages()
-      |> Enum.filter(fn msg ->
-        msg.kind == "chat" and msg.role in ["user", "planner"] and
-          is_binary(msg.body) and String.trim(msg.body) != ""
-      end)
+      |> Threads.chat_context()
 
     case messages do
       [] ->

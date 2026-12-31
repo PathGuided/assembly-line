@@ -16,6 +16,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     Epics,
     LocalEnv,
     ModelCatalog,
+    ModelFreshness,
     ModelPreferences,
     Models,
     PlannerSelection,
@@ -71,6 +72,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:shared_run_key, nil)
       |> assign(:shared_run_control, nil)
       |> assign(:threads, [])
+      |> assign(:archived_threads, [])
+      |> assign(:show_archived_threads, false)
+      |> assign(:editing_message_id, nil)
+      |> assign(:editing_message_body, "")
       |> assign(:active_thread, nil)
       |> assign(:messages, [])
       |> assign(:runs, [])
@@ -315,6 +320,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
         socket = sync_workspace_subscription(socket, workspace.id)
         threads = Threads.list_threads(workspace.id)
+        archived_threads = Threads.list_threads(workspace.id, archived: :archived)
         epics = Epics.list_epics(workspace.id)
         epic_rollups = Epics.list_epics_with_rollups(workspace.id)
         previous_sidebar_mode = socket.assigns.sidebar_mode
@@ -333,11 +339,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                   end
 
                 _id ->
-                  select_thread(threads, params["thread_id"])
+                  select_thread(threads, archived_threads, params["thread_id"])
               end
 
             true ->
-              select_thread(threads, params["thread_id"])
+              select_thread(threads, archived_threads, params["thread_id"])
           end
 
         prev_thread_id = socket.assigns.active_thread && socket.assigns.active_thread.id
@@ -377,6 +383,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           |> assign(:workspaces, workspaces)
           |> assign(:active_workspace, workspace)
           |> assign(:threads, threads)
+          |> assign(:archived_threads, archived_threads)
           |> assign(:epics, epics)
           |> assign(:epic_rollups, epic_rollups)
           |> assign(:active_epic_view, active_epic_view)
@@ -704,6 +711,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             <Components.thread_sidebar
               workspace={@active_workspace}
               threads={@threads}
+              archived_threads={@archived_threads}
+              show_archived_threads={@show_archived_threads}
               active_thread={@active_thread}
               live_working_ids={@live_working_ids}
               view_mode={@view_mode}
@@ -753,6 +762,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             <% @view_mode == :models -> %>
               <ModelComponents.models_page
                 workspace={@active_workspace}
+                workspaces={@workspaces}
                 model_catalog={@model_catalog}
                 preferred_models={@preferred_models}
                 credential_statuses={@credential_statuses}
@@ -985,6 +995,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                                   do: @cloud_account["user"]["id"]
                               }
                               shared_can_write={@active_workspace.cloud_role in ["admin", "editor"]}
+                              own_comment={
+                                Threads.own_comment?(msg, @active_workspace, get_in(@cloud_account, ["user", "id"]))
+                              }
+                              editing_message_id={@editing_message_id}
+                              editing_message_body={@editing_message_body}
                               latest_verification_id={@latest_verification && @latest_verification.id}
                               verification_active?={@verification_active?}
                               now={@now}
@@ -2781,7 +2796,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         {:noreply, open_planner_other(socket, "control", thread && thread.planner)}
 
       true ->
-        case save_thread_models(socket, %{Atom.to_string(role) => value}) do
+        field = Atom.to_string(Reasoning.model_field(role))
+
+        case save_thread_models(socket, %{field => value}) do
           {:ok, socket} -> {:noreply, socket}
           {:error, socket} -> {:noreply, socket}
         end
@@ -2807,13 +2824,185 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     end
   end
 
+  def handle_event("seed_preferred_models", _params, socket) do
+    {:ok, prefs} = ModelPreferences.seed_defaults_if_empty()
+
+    {:noreply,
+     socket
+     |> assign(:preferred_models, prefs)
+     |> put_flash(:info, "Seeded starter preferred models")}
+  end
+
+  def handle_event("upgrade_freshness_model", %{"old" => old_key, "new" => new_key}, socket) do
+    case ModelFreshness.upgrade_model(old_key, new_key) do
+      {:ok, _} ->
+        ws =
+          if socket.assigns.active_workspace,
+            do: Workspaces.get_workspace!(socket.assigns.active_workspace.id),
+            else: nil
+
+        {:noreply,
+         socket
+         |> assign(:preferred_models, ModelPreferences.list())
+         |> assign(:active_workspace, ws)
+         |> assign(:workspaces, Workspaces.list_workspaces())
+         |> put_flash(:info, "Upgraded #{old_key} to #{new_key}")}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Could not upgrade #{old_key}")}
+    end
+  end
+
+  def handle_event("upgrade_all_freshness_models", _params, socket) do
+    alerts =
+      ModelFreshness.analyze(
+        socket.assigns.preferred_models,
+        socket.assigns.workspaces,
+        socket.assigns.model_catalog
+      )
+
+    {:ok, count} = ModelFreshness.upgrade_all(alerts)
+
+    ws =
+      if socket.assigns.active_workspace,
+        do: Workspaces.get_workspace!(socket.assigns.active_workspace.id),
+        else: nil
+
+    {:noreply,
+     socket
+     |> assign(:preferred_models, ModelPreferences.list())
+     |> assign(:active_workspace, ws)
+     |> assign(:workspaces, Workspaces.list_workspaces())
+     |> put_flash(:info, "Upgraded #{count} flagged #{if count == 1, do: "model", else: "models"}")}
+  end
+
+  def handle_event("toggle_archived_threads", _params, socket) do
+    {:noreply, assign(socket, :show_archived_threads, not socket.assigns.show_archived_threads)}
+  end
+
+  def handle_event("archive_thread", %{"id" => id}, socket) do
+    with {thread_id, ""} <- Integer.parse(to_string(id)),
+         %Thread{} = thread <- Threads.get_thread(thread_id),
+         %{id: workspace_id} when workspace_id == thread.workspace_id <- socket.assigns.active_workspace,
+         {:ok, archived} <- Threads.archive_thread(thread) do
+      threads = Threads.list_threads(archived.workspace_id)
+      archived_threads = Threads.list_threads(archived.workspace_id, archived: :archived)
+
+      active =
+        if socket.assigns.active_thread && socket.assigns.active_thread.id == archived.id,
+          do: Threads.get_thread_with_details!(archived.id),
+          else: socket.assigns.active_thread
+
+      {:noreply,
+       socket
+       |> assign(:threads, threads)
+       |> assign(:archived_threads, archived_threads)
+       |> assign(:active_thread, active)
+       |> put_flash(:info, "Archived ##{archived.slug}")}
+    else
+      {:error, :cannot_archive_general} ->
+        {:noreply, put_flash(socket, :error, "#general cannot be archived")}
+
+      _ ->
+        {:noreply, put_flash(socket, :error, "Could not archive channel")}
+    end
+  end
+
+  def handle_event("unarchive_thread", %{"id" => id}, socket) do
+    with {thread_id, ""} <- Integer.parse(to_string(id)),
+         %Thread{} = thread <- Threads.get_thread(thread_id),
+         %{id: workspace_id} when workspace_id == thread.workspace_id <- socket.assigns.active_workspace,
+         {:ok, restored} <- Threads.unarchive_thread(thread) do
+      threads = Threads.list_threads(restored.workspace_id)
+      archived_threads = Threads.list_threads(restored.workspace_id, archived: :archived)
+
+      active =
+        if socket.assigns.active_thread && socket.assigns.active_thread.id == restored.id,
+          do: Threads.get_thread_with_details!(restored.id),
+          else: socket.assigns.active_thread
+
+      {:noreply,
+       socket
+       |> assign(:threads, threads)
+       |> assign(:archived_threads, archived_threads)
+       |> assign(:active_thread, active)
+       |> put_flash(:info, "Restored ##{restored.slug}")}
+    else
+      _ ->
+        {:noreply, put_flash(socket, :error, "Could not restore channel")}
+    end
+  end
+
+  def handle_event("start_edit_message", %{"id" => id}, socket) do
+    user_id = get_in(socket.assigns.cloud_account, ["user", "id"])
+
+    with %{deleted_at: nil} = msg <- Enum.find(socket.assigns.messages, &(&1.id == parse_int(id))),
+         true <- Threads.own_comment?(msg, socket.assigns.active_workspace, user_id) do
+      {:noreply,
+       socket
+       |> assign(:editing_message_id, msg.id)
+       |> assign(:editing_message_body, msg.body)}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("cancel_edit_message", _params, socket) do
+    {:noreply, assign(socket, editing_message_id: nil, editing_message_body: "")}
+  end
+
+  def handle_event("save_edit_message", %{"message_id" => id, "body" => body}, socket) do
+    with %{} = msg <- Enum.find(socket.assigns.messages, &(to_string(&1.id) == to_string(id))),
+         {:ok, _updated} <- Threads.edit_message(msg, body) do
+      messages = Threads.list_messages(msg.thread_id)
+
+      {:noreply,
+       socket
+       |> assign(:messages, messages)
+       |> assign(:editing_message_id, nil)
+       |> assign(:editing_message_body, "")
+       |> put_flash(:info, "Message updated")}
+    else
+      {:error, :blank_body} ->
+        {:noreply, put_flash(socket, :error, "Message cannot be empty")}
+
+      _ ->
+        {:noreply, put_flash(socket, :error, "Could not update message")}
+    end
+  end
+
+  def handle_event("soft_delete_message", %{"id" => id}, socket) do
+    with %{} = msg <- Enum.find(socket.assigns.messages, &(to_string(&1.id) == to_string(id))),
+         {:ok, _deleted} <- Threads.soft_delete_message(msg) do
+      messages = Threads.list_messages(msg.thread_id)
+
+      {:noreply,
+       socket
+       |> assign(:messages, messages)
+       |> assign(:editing_message_id, nil)
+       |> put_flash(:info, "Message deleted")}
+    else
+      _ -> {:noreply, put_flash(socket, :error, "Could not delete message")}
+    end
+  end
+
+  def handle_event("restore_message", %{"id" => id}, socket) do
+    with %{} = msg <- Enum.find(socket.assigns.messages, &(to_string(&1.id) == to_string(id))),
+         {:ok, _restored} <- Threads.restore_message(msg) do
+      messages = Threads.list_messages(msg.thread_id)
+
+      {:noreply,
+       socket
+       |> assign(:messages, messages)
+       |> put_flash(:info, "Message restored")}
+    else
+      _ -> {:noreply, put_flash(socket, :error, "Could not restore message")}
+    end
+  end
+
   def handle_event("set_role_default", params, socket) do
     workspace = socket.assigns.active_workspace
-
-    role =
-      if params["role"] in ["utility", :utility],
-        do: :utility,
-        else: role_from_param(params["role"])
+    role = role_from_param(params["role"])
 
     socket =
       case params["workhorse_model"] do
@@ -4407,6 +4596,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             end
           end)
           |> assign(:threads, Threads.list_threads(workspace_id))
+          |> assign(:archived_threads, Threads.list_threads(workspace_id, archived: :archived))
           |> refresh_epics_state(workspace_id)
           |> refresh_shared_attachments()
         else
@@ -5063,9 +5253,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
       ws ->
         threads = Threads.list_threads(ws.id)
+        archived_threads = Threads.list_threads(ws.id, archived: :archived)
 
         socket
         |> assign(:threads, threads)
+        |> assign(:archived_threads, archived_threads)
         |> assign(:live_working_ids, compute_live_working_ids(threads))
     end
   end
@@ -5901,14 +6093,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     end
   end
 
-  defp select_thread([], _), do: nil
-  defp select_thread(threads, nil), do: hd(threads)
+  defp select_thread(threads, archived, id_param) do
+    id = parse_int(id_param)
 
-  defp select_thread(threads, id_param) do
-    case parse_int(id_param) do
-      nil -> hd(threads)
-      id -> Enum.find(threads, hd(threads), &(&1.id == id))
-    end
+    Enum.find(threads, &(&1.id == id)) ||
+      Enum.find(archived, &(&1.id == id)) ||
+      List.first(threads)
   end
 
   defp current_user_author(%{
@@ -5958,7 +6148,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     messages
     |> Enum.reverse()
     |> Enum.find_value(fn
-      %{role: "user", kind: "chat", body: body} -> non_blank(body)
+      %{role: "user", kind: "chat", deleted_at: nil, body: body} -> non_blank(body)
       _ -> nil
     end)
   end
@@ -6334,12 +6524,22 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     _ -> socket
   end
 
+  defp role_from_param("conversation"), do: :conversation
   defp role_from_param("planner"), do: :planner
   defp role_from_param("builder"), do: :builder
   defp role_from_param("reviewer"), do: :reviewer
+  defp role_from_param("utility"), do: :utility
+  defp role_from_param("decision"), do: :decision
+  defp role_from_param("vision"), do: :vision
+  defp role_from_param("judgement"), do: :judgement
+  defp role_from_param(:conversation), do: :conversation
   defp role_from_param(:planner), do: :planner
   defp role_from_param(:builder), do: :builder
   defp role_from_param(:reviewer), do: :reviewer
+  defp role_from_param(:utility), do: :utility
+  defp role_from_param(:decision), do: :decision
+  defp role_from_param(:vision), do: :vision
+  defp role_from_param(:judgement), do: :judgement
   defp role_from_param(_), do: nil
 
   defp reset_model_control(socket) do
@@ -6421,13 +6621,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     level_field = role_default_level_field(role)
 
     current_model =
-      if role == :utility do
-        Workspaces.effective_utility_model(workspace)
-      else
-        Map.get(workspace, model_field)
+      case role do
+        :utility -> Workspaces.effective_utility_model(workspace)
+        :conversation -> Workspaces.effective_conversation_model(workspace)
+        :decision -> Workspaces.effective_decision_model(workspace)
+        :vision -> Workspaces.effective_vision_model(workspace)
+        :judgement -> Workspaces.effective_judgement_model(workspace)
+        _ -> Map.get(workspace, model_field)
       end
 
-    current_level = Map.get(workspace, level_field)
+    current_level = if level_field, do: Map.get(workspace, level_field), else: nil
 
     attrs = %{}
 
@@ -6456,15 +6659,21 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     attrs
   end
 
+  defp role_default_model_field(:conversation), do: :default_conversation
   defp role_default_model_field(:planner), do: :default_planner
   defp role_default_model_field(:builder), do: :default_builder
   defp role_default_model_field(:reviewer), do: :default_reviewer
   defp role_default_model_field(:utility), do: :default_utility
+  defp role_default_model_field(:decision), do: :default_decision
+  defp role_default_model_field(:vision), do: :default_vision
+  defp role_default_model_field(:judgement), do: :default_judgement
 
+  defp role_default_level_field(:conversation), do: :default_conversation_reasoning
   defp role_default_level_field(:planner), do: :default_planner_reasoning
   defp role_default_level_field(:builder), do: :default_builder_reasoning
   defp role_default_level_field(:reviewer), do: :default_reviewer_reasoning
   defp role_default_level_field(:utility), do: :default_utility_reasoning
+  defp role_default_level_field(_), do: nil
 
   defp new_thread_attrs(ws, title, params, planner) do
     thread_type =
@@ -6595,11 +6804,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     Application.get_env(:factory_harness_ui, :local_env_opts, [])
   end
 
-  defp parse_provider("openrouter"), do: {:ok, :openrouter}
-  defp parse_provider("deepseek"), do: {:ok, :deepseek}
-  defp parse_provider("subq"), do: {:ok, :subq}
-  defp parse_provider(p) when p in [:openrouter, :deepseek, :subq], do: {:ok, p}
-  defp parse_provider(_), do: :error
+  defp parse_provider(value) do
+    case Enum.find(Credentials.providers(), &(value == &1 or value == Atom.to_string(&1))) do
+      nil -> :error
+      provider -> {:ok, provider}
+    end
+  end
 
   defp parse_int(val) when is_integer(val), do: val
 

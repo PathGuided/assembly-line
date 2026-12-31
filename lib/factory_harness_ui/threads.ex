@@ -139,17 +139,25 @@ defmodule FactoryHarnessUi.Threads do
   def list_threads(workspace_id, opts \\ []) do
     thread_type =
       case Keyword.get(opts, :thread_type) do
-        type when type in ["spec", "research", "design"] -> type
-        type when type in [:spec, :research, :design] -> Atom.to_string(type)
+        type when type in ["spec", "research", "design", "general"] -> type
+        type when type in [:spec, :research, :design, :general] -> Atom.to_string(type)
         _ -> nil
       end
+
+    archived_filter = Keyword.get(opts, :archived, :active)
 
     Thread
     |> where([t], t.workspace_id == ^workspace_id)
     |> maybe_filter_thread_type(thread_type)
+    |> maybe_filter_archived(archived_filter)
     |> order_by([t], desc: t.updated_at, desc: t.id)
     |> Repo.all()
   end
+
+  defp maybe_filter_archived(query, :active), do: where(query, [t], is_nil(t.archived_at))
+  defp maybe_filter_archived(query, :archived), do: where(query, [t], not is_nil(t.archived_at))
+  defp maybe_filter_archived(query, :all), do: query
+  defp maybe_filter_archived(query, _), do: where(query, [t], is_nil(t.archived_at))
 
   defp maybe_filter_thread_type(query, nil), do: query
 
@@ -244,6 +252,8 @@ defmodule FactoryHarnessUi.Threads do
       |> Map.put("slug", slug)
       |> Map.put("repo_path", repo_path)
       |> Map.put("spec_dir", spec_dir)
+      |> Map.put("conversation_model", Workspaces.effective_conversation_model(workspace))
+      |> Map.put("conversation_reasoning", workspace.default_conversation_reasoning)
       |> Map.put("planner", workspace.default_planner)
       |> Map.put("builder", workspace.default_builder)
       |> Map.put("reviewer", workspace.default_reviewer)
@@ -375,6 +385,8 @@ defmodule FactoryHarnessUi.Threads do
       attrs
       |> stringify_keys()
       |> Map.take([
+        "conversation_model",
+        "conversation_reasoning",
         "planner",
         "builder",
         "reviewer",
@@ -388,6 +400,19 @@ defmodule FactoryHarnessUi.Threads do
 
   def update_thread_status(%Thread{} = thread, status) when is_binary(status) do
     update_thread(thread, %{"status" => status})
+  end
+
+  @doc "Soft-archives a channel by setting `archived_at`."
+  def archive_thread(%Thread{thread_type: "general"}), do: {:error, :cannot_archive_general}
+
+  def archive_thread(%Thread{} = thread) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+    update_thread(thread, %{"archived_at" => now})
+  end
+
+  @doc "Restores a previously archived channel by clearing `archived_at`."
+  def unarchive_thread(%Thread{} = thread) do
+    update_thread(thread, %{"archived_at" => nil})
   end
 
   def delete_thread(%Thread{} = thread) do
@@ -835,11 +860,7 @@ defmodule FactoryHarnessUi.Threads do
   defp build_chat_highlights_section(%Thread{id: thread_id}) do
     messages =
       thread_id
-      |> list_messages()
-      |> Enum.filter(fn msg ->
-        msg.kind == "chat" and msg.role in ["user", "planner"] and
-          is_binary(msg.body) and String.trim(msg.body) != ""
-      end)
+      |> chat_context()
       |> Enum.take(-6)
 
     case messages do
@@ -961,6 +982,16 @@ defmodule FactoryHarnessUi.Threads do
     |> Repo.all()
   end
 
+  @doc "Visible discussion for new prompts and handoffs, excluding deleted comments."
+  def chat_context(thread_id) do
+    Message
+    |> where([m], m.thread_id == ^thread_id and is_nil(m.deleted_at))
+    |> where([m], m.kind == "chat" and m.role in ["user", "planner"])
+    |> order_by([m], asc: m.inserted_at, asc: m.id)
+    |> Repo.all()
+    |> Enum.reject(&(String.trim(&1.body || "") == ""))
+  end
+
   def create_message(%Thread{} = thread, attrs) when is_map(attrs) do
     attrs =
       attrs
@@ -1004,6 +1035,55 @@ defmodule FactoryHarnessUi.Threads do
       end
 
       {:ok, updated}
+    end
+  end
+
+  def own_comment?(%Message{role: "user", kind: "chat"} = message, workspace, user_id) do
+    workspace.sync_mode == "local" or
+      (workspace.sync_mode == "linked" and workspace.cloud_role in ["admin", "editor"] and
+         is_binary(user_id) and workspace.cloud_user_id == user_id and
+         message.actor_user_id == user_id)
+  end
+
+  def own_comment?(_, _, _), do: false
+
+  def edit_message(%Message{} = message, body) when is_binary(body) do
+    case String.trim(body) do
+      "" -> {:error, :blank_body}
+      trimmed -> update_comment(message, %{body: trimmed, edited_at: DateTime.utc_now(:second)})
+    end
+  end
+
+  def soft_delete_message(%Message{} = message) do
+    update_comment(message, %{deleted_at: DateTime.utc_now(:second)})
+  end
+
+  def restore_message(%Message{} = message), do: update_comment(message, %{deleted_at: nil})
+
+  defp update_comment(message, attrs) do
+    # Use current ownership and deletion state even when a LiveView still has an old row.
+    query =
+      from m in Message,
+        join: t in Thread,
+        on: t.id == m.thread_id,
+        join: w in Workspace,
+        on: w.id == t.workspace_id,
+        where: m.id == ^message.id and m.thread_id == ^message.thread_id,
+        select: {m, w}
+
+    with {current, workspace} <- Repo.one(query),
+         user_id =
+           if(workspace.sync_mode == "linked",
+             do: get_in(FactoryHarnessUi.CloudAuth.account(), ["user", "id"])
+           ),
+         true <- own_comment?(current, workspace, user_id) do
+      if current.deleted_at && Map.has_key?(attrs, :body) do
+        {:error, :message_deleted}
+      else
+        update_message(current, attrs)
+      end
+    else
+      _ -> {:error, :forbidden}
     end
   end
 
@@ -1253,26 +1333,36 @@ defmodule FactoryHarnessUi.Threads do
   defp workspace_reasoning_field(:reviewer), do: :default_reviewer_reasoning
 
   defp changed_workspace_attrs(old, updated) do
-    Enum.reduce(@roles, %{}, fn role, acc ->
-      field = Reasoning.reasoning_field(role)
+    base =
+      Enum.reduce(@roles, %{}, fn role, acc ->
+        field = Reasoning.reasoning_field(role)
 
-      changed? =
-        Map.get(updated, role) != Map.get(old, role) or
-          Map.get(updated, field) != Map.get(old, field)
+        changed? =
+          Map.get(updated, role) != Map.get(old, role) or
+            Map.get(updated, field) != Map.get(old, field)
 
-      cond do
-        not changed? ->
-          acc
+        cond do
+          not changed? ->
+            acc
 
-        role == :planner and PlannerSelection.harness(updated.planner) == "pi" ->
-          acc
+          role == :planner and PlannerSelection.harness(updated.planner) == "pi" ->
+            acc
 
-        true ->
-          acc
-          |> Map.put(role, Map.get(updated, role))
-          |> Map.put(field, Map.get(updated, field))
-      end
-    end)
+          true ->
+            acc
+            |> Map.put(role, Map.get(updated, role))
+            |> Map.put(field, Map.get(updated, field))
+        end
+      end)
+
+    if updated.conversation_model != old.conversation_model or
+         updated.conversation_reasoning != old.conversation_reasoning do
+      base
+      |> Map.put(:default_conversation, updated.conversation_model)
+      |> Map.put(:default_conversation_reasoning, updated.conversation_reasoning)
+    else
+      base
+    end
   end
 
   defp touch_thread(thread_id) do

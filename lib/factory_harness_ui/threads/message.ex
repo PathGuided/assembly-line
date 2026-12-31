@@ -14,6 +14,8 @@ defmodule FactoryHarnessUi.Threads.Message do
     field :kind, :string, default: "chat"
     field :body, :string, default: ""
     field :metadata, :map, default: %{}
+    field :edited_at, :utc_datetime
+    field :deleted_at, :utc_datetime
 
     belongs_to :thread, FactoryHarnessUi.Threads.Thread
 
@@ -26,7 +28,7 @@ defmodule FactoryHarnessUi.Threads.Message do
   @doc false
   def changeset(message, attrs) do
     message
-    |> cast(attrs, [:thread_id, :role, :author, :kind, :body, :metadata])
+    |> cast(attrs, [:thread_id, :role, :author, :kind, :body, :metadata, :edited_at, :deleted_at])
     |> validate_required([:thread_id, :role, :author, :kind])
     |> validate_inclusion(:role, @roles)
     |> validate_inclusion(:kind, @kinds)

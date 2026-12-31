@@ -121,6 +121,7 @@ defmodule FactoryHarnessUi.PlannerSelection do
   """
   @spec validate(term()) :: :ok | {:error, String.t()}
   def validate(nil), do: {:error, "is invalid"}
+  def validate("pi:openrouter/opencode-go/" <> _), do: {:error, "is not an OpenRouter model"}
 
   def validate(value) when is_binary(value) do
     cond do
@@ -165,6 +166,9 @@ defmodule FactoryHarnessUi.PlannerSelection do
     case String.split(stripped, "/", parts: 2) do
       [vendor, model] ->
         cond do
+          vendor == "opencode-go" ->
+            {:error, "OpenCode Go is unavailable for the Pi planner."}
+
           not workhorse_part?(vendor) ->
             {:error, "Enter a model as vendor/model, for example deepseek/deepseek-chat."}
 

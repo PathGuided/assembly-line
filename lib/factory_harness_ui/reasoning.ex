@@ -100,10 +100,26 @@ defmodule FactoryHarnessUi.Reasoning do
 
   def support(:utility, "openrouter/" <> id, catalog), do: support(:builder, id, catalog)
 
-  def support(role, model_value, _catalog) when role in [:builder, :reviewer, :utility] do
+  def support(:conversation, model_value, catalog) do
+    selection = PlannerSelection.parse!(model_value)
+
+    if selection.harness in ["claude", "codex", "agy"] do
+      support(:planner, model_value, catalog)
+    else
+      support(:builder, String.replace_prefix(to_string(model_value), "openrouter/", ""), catalog)
+    end
+  end
+
+  def support(role, model_value, catalog) when role in [:builder, :reviewer, :utility, :decision, :vision, :judgement] do
     case Models.find(model_value) do
       nil ->
-        :unknown
+        case ModelCatalog.find_remote_model(model_value, catalog || ModelCatalog.snapshot()) do
+          %{reasoning_levels: levels} when is_list(levels) and levels != [] ->
+            support_from_levels(levels)
+
+          _ ->
+            :unknown
+        end
 
       entry ->
         support_from_levels(Map.get(entry, :reasoning_levels, []))
@@ -249,11 +265,13 @@ defmodule FactoryHarnessUi.Reasoning do
     end
   end
 
+  def reasoning_field(:conversation), do: :conversation_reasoning
   def reasoning_field(:planner), do: :planner_reasoning
   def reasoning_field(:builder), do: :builder_reasoning
   def reasoning_field(:reviewer), do: :reviewer_reasoning
   def reasoning_field(:utility), do: :utility_reasoning
 
+  def model_field(:conversation), do: :conversation_model
   def model_field(:planner), do: :planner
   def model_field(:builder), do: :builder
   def model_field(:reviewer), do: :reviewer

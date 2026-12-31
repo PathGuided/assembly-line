@@ -56,14 +56,24 @@ defmodule FactoryHarnessUi.ModelPreferences do
       |> String.replace_prefix("pi:", "")
       |> String.replace_prefix("openrouter/", "")
 
-    canonical = Models.harness_id(stripped)
+    if String.starts_with?(stripped, "opencode-go/") do
+      model_part = String.replace_prefix(stripped, "opencode-go/", "")
 
-    case PlannerSelection.workhorse_value(canonical) do
-      {:ok, _stored} ->
-        if is_binary(canonical), do: {:ok, canonical}, else: {:error, :invalid_model}
-
-      {:error, _} ->
+      if model_part != "" and PlannerSelection.validate("x:" <> model_part) == :ok do
+        {:ok, stripped}
+      else
         {:error, :invalid_model}
+      end
+    else
+      canonical = Models.harness_id(stripped)
+
+      case PlannerSelection.workhorse_value(canonical) do
+        {:ok, _stored} ->
+          if is_binary(canonical), do: {:ok, canonical}, else: {:error, :invalid_model}
+
+        {:error, _} ->
+          {:error, :invalid_model}
+      end
     end
   end
 
@@ -100,6 +110,44 @@ defmodule FactoryHarnessUi.ModelPreferences do
 
       if count > 0, do: broadcast()
       {:ok, model_key}
+    end
+  end
+
+  @doc """
+  Replaces an outdated/unavailable starred key with `new_value` if `old_value`
+  is currently starred. Returns `{:ok, replaced?}`.
+  """
+  def replace(old_value, new_value) do
+    with {:ok, old_key} <- key(old_value),
+         {:ok, new_key} <- key(new_value) do
+      case Repo.get_by(PreferredModel, model_key: old_key) do
+        _ when old_key == new_key ->
+          {:ok, false}
+
+        nil ->
+          {:ok, false}
+
+        %PreferredModel{} ->
+          with {:ok, _} <- star(new_key),
+               {:ok, _} <- unstar(old_key) do
+            {:ok, true}
+          end
+      end
+    end
+  end
+
+  @doc """
+  Seeds the curated PathGuided starter preferred models when the Preferred list
+  is currently empty. Returns `{:ok, list}`.
+  """
+  def seed_defaults_if_empty(models \\ Models.starter_preferred_models()) do
+    case list() do
+      [] ->
+        Enum.each(models, &star/1)
+        {:ok, list()}
+
+      existing ->
+        {:ok, existing}
     end
   end
 

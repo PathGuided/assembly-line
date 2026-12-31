@@ -7,17 +7,25 @@ defmodule FactoryHarnessUi.Models do
   for both Builder and Reviewer selection and `factory-harness` provider pinning.
   """
 
-  @type route :: :openrouter | :subq
+  @type route :: :openrouter | :opencode_go | :subq
+  @type tier :: :premium | :workhorse
 
   @type model_entry :: %{
           id: String.t(),
           name: String.t(),
           short_label: String.t(),
           badge: String.t(),
+          tier: tier(),
+          family: String.t() | nil,
           provider_pin: String.t() | nil,
           pi_selector: String.t(),
           route: route(),
-          reasoning_levels: [String.t()]
+          reasoning_levels: [String.t()],
+          capabilities: %{
+            vision: boolean(),
+            tools: boolean(),
+            structured_output: boolean()
+          }
         }
 
   @standard_models [
@@ -26,52 +34,105 @@ defmodule FactoryHarnessUi.Models do
       name: "Tencent HY4.1 Flash",
       short_label: "HY4.1 Flash",
       badge: "HY",
+      tier: :workhorse,
+      family: "hy4",
       provider_pin: "tencent/fp8",
       pi_selector: "openrouter-tencent/tencent/hy4.1-flash",
       route: :openrouter,
-      reasoning_levels: ["none", "low", "medium", "high"]
+      reasoning_levels: ["none", "low", "medium", "high"],
+      capabilities: %{vision: false, tools: true, structured_output: true}
     },
     %{
       id: "deepseek/deepseek-v4.1-flash-1214",
       name: "DeepSeek V4.1 Flash (1214)",
       short_label: "DeepSeek V4.1 Flash",
       badge: "DS",
+      tier: :workhorse,
+      family: "deepseek",
       provider_pin: "pareto-inference/fp8",
       pi_selector: "openrouter-pareto/deepseek/deepseek-v4.1-flash-1214",
       route: :openrouter,
-      reasoning_levels: ["none", "minimal", "low", "medium", "high", "max"]
+      reasoning_levels: ["none", "minimal", "low", "medium", "high", "max"],
+      capabilities: %{vision: false, tools: true, structured_output: true}
     },
     %{
       id: "mistralai/mistral-5-nano",
       name: "Mistral 5 Nano",
       short_label: "Mistral 5 Nano",
       badge: "M5",
+      tier: :workhorse,
+      family: "mistral",
       provider_pin: "mistral/contributor",
       pi_selector: "openrouter-mistral-contributor/mistralai/mistral-5-nano",
       route: :openrouter,
-      reasoning_levels: ["minimal", "low", "medium", "high", "max"]
+      reasoning_levels: ["minimal", "low", "medium", "high", "max"],
+      capabilities: %{vision: false, tools: true, structured_output: true}
     },
     %{
       id: "meta/muse-ember-1.1",
       name: "Meta Muse Ember 1.1",
       short_label: "Muse Ember 1.1",
       badge: "ME",
+      tier: :workhorse,
+      family: "muse",
       provider_pin: "meta",
       pi_selector: "openrouter-meta/meta/muse-ember-1.1",
       route: :openrouter,
-      reasoning_levels: ["minimal", "low", "medium", "high", "max"]
+      reasoning_levels: ["minimal", "low", "medium", "high", "max"],
+      capabilities: %{vision: false, tools: true, structured_output: true}
     },
     %{
       id: "subq/subq-savant-1.5",
       name: "SubQ Savant 1.5",
       short_label: "SubQ Savant 1.5",
       badge: "SQ",
+      tier: :workhorse,
+      family: "savant",
       provider_pin: nil,
       pi_selector: "subq/subq-savant-1.5",
       route: :subq,
-      reasoning_levels: ["minimal", "low", "medium", "high", "max"]
+      reasoning_levels: ["minimal", "low", "medium", "high", "max"],
+      capabilities: %{vision: false, tools: true, structured_output: true}
     }
   ]
+
+  @curated_defaults %{
+    conversation: "tencent/hy4.1-flash",
+    decision: "tencent/hy4.1-flash",
+    vision: "google/gemini-2.5-flash",
+    judgement: "deepseek/deepseek-v4.1-flash-1214",
+    utility: "tencent/hy4.1-flash"
+  }
+
+  @starter_preferred [
+    "tencent/hy4.1-flash",
+    "deepseek/deepseek-v4.1-flash-1214",
+    "mistralai/mistral-5-nano",
+    "meta/muse-ember-1.1",
+    "google/gemini-2.5-flash",
+    "anthropic/claude-opus-4.7",
+    "openai/gpt-5.4",
+    "google/gemini-2.5-pro"
+  ]
+
+  @alias_families %{
+    "opus" => "opus",
+    "sonnet" => "sonnet",
+    "haiku" => "haiku",
+    "claude" => "opus",
+    "astra" => "gpt",
+    "gpt" => "gpt",
+    "codex" => "gpt",
+    "neon" => "gemini",
+    "gemini" => "gemini",
+    "deepseek" => "deepseek",
+    "ds" => "deepseek",
+    "hy4" => "hy4",
+    "mistral" => "mistral",
+    "muse" => "muse",
+    "qwen" => "qwen",
+    "glm" => "glm"
+  }
 
   @doc """
   Returns the 5 standard pinned workhorse models in canonical order.
@@ -80,11 +141,236 @@ defmodule FactoryHarnessUi.Models do
   def standard, do: @standard_models
 
   @doc """
+  Returns the curated first-run starter preferred model keys covering workhorse,
+  vision, decision, judgement, and premium models.
+  """
+  @spec starter_preferred_models() :: [String.t()]
+  def starter_preferred_models, do: @starter_preferred
+
+  @doc """
   Returns the default fast, low-cost General / Utility model ID used for
   one-shot background tasks such as handoff synthesis and PR copy drafting.
   """
   @spec default_utility_model() :: String.t()
-  def default_utility_model, do: "tencent/hy4.1-flash"
+  def default_utility_model, do: @curated_defaults.utility
+
+  @spec default_conversation_model() :: String.t()
+  def default_conversation_model, do: @curated_defaults.conversation
+
+  @spec default_decision_model() :: String.t()
+  def default_decision_model, do: @curated_defaults.decision
+
+  @spec default_vision_model() :: String.t()
+  def default_vision_model, do: @curated_defaults.vision
+
+  @spec default_judgement_model() :: String.t()
+  def default_judgement_model, do: @curated_defaults.judgement
+
+  @doc """
+  Classifies a model ID or catalog descriptor as `:premium` or `:workhorse`.
+  """
+  @spec tier(term(), map() | nil) :: tier()
+  def tier(model_or_id, catalog \\ nil)
+
+  def tier(%{tier: t}, _catalog) when t in [:premium, :workhorse], do: t
+
+  def tier(id, catalog) when is_binary(id) do
+    trimmed = normalize_id(id)
+
+    cond do
+      trimmed == "" ->
+        :workhorse
+
+      entry = find(trimmed) ->
+        entry.tier
+
+      String.starts_with?(trimmed, ["claude:", "codex:", "agy:"]) ->
+        :premium
+
+      remote = lookup_remote(trimmed, catalog) ->
+        remote.tier
+
+      premium_heuristic?(trimmed) ->
+        :premium
+
+      true ->
+        :workhorse
+    end
+  end
+
+  def tier(_, _), do: :workhorse
+
+  @doc """
+  Returns the normalized family name for latest-version aliasing (e.g. `"opus"`, `"gemini"`, `"gpt"`).
+  """
+  @spec family(term()) :: String.t() | nil
+  def family(id) when is_binary(id) do
+    trimmed = id |> normalize_id() |> String.downcase()
+
+    cond do
+      entry = find(trimmed) -> entry.family
+      String.contains?(trimmed, "opus") -> "opus"
+      String.contains?(trimmed, "sonnet") -> "sonnet"
+      String.contains?(trimmed, "haiku") -> "haiku"
+      String.contains?(trimmed, "fable") -> "fable"
+      String.contains?(trimmed, ["gpt-", "gpt5", "gpt6", "astra", "codex"]) -> "gpt"
+      String.contains?(trimmed, ["gemini", "neon", "carbon", "helium"]) -> "gemini"
+      String.contains?(trimmed, "deepseek") -> "deepseek"
+      String.contains?(trimmed, "hy4") -> "hy4"
+      String.contains?(trimmed, "mistral") -> "mistral"
+      String.contains?(trimmed, "muse") -> "muse"
+      String.contains?(trimmed, "qwen") -> "qwen"
+      String.contains?(trimmed, "glm") -> "glm"
+      true -> nil
+    end
+  end
+
+  def family(_), do: nil
+
+  @doc """
+  Returns capability flags (`vision`, `tools`, `structured_output`) for a model key.
+  """
+  @spec capabilities(term(), map() | nil) :: %{vision: boolean(), tools: boolean(), structured_output: boolean()}
+  def capabilities(id, catalog \\ nil)
+
+  def capabilities(id, catalog) when is_binary(id) do
+    trimmed = normalize_id(id)
+
+    cond do
+      entry = find(trimmed) ->
+        entry.capabilities
+
+      remote = lookup_remote(trimmed, catalog) ->
+        remote.capabilities
+
+      true ->
+        lower = String.downcase(trimmed)
+
+        %{
+          vision:
+            String.contains?(lower, [
+              "claude-opus",
+              "claude-sonnet",
+              "claude-haiku",
+              "claude-3",
+              "claude-4",
+              "gemini",
+              "gpt-4o",
+              "gpt-5",
+              "gpt-6",
+              "vision",
+              "-vl",
+              "pixtral"
+            ]),
+          tools: true,
+          structured_output: true
+        }
+    end
+  end
+
+  def capabilities(_, _), do: %{vision: false, tools: false, structured_output: false}
+
+  @spec supports_vision?(term(), map() | nil) :: boolean()
+  def supports_vision?(id, catalog \\ nil), do: capabilities(id, catalog).vision == true
+
+  @spec supports_tools?(term(), map() | nil) :: boolean()
+  def supports_tools?(id, catalog \\ nil), do: capabilities(id, catalog).tools == true
+
+  @doc """
+  Resolves a short `@alias` (like `"opus"`, `"astra"`, `"neon"`, `"deepseek"`) to the
+  latest matching model key, prioritizing `preferred_models` before falling back to
+  the live catalog and curated defaults.
+  """
+  @spec resolve_alias(String.t(), [String.t()], map() | nil) :: {:ok, String.t()} | :error
+  def resolve_alias(alias_name, preferred_models \\ [], catalog \\ nil)
+      when is_binary(alias_name) do
+    clean = alias_name |> String.trim() |> String.trim_leading("@") |> String.downcase()
+    target_family = Map.get(@alias_families, clean, clean)
+
+    candidates =
+      (preferred_models || [])
+      |> Enum.filter(&(family(&1) == target_family or String.downcase(&1) == clean))
+      |> sort_latest_keys()
+
+    case candidates do
+      [best | _] ->
+        {:ok, best}
+
+      [] ->
+        remote_match =
+          catalog
+          |> all_remote_keys()
+          |> Enum.filter(&(family(&1) == target_family))
+          |> sort_latest_keys()
+          |> List.first()
+
+        case remote_match do
+          key when is_binary(key) ->
+            {:ok, key}
+
+          nil ->
+            @starter_preferred
+            |> Enum.filter(&(family(&1) == target_family))
+            |> sort_latest_keys()
+            |> case do
+              [starter | _] -> {:ok, starter}
+              [] -> :error
+            end
+        end
+    end
+  end
+
+  defp normalize_id(id) do
+    id
+    |> String.trim()
+    |> String.replace_prefix("pi:", "")
+    |> String.replace_prefix("openrouter/", "")
+  end
+
+  defp lookup_remote(key, nil), do: FactoryHarnessUi.ModelCatalog.find_remote_model(key)
+  defp lookup_remote(key, catalog), do: FactoryHarnessUi.ModelCatalog.find_remote_model(key, catalog)
+
+  defp all_remote_keys(catalog) do
+    catalog
+    |> FactoryHarnessUi.ModelCatalog.all_remote_models()
+    |> Enum.map(& &1.key)
+  rescue
+    _ -> []
+  end
+
+  defp sort_latest_keys(keys) do
+    Enum.sort_by(
+      keys,
+      fn key ->
+        nums =
+          ~r/(?:^|[-_.v])(\d+(?:\.\d+)*)/
+          |> Regex.scan(key |> String.split("/") |> List.last() |> to_string())
+          |> Enum.flat_map(fn [_, n] -> n |> String.split(".") |> Enum.map(&String.to_integer/1) end)
+          |> Enum.reject(&(&1 >= 2020 and &1 <= 2035))
+
+        {nums, key}
+      end,
+      :desc
+    )
+  end
+
+  defp premium_heuristic?(id) do
+    lower = String.downcase(id)
+
+    String.contains?(lower, [
+      "claude-opus",
+      "claude-sonnet",
+      "gpt-5",
+      "gpt-6",
+      "o1",
+      "o3",
+      "gemini-2.5-pro",
+      "gemini-3",
+      "pro",
+      "opus",
+      "sonnet"
+    ]) and not String.contains?(lower, ["flash", "mini", "nano", "haiku", "lite"])
+  end
 
   @doc """
   Finds a standard model entry by its `id` or `pi_selector`.
@@ -109,7 +395,7 @@ defmodule FactoryHarnessUi.Models do
   # in the catalog so saved selections remain recognizable.
   def harness_supported?(model) do
     case find(model) do
-      nil -> true
+      nil -> not (is_binary(model) and String.starts_with?(normalize_id(model), "opencode-go/"))
       entry -> entry.route == :openrouter
     end
   end
