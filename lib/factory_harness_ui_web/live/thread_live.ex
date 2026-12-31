@@ -47,7 +47,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   def mount(_params, _session, socket) do
     socket =
       socket
-      |> assign(:page_title, "Factory Harness")
+      |> assign(:page_title, nil)
       |> assign(:github_user, %{authenticated: false, login: nil, source: nil})
       |> assign(:planning_clis, %{})
       |> assign(:credential_statuses, [])
@@ -1344,7 +1344,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       cond do
         socket.assigns.active_thread -> "##{socket.assigns.active_thread.slug}"
         socket.assigns.active_workspace -> socket.assigns.active_workspace.name
-        true -> "Factory Harness"
+        true -> nil
       end
 
     {:noreply,
