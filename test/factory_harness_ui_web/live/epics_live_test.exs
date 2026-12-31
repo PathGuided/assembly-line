@@ -453,13 +453,16 @@ defmodule FactoryHarnessUiWeb.EpicsLiveTest do
           source_thread_id: design.id
         })
 
-      {:ok, view, html} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{spec.id}")
+      {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{spec.id}")
 
-      # Unlabeled initially, but lineage breadcrumb strip already shows Research -> Design -> #spec
+      # Unlabeled initially, but Lineage popover on Row 2 shows Research -> Design -> #spec
       assert has_element?(view, "#thread-epic-pill", "+ Add to epic")
-      assert has_element?(view, "#thread-lineage-strip")
-      assert html =~ research.slug
-      assert html =~ design.slug
+      assert has_element?(view, "#thread-lineage-trigger")
+      view |> element("#thread-lineage-trigger") |> render_click()
+      lineage_html = render(view)
+      assert has_element?(view, "#thread-lineage-popover")
+      assert lineage_html =~ research.slug
+      assert lineage_html =~ design.slug
 
       # Open popover and attach existing epic
       view |> element("#thread-epic-pill") |> render_click()
@@ -472,6 +475,7 @@ defmodule FactoryHarnessUiWeb.EpicsLiveTest do
       |> render_click()
 
       assert has_element?(view, "#thread-epic-pill", "epic: #{epic.slug}")
+      view |> element("#thread-lineage-trigger") |> render_click()
       assert render(view) =~ "View epic"
       assert Threads.get_thread!(spec.id).epic_id == epic.id
 
@@ -504,6 +508,7 @@ defmodule FactoryHarnessUiWeb.EpicsLiveTest do
       {:ok, source} = Threads.create_thread(ws, %{thread_type: "research", title: "First"})
       {:ok, other} = Threads.create_thread(ws, %{thread_type: "research", title: "Second"})
       {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{source.id}")
+      view |> element("#research-handoff-menu-btn") |> render_click()
       view |> element("#research-create-epic-btn") |> render_click()
       render_patch(view, ~p"/workspaces/#{ws.id}/threads/#{other.id}")
       render_submit(view, "submit_spawn_epic", %{"spawn" => %{"epic_title" => "First"}})
@@ -521,6 +526,7 @@ defmodule FactoryHarnessUiWeb.EpicsLiveTest do
         Threads.create_message(source, %{role: "user", author: "User", body: "Expire on sign-out"})
 
       {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{source.id}")
+      view |> element("#research-handoff-menu-btn") |> render_click()
       view |> element("#research-create-epic-btn") |> render_click()
       view |> form("#spawn-epic-form") |> render_submit()
       [first, second] = Threads.list_spawned_threads(source.id)
@@ -542,7 +548,8 @@ defmodule FactoryHarnessUiWeb.EpicsLiveTest do
 
       {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{design.id}")
 
-      # Open fan-out modal from Design header
+      # Open fan-out modal from Design header split handoff menu
+      view |> element("#design-handoff-menu-btn") |> render_click()
       view |> element("#design-create-epic-btn") |> render_click()
       modal_html = render(view)
       assert has_element?(view, "#spawn-epic-modal")
@@ -621,6 +628,7 @@ defmodule FactoryHarnessUiWeb.EpicsLiveTest do
 
       {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{research.id}")
 
+      view |> element("#research-handoff-menu-btn") |> render_click()
       view |> element("#research-create-epic-btn") |> render_click()
       html = render(view)
       assert html =~ "Add specs to Session Reliability"

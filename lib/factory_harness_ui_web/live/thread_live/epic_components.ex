@@ -1374,11 +1374,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
         aria-expanded={to_string(@picker_open?)}
         aria-haspopup="dialog"
         class={[
-          "inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-pill border px-2.5 font-mono text-[11.5px] font-semibold transition-colors",
+          "inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-pill border px-2 font-mono text-[11.5px] font-medium transition-colors",
           @current_epic &&
             "border-pine-border bg-pine-bg text-pine-fg hover:bg-pine-bg/80",
           is_nil(@current_epic) &&
-            "border-border bg-canvas text-muted hover:border-border-strong hover:text-ink"
+            "border-border bg-white text-muted hover:border-border-strong hover:text-ink"
         ]}
       >
         <span>
@@ -1392,7 +1392,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
         id="epic-picker-popover"
         role="dialog"
         aria-label="Choose epic label"
-        class="absolute right-0 top-9 z-30 w-[256px] rounded-panel border border-border-strong bg-white p-2 shadow-lg"
+        class="absolute right-0 top-8 z-40 w-[256px] rounded-panel border border-border-strong bg-white p-2 shadow-lg"
       >
         <form
           id="epic-picker-filter-form"

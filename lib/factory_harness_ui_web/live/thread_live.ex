@@ -170,6 +170,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:new_epic_error, nil)
       |> assign(:epic_picker_open?, false)
       |> assign(:epic_picker_query, "")
+      |> assign(:header_popover, nil)
       |> assign(:lineage_chain, [])
       |> reset_spawn_epic_modal()
       |> assign(:inspector_handoff_id, nil)
@@ -453,6 +454,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           |> assign(:attach_thread_menu_open?, false)
           |> assign(:epic_picker_open?, false)
           |> assign(:epic_picker_query, "")
+          |> assign(:header_popover, nil)
           |> assign(
             :unassigned_threads,
             if(view_mode == :epic, do: Epics.list_unassigned_threads(workspace.id), else: [])
@@ -810,7 +812,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           side="left"
         />
 
-        <main class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
+        <main class="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
           <%= cond do %>
             <% @view_mode == :activity -> %>
               <Components.activity_view
@@ -924,6 +926,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 model_catalog={@model_catalog}
               />
             <% true -> %>
+              <% shared_linked? = @active_workspace.sync_mode == "linked" and not is_nil(@cloud_account) %>
+              <% shared_people =
+                if shared_linked?,
+                  do: viewing_teammates(@shared_presence, @active_thread, @cloud_account),
+                  else: [] %>
               <%= cond do %>
                 <% Helpers.research_thread?(@active_thread) -> %>
                   <ThreadTypeComponents.research_header
@@ -933,11 +940,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                     spec_files={@spec_files}
                     sidebar_mode={@sidebar_mode}
                     sidebar_file={@sidebar_file}
+                    planner_active?={@planner_active?}
                     primary_cta={@primary_cta}
                     epics={@epics}
                     epic_picker_open?={@epic_picker_open?}
                     epic_picker_query={@epic_picker_query}
                     lineage_chain={@lineage_chain}
+                    header_popover={@header_popover}
+                    shared_linked?={shared_linked?}
+                    shared_people={shared_people}
+                    shared_status={@shared_status}
+                    shared_queued={@shared_queued}
+                    shared_policy={@active_workspace.org_policy || %{}}
                   />
                 <% Helpers.design_thread?(@active_thread) -> %>
                   <ThreadTypeComponents.design_header
@@ -954,11 +968,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                     editing_design_path?={@editing_design_path?}
                     sidebar_mode={@sidebar_mode}
                     sidebar_file={@sidebar_file}
+                    planner_active?={@planner_active?}
                     primary_cta={@primary_cta}
                     epics={@epics}
                     epic_picker_open?={@epic_picker_open?}
                     epic_picker_query={@epic_picker_query}
                     lineage_chain={@lineage_chain}
+                    header_popover={@header_popover}
+                    shared_linked?={shared_linked?}
+                    shared_people={shared_people}
+                    shared_status={@shared_status}
+                    shared_queued={@shared_queued}
+                    shared_policy={@active_workspace.org_policy || %{}}
                   />
                 <% true -> %>
                   <Components.thread_header
@@ -967,6 +988,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                     source_thread={@source_thread}
                     spawned_threads={@spawned_threads}
                     latest_run={@latest_run}
+                    latest_verification={@latest_verification}
                     checkout_info={@checkout_info}
                     spec_files={@spec_files}
                     spec_ready?={@spec_ready?}
@@ -974,12 +996,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                     run_active?={@run_active?}
                     sidebar_mode={@sidebar_mode}
                     sidebar_file={@sidebar_file}
+                    sidebar_run_id={@sidebar_run_id}
                     diff_data={@diff_data}
                     model_catalog={@model_catalog}
                     epics={@epics}
                     epic_picker_open?={@epic_picker_open?}
                     epic_picker_query={@epic_picker_query}
                     lineage_chain={@lineage_chain}
+                    header_popover={@header_popover}
+                    shared_linked?={shared_linked?}
+                    shared_people={shared_people}
+                    shared_status={@shared_status}
+                    shared_queued={@shared_queued}
+                    shared_policy={@active_workspace.org_policy || %{}}
                   />
               <% end %>
 
@@ -1005,13 +1034,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                   !@design_stage && "contents",
                   @design_readiness && @design_stage && "studio-covered"
                 ]}>
-                  <SharedComponents.workspace_status
-                    :if={@active_workspace.sync_mode == "linked" and @cloud_account}
-                    people={viewing_teammates(@shared_presence, @active_thread, @cloud_account)}
-                    status={@shared_status}
-                    queued={@shared_queued}
-                    policy={@active_workspace.org_policy}
-                  />
                   <SharedComponents.attachments
                     :if={
                       (@active_workspace.sync_mode == "linked" and @cloud_account) &&
@@ -2239,7 +2261,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   def handle_event("studio_" <> action, params, socket),
-    do: {:noreply, DesignStudio.event(action, params, socket)}
+    do: {:noreply, socket |> assign(:header_popover, nil) |> then(&DesignStudio.event(action, params, &1))}
 
   def handle_event("design_suggest", params, socket),
     do: {:noreply, DesignStudio.event("suggest", params, socket)}
@@ -2305,6 +2327,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
     {:noreply,
      socket
+     |> assign(:header_popover, nil)
      |> assign(:editing_design_path?, !socket.assigns.editing_design_path?)
      |> assign(:design_path_input, (thread && thread.design_package_path) || "")}
   end
@@ -2376,6 +2399,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
       socket =
         socket
+        |> assign(:header_popover, nil)
         |> reset_model_control()
         |> reset_handoff_modal()
         |> assign(:handoff_modal_open, true)
@@ -3270,6 +3294,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
       {:noreply,
        socket
+       |> assign(:header_popover, nil)
        |> assign(:threads, threads)
        |> assign(:archived_threads, archived_threads)
        |> assign(:active_thread, active)
@@ -3298,6 +3323,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
       {:noreply,
        socket
+       |> assign(:header_popover, nil)
        |> assign(:threads, threads)
        |> assign(:archived_threads, archived_threads)
        |> assign(:active_thread, active)
@@ -3850,9 +3876,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
     if workspace_writable?(thread) do
       _ = Compaction.compact(thread, workspace: socket.assigns.active_workspace)
-      {:noreply, assign(socket, :thread_compaction, Compaction.get_for_thread(thread.id))}
+
+      {:noreply,
+       socket
+       |> assign(:header_popover, nil)
+       |> assign(:thread_compaction, Compaction.get_for_thread(thread.id))
+       |> put_flash(:info, "Compacted thread context")}
     else
-      {:noreply, read_only_notice(socket)}
+      {:noreply, socket |> assign(:header_popover, nil) |> read_only_notice()}
     end
   end
 
@@ -4253,6 +4284,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   # --- Open Pull Request Events ---
 
   def handle_event("sync_pr_status", _params, socket) do
+    socket = assign(socket, :header_popover, nil)
     thread = socket.assigns.active_thread
 
     cond do
@@ -4954,11 +4986,42 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     end
   end
 
+  def handle_event("toggle_header_popover", %{"name" => name}, socket) do
+    target =
+      case name do
+        "checkout" -> :checkout
+        "handoff" -> :handoff
+        "more" -> :more
+        "lineage" -> :lineage
+        _ -> nil
+      end
+
+    next = if socket.assigns.header_popover == target, do: nil, else: target
+
+    {:noreply,
+     socket
+     |> assign(:header_popover, next)
+     |> assign(:epic_picker_open?, false)
+     |> assign(:epic_picker_query, "")}
+  end
+
+  def handle_event("close_header_popover", _params, socket) do
+    {:noreply, assign(socket, :header_popover, nil)}
+  end
+
+  def handle_event("copy_checkout_path", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:header_popover, nil)
+     |> put_flash(:info, "Copied checkout path to clipboard")}
+  end
+
   def handle_event("toggle_epic_picker", _params, socket) do
     open? = not socket.assigns.epic_picker_open?
 
     socket =
       socket
+      |> assign(:header_popover, nil)
       |> assign(:epic_picker_open?, open?)
       |> assign(:epic_picker_query, "")
 
@@ -5054,6 +5117,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
       {:noreply,
        socket
+       |> assign(:header_popover, nil)
        |> reset_model_control()
        |> assign(:spawn_epic_modal_open, true)
        |> assign(:spawn_epic_form, form)

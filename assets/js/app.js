@@ -150,12 +150,25 @@ const MessageScroller = {
         if (document.getElementById("thread-type-filter-bar") || document.getElementById("rail-profile-popover")) {
           this.pushEvent("close_sidebar_popovers", {})
         }
+        if (document.querySelector("[data-header-popover-panel]")) {
+          this.pushEvent("close_header_popover", {})
+        }
+      }
+    }
+    this.onCopyClick = event => {
+      const btn = event.target && event.target.closest ? event.target.closest("[data-copy-text]") : null
+      if (!btn) return
+      const text = btn.getAttribute("data-copy-text")
+      if (text && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).catch(() => {})
       }
     }
     window.addEventListener("keydown", this.onGlobalKeydown)
+    window.addEventListener("click", this.onCopyClick)
   },
   destroyed() {
     if (this.onGlobalKeydown) window.removeEventListener("keydown", this.onGlobalKeydown)
+    if (this.onCopyClick) window.removeEventListener("click", this.onCopyClick)
   },
   scrollToMessage(id) {
     if (!id) return
