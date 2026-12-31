@@ -124,9 +124,11 @@ defmodule FactoryHarnessUi.Sync.Link do
       Repo.all(
         from t in Thread,
           where: t.workspace_id == ^workspace.id,
-          select: t.repo_path,
+          select: {t.thread_type, t.repo_path},
           distinct: true
       )
+
+    repo_paths = for {type, path} <- paths, type != "general", do: path
 
     has_epics =
       Repo.exists?(from e in FactoryHarnessUi.Epics.Epic, where: e.workspace_id == ^workspace.id)
@@ -135,7 +137,7 @@ defmodule FactoryHarnessUi.Sync.Link do
       role == "viewer" and (paths != [] or has_epics) ->
         {:error, :viewer_requires_empty_workspace}
 
-      paths -- Map.values(bindings) != [] ->
+      Enum.uniq(repo_paths) -- Map.values(bindings) != [] ->
         {:error, :unbound_local_threads}
 
       true ->

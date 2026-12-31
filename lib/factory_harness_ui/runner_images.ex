@@ -1,10 +1,12 @@
 defmodule FactoryHarnessUi.RunnerImages do
   @moduledoc "Builds and uploads an OCI image through a PathGuided upload grant."
 
-  alias FactoryHarnessUi.{CloudAuth, SpecFiles}
+  alias FactoryHarnessUi.{CloudAuth, SpecFiles, WorkspaceDocs}
   alias FactoryHarnessUi.Sync.Id
+  alias FactoryHarnessUi.Workspaces.Workspace
 
   @chunk_bytes 256 * 1024
+  @log_limit 64 * 1024
   @build_timeout 10 * 60 * 1000
   @upload_timeout 15 * 60 * 1000
 
@@ -18,6 +20,91 @@ defmodule FactoryHarnessUi.RunnerImages do
       _ -> {:error, :invalid_registry_response}
     end
   end
+
+  @doc """
+  Builds and uploads a workspace-level `Containerfile` (stored under
+  `WorkspaceDocs.containerfile_path/1`) using an isolated empty scratch build
+  context so no individual repo source is baked into the runner image.
+  """
+  def publish_workspace(org_id, %Workspace{} = workspace, opts \\ []) do
+    configured = Keyword.get(opts, :podman, System.find_executable("podman"))
+    recipe = WorkspaceDocs.containerfile_path(workspace, opts)
+
+    with {:ok, access} <- access(org_id),
+         true <- Keyword.get(opts, :user_id, access.user_id) == access.user_id,
+         podman when is_binary(podman) <- configured,
+         true <- File.regular?(recipe) do
+      context_dir = Path.join(WorkspaceDocs.workspace_dir(workspace, opts), "build-context")
+      File.mkdir_p!(context_dir)
+      build_and_upload(org_id, access.user_id, context_dir, recipe, podman, opts)
+    else
+      nil -> {:error, :podman_missing}
+      false -> {:error, :containerfile_missing}
+      error -> error
+    end
+  end
+
+  @doc """
+  Runs a local Podman verification build of the workspace's `Containerfile`,
+  returning `{:ok, %{tag: tag, output: log}}` or `{:error, %{reason: atom, output: log}}`.
+  """
+  def build_workspace_local(%Workspace{} = workspace, opts \\ []) do
+    configured = Keyword.get(opts, :podman, System.find_executable("podman"))
+    recipe = WorkspaceDocs.containerfile_path(workspace, opts)
+    run_with_log = Keyword.get(opts, :run_with_log, &run_podman_with_log/3)
+
+    cond do
+      not is_binary(configured) ->
+        {:error, %{reason: :podman_missing, output: "Podman executable not found on PATH."}}
+
+      not File.regular?(recipe) ->
+        {:error,
+         %{
+           reason: :containerfile_missing,
+           output: "Generate or save a workspace Containerfile first."
+         }}
+
+      true ->
+        with {:ok, content} <- File.read(recipe),
+             true <- content == Keyword.get(opts, :expected, content) do
+          build_snapshot(workspace, content, configured, run_with_log, opts)
+        else
+          _ ->
+            {:error, %{reason: :stale, output: "Containerfile changed. Reload before building."}}
+        end
+    end
+  end
+
+  defp build_snapshot(workspace, content, configured, run_with_log, opts) do
+    directory = Path.join(WorkspaceDocs.workspace_dir(workspace, opts), Id.generate())
+    context_dir = Path.join(directory, "context")
+    recipe = Path.join(directory, "Containerfile")
+    tag = "localhost/pal-workspace-#{workspace.id}:latest"
+
+    try do
+      File.mkdir_p!(context_dir)
+      File.write!(recipe, content)
+
+      case run_with_log.(
+             configured,
+             ["build", "--file", recipe, "--tag", tag, "--", context_dir],
+             @build_timeout
+           ) do
+        {:ok, log} ->
+          {:ok, %{tag: tag, output: String.replace_invalid(log_tail(log))}}
+
+        {:error, reason, log} ->
+          {:error, %{reason: reason, output: String.replace_invalid(log_tail(log))}}
+      end
+    after
+      File.rm_rf(directory)
+    end
+  end
+
+  defp log_tail(log) when byte_size(log) > @log_limit,
+    do: :binary.copy(binary_part(log, byte_size(log) - @log_limit, @log_limit))
+
+  defp log_tail(log), do: log
 
   def publish(org_id, repo, opts \\ []) do
     configured = Keyword.get(opts, :podman, System.find_executable("podman"))
@@ -259,6 +346,37 @@ defmodule FactoryHarnessUi.RunnerImages do
       {:ok, {{_, status, _}, _, _}} when status in [200, 201, 204, 412] -> :ok
       {:ok, _} -> {:error, :upload_unavailable}
       {:error, _} -> {:error, :offline}
+    end
+  end
+
+  defp run_podman_with_log(executable, args, timeout) do
+    port =
+      Port.open({:spawn_executable, executable}, [
+        :binary,
+        :exit_status,
+        :stderr_to_stdout,
+        {:args, args}
+      ])
+
+    await_exit_log(port, System.monotonic_time(:millisecond) + timeout, "")
+  rescue
+    _ in [ArgumentError, ErlangError] -> {:error, :podman_failed, "Could not launch podman."}
+  end
+
+  defp await_exit_log(port, deadline, log) do
+    receive do
+      {^port, {:data, data}} ->
+        await_exit_log(port, deadline, log_tail(log <> data))
+
+      {^port, {:exit_status, 0}} ->
+        {:ok, log}
+
+      {^port, {:exit_status, _}} ->
+        {:error, :build_failed, log}
+    after
+      max(0, deadline - System.monotonic_time(:millisecond)) ->
+        Port.close(port)
+        {:error, :timeout, log}
     end
   end
 

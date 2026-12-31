@@ -3,7 +3,7 @@ defmodule FactoryHarnessUi.Threads.Thread do
   import Ecto.Changeset
 
   @statuses ~w(draft planning working waiting_decision review blocked pr_open merged closed)
-  @thread_types ~w(spec research design)
+  @thread_types ~w(spec research design general)
 
   schema "threads" do
     field :sync_id, :string, autogenerate: {FactoryHarnessUi.Sync.Id, :generate, []}
@@ -12,6 +12,7 @@ defmodule FactoryHarnessUi.Threads.Thread do
     field :slug, :string
     field :title, :string
     field :thread_type, :string, default: "spec"
+    field :pinned, :boolean, default: false
     field :repo_path, :string
     field :spec_dir, :string
     field :design_package_path, :string
@@ -51,6 +52,7 @@ defmodule FactoryHarnessUi.Threads.Thread do
       :slug,
       :title,
       :thread_type,
+      :pinned,
       :repo_path,
       :spec_dir,
       :source_thread_id,
@@ -75,13 +77,13 @@ defmodule FactoryHarnessUi.Threads.Thread do
       :slug,
       :title,
       :thread_type,
-      :repo_path,
       :spec_dir,
       :planner,
       :builder,
       :reviewer,
       :status
     ])
+    |> validate_repo_path_unless_general()
     |> validate_inclusion(:status, @statuses)
     |> validate_inclusion(:thread_type, @thread_types)
     |> validate_format(:slug, ~r/^[a-z0-9][a-z0-9-]*$/,
@@ -127,6 +129,16 @@ defmodule FactoryHarnessUi.Threads.Thread do
 
       _ ->
         changeset
+    end
+  end
+
+  defp validate_repo_path_unless_general(changeset) do
+    if get_field(changeset, :thread_type) == "general" do
+      if is_nil(get_field(changeset, :repo_path)),
+        do: put_change(changeset, :repo_path, ""),
+        else: changeset
+    else
+      validate_required(changeset, [:repo_path])
     end
   end
 

@@ -337,14 +337,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Helpers do
     end
   end
 
-  def repo_basename(nil), do: "repo"
-  def repo_basename(""), do: "repo"
+  def repo_basename(nil), do: "All repos"
+  def repo_basename(""), do: "All repos"
 
   def repo_basename(path) when is_binary(path) do
     path |> String.trim_trailing("/") |> Path.basename()
   end
 
-  def thread_type(%Thread{thread_type: type}) when type in ["spec", "research", "design"],
+  def thread_type(%Thread{thread_type: type}) when type in ["spec", "research", "design", "general"],
     do: type
 
   def thread_type(_), do: "spec"
@@ -352,12 +352,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Helpers do
   def spec_thread?(thread), do: thread_type(thread) == "spec"
   def research_thread?(thread), do: thread_type(thread) == "research"
   def design_thread?(thread), do: thread_type(thread) == "design"
+  def general_thread?(thread), do: thread_type(thread) == "general"
 
   def thread_type_label("research"), do: "Research"
   def thread_type_label("design"), do: "Design"
+  def thread_type_label("general"), do: "General"
   def thread_type_label(_), do: "Spec"
 
-  def needs_attention?(%Thread{thread_type: type}) when type in ["research", "design"], do: false
+  def needs_attention?(%Thread{thread_type: type}) when type in ["research", "design", "general"], do: false
 
   def needs_attention?(%Thread{status: status}) do
     status in ["waiting_decision", "review", "blocked"]

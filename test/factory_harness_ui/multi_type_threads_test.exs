@@ -36,7 +36,7 @@ defmodule FactoryHarnessUi.MultiTypeThreadsTest do
   describe "Thread schema, migration, and query helpers" do
     test "defaults thread_type to spec, validates allowed types, and supports source_thread_id and design_package_path",
          %{workspace: workspace, repo_dir: repo_dir} do
-      assert Thread.thread_types() == ["spec", "research", "design"]
+      assert Thread.thread_types() == ["spec", "research", "design", "general"]
 
       {:ok, spec_thread} =
         Threads.create_thread(workspace, %{title: "Auth refresh", repo_path: repo_dir})
