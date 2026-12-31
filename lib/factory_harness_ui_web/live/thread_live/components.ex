@@ -3918,7 +3918,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             <span class="truncate">
               Routes to
               <b class="font-semibold text-ink">
-                {if @composer_mode == :plan, do: "Planner", else: "Build"}
+                {if @composer_mode == :plan, do: "Chat or Planner", else: "Build"}
               </b>
               <span class="text-muted">
                 {if @composer_mode == :plan,

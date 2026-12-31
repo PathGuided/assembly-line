@@ -1080,10 +1080,7 @@ defmodule FactoryHarnessUi.Threads do
       if current.deleted_at && Map.has_key?(attrs, :body) do
         {:error, :message_deleted}
       else
-        with {:ok, updated} <- update_message(current, attrs) do
-          _ = FactoryHarnessUi.Threads.Compaction.mark_stale_if_affected(updated.thread_id, updated.id)
-          {:ok, updated}
-        end
+        update_message(current, attrs)
       end
     else
       _ -> {:error, :forbidden}

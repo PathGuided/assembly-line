@@ -22,7 +22,10 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
   """
   def run_turn(%Thread{} = thread, prompt, opts \\ []) when is_binary(prompt) do
     workspace = Keyword.get(opts, :workspace) || Workspaces.get_workspace!(thread.workspace_id)
-    directives = Keyword.get(opts, :directives) || Toolbox.parse_composer_directives(prompt, %{}, workspace)
+
+    directives =
+      Keyword.get(opts, :directives) || Toolbox.parse_composer_directives(prompt, %{}, workspace)
+
     summoned_alias = Keyword.get(opts, :summoned_alias)
 
     target_model =
@@ -42,7 +45,15 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
         []
       end
 
-    case run_tool_loop(target_model, messages, tools, %{workspace: workspace, thread: thread}, opts, 0, []) do
+    case run_tool_loop(
+           target_model,
+           messages,
+           tools,
+           %{workspace: workspace, thread: thread},
+           opts,
+           0,
+           []
+         ) do
       {:ok, %{content: content, model: used_model, tools_used: tools_used}} ->
         recalled_sources =
           Enum.map(context.recalled_messages, & &1.source) ++
@@ -69,20 +80,20 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
               else: m
           end)
 
-        {:ok, message} =
-          Threads.create_message(thread, %{
-            role: "planner",
-            author: author,
-            kind: "chat",
-            body: content,
-            metadata: metadata
-          })
+        with {:ok, message} <-
+               Threads.create_message(thread, %{
+                 role: "planner",
+                 author: author,
+                 kind: "chat",
+                 body: content,
+                 metadata: metadata
+               }) do
+          if Keyword.get(opts, :auto_compact, true) and Compaction.needs_compaction?(thread.id) do
+            Task.start(fn -> _ = Compaction.compact(thread, workspace: workspace) end)
+          end
 
-        if Keyword.get(opts, :auto_compact, true) and Compaction.needs_compaction?(thread.id) do
-          Task.start(fn -> _ = Compaction.compact(thread, workspace: workspace) end)
+          {:ok, message}
         end
-
-        {:ok, message}
 
       {:error, reason} ->
         {:error, reason}
@@ -92,13 +103,19 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
   defp run_tool_loop(model, messages, tools, ctx, opts, round, tools_used) do
     call_opts =
       opts
+      |> Keyword.put_new(:reasoning, ctx.thread.conversation_reasoning)
       |> Keyword.put(:messages, messages)
       |> Keyword.put(:tools, if(round < @max_tool_rounds, do: tools, else: []))
       |> Keyword.put_new(:session_id, "ses_#{ctx.thread.sync_id}")
       |> Keyword.put_new(:max_tokens, 1_600)
 
-    case UtilityModel.complete_message(model, "", "", call_opts) do
-      {:ok, %{tool_calls: calls, model: used_model} = msg}
+    case UtilityModel.complete_message(
+           ctx.workspace,
+           "",
+           "",
+           Keyword.put(call_opts, :model, model)
+         ) do
+      {:ok, %{tool_calls: calls} = msg}
       when is_list(calls) and calls != [] and round < @max_tool_rounds ->
         assistant_msg = %{
           "role" => "assistant",
@@ -128,7 +145,7 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
           end)
 
         run_tool_loop(
-          used_model,
+          model,
           messages ++ [assistant_msg | tool_messages],
           tools,
           ctx,
@@ -172,8 +189,12 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
 
     skill_section =
       case directives.skill_directives do
-        [] -> ""
-        list -> "Requested skills/tools: " <> Enum.map_join(list, ", ", &"/#{&1.id} (#{&1.description})")
+        [] ->
+          ""
+
+        list ->
+          "Requested skills/tools: " <>
+            Enum.map_join(list, ", ", &"/#{&1.id} (#{&1.description})")
       end
 
     summary_section =
@@ -199,7 +220,13 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
           ""
 
         list ->
-          blocks = Enum.map_join(list, "\n\n", &"### Referenced Channel ##{&1.slug} (#{&1.title})\n#{&1.summary}")
+          blocks =
+            Enum.map_join(
+              list,
+              "\n\n",
+              &"### Referenced Channel ##{&1.slug} (#{&1.title})\n#{&1.summary}"
+            )
+
           "## Referenced Channels\n" <> blocks
       end
 
@@ -229,8 +256,12 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
     # Avoid duplicating the latest prompt if it was already persisted as the last recent message
     already_last? =
       case List.last(history) do
-        %{"role" => "user", "content" => c} -> String.starts_with?(c, String.trim(prompt))
-        _ -> false
+        %{"role" => "user", "content" => c} ->
+          c == String.trim(prompt) or
+            String.starts_with?(c, String.trim(prompt) <> "\n[Attachment ")
+
+        _ ->
+          false
       end
 
     tail = if already_last?, do: [], else: [%{"role" => "user", "content" => prompt}]

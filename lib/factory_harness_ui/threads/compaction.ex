@@ -57,8 +57,13 @@ defmodule FactoryHarnessUi.Threads.Compaction do
   def mark_stale_if_affected(thread_id, message_id)
       when is_integer(thread_id) and is_integer(message_id) do
     case get_for_thread(thread_id) do
-      %__MODULE__{compacted_through_message_id: cutoff} = comp when message_id <= cutoff ->
-        comp |> changeset(%{stale: true}) |> Repo.update()
+      %__MODULE__{compacted_through_message_id: cutoff} = comp ->
+        # A late sync insert can be older than its local SQLite id suggests.
+        if message_id <= cutoff or before_cutoff?(message_id, cutoff) do
+          comp |> changeset(%{stale: true}) |> Repo.update()
+        else
+          {:ok, :unchanged}
+        end
 
       _ ->
         {:ok, :unchanged}
@@ -67,9 +72,20 @@ defmodule FactoryHarnessUi.Threads.Compaction do
 
   def mark_stale_if_affected(_, _), do: {:ok, :unchanged}
 
+  defp before_cutoff?(id, cutoff) do
+    Repo.exists?(
+      from m in Message,
+        join: last in Message,
+        on: last.id == ^cutoff,
+        where: m.id == ^id and m.inserted_at < last.inserted_at
+    )
+  end
+
   @doc "Checks whether a thread's uncompacted message backlog should be compacted."
   def needs_compaction?(thread_id, opts \\ []) when is_integer(thread_id) do
-    threshold_msgs = Keyword.get(opts, :threshold_messages, @default_compaction_threshold_messages)
+    threshold_msgs =
+      Keyword.get(opts, :threshold_messages, @default_compaction_threshold_messages)
+
     threshold_tokens = Keyword.get(opts, :threshold_tokens, @default_compaction_threshold_tokens)
     comp = get_for_thread(thread_id)
     cutoff = if comp, do: comp.compacted_through_message_id, else: 0
@@ -79,7 +95,9 @@ defmodule FactoryHarnessUi.Threads.Compaction do
       |> Enum.filter(&(&1.id > cutoff))
 
     tokens = estimate_tokens(uncompacted)
-    (comp != nil and comp.stale == true) or length(uncompacted) >= threshold_msgs or tokens >= threshold_tokens
+
+    (comp != nil and comp.stale == true) or length(uncompacted) >= threshold_msgs or
+      tokens >= threshold_tokens
   end
 
   @doc """
@@ -89,6 +107,7 @@ defmodule FactoryHarnessUi.Threads.Compaction do
   """
   def compact(%Thread{} = thread, opts \\ []) do
     recent_window = Keyword.get(opts, :recent_window, @default_recent_window)
+    previous = get_for_thread(thread.id)
     messages = active_chat_messages(thread.id)
 
     if length(messages) <= recent_window do
@@ -98,8 +117,22 @@ defmodule FactoryHarnessUi.Threads.Compaction do
       last_msg = List.last(to_compact)
       attachments_by_msg = ChatAttachments.grouped_by_message(thread.id)
 
+      {summary, pending} =
+        case previous do
+          %{stale: false, compacted_message_count: count, compacted_through_message_id: cutoff}
+          when count <= length(to_compact) ->
+            if Enum.at(to_compact, count - 1).id == cutoff do
+              {previous.summary_markdown, Enum.drop(to_compact, count)}
+            else
+              {"", to_compact}
+            end
+
+          _ ->
+            {"", to_compact}
+        end
+
       transcript =
-        Enum.map_join(to_compact, "\n\n", fn msg ->
+        Enum.map_join(pending, "\n\n", fn msg ->
           att_notes =
             attachments_by_msg
             |> Map.get(msg.id, [])
@@ -121,21 +154,27 @@ defmodule FactoryHarnessUi.Threads.Compaction do
         end)
 
       workspace = Keyword.get(opts, :workspace) || Workspaces.get_workspace(thread.workspace_id)
-      model = Keyword.get(opts, :model) || Workspaces.effective_conversation_model(workspace)
+
+      model =
+        Keyword.get(opts, :model) || thread.conversation_model ||
+          Workspaces.effective_conversation_model(workspace)
+
+      call_opts =
+        opts
+        |> Keyword.put(:model, model)
+        |> Keyword.put_new(:reasoning, thread.conversation_reasoning)
+        |> Keyword.put_new(:max_tokens, 900)
 
       {summary, used_model} =
-        case UtilityModel.complete(
-               model,
-               compaction_system_prompt(),
-               "Thread: ##{thread.slug} (#{thread.title})\n\n" <> String.slice(transcript, 0, 28_000),
-               Keyword.put_new(opts, :max_tokens, 900)
-             ) do
-          {:ok, %{content: content, model: m}} ->
-            {content, m}
-
-          {:error, _} ->
-            {deterministic_summary(thread, to_compact), "deterministic"}
-        end
+        roll_summary(
+          thread,
+          workspace,
+          transcript,
+          summary,
+          previous && previous.model_used,
+          call_opts,
+          to_compact
+        )
 
       attrs = %{
         thread_id: thread.id,
@@ -147,10 +186,40 @@ defmodule FactoryHarnessUi.Threads.Compaction do
         model_used: used_model
       }
 
-      case get_for_thread(thread.id) do
-        nil -> %__MODULE__{} |> changeset(attrs) |> Repo.insert()
-        existing -> existing |> changeset(attrs) |> Repo.update()
-      end
+      # Model work runs outside the write transaction. Discard it if a comment
+      # was changed or a competing compaction committed while it was running.
+      result =
+        Repo.transact(
+          fn ->
+            if get_for_thread(thread.id) == previous and
+                 Enum.take(active_chat_messages(thread.id), length(to_compact)) == to_compact do
+              (previous || %__MODULE__{}) |> changeset(attrs) |> Repo.insert_or_update()
+            else
+              {:error, :history_changed}
+            end
+          end,
+          mode: :immediate
+        )
+
+      if match?({:ok, _}, result), do: Threads.broadcast_thread_updated(thread)
+      result
+    end
+  end
+
+  defp roll_summary(_, _, "", summary, used_model, _, _), do: {summary, used_model}
+
+  defp roll_summary(thread, workspace, transcript, summary, _, opts, messages) do
+    {chunk, rest} = String.split_at(transcript, 28_000)
+
+    prompt =
+      "Thread: ##{thread.slug} (#{thread.title})\n\nPrevious summary:\n#{summary}\n\nAdditional history:\n#{chunk}"
+
+    case UtilityModel.complete(workspace, compaction_system_prompt(), prompt, opts) do
+      {:ok, %{content: content, model: model}} ->
+        roll_summary(thread, workspace, rest, content, model, opts, messages)
+
+      {:error, _} ->
+        {deterministic_summary(thread, messages), "deterministic"}
     end
   end
 
@@ -176,7 +245,12 @@ defmodule FactoryHarnessUi.Threads.Compaction do
 
     %{
       compaction: comp,
-      summary_markdown: comp && comp.summary_markdown,
+      summary_markdown:
+        case comp do
+          %{stale: true} -> deterministic_summary(thread, older_messages)
+          %{summary_markdown: md} -> md
+          nil -> nil
+        end,
       recalled_messages: recalled_older,
       referenced_threads: referenced_threads,
       recent_messages:
@@ -237,14 +311,17 @@ defmodule FactoryHarnessUi.Threads.Compaction do
       case Search.query(thread.workspace_id, prompt, "threads") do
         {:ok, %{results: results}} ->
           results
-          |> Enum.filter(&((&1[:thread_id] || &1["thread_id"]) == thread.id))
+          |> Enum.filter(fn r ->
+            r.thread_id == thread.id and Enum.any?(older_messages, &(&1.id == r.message_id))
+          end)
           |> Enum.take(limit)
           |> Enum.map(fn r ->
             %{
               source: "search:##{thread.slug}",
-              message_id: nil,
+              message_id: r.message_id,
               author: "Search",
-              excerpt: to_string(r[:excerpt] || r[:snippet] || "")
+              excerpt:
+                Enum.find(older_messages, &(&1.id == r.message_id)).body |> String.slice(0, 360)
             }
           end)
 
@@ -262,17 +339,26 @@ defmodule FactoryHarnessUi.Threads.Compaction do
         %Thread{} = ref_thread ->
           summary =
             case get_for_thread(ref_thread.id) do
-              %__MODULE__{summary_markdown: md} when is_binary(md) and md != "" ->
+              %__MODULE__{stale: false, summary_markdown: md} when is_binary(md) and md != "" ->
                 md
 
               _ ->
                 ref_thread.id
                 |> active_chat_messages()
                 |> Enum.take(-4)
-                |> Enum.map_join("\n", fn m -> "- #{m.author}: #{String.slice(String.trim(m.body || ""), 0, 220)}" end)
+                |> Enum.map_join("\n", fn m ->
+                  "- #{m.author}: #{String.slice(String.trim(m.body || ""), 0, 220)}"
+                end)
             end
 
-          [%{thread_id: ref_thread.id, slug: ref_thread.slug, title: ref_thread.title, summary: summary}]
+          [
+            %{
+              thread_id: ref_thread.id,
+              slug: ref_thread.slug,
+              title: ref_thread.title,
+              summary: summary
+            }
+          ]
 
         _ ->
           []
@@ -293,6 +379,7 @@ defmodule FactoryHarnessUi.Threads.Compaction do
 
   defp compaction_system_prompt do
     """
+    Merge the previous summary and additional history into a single updated summary.
     Summarize the earlier turns of this software engineering chat thread into concise, structured Markdown.
     Preserve:
     - Concrete architectural decisions, requirements, and open questions

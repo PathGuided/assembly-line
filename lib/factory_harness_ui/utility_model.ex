@@ -91,6 +91,8 @@ defmodule FactoryHarnessUi.UtilityModel do
       request_completion(route, reasoning, system_prompt, user_prompt, Keyword.put(opts, :raw_message, true))
     end
   end
+
+  @doc "The provider that would receive an explicit utility request."
   def provider_for(model) do
     case resolve_route(model, []) do
       {:ok, route} -> route.provider
@@ -105,7 +107,15 @@ defmodule FactoryHarnessUi.UtilityModel do
 
   def supported_model?(_), do: false
 
-  defp request_completion(route, reasoning, system_prompt, user_prompt, opts) do
+  def configured?(model, opts) do
+    with {:ok, route} <- resolve_route(model, opts) do
+      match?({:ok, _, _}, lookup_key(route.provider, opts))
+    else
+      _ -> false
+    end
+  end
+
+  defp lookup_key(provider, opts) do
     cred_opts = Keyword.take(opts, @credential_opt_keys)
 
     cred_opts =
@@ -118,7 +128,11 @@ defmodule FactoryHarnessUi.UtilityModel do
         cred_opts
       end
 
-    case Credentials.get_key(route.provider, cred_opts) do
+    Credentials.get_key(provider, cred_opts)
+  end
+
+  defp request_completion(route, reasoning, system_prompt, user_prompt, opts) do
+    case lookup_key(route.provider, opts) do
       :error ->
         {:error, {:missing_api_key, route.provider}}
 

@@ -4,8 +4,9 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
   determines whether the AI should:
   - `:summon_model` — run a one-off opinion from an explicitly tagged `@model`
   - `:invoke_skill` — dispatch an explicitly tagged `/skill`
-  - `:propose_action` — render an in-channel interactive card / pre-populated modal (Create Spec / Design / Epic / Todo / Containerfile)
+  - `:propose_action` — render an in-channel interactive card / pre-populated modal (Create Spec / Design / Epic)
   - `:stay_quiet` — remain silent for standalone comments or human-to-human discussion (recoverable via 1-click "Ask AI to reply")
+  - `:plan` — continue a planning task or preserve the planner when no Decision model is configured
   - `:reply` — answer with the thread's Conversation model
   """
 
@@ -16,11 +17,11 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
   You are the fast Decision Router for PathGuided Assembly Line, a Slack-like developer workspace.
   Classify the user's latest message into strict JSON with NO markdown fences:
   {
-    "disposition": "reply" | "stay_quiet" | "propose_action",
+    "disposition": "reply" | "plan" | "stay_quiet" | "propose_action",
     "confidence": 0.0-1.0,
     "reason": "short explanation",
     "action": null | {
-      "kind": "create_spec" | "create_design" | "create_epic" | "edit_todo" | "edit_containerfile",
+      "kind": "create_spec" | "create_design" | "create_epic",
       "title": "concise title",
       "repo_alias": "optional repo basename or null",
       "summary": "1-3 sentence seed description"
@@ -28,8 +29,9 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
   }
 
   Rules:
-  - Choose "propose_action" when the user asks to create/start a spec, design, or epic (e.g. "create a spec about...", "make a design for...", "let's start an epic for..."), or explicitly asks to edit the workspace todo list or Containerfile.
+  - Choose "propose_action" when the user asks to create/start a spec, design, or epic (e.g. "create a spec about...", "make a design for...", "let's start an epic for...").
   - Choose "stay_quiet" ONLY when the message is clearly addressed to another human teammate (e.g., "@alex can you review?", "fyi I pushed a fix", "brb") or is a pure side comment not expecting an AI answer.
+  - Choose "plan" for explicit requests to run the planner, revise the current spec, perform research or change a design.
   - Choose "reply" whenever the user asks a question, requests analysis, gives feedback to the AI, or is unclear.
   """
 
@@ -58,13 +60,23 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
       heavy_skill = Enum.find(directives.skill_directives, &(&1.tier == :heavy_skill)) ->
         {:invoke_skill, %{skill: heavy_skill, directives: directives}}
 
+      Keyword.get(opts, :defer_classification, false) ->
+        if UtilityModel.configured?(Workspaces.effective_decision_model(workspace), opts) do
+          :classify
+        else
+          case heuristic_fallback(body, directives, workspace) do
+            {:reply, _} -> {:plan, %{directives: directives}}
+            proposal -> proposal
+          end
+        end
+
       true ->
         classify_with_decision_model(workspace, thread, body, directives, opts)
     end
   end
 
   defp find_proposal_skill(skills) do
-    Enum.find(skills, &(&1.id in ["create-spec", "create-design", "create-epic", "update-todo", "update-containerfile"]))
+    Enum.find(skills, &(&1.id in ["create-spec", "create-design", "create-epic"]))
   end
 
   defp build_skill_proposal(skill, body, directives, workspace) do
@@ -73,8 +85,6 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
         "create-spec" -> "create_spec"
         "create-design" -> "create_design"
         "create-epic" -> "create_epic"
-        "update-todo" -> "edit_todo"
-        "update-containerfile" -> "edit_containerfile"
       end
 
     repo_alias =
@@ -91,7 +101,8 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
 
     %{
       kind: kind,
-      title: if(clean_title == "", do: "New #{String.replace(kind, "create_", "")}", else: clean_title),
+      title:
+        if(clean_title == "", do: "New #{String.replace(kind, "create_", "")}", else: clean_title),
       repo_alias: repo_alias,
       summary: String.trim(body),
       reason: "Triggered via /#{skill.id}",
@@ -107,7 +118,9 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
       |> Threads.list_messages()
       |> Enum.reject(&(&1.deleted_at != nil))
       |> Enum.take(-4)
-      |> Enum.map_join("\n", fn m -> "#{m.author} (#{m.role}): #{String.slice(m.body || "", 0, 200)}" end)
+      |> Enum.map_join("\n", fn m ->
+        "#{m.author} (#{m.role}): #{String.slice(m.body || "", 0, 200)}"
+      end)
 
     user_prompt =
       """
@@ -123,16 +136,21 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
       |> String.trim()
 
     case UtilityModel.complete(
-           decision_model,
+           workspace,
            String.trim(@system_prompt),
            user_prompt,
            opts
+           |> Keyword.put(:model, decision_model)
+           |> Keyword.put_new(:reasoning, nil)
            |> Keyword.put_new(:temperature, 0)
            |> Keyword.put_new(:max_tokens, 350)
            |> Keyword.put_new(:response_format, %{"type" => "json_object"})
          ) do
       {:ok, %{content: content}} ->
         parse_decision_json(content, directives)
+
+      {:error, :workspace_model_policy} = error ->
+        error
 
       {:error, _} ->
         # Offline / missing-key deterministic fallback for obvious create intents or safe reply
@@ -148,17 +166,29 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
       |> String.replace(~r/\s*```\z/, "")
 
     case Jason.decode(cleaned) do
-      {:ok, %{"disposition" => "stay_quiet"} = data} ->
-        {:stay_quiet, %{reason: data["reason"] || "Not addressed to AI", confidence: data["confidence"], directives: directives}}
+      {:ok, %{"disposition" => "plan"}} ->
+        {:plan, %{directives: directives}}
 
-      {:ok, %{"disposition" => "propose_action", "action" => %{"kind" => kind} = action} = data}
-      when kind in ~w(create_spec create_design create_epic edit_todo edit_containerfile) ->
+      {:ok, %{"disposition" => "stay_quiet"} = data} ->
+        {:stay_quiet,
+         %{
+           reason: data["reason"] || "Not addressed to AI",
+           confidence: data["confidence"],
+           directives: directives
+         }}
+
+      {:ok,
+       %{
+         "disposition" => "propose_action",
+         "action" => %{"kind" => kind, "title" => title} = action
+       } = data}
+      when kind in ~w(create_spec create_design create_epic) and is_binary(title) ->
         {:propose_action,
          %{
            kind: kind,
            title: action["title"] || "Untitled",
-           repo_alias: action["repo_alias"],
-           summary: action["summary"] || "",
+           repo_alias: if(is_binary(action["repo_alias"]), do: action["repo_alias"]),
+           summary: if(is_binary(action["summary"]), do: action["summary"], else: ""),
            reason: data["reason"] || "Detected creation intent",
            directives: directives
          }}
@@ -180,13 +210,37 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
 
     cond do
       Regex.match?(~r/\b(create|start|draft|make)\s+(a\s+)?spec\b/, lower) ->
-        {:propose_action, %{kind: "create_spec", title: extract_title(body, "New spec"), repo_alias: repo_alias, summary: body, reason: "Detected spec request", directives: directives}}
+        {:propose_action,
+         %{
+           kind: "create_spec",
+           title: extract_title(body, "New spec"),
+           repo_alias: repo_alias,
+           summary: body,
+           reason: "Detected spec request",
+           directives: directives
+         }}
 
       Regex.match?(~r/\b(create|start|draft|make)\s+(a\s+)?design\b/, lower) ->
-        {:propose_action, %{kind: "create_design", title: extract_title(body, "New design"), repo_alias: repo_alias, summary: body, reason: "Detected design request", directives: directives}}
+        {:propose_action,
+         %{
+           kind: "create_design",
+           title: extract_title(body, "New design"),
+           repo_alias: repo_alias,
+           summary: body,
+           reason: "Detected design request",
+           directives: directives
+         }}
 
       Regex.match?(~r/\b(create|start|draft|make)\s+(an?\s+)?epic\b/, lower) ->
-        {:propose_action, %{kind: "create_epic", title: extract_title(body, "New epic"), repo_alias: repo_alias, summary: body, reason: "Detected epic request", directives: directives}}
+        {:propose_action,
+         %{
+           kind: "create_epic",
+           title: extract_title(body, "New epic"),
+           repo_alias: repo_alias,
+           summary: body,
+           reason: "Detected epic request",
+           directives: directives
+         }}
 
       true ->
         {:reply, %{reason: "fallback_reply", directives: directives}}
