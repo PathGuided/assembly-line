@@ -360,6 +360,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
               MapSet.member?(connected_providers, row.harness_id) ->
                 false
 
+              Map.has_key?(ModelCatalog.registered_providers(catalog), row.harness_id) ->
+                true
+
               row.harness_id in ["opencode_go", "deepseek", "subq"] ->
                 provider_status_missing?(credential_statuses, row.harness_id)
 
@@ -423,7 +426,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     from_catalog =
       catalog
       |> ModelCatalog.registered_providers()
-      |> Enum.filter(fn {_id, entry} -> Map.get(entry, :connected) == true end)
+      |> Enum.filter(fn {_id, entry} -> entry.connected and Map.get(entry, :has_api_key?, true) end)
       |> Enum.map(fn {id, _} -> normalize_provider_id(id) end)
 
     MapSet.new(from_creds ++ from_catalog)
@@ -1582,7 +1585,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                               }
                               class="inline-flex items-center whitespace-nowrap rounded-badge bg-surface px-2 py-0.5 text-[12px] font-medium text-muted"
                             >
-                              Chat / Plan only
+                              {if row.utility_supported?, do: "Chat / Utility only", else: "Unavailable"}
                             </span>
                           <% row.not_installed? -> %>
                             <span class="inline-flex items-center whitespace-nowrap rounded-badge bg-surface px-2 py-0.5 text-[12px] font-medium text-muted">

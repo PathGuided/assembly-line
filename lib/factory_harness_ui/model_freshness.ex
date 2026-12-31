@@ -232,53 +232,19 @@ defmodule FactoryHarnessUi.ModelFreshness do
   end
 
   defp suggest_replacement(key, prov, provider_models) do
-    provider_by_key = Map.new(provider_models, &{&1.key, &1})
-    available_keys = MapSet.new(Map.keys(provider_by_key))
-    clean_models = Enum.reject(provider_models, &excluded_upgrade_candidate?(&1.key, key))
-
-    # 1. Explicit curated upgrade or lineage target available on this provider.
-    curated =
-      case ModelRecommendations.curated_upgrade(key, available_keys) do
-        {:upgrade, target_key} -> Map.get(provider_by_key, target_key)
-        _ -> nil
-      end
-
-    # 2. Same exact model line on this provider.
-    line = model_line(key)
-
-    same_line =
-      if is_nil(curated) and is_binary(line) do
-        clean_models
-        |> Enum.filter(&(&1.key != key and model_line(&1.key) == line))
-        |> sort_newest_first()
-        |> List.first()
-      else
-        nil
-      end
-
-    # 3. Curated fallback replacement for this {provider, tier}.
     tier = Models.tier(key)
+    current = %{key: key, provider: prov, tier: tier}
+    eligible = Enum.reject(provider_models, &excluded_upgrade_candidate?(&1.key, key))
 
-    manifest_fallback =
-      if is_nil(curated) and is_nil(same_line) do
-        case ModelRecommendations.fallback_replacement(prov, tier) do
-          target when is_binary(target) -> Map.get(provider_by_key, target)
-          _ -> nil
-        end
-      else
-        nil
+    # A partial catalog may omit a current release. Never replace a versioned
+    # selection with an older sibling or an unrelated model during Upgrade all.
+    find_recommended_upgrade(current, eligible) ||
+      if elem(semantic_version(key), 0) == [] do
+        fallback = ModelRecommendations.fallback_replacement(prov, tier)
+
+        Enum.find(eligible, &(&1.key == fallback and &1.tier == tier)) ||
+          pick_clean_tier_fallback(eligible, key, tier)
       end
-
-    # 4. Curated starter model on this provider with matching tier, else clean same-tier model.
-    fallback_pool =
-      if clean_models != [],
-        do: clean_models,
-        else: Enum.reject(provider_models, &(variant_suffix(String.downcase(&1.key)) != nil))
-
-    curated ||
-      same_line ||
-      manifest_fallback ||
-      pick_clean_tier_fallback(fallback_pool, key, tier)
   end
 
   defp pick_clean_tier_fallback(clean_models, key, tier) do
@@ -292,9 +258,7 @@ defmodule FactoryHarnessUi.ModelFreshness do
       clean_models
       |> Enum.filter(&(&1.key != key and &1.tier == tier))
       |> sort_newest_first()
-      |> List.first() ||
-      clean_models
-      |> Enum.find(&(&1.key != key))
+      |> List.first()
   end
 
   defp newer_same_line_version(current, provider_models) do
@@ -351,6 +315,7 @@ defmodule FactoryHarnessUi.ModelFreshness do
 
   defp has_token?(key, token) do
     slug = key |> String.split("/") |> List.last() |> to_string() |> String.split(":") |> hd()
+
     # Treat preview/exp/alpha/beta/etc. as modifiers, not when the entire slug is that single word.
     slug != token and Regex.match?(~r/(?:^|[-_.])#{Regex.escape(token)}(?=$|[-_.])/i, slug)
   end

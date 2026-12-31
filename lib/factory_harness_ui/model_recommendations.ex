@@ -115,19 +115,21 @@ defmodule FactoryHarnessUi.ModelRecommendations do
   """
   @spec load_from_state_dir(String.t()) :: manifest()
   def load_from_state_dir(state_dir) when is_binary(state_dir) do
-    base = bundled()
-
-    chosen =
-      case read_and_validate_file(cache_path(state_dir), :remote_cache) do
-        {:ok, cached} ->
-          if newer_or_equal_date?(cached.updated_at, base.updated_at), do: cached, else: base
-
-        {:error, _} ->
-          base
-      end
-
+    chosen = newest_local(state_dir)
     put_current(chosen)
     chosen
+  end
+
+  defp newest_local(state_dir) do
+    base = bundled()
+
+    case read_and_validate_file(cache_path(state_dir), :remote_cache) do
+      {:ok, cached} ->
+        if newer_or_equal_date?(cached.updated_at, base.updated_at), do: cached, else: base
+
+      {:error, _} ->
+        base
+    end
   end
 
   @doc "Installs a validated manifest as `current/0` (useful in tests and after sync)."
@@ -174,14 +176,14 @@ defmodule FactoryHarnessUi.ModelRecommendations do
 
     with {:ok, raw} <- normalize_raw_payload(raw_result),
          {:ok, manifest} <- validate(raw, :remote_cache) do
-      base = bundled()
+      base = newest_local(state_dir)
 
       if newer_or_equal_date?(manifest.updated_at, base.updated_at) do
         persist!(state_dir, raw)
         put_current(manifest)
         {:ok, manifest}
       else
-        # Keep newer bundled manifest active without overwriting with stale remote copy.
+        # Keep the newer local manifest active without overwriting with stale remote copy.
         put_current(base)
         {:ok, base}
       end

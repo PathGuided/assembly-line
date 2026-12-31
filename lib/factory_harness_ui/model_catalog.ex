@@ -543,15 +543,18 @@ defmodule FactoryHarnessUi.ModelCatalog do
       end
 
     case Map.get(results, :registered_providers) do
-      %{} = incoming when map_size(incoming) > 0 ->
+      %{} = incoming ->
         merged =
           Enum.reduce(incoming, %{}, fn {prov_id, entry}, acc ->
-            prev_models = get_in(previous, [prov_id, :models]) || []
+            {refresh_empty?, entry} = Map.pop!(entry, :refresh_empty?)
+            prior = previous[prov_id]
 
             models =
-              if entry.models == [] and prev_models != [],
-                do: prev_models,
-                else: entry.models
+              if refresh_empty? && prior && prior.base_url == entry.base_url && entry.connected do
+                merge_registered_models(prior.models, entry.models)
+              else
+                entry.models
+              end
 
             Map.put(acc, prov_id, %{entry | models: models})
           end)
@@ -646,46 +649,56 @@ defmodule FactoryHarnessUi.ModelCatalog do
           case call_source(injected, %{ctx | harness: "registered_providers"}) do
             {:ok, list} when is_list(list) -> list
             list when is_list(list) -> list
-            _ -> []
+            _ -> :unavailable
           end
 
         offline? and cred_opts == [] ->
-          []
+          :unavailable
 
         true ->
           Credentials.discover_registered_providers(cred_opts)
       end
 
-    providers
-    |> Enum.reject(&(&1.id in ["openrouter", "opencode_go"]))
-    |> Enum.filter(&(&1.connected or &1.static_models != []))
+    if is_list(providers) do
+      fetch_registered_entries(providers, ctx, cred_opts, offline?)
+    else
+      :unavailable
+    end
+  rescue
+    _ -> :unavailable
+  catch
+    _, _ -> :unavailable
+  end
+
+  defp fetch_registered_entries(providers, ctx, cred_opts, offline?) do
+    active =
+      providers
+      |> Enum.reject(&(&1.id in ["openrouter", "opencode_go"]))
+      |> Enum.filter(&(&1.connected or &1.static_models != []))
+
+    active
     |> Task.async_stream(
-      fn prov -> {prov.id, fetch_registered_provider_entry(prov, ctx, cred_opts, offline?)} end,
+      &fetch_registered_provider_entry(&1, ctx, cred_opts, offline?),
       timeout: min(ctx.timeout_ms, 10_000) + 1_000,
       max_concurrency: 6,
       on_timeout: :kill_task
     )
-    |> Enum.reduce(%{}, fn
-      {:ok, {prov_id, entry}}, acc when is_map(entry) ->
-        if entry.models != [], do: Map.put(acc, prov_id, entry), else: acc
-
-      _, acc ->
-        acc
+    |> Stream.zip(active)
+    |> Map.new(fn
+      {{:ok, entry}, prov} -> {prov.id, entry}
+      {{:exit, _}, prov} -> {prov.id, registered_entry(prov, [])}
     end)
-  rescue
-    _ -> %{}
-  catch
-    _, _ -> %{}
   end
 
   defp fetch_registered_provider_entry(prov, ctx, cred_opts, offline?) do
-    static_models = normalize_registered_models(prov.static_models, prov.id, prov.name)
     source = Map.get(ctx.sources, prov.id)
 
     live_models =
       cond do
         source != nil ->
-          case source |> call_source(%{ctx | harness: prov.id}) |> normalize_registered_result(prov.id, prov.name) do
+          case source
+               |> call_source(%{ctx | harness: prov.id})
+               |> normalize_registered_result(prov.id, prov.name) do
             {:ok, list} -> list
             _ -> []
           end
@@ -697,7 +710,11 @@ defmodule FactoryHarnessUi.ModelCatalog do
           fetch_live_registered_models(prov, cred_opts, min(ctx.timeout_ms, 8_000))
       end
 
-    merged_models = merge_registered_models(live_models, static_models)
+    registered_entry(prov, live_models)
+  end
+
+  defp registered_entry(prov, live_models) do
+    static_models = normalize_registered_models(prov.static_models, prov.id, prov.name)
 
     %{
       id: prov.id,
@@ -707,7 +724,8 @@ defmodule FactoryHarnessUi.ModelCatalog do
       base_url: prov.base_url,
       api: prov.api,
       headers: Map.get(prov, :headers, []),
-      models: merged_models
+      refresh_empty?: live_models == [],
+      models: merge_registered_models(live_models, static_models)
     }
   end
 

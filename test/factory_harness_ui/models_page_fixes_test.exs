@@ -74,11 +74,12 @@ defmodule FactoryHarnessUi.ModelsPageFixesTest do
       assert reloaded.updated_at == "2027-01-15"
       assert Models.default_vision_model() == "google/gemini-4-argon"
 
-      # Stale remote manifest older than bundled does not overwrite bundled
-      stale_payload = Map.put(raw_bundled, "updated_at", "2025-01-01")
-      assert {:ok, kept} = ModelRecommendations.sync(state_dir, payload: stale_payload)
-      assert kept.source == :bundled
-      assert kept.updated_at == ModelRecommendations.bundled().updated_at
+      for date <- ["2027-01-01", "2025-01-01"] do
+        stale = Map.put(raw_bundled, "updated_at", date)
+        assert {:ok, kept} = ModelRecommendations.sync(state_dir, payload: stale)
+        assert kept.updated_at == "2027-01-15"
+        assert ModelRecommendations.load_from_state_dir(state_dir) == kept
+      end
 
       # Invalid payload returns error and leaves current intact
       assert {:error, :invalid_manifest} =
@@ -148,6 +149,20 @@ defmodule FactoryHarnessUi.ModelsPageFixesTest do
       assert by_old["openai/gpt-5.4"] == "openai/gpt-6.3-astra"
       assert by_old["google/gemini-2.5-flash"] == "google/gemini-3.8-flash"
       assert by_old["google/gemini-2.5-pro"] == "google/gemini-4-neon"
+    end
+
+    test "a partial catalog cannot downgrade a missing model or substitute an excluded variant" do
+      for {id, tier} <- [
+            {"3.7-flash", :workhorse},
+            {"3.9-flash-preview", :workhorse},
+            {"4-pro", :premium}
+          ] do
+        model = remote_entry("google/gemini-" <> id, "Gemini", tier, "gemini")
+        catalog = %{remote: %{openrouter: [model], opencode_go: []}, registered_providers: %{}}
+
+        assert [%{status: :unavailable, recommended_key: nil}] =
+                 ModelFreshness.analyze(["google/gemini-3.8-flash"], [], catalog)
+      end
     end
 
     test "still detects a brand-new same-line semver release ahead of the manifest while ignoring :batch" do
@@ -302,6 +317,62 @@ defmodule FactoryHarnessUi.ModelsPageFixesTest do
       iso_rows = ModelComponents.filter_rows(rows, "", "isoquant")
       assert length(iso_rows) == 2
       assert Enum.all?(iso_rows, &(&1.harness_id == "isoquant"))
+    end
+  end
+
+  test "a provider outage retains its last models, but removing all providers clears them", %{
+    state_dir: dir
+  } do
+    name = :"reg_refresh_#{System.unique_integer([:positive])}"
+
+    providers =
+      for id <- ~w(first second),
+          do: %{
+            id: id,
+            name: id,
+            connected: true,
+            has_api_key?: true,
+            static_models: if(id == "first", do: [%{"id" => "local"}], else: []),
+            api: "openai-completions",
+            base_url: "https://example.test/v1"
+          }
+
+    state = start_supervised!({Agent, fn -> :ok end})
+    live = {:ok, %{"data" => [%{"id" => "chat"}]}}
+
+    sources = %{
+      "registered_providers" => fn ->
+        case Agent.get(state, & &1) do
+          :removed -> []
+          :failed -> {:error, :offline}
+          _ -> providers
+        end
+      end,
+      "first" => fn ->
+        if Agent.get(state, & &1) == :partial, do: {:error, :offline}, else: live
+      end,
+      "second" => fn -> live end
+    }
+
+    start_supervised!(
+      {ModelCatalog, name: name, auto_refresh: false, state_dir: dir, sources: sources}
+    )
+
+    for phase <- [:ok, :partial, :failed, :removed] do
+      Agent.update(state, fn _ -> phase end)
+      assert :ok = ModelCatalog.refresh(name)
+      reg = ModelCatalog.registered_providers(ModelCatalog.snapshot(name))
+
+      if phase == :removed do
+        assert reg == %{}
+      else
+        assert Enum.sort(Enum.map(reg["first"].models, & &1.key)) == ["first:chat", "first:local"]
+        assert [%{key: "second:chat"}] = reg["second"].models
+        offline = put_in(reg, ["first", :has_api_key?], false)
+        catalog = %{ModelCatalog.snapshot(name) | registered_providers: offline}
+        rows = ModelComponents.workspace_models_list(catalog, [], [])
+        assert Enum.any?(rows, &(&1.key == "first:chat" and &1.missing_key?))
+      end
     end
   end
 
