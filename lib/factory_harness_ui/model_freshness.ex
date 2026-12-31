@@ -1,11 +1,25 @@
 defmodule FactoryHarnessUi.ModelFreshness do
   @moduledoc """
   Detects outdated or unavailable models across the user's Preferred list and
-  workspace role defaults by comparing saved model keys against the live
-  OpenRouter / OpenCode Go / local CLI catalog.
+  workspace role defaults by comparing saved model keys against the curated
+  recommendations manifest (`ModelRecommendations`) and the live provider
+  catalogs.
+
+  Upgrade recommendations prioritize curated manifest upgrades and ordered
+  model lineages, falling back only to strict same-line semantic version
+  comparisons that exclude `:batch`, `:tee`, `:free`, `~*-latest`, experimental,
+  and unrelated model lines.
   """
 
-  alias FactoryHarnessUi.{ModelCatalog, ModelPreferences, Models, PlannerSelection, Repo, Workspaces}
+  alias FactoryHarnessUi.{
+    ModelCatalog,
+    ModelPreferences,
+    ModelRecommendations,
+    Models,
+    PlannerSelection,
+    Repo,
+    Workspaces
+  }
 
   @type status :: :unavailable | :outdated
 
@@ -31,6 +45,9 @@ defmodule FactoryHarnessUi.ModelFreshness do
     {:utility, :default_utility, "Utility"}
   ]
 
+  @variant_suffix_regex ~r/:(batch|tee|free|exacto|nitro|floor|extended)$/i
+  @non_prod_tokens ~w(preview exp alpha beta safeguard distill oss image audio embed)
+
   @doc """
   Computes freshness alerts for `preferred_models` and `workspaces` against `catalog`.
   Returns `[]` when no remote catalog has been loaded yet so first-launch / offline
@@ -45,7 +62,7 @@ defmodule FactoryHarnessUi.ModelFreshness do
       []
     else
       remote_by_key = Map.new(remote_models, &{&1.key, &1})
-      by_provider = Enum.group_by(remote_models, & &1.provider)
+      by_provider = Enum.group_by(remote_models, &normalize_provider(&1.provider))
       pref_set = MapSet.new(preferred_models || [])
       role_map = workspace_role_usage(workspaces || [])
 
@@ -56,10 +73,13 @@ defmodule FactoryHarnessUi.ModelFreshness do
 
       candidate_keys
       |> Enum.map(fn key ->
+        prov = provider(key)
+
         # An absent catalog says nothing about that provider's saved models.
-        if models = by_provider[provider(key)] do
+        if models = by_provider[prov] do
           inspect_key(
             key,
+            prov,
             remote_by_key,
             models,
             MapSet.member?(pref_set, key),
@@ -106,8 +126,23 @@ defmodule FactoryHarnessUi.ModelFreshness do
     end
   end
 
-  defp provider("opencode-go/" <> _), do: :opencode_go
-  defp provider(_), do: :openrouter
+  defp provider("opencode-go/" <> _), do: "opencode_go"
+  defp provider("subq/" <> _), do: "subq"
+
+  defp provider(key) when is_binary(key) do
+    if Models.direct_provider_key?(key) do
+      key |> String.split(":", parts: 2) |> hd() |> normalize_provider()
+    else
+      "openrouter"
+    end
+  end
+
+  defp provider(_), do: "openrouter"
+
+  defp normalize_provider(:opencode_go), do: "opencode_go"
+  defp normalize_provider("opencode-go"), do: "opencode_go"
+  defp normalize_provider(p) when is_atom(p), do: Atom.to_string(p)
+  defp normalize_provider(p) when is_binary(p), do: String.downcase(p)
 
   @doc """
   Upgrades every alert that has a non-nil `recommended_key`.
@@ -127,14 +162,14 @@ defmodule FactoryHarnessUi.ModelFreshness do
     {:ok, count}
   end
 
-  defp inspect_key(key, remote_by_key, remote_models, in_preferred?, affected_roles) do
+  defp inspect_key(key, prov, remote_by_key, provider_models, in_preferred?, affected_roles) do
     cond do
-      # Direct-only non-OpenRouter models (e.g. subq/*) aren't tracked in OpenRouter catalog.
+      # Direct-only non-OpenRouter models (e.g. subq/*, deepseek:*) aren't tracked in OpenRouter catalog.
       direct_non_gateway_key?(key) ->
         nil
 
       not Map.has_key?(remote_by_key, key) ->
-        rec = suggest_replacement(key, remote_models)
+        rec = suggest_replacement(key, prov, provider_models)
 
         %{
           model_key: key,
@@ -150,7 +185,7 @@ defmodule FactoryHarnessUi.ModelFreshness do
       true ->
         current = Map.fetch!(remote_by_key, key)
 
-        case newer_family_version(current, remote_models) do
+        case find_recommended_upgrade(current, provider_models) do
           nil ->
             nil
 
@@ -170,79 +205,236 @@ defmodule FactoryHarnessUi.ModelFreshness do
     end
   end
 
-  defp direct_non_gateway_key?(key) do
-    String.starts_with?(key, "subq/") or String.starts_with?(key, "deepseek:") or
-      key in ["deepseek-chat", "deepseek-reasoner"]
+  defp direct_non_gateway_key?(key) when is_binary(key) do
+    String.starts_with?(key, "subq/") or
+      key in ["deepseek-chat", "deepseek-reasoner"] or
+      Models.direct_provider_key?(key)
   end
 
-  defp suggest_replacement(key, remote_models) do
-    family = Models.family(key)
+  defp direct_non_gateway_key?(_), do: false
+
+  defp find_recommended_upgrade(current, provider_models) do
+    provider_by_key = Map.new(provider_models, &{&1.key, &1})
+    available_keys = MapSet.new(Map.keys(provider_by_key))
+
+    case ModelRecommendations.curated_upgrade(current.key, available_keys) do
+      {:upgrade, target_key} ->
+        Map.get(provider_by_key, target_key)
+
+      :current ->
+        # Already top of its curated lineage — only suggest a strictly newer
+        # same-line semantic version if a brand-new release arrived ahead of the manifest.
+        newer_same_line_version(current, provider_models)
+
+      :unknown ->
+        newer_same_line_version(current, provider_models)
+    end
+  end
+
+  defp suggest_replacement(key, prov, provider_models) do
     tier = Models.tier(key)
+    current = %{key: key, provider: prov, tier: tier}
+    eligible = Enum.reject(provider_models, &excluded_upgrade_candidate?(&1.key, key))
 
-    same_family =
-      if is_binary(family) do
-        remote_models
-        |> Enum.filter(&(&1.family == family and &1.key != key))
-        |> sort_newest_first()
-        |> List.first()
-      else
-        nil
+    # A partial catalog may omit a current release. Never replace a versioned
+    # selection with an older sibling or an unrelated model during Upgrade all.
+    find_recommended_upgrade(current, eligible) ||
+      if elem(semantic_version(key), 0) == [] do
+        fallback = ModelRecommendations.fallback_replacement(prov, tier)
+
+        Enum.find(eligible, &(&1.key == fallback and &1.tier == tier)) ||
+          pick_clean_tier_fallback(eligible, key, tier)
       end
+  end
 
-    same_family ||
-      remote_models
-      |> Enum.filter(&(&1.tier == tier and &1.key != key))
+  defp pick_clean_tier_fallback(clean_models, key, tier) do
+    starters = MapSet.new(Models.starter_preferred_models())
+
+    starter_match =
+      clean_models
+      |> Enum.find(&(&1.key != key and &1.tier == tier and MapSet.member?(starters, &1.key)))
+
+    starter_match ||
+      clean_models
+      |> Enum.filter(&(&1.key != key and &1.tier == tier))
       |> sort_newest_first()
       |> List.first()
   end
 
-  defp newer_family_version(%{family: nil}, _remote_models), do: nil
+  defp newer_same_line_version(current, provider_models) do
+    current_line = model_line(current.key)
+    current_ver = semantic_version(current.key)
 
-  defp newer_family_version(current, remote_models) do
-    current_ver = version_tuple(current.key)
-
-    if current_ver == [] do
+    if is_nil(current_line) or elem(current_ver, 0) == [] do
       nil
     else
-      remote_models
+      provider_models
       |> Enum.filter(fn candidate ->
         candidate.key != current.key and
-          candidate.provider == current.provider and
-          candidate.family == current.family and
-          version_newer?(version_tuple(candidate.key), current_ver)
+          normalize_provider(candidate.provider) == normalize_provider(current.provider) and
+          candidate.tier == current.tier and
+          not excluded_upgrade_candidate?(candidate.key, current.key) and
+          model_line(candidate.key) == current_line and
+          semantic_version_newer?(semantic_version(candidate.key), current_ver)
       end)
       |> sort_newest_first()
       |> List.first()
     end
   end
 
+  defp excluded_upgrade_candidate?(candidate_key, current_key) do
+    cand_lower = String.downcase(candidate_key)
+    curr_lower = String.downcase(current_key)
+
+    cond do
+      String.starts_with?(cand_lower, "~") ->
+        true
+
+      # Exclude routing suffixes (:batch, :tee, :free, etc.) unless current already uses the same suffix.
+      variant_suffix(cand_lower) != variant_suffix(curr_lower) and
+          variant_suffix(cand_lower) != nil ->
+        true
+
+      # Exclude preview/exp/oss/distill/safeguard/image/audio variants unless current also has that token.
+      Enum.any?(@non_prod_tokens, fn token ->
+        has_token?(cand_lower, token) and not has_token?(curr_lower, token)
+      end) ->
+        true
+
+      true ->
+        false
+    end
+  end
+
+  defp variant_suffix(key) do
+    case Regex.run(@variant_suffix_regex, key) do
+      [_, suffix] -> suffix
+      _ -> nil
+    end
+  end
+
+  defp has_token?(key, token) do
+    slug = key |> String.split("/") |> List.last() |> to_string() |> String.split(":") |> hd()
+
+    # Treat preview/exp/alpha/beta/etc. as modifiers, not when the entire slug is that single word.
+    slug != token and Regex.match?(~r/(?:^|[-_.])#{Regex.escape(token)}(?=$|[-_.])/i, slug)
+  end
+
   defp sort_newest_first(models) do
-    Enum.sort_by(models, fn m -> {version_tuple(m.key), m.key} end, :desc)
+    Enum.sort_by(
+      models,
+      fn m ->
+        {major_nums, date_code} = semantic_version(m.key)
+        padded = pad_version(major_nums, 4)
+        # Prefer non-variant base slugs over suffixed ones and higher semver first.
+        {padded, date_code, if(variant_suffix(m.key) == nil, do: 1, else: 0), m.key}
+      end,
+      :desc
+    )
   end
 
   @doc false
+  def model_line(key) when is_binary(key) do
+    clean =
+      key
+      |> String.trim()
+      |> String.downcase()
+      |> String.split(":")
+      |> hd()
+
+    case String.split(clean, "/", parts: 2) do
+      [vendor, slug] ->
+        line_slug = normalize_line_slug(slug)
+        if line_slug == "", do: nil, else: "#{vendor}/#{line_slug}"
+
+      [slug] ->
+        line_slug = normalize_line_slug(slug)
+        if line_slug == "", do: nil, else: line_slug
+    end
+  end
+
+  def model_line(_), do: nil
+
+  defp normalize_line_slug(slug) do
+    slug
+    # Strip trailing 4-digit or 8-digit release dates (e.g. -1214, -0528, -2603, -20250514)
+    |> String.replace(~r/[-_](?:\d{8}|\d{4})(?=$|[-_])/, "")
+    # Strip parameter counts (e.g. -120b, -35b-a3b, -70b, -16k)
+    |> String.replace(~r/[-_]a?\d+(?:\.\d+)?[bk](?=$|[-_])/i, "")
+    # Strip version numbers: both v4.1 / -4.7 / -5.6 and inline digit after prefix like hy4.1 -> hy, r1 -> r
+    |> String.replace(~r/[-_]v?\d+(?:\.\d+)*(?=$|[-_])/i, "")
+    |> String.replace(~r/(?<=[a-z])\d+(?:\.\d+)*/i, "")
+    |> String.replace(~r/[-_]+/, "-")
+    |> String.trim("-")
+  end
+
+  @doc false
+  def semantic_version(key) when is_binary(key) do
+    slug =
+      key
+      |> String.trim()
+      |> String.downcase()
+      |> String.split("/")
+      |> List.last()
+      |> to_string()
+      |> String.split(":")
+      |> hd()
+
+    # Extract trailing 4-digit MMDD/YYMM or 8-digit YYYYMMDD date code as tiebreaker only.
+    {slug_no_date, date_code} =
+      case Regex.run(~r/[-_](\d{8}|\d{4})$/, slug) do
+        [full, digits] ->
+          {String.replace_suffix(slug, full, ""), String.to_integer(digits)}
+
+        _ ->
+          {slug, 0}
+      end
+
+    # Remove parameter sizes (120b, 35b, a3b, 32k) and standalone 4-digit dates before parsing version.
+    cleaned =
+      slug_no_date
+      |> String.replace(~r/(?:^|[-_.])a?\d+(?:\.\d+)?[bk](?=$|[-_.])/i, "")
+      |> String.replace(~r/(?:^|[-_.])(?:\d{8}|\d{4})(?=$|[-_.])/, "")
+
+    nums =
+      ~r/(?:^|[-_.v]|(?<=[a-z]))(\d+(?:\.\d+)*)/i
+      |> Regex.scan(cleaned)
+      |> Enum.flat_map(fn [_, num] ->
+        num
+        |> String.split(".")
+        |> Enum.map(&String.to_integer/1)
+      end)
+      # Reject large non-version numbers (e.g. years, build IDs)
+      |> Enum.reject(&(&1 >= 100))
+
+    {nums, date_code}
+  end
+
+  def semantic_version(_), do: {[], 0}
+
+  @doc false
   def version_tuple(key) when is_binary(key) do
-    # Extract semantic version numbers from the model slug (after vendor/).
-    slug = key |> String.split("/") |> List.last() |> to_string()
-
-    ~r/(?:^|[-_.v])(\d+(?:\.\d+)*)/
-    |> Regex.scan(slug)
-    |> Enum.flat_map(fn [_, num] ->
-      num
-      |> String.split(".")
-      |> Enum.map(&String.to_integer/1)
-    end)
-    |> Enum.reject(&(&1 >= 2020 and &1 <= 2035))
+    {nums, _date} = semantic_version(key)
+    nums
   end
 
-  defp version_newer?(a, b) when is_list(a) and is_list(b) and a != [] and b != [] do
-    max_len = max(length(a), length(b))
-    pa = a ++ List.duplicate(0, max_len - length(a))
-    pb = b ++ List.duplicate(0, max_len - length(b))
-    pa > pb
+  defp semantic_version_newer?({cand_nums, cand_date}, {curr_nums, curr_date})
+       when cand_nums != [] and curr_nums != [] do
+    max_len = max(length(cand_nums), length(curr_nums))
+    pa = pad_version(cand_nums, max_len)
+    pb = pad_version(curr_nums, max_len)
+
+    cond do
+      pa > pb -> true
+      pa < pb -> false
+      true -> cand_date > curr_date and curr_date > 0
+    end
   end
 
-  defp version_newer?(_, _), do: false
+  defp semantic_version_newer?(_, _), do: false
+
+  defp pad_version(nums, len) when length(nums) >= len, do: Enum.take(nums, len)
+  defp pad_version(nums, len), do: nums ++ List.duplicate(0, len - length(nums))
 
   defp workspace_role_usage(workspaces) do
     Enum.reduce(workspaces, %{}, fn workspace, acc ->

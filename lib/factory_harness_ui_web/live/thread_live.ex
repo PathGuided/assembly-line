@@ -778,7 +778,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           side="left"
         />
 
-        <main class="flex min-w-0 flex-1 flex-col bg-white">
+        <main class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
           <%= cond do %>
             <% @view_mode == :accounts -> %>
               <Components.accounts_view

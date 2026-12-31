@@ -1,11 +1,13 @@
 defmodule FactoryHarnessUi.Models do
   @moduledoc """
-  Canonical workhorse model catalog for Factory Harness UI.
+  Canonical workhorse model catalog and curated defaults for Factory Harness UI.
 
-  Lists the 5 officially supported standard pinned workhorse endpoints (4 OpenRouter
-  single-provider pins plus the official first-party SubQ route) used consistently
-  for both Builder and Reviewer selection and `factory-harness` provider pinning.
+  Curated workhorse entries, starter preferred picks, and role defaults are
+  sourced from `FactoryHarnessUi.ModelRecommendations` (`priv/model_recommendations.json`,
+  periodically refreshed from GitHub raw `main`).
   """
+
+  alias FactoryHarnessUi.ModelRecommendations
 
   @type route :: :openrouter | :opencode_go | :subq
   @type tier :: :premium | :workhorse
@@ -28,93 +30,6 @@ defmodule FactoryHarnessUi.Models do
           }
         }
 
-  @standard_models [
-    %{
-      id: "tencent/hy4.1-flash",
-      name: "Tencent HY4.1 Flash",
-      short_label: "HY4.1 Flash",
-      badge: "HY",
-      tier: :workhorse,
-      family: "hy4",
-      provider_pin: "tencent/fp8",
-      pi_selector: "openrouter-tencent/tencent/hy4.1-flash",
-      route: :openrouter,
-      reasoning_levels: ["none", "low", "medium", "high"],
-      capabilities: %{vision: false, tools: true, structured_output: true}
-    },
-    %{
-      id: "deepseek/deepseek-v4.1-flash-1214",
-      name: "DeepSeek V4.1 Flash (1214)",
-      short_label: "DeepSeek V4.1 Flash",
-      badge: "DS",
-      tier: :workhorse,
-      family: "deepseek",
-      provider_pin: "pareto-inference/fp8",
-      pi_selector: "openrouter-pareto/deepseek/deepseek-v4.1-flash-1214",
-      route: :openrouter,
-      reasoning_levels: ["none", "minimal", "low", "medium", "high", "max"],
-      capabilities: %{vision: false, tools: true, structured_output: true}
-    },
-    %{
-      id: "mistralai/mistral-5-nano",
-      name: "Mistral 5 Nano",
-      short_label: "Mistral 5 Nano",
-      badge: "M5",
-      tier: :workhorse,
-      family: "mistral",
-      provider_pin: "mistral/contributor",
-      pi_selector: "openrouter-mistral-contributor/mistralai/mistral-5-nano",
-      route: :openrouter,
-      reasoning_levels: ["minimal", "low", "medium", "high", "max"],
-      capabilities: %{vision: false, tools: true, structured_output: true}
-    },
-    %{
-      id: "meta/muse-ember-1.1",
-      name: "Meta Muse Ember 1.1",
-      short_label: "Muse Ember 1.1",
-      badge: "ME",
-      tier: :workhorse,
-      family: "muse",
-      provider_pin: "meta",
-      pi_selector: "openrouter-meta/meta/muse-ember-1.1",
-      route: :openrouter,
-      reasoning_levels: ["minimal", "low", "medium", "high", "max"],
-      capabilities: %{vision: false, tools: true, structured_output: true}
-    },
-    %{
-      id: "subq/subq-savant-1.5",
-      name: "SubQ Savant 1.5",
-      short_label: "SubQ Savant 1.5",
-      badge: "SQ",
-      tier: :workhorse,
-      family: "savant",
-      provider_pin: nil,
-      pi_selector: "subq/subq-savant-1.5",
-      route: :subq,
-      reasoning_levels: ["minimal", "low", "medium", "high", "max"],
-      capabilities: %{vision: false, tools: true, structured_output: true}
-    }
-  ]
-
-  @curated_defaults %{
-    conversation: "tencent/hy4.1-flash",
-    decision: "tencent/hy4.1-flash",
-    vision: "google/gemini-2.5-flash",
-    judgement: "deepseek/deepseek-v4.1-flash-1214",
-    utility: "tencent/hy4.1-flash"
-  }
-
-  @starter_preferred [
-    "tencent/hy4.1-flash",
-    "deepseek/deepseek-v4.1-flash-1214",
-    "mistralai/mistral-5-nano",
-    "meta/muse-ember-1.1",
-    "google/gemini-2.5-flash",
-    "anthropic/claude-opus-4.7",
-    "openai/gpt-5.4",
-    "google/gemini-2.5-pro"
-  ]
-
   @alias_families %{
     "opus" => "opus",
     "sonnet" => "sonnet",
@@ -135,36 +50,36 @@ defmodule FactoryHarnessUi.Models do
   }
 
   @doc """
-  Returns the 5 standard pinned workhorse models in canonical order.
+  Returns the curated standard pinned workhorse models in canonical order.
   """
   @spec standard() :: [model_entry()]
-  def standard, do: @standard_models
+  def standard, do: ModelRecommendations.current().standard_workhorses
 
   @doc """
   Returns the curated first-run starter preferred model keys covering workhorse,
   vision, decision, judgement, and premium models.
   """
   @spec starter_preferred_models() :: [String.t()]
-  def starter_preferred_models, do: @starter_preferred
+  def starter_preferred_models, do: ModelRecommendations.current().starter_preferred
 
   @doc """
   Returns the default fast, low-cost General / Utility model ID used for
   one-shot background tasks such as handoff synthesis and PR copy drafting.
   """
   @spec default_utility_model() :: String.t()
-  def default_utility_model, do: @curated_defaults.utility
+  def default_utility_model, do: ModelRecommendations.current().role_defaults.utility
 
   @spec default_conversation_model() :: String.t()
-  def default_conversation_model, do: @curated_defaults.conversation
+  def default_conversation_model, do: ModelRecommendations.current().role_defaults.conversation
 
   @spec default_decision_model() :: String.t()
-  def default_decision_model, do: @curated_defaults.decision
+  def default_decision_model, do: ModelRecommendations.current().role_defaults.decision
 
   @spec default_vision_model() :: String.t()
-  def default_vision_model, do: @curated_defaults.vision
+  def default_vision_model, do: ModelRecommendations.current().role_defaults.vision
 
   @spec default_judgement_model() :: String.t()
-  def default_judgement_model, do: @curated_defaults.judgement
+  def default_judgement_model, do: ModelRecommendations.current().role_defaults.judgement
 
   @doc """
   Classifies a model ID or catalog descriptor as `:premium` or `:workhorse`.
@@ -214,7 +129,7 @@ defmodule FactoryHarnessUi.Models do
       String.contains?(trimmed, "haiku") -> "haiku"
       String.contains?(trimmed, "fable") -> "fable"
       String.contains?(trimmed, ["gpt-", "gpt5", "gpt6", "astra", "codex"]) -> "gpt"
-      String.contains?(trimmed, ["gemini", "neon", "carbon", "helium"]) -> "gemini"
+      String.contains?(trimmed, ["gemini", "neon", "carbon", "helium", "argon", "hydrogen"]) -> "gemini"
       String.contains?(trimmed, "deepseek") -> "deepseek"
       String.contains?(trimmed, "hy4") -> "hy4"
       String.contains?(trimmed, "mistral") -> "mistral"
@@ -297,19 +212,27 @@ defmodule FactoryHarnessUi.Models do
         {:ok, best}
 
       [] ->
-        remote_match =
-          catalog
-          |> all_remote_keys()
-          |> Enum.filter(&(family(&1) == target_family))
-          |> sort_latest_keys()
+        remote_keys = all_remote_keys(catalog)
+
+        curated_remote =
+          starter_preferred_models()
+          |> Enum.filter(&(family(&1) == target_family and &1 in remote_keys))
           |> List.first()
+
+        remote_match =
+          curated_remote ||
+            remote_keys
+            |> Enum.reject(&variant_key?/1)
+            |> Enum.filter(&(family(&1) == target_family))
+            |> sort_latest_keys()
+            |> List.first()
 
         case remote_match do
           key when is_binary(key) ->
             {:ok, key}
 
           nil ->
-            @starter_preferred
+            starter_preferred_models()
             |> Enum.filter(&(family(&1) == target_family))
             |> sort_latest_keys()
             |> case do
@@ -338,15 +261,34 @@ defmodule FactoryHarnessUi.Models do
     _ -> []
   end
 
+  defp variant_key?(key) when is_binary(key) do
+    String.starts_with?(key, "~") or
+      Regex.match?(~r/:(batch|tee|free|exacto|nitro|floor|extended)$/i, key)
+  end
+
   defp sort_latest_keys(keys) do
     Enum.sort_by(
       keys,
       fn key ->
+        slug =
+          key
+          |> String.split("/")
+          |> List.last()
+          |> to_string()
+          |> String.split(":")
+          |> List.first()
+          |> to_string()
+
+        # Ignore parameter counts (e.g. 120b, 35b, 32k) and 4+/8-digit dates.
+        cleaned =
+          slug
+          |> String.replace(~r/(?:^|[-_.])a?\d+(?:\.\d+)?[bk](?=$|[-_.])/i, "")
+
         nums =
           ~r/(?:^|[-_.v])(\d+(?:\.\d+)*)/
-          |> Regex.scan(key |> String.split("/") |> List.last() |> to_string())
+          |> Regex.scan(cleaned)
           |> Enum.flat_map(fn [_, n] -> n |> String.split(".") |> Enum.map(&String.to_integer/1) end)
-          |> Enum.reject(&(&1 >= 2020 and &1 <= 2035))
+          |> Enum.reject(&(&1 >= 100))
 
         {nums, key}
       end,
@@ -366,6 +308,7 @@ defmodule FactoryHarnessUi.Models do
       "o3",
       "gemini-2.5-pro",
       "gemini-3",
+      "gemini-4",
       "pro",
       "opus",
       "sonnet"
@@ -383,7 +326,7 @@ defmodule FactoryHarnessUi.Models do
     if trimmed == "" do
       nil
     else
-      Enum.find(@standard_models, fn entry ->
+      Enum.find(standard(), fn entry ->
         entry.id == trimmed or entry.pi_selector == trimmed
       end)
     end
@@ -395,10 +338,45 @@ defmodule FactoryHarnessUi.Models do
   # in the catalog so saved selections remain recognizable.
   def harness_supported?(model) do
     case find(model) do
-      nil -> not (is_binary(model) and String.starts_with?(normalize_id(model), "opencode-go/"))
-      entry -> entry.route == :openrouter
+      nil ->
+        cond do
+          not is_binary(model) ->
+            false
+
+          String.starts_with?(normalize_id(model), ["opencode-go/", "subq/"]) ->
+            false
+
+          direct_provider_key?(normalize_id(model)) ->
+            false
+
+          true ->
+            true
+        end
+
+      entry ->
+        entry.route == :openrouter
     end
   end
+
+  @doc """
+  Returns true when `key` uses the `<provider>:<model_id>` direct registered
+  provider format (excluding local CLI harnesses `claude`, `codex`, `agy`, `pi`
+  and OpenRouter colon variants like `vendor/model:free`).
+  """
+  @spec direct_provider_key?(term()) :: boolean()
+  def direct_provider_key?(key) when is_binary(key) do
+    case String.split(key, ":", parts: 2) do
+      [prefix, rest] when rest != "" ->
+        prefix not in ["claude", "codex", "agy", "pi"] and
+          not String.contains?(prefix, "/") and
+          Regex.match?(~r/^[a-z][a-z0-9_-]*$/, prefix)
+
+      _ ->
+        false
+    end
+  end
+
+  def direct_provider_key?(_), do: false
 
   def harness_id(model) do
     case find(model) do
@@ -420,13 +398,14 @@ defmodule FactoryHarnessUi.Models do
   end
 
   @doc """
-  Returns `[{label, id}]` select options for all 5 standard models.
+  Returns `[{label, id}]` select options for all standard models.
   If `current_value` is a non-blank custom model ID not already in the standard list,
   it is preserved at the end so existing saved threads never lose their selection.
   """
   @spec select_options(String.t() | nil) :: [{String.t(), String.t()}]
   def select_options(current_value \\ nil) do
-    base = Enum.map(@standard_models, fn entry -> {entry.short_label, entry.id} end)
+    std = standard()
+    base = Enum.map(std, fn entry -> {entry.short_label, entry.id} end)
 
     case current_value do
       value when is_binary(value) ->
@@ -436,7 +415,7 @@ defmodule FactoryHarnessUi.Models do
           trimmed == "" ->
             base
 
-          Enum.any?(@standard_models, &(&1.id == trimmed)) ->
+          Enum.any?(std, &(&1.id == trimmed)) ->
             base
 
           true ->
@@ -469,6 +448,14 @@ defmodule FactoryHarnessUi.Models do
 
       entry = find(trimmed) ->
         entry.short_label
+
+      direct_provider_key?(trimmed) ->
+        trimmed
+        |> String.split(":", parts: 2)
+        |> List.last()
+        |> String.split("/")
+        |> List.last()
+        |> String.slice(0, 24)
 
       true ->
         trimmed

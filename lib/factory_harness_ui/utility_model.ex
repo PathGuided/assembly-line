@@ -101,11 +101,13 @@ defmodule FactoryHarnessUi.UtilityModel do
   end
 
   @doc "Whether a model has an approved utility route, without consulting credentials."
-  @spec supported_model?(term()) :: boolean()
-  def supported_model?(model) when is_binary(model),
-    do: match?({:ok, _}, resolve_route(model, []))
+  @spec supported_model?(term(), keyword()) :: boolean()
+  def supported_model?(model, opts \\ [])
 
-  def supported_model?(_), do: false
+  def supported_model?(model, opts) when is_binary(model),
+    do: match?({:ok, _}, resolve_route(model, opts))
+
+  def supported_model?(_, _), do: false
 
   def configured?(model, opts) do
     with {:ok, route} <- resolve_route(model, opts) do
@@ -139,7 +141,7 @@ defmodule FactoryHarnessUi.UtilityModel do
       {:ok, api_key, _source} ->
         pattern = :binary.compile_pattern(api_key)
         payload = build_request_payload(route, reasoning, system_prompt, user_prompt, opts)
-        headers = build_headers(route.provider, api_key, opts)
+        headers = build_headers(route, api_key, opts)
         timeout_ms = Keyword.get(opts, :timeout_ms, @default_timeout_ms)
         req_opts = [timeout_ms: timeout_ms, provider: route.provider]
 
@@ -332,8 +334,12 @@ defmodule FactoryHarnessUi.UtilityModel do
             provider: :deepseek,
             url: @deepseek_endpoint,
             api_model: String.replace_prefix(trimmed, "deepseek:", ""),
-            provider_pin: nil
+            provider_pin: nil,
+            extra_headers: []
           }
+
+        Models.direct_provider_key?(trimmed) ->
+          resolve_registered_provider_route(trimmed, opts)
 
         valid_openrouter_slug?(trimmed) ->
           %{provider: :openrouter, url: @openrouter_endpoint, api_model: trimmed, provider_pin: nil}
@@ -342,12 +348,91 @@ defmodule FactoryHarnessUi.UtilityModel do
           nil
       end
 
-    if route && (is_nil(provider) or provider == route.provider) do
+    if route && (is_nil(provider) or to_string(provider) == to_string(route.provider)) do
       {:ok, route}
     else
       {:error, :unsupported_model}
     end
   end
+
+  defp resolve_registered_provider_route(key, opts) do
+    case String.split(key, ":", parts: 2) do
+      [provider_id, model_id] when model_id != "" ->
+        if valid_gateway_model_id?(model_id) do
+          case lookup_registered_provider_config(provider_id, opts) do
+            {:ok, %{base_url: base_url, api: api} = cfg}
+            when is_binary(base_url) and api in ["openai-completions", nil] ->
+              if allowed_provider_url?(base_url) do
+                url =
+                  if String.ends_with?(base_url, "/chat/completions"),
+                    do: base_url,
+                    else: String.trim_trailing(base_url, "/") <> "/chat/completions"
+
+                %{
+                  provider: provider_id,
+                  url: url,
+                  api_model: model_id,
+                  provider_pin: nil,
+                  extra_headers: Map.get(cfg, :headers, [])
+                }
+              else
+                nil
+              end
+
+            _ ->
+              nil
+          end
+        else
+          nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  # Never hit disk synchronously on LiveView render paths: consult the ETS
+  # ModelCatalog snapshot and in-memory known provider table first, and only
+  # read Pi models.json directly when an explicit :pi_models_path is passed.
+  defp lookup_registered_provider_config(provider_id, opts) do
+    explicit_opts = Keyword.take(opts, @credential_opt_keys)
+
+    cond do
+      Keyword.has_key?(explicit_opts, :pi_models_path) ->
+        Credentials.provider_route_config(provider_id, explicit_opts)
+
+      entry = Map.get(FactoryHarnessUi.ModelCatalog.registered_providers(), provider_id) ->
+        {:ok,
+         %{
+           id: provider_id,
+           name: Map.get(entry, :name, provider_id),
+           base_url: Map.get(entry, :base_url),
+           api: Map.get(entry, :api),
+           headers: Map.get(entry, :headers, [])
+         }}
+
+      known = Map.get(Credentials.known_external_providers(), provider_id) ->
+        {:ok,
+         %{
+           id: provider_id,
+           name: known.name,
+           base_url: known.base_url,
+           api: known.api,
+           headers: []
+         }}
+
+      true ->
+        :error
+    end
+  end
+
+  defp allowed_provider_url?(url) when is_binary(url) do
+    String.starts_with?(url, "https://") or
+      String.starts_with?(url, "http://127.0.0.1") or
+      String.starts_with?(url, "http://localhost")
+  end
+
+  defp allowed_provider_url?(_), do: false
 
   defp valid_openrouter_slug?(slug) when is_binary(slug) do
     case FactoryHarnessUi.PlannerSelection.workhorse_value(slug) do
@@ -453,28 +538,32 @@ defmodule FactoryHarnessUi.UtilityModel do
     end
   end
 
-  defp build_headers(provider, api_key, opts) do
+  defp build_headers(%{provider: provider} = route, api_key, opts) do
     base = [
       {"authorization", "Bearer #{api_key}"},
       {"content-type", "application/json"},
       {"accept", "application/json"}
     ]
 
-    case provider do
-      :openrouter ->
-        base ++
+    extra = Map.get(route, :extra_headers, [])
+
+    provider_headers =
+      case provider do
+        :openrouter ->
           [
             {"http-referer", "https://pathguided.com"},
             {"x-title", "PathGuided Assembly Line"}
           ]
 
-      :opencode_go ->
-        session_id = Keyword.get(opts, :session_id) || "ses_pal_default"
-        base ++ [{"x-opencode-session", session_id}]
+        :opencode_go ->
+          session_id = Keyword.get(opts, :session_id) || "ses_pal_default"
+          [{"x-opencode-session", session_id}]
 
-      _ ->
-        base
-    end
+        _ ->
+          []
+      end
+
+    base ++ provider_headers ++ extra
   end
 
   # --- HTTP transport ---

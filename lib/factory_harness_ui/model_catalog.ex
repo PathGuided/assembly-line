@@ -21,7 +21,14 @@ defmodule FactoryHarnessUi.ModelCatalog do
 
   require Logger
 
-  alias FactoryHarnessUi.{Models, PlannerSelection, Reasoning, RuntimeConfig}
+  alias FactoryHarnessUi.{
+    Credentials,
+    ModelRecommendations,
+    Models,
+    PlannerSelection,
+    Reasoning,
+    RuntimeConfig
+  }
 
   @pubsub FactoryHarnessUi.PubSub
   @topic "model_catalog"
@@ -110,23 +117,52 @@ defmodule FactoryHarnessUi.ModelCatalog do
     get_in(snapshot(opts), [:remote, :opencode_go]) || []
   end
 
-  @doc "All cached remote gateway models (OpenRouter + OpenCode Go)."
+  @doc "Cached registered provider catalogs (beyond OpenRouter and OpenCode Go)."
+  def registered_providers(snapshot_or_opts \\ [])
+
+  def registered_providers(%{registered_providers: map}) when is_map(map), do: map
+  def registered_providers(%{"registered_providers" => map}) when is_map(map), do: map
+
+  def registered_providers(opts) do
+    Map.get(snapshot(opts), :registered_providers) || %{}
+  end
+
+  @doc "All cached remote gateway and registered-provider models."
   def all_remote_models(snapshot_or_opts \\ [])
 
   def all_remote_models(nil), do: all_remote_models([])
 
-  def all_remote_models(%{remote: remote}) when is_map(remote) do
-    (Map.get(remote, :openrouter) || Map.get(remote, "openrouter") || []) ++
-      (Map.get(remote, :opencode_go) || Map.get(remote, "opencode_go") || [])
+  def all_remote_models(%{remote: remote} = snap) when is_map(remote) do
+    base =
+      (Map.get(remote, :openrouter) || Map.get(remote, "openrouter") || []) ++
+        (Map.get(remote, :opencode_go) || Map.get(remote, "opencode_go") || [])
+
+    extra =
+      snap
+      |> registered_providers()
+      |> Map.values()
+      |> Enum.flat_map(&(Map.get(&1, :models) || Map.get(&1, "models") || []))
+
+    Enum.uniq_by(base ++ extra, & &1.key)
   end
 
-  def all_remote_models(%{"remote" => remote}) when is_map(remote) do
-    (Map.get(remote, "openrouter") || Map.get(remote, :openrouter) || []) ++
-      (Map.get(remote, "opencode_go") || Map.get(remote, :opencode_go) || [])
+  def all_remote_models(%{"remote" => remote} = snap) when is_map(remote) do
+    base =
+      (Map.get(remote, "openrouter") || Map.get(remote, :openrouter) || []) ++
+        (Map.get(remote, "opencode_go") || Map.get(remote, :opencode_go) || [])
+
+    extra =
+      snap
+      |> registered_providers()
+      |> Map.values()
+      |> Enum.flat_map(&(Map.get(&1, :models) || Map.get(&1, "models") || []))
+
+    Enum.uniq_by(base ++ extra, & &1.key)
   end
 
   def all_remote_models(opts) do
-    openrouter_models(opts) ++ opencode_go_models(opts)
+    snap = snapshot(opts)
+    all_remote_models(snap)
   end
 
   @doc "Finds a remote catalog descriptor by canonical key."
@@ -161,7 +197,18 @@ defmodule FactoryHarnessUi.ModelCatalog do
           _ -> default_remote()
         end
 
-      %{harnesses: harnesses, pi_installed: pi_installed, remote: remote}
+      registered =
+        case :ets.lookup(table, :registered_providers) do
+          [{:registered_providers, map}] when is_map(map) -> map
+          _ -> %{}
+        end
+
+      %{
+        harnesses: harnesses,
+        pi_installed: pi_installed,
+        remote: remote,
+        registered_providers: registered
+      }
     else
       default_snapshot()
     end
@@ -174,7 +221,8 @@ defmodule FactoryHarnessUi.ModelCatalog do
     %{
       harnesses: Map.new(@harnesses, &{&1, default_entry(&1)}),
       pi_installed: false,
-      remote: default_remote()
+      remote: default_remote(),
+      registered_providers: %{}
     }
   end
 
@@ -274,7 +322,9 @@ defmodule FactoryHarnessUi.ModelCatalog do
         _ -> state_dir
       end
 
-    {loaded_harnesses, loaded_remote} = load_persisted(state_dir)
+    _ = ModelRecommendations.load_from_state_dir(state_dir)
+
+    {loaded_harnesses, loaded_remote, loaded_registered} = load_persisted(state_dir)
 
     entries =
       Map.new(@harnesses, fn harness ->
@@ -283,6 +333,7 @@ defmodule FactoryHarnessUi.ModelCatalog do
 
     Enum.each(entries, fn {harness, entry} -> :ets.insert(table, {harness, entry}) end)
     :ets.insert(table, {:remote, Map.merge(default_remote(), loaded_remote)})
+    :ets.insert(table, {:registered_providers, loaded_registered})
 
     pi_installed = compute_pi_installed(merged)
     :ets.insert(table, {:meta, %{pi_installed: pi_installed, refreshing: false}})
@@ -333,8 +384,9 @@ defmodule FactoryHarnessUi.ModelCatalog do
       %{ref: ^ref, waiters: waiters} ->
         entries = apply_results(state, results)
         remote = apply_remote_results(state, results)
-        snap = snapshot_from_entries(state.table, entries, results.pi_installed, remote)
-        persist(state, entries, remote)
+        registered = apply_registered_results(state, results)
+        snap = snapshot_from_entries(state.table, entries, results.pi_installed, remote, registered)
+        persist(state, entries, remote, registered)
 
         Phoenix.PubSub.broadcast(@pubsub, @topic, {:model_catalog_updated, snap})
 
@@ -483,9 +535,47 @@ defmodule FactoryHarnessUi.ModelCatalog do
     updated
   end
 
-  defp snapshot_from_entries(table, entries, pi_installed, remote) do
+  defp apply_registered_results(state, results) do
+    previous =
+      case :ets.lookup(state.table, :registered_providers) do
+        [{:registered_providers, map}] when is_map(map) -> map
+        _ -> %{}
+      end
+
+    case Map.get(results, :registered_providers) do
+      %{} = incoming ->
+        merged =
+          Enum.reduce(incoming, %{}, fn {prov_id, entry}, acc ->
+            {refresh_empty?, entry} = Map.pop!(entry, :refresh_empty?)
+            prior = previous[prov_id]
+
+            models =
+              if refresh_empty? && prior && prior.base_url == entry.base_url && entry.connected do
+                merge_registered_models(prior.models, entry.models)
+              else
+                entry.models
+              end
+
+            Map.put(acc, prov_id, %{entry | models: models})
+          end)
+
+        :ets.insert(state.table, {:registered_providers, merged})
+        merged
+
+      _ ->
+        previous
+    end
+  end
+
+  defp snapshot_from_entries(table, entries, pi_installed, remote, registered) do
     _ = table
-    %{harnesses: entries, pi_installed: pi_installed, remote: remote}
+
+    %{
+      harnesses: entries,
+      pi_installed: pi_installed,
+      remote: remote,
+      registered_providers: registered
+    }
   end
 
   # --- Refresh querying (runs in the worker process, not the GenServer) ---
@@ -515,9 +605,340 @@ defmodule FactoryHarnessUi.ModelCatalog do
         {harness, Map.get(results, harness, {:error, :timeout})}
       end)
 
+    _ = maybe_sync_recommendations(ctx)
     remote = query_remote_providers(ctx)
+    registered_providers = query_registered_providers(ctx)
 
-    %{results: results, remote: remote, pi_installed: compute_pi_installed(ctx.start_opts)}
+    %{
+      results: results,
+      remote: remote,
+      registered_providers: registered_providers,
+      pi_installed: compute_pi_installed(ctx.start_opts)
+    }
+  end
+
+  defp maybe_sync_recommendations(ctx) do
+    case Map.get(ctx.sources, "recommendations") do
+      nil ->
+        ModelRecommendations.sync(ctx.state_dir, timeout_ms: min(ctx.timeout_ms, 8_000))
+
+      source ->
+        ModelRecommendations.sync(ctx.state_dir,
+          fetcher: fn -> call_source(source, %{ctx | harness: "recommendations"}) end
+        )
+    end
+  rescue
+    _ -> :ok
+  catch
+    _, _ -> :ok
+  end
+
+  defp query_registered_providers(ctx) do
+    injected = Map.get(ctx.sources, "registered_providers")
+    offline? = Application.get_env(:factory_harness_ui, :utility_offline, false)
+
+    cred_opts =
+      Keyword.merge(
+        Application.get_env(:factory_harness_ui, :credentials_opts, []),
+        Keyword.get(ctx.start_opts, :credentials_opts, [])
+      )
+
+    providers =
+      cond do
+        injected != nil ->
+          case call_source(injected, %{ctx | harness: "registered_providers"}) do
+            {:ok, list} when is_list(list) -> list
+            list when is_list(list) -> list
+            _ -> :unavailable
+          end
+
+        offline? and cred_opts == [] ->
+          :unavailable
+
+        true ->
+          Credentials.discover_registered_providers(cred_opts)
+      end
+
+    if is_list(providers) do
+      fetch_registered_entries(providers, ctx, cred_opts, offline?)
+    else
+      :unavailable
+    end
+  rescue
+    _ -> :unavailable
+  catch
+    _, _ -> :unavailable
+  end
+
+  defp fetch_registered_entries(providers, ctx, cred_opts, offline?) do
+    active =
+      providers
+      |> Enum.reject(&(&1.id in ["openrouter", "opencode_go"]))
+      |> Enum.filter(&(&1.connected or &1.static_models != []))
+
+    active
+    |> Task.async_stream(
+      &fetch_registered_provider_entry(&1, ctx, cred_opts, offline?),
+      timeout: min(ctx.timeout_ms, 10_000) + 1_000,
+      max_concurrency: 6,
+      on_timeout: :kill_task
+    )
+    |> Stream.zip(active)
+    |> Map.new(fn
+      {{:ok, entry}, prov} -> {prov.id, entry}
+      {{:exit, _}, prov} -> {prov.id, registered_entry(prov, [])}
+    end)
+  end
+
+  defp fetch_registered_provider_entry(prov, ctx, cred_opts, offline?) do
+    source = Map.get(ctx.sources, prov.id)
+
+    live_models =
+      cond do
+        source != nil ->
+          case source
+               |> call_source(%{ctx | harness: prov.id})
+               |> normalize_registered_result(prov.id, prov.name) do
+            {:ok, list} -> list
+            _ -> []
+          end
+
+        offline? or not prov.has_api_key? ->
+          []
+
+        true ->
+          fetch_live_registered_models(prov, cred_opts, min(ctx.timeout_ms, 8_000))
+      end
+
+    registered_entry(prov, live_models)
+  end
+
+  defp registered_entry(prov, live_models) do
+    static_models = normalize_registered_models(prov.static_models, prov.id, prov.name)
+
+    %{
+      id: prov.id,
+      name: prov.name,
+      connected: prov.connected,
+      has_api_key?: prov.has_api_key?,
+      base_url: prov.base_url,
+      api: prov.api,
+      headers: Map.get(prov, :headers, []),
+      refresh_empty?: live_models == [],
+      models: merge_registered_models(live_models, static_models)
+    }
+  end
+
+  defp fetch_live_registered_models(prov, cred_opts, timeout_ms) do
+    lookup_id =
+      if prov.id in ["openrouter", "opencode_go", "deepseek", "subq"],
+        do: String.to_existing_atom(prov.id),
+        else: prov.id
+
+    with {:ok, key, _source} <- Credentials.get_key(lookup_id, cred_opts),
+         {url, extra_headers} when is_binary(url) <- live_models_request(prov, key),
+         {:ok, decoded} <- fetch_remote_json_with_headers(url, extra_headers, timeout_ms),
+         {:ok, models} <- normalize_registered_result({:ok, decoded}, prov.id, prov.name) do
+      models
+    else
+      _ -> []
+    end
+  end
+
+  defp live_models_request(%{id: "anthropic", models_url: url}, key) when is_binary(url) do
+    {url, [{"x-api-key", key}, {"anthropic-version", "2023-06-01"}]}
+  end
+
+  defp live_models_request(%{id: "google", models_url: url}, key) when is_binary(url) do
+    {url <> "?key=" <> URI.encode_www_form(key), []}
+  end
+
+  defp live_models_request(%{models_url: url, headers: headers}, key) when is_binary(url) do
+    {url, [{"authorization", "Bearer #{key}"} | List.wrap(headers)]}
+  end
+
+  defp live_models_request(%{api: api, base_url: base_url, headers: headers}, key)
+       when api in ["openai-completions", nil] and is_binary(base_url) do
+    if String.starts_with?(base_url, "https://") do
+      url = String.trim_trailing(base_url, "/") <> "/models"
+      {url, [{"authorization", "Bearer #{key}"} | List.wrap(headers)]}
+    else
+      nil
+    end
+  end
+
+  defp live_models_request(_, _), do: nil
+
+  defp merge_registered_models(live_models, static_models) do
+    static_by_key = Map.new(static_models, &{&1.key, &1})
+
+    enriched_live =
+      Enum.map(live_models, fn live ->
+        case Map.get(static_by_key, live.key) do
+          nil ->
+            live
+
+          static ->
+            %{
+              live
+              | display_name:
+                  if(live.display_name == live.id, do: static.display_name, else: live.display_name),
+                context_length: live.context_length || static.context_length,
+                pricing_per_1m:
+                  if(live.pricing_per_1m.prompt_usd != nil,
+                    do: live.pricing_per_1m,
+                    else: static.pricing_per_1m
+                  ),
+                capabilities: %{
+                  vision: live.capabilities.vision or static.capabilities.vision,
+                  tools: live.capabilities.tools or static.capabilities.tools,
+                  structured_output:
+                    live.capabilities.structured_output or static.capabilities.structured_output
+                },
+                reasoning_levels:
+                  if(live.reasoning_levels != [],
+                    do: live.reasoning_levels,
+                    else: static.reasoning_levels
+                  )
+            }
+        end
+      end)
+
+    Enum.uniq_by(static_models ++ enriched_live, & &1.key)
+  end
+
+  defp normalize_registered_result({:ok, %{"data" => list}}, prov_id, prov_name) when is_list(list),
+    do: {:ok, normalize_registered_models(list, prov_id, prov_name)}
+
+  defp normalize_registered_result({:ok, %{"models" => list}}, prov_id, prov_name) when is_list(list),
+    do: {:ok, normalize_registered_models(list, prov_id, prov_name)}
+
+  defp normalize_registered_result({:ok, list}, prov_id, prov_name) when is_list(list),
+    do: {:ok, normalize_registered_models(list, prov_id, prov_name)}
+
+  defp normalize_registered_result(list, prov_id, prov_name) when is_list(list),
+    do: {:ok, normalize_registered_models(list, prov_id, prov_name)}
+
+  defp normalize_registered_result({:error, reason}, _, _), do: {:error, reason}
+  defp normalize_registered_result(_, _, _), do: {:error, :unparseable}
+
+  defp normalize_registered_models(list, prov_id, prov_name) when is_list(list) do
+    list
+    |> Enum.map(&normalize_registered_model(&1, prov_id, prov_name))
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq_by(& &1.key)
+  end
+
+  defp normalize_registered_models(_, _, _), do: []
+
+  defp normalize_registered_model(entry, prov_id, prov_name) when is_map(entry) do
+    raw_id =
+      field(entry, ["id", "model", "slug", "name"])
+      |> case do
+        "models/" <> rest -> rest
+        other -> other
+      end
+
+    if not is_binary(raw_id) or String.trim(raw_id) == "" do
+      nil
+    else
+      id = String.trim(raw_id)
+      key = canonical_registered_key(prov_id, id)
+
+      if valid_model_id?(id) and valid_model_id?(key) do
+        name = field(entry, ["name", "display_name", "displayName", "label"]) || Models.display_name(id)
+
+        context_length =
+          parse_positive_int(
+            field(entry, ["context_length", "contextLength", "contextWindow", "inputTokenLimit"])
+          )
+
+        pricing = parse_registered_pricing(entry)
+        capabilities = parse_registered_capabilities(entry, id)
+        reasoning_levels = parse_registered_reasoning(entry, id)
+        tier = infer_remote_tier(id, pricing, field(entry, ["tier"]))
+
+        %{
+          key: key,
+          id: id,
+          provider: prov_id,
+          provider_name: prov_name,
+          display_name: to_string(name) |> String.trim() |> String.slice(0, 120),
+          family: Models.family(id),
+          tier: tier,
+          context_length: context_length,
+          pricing_per_1m: pricing,
+          capabilities: capabilities,
+          reasoning_levels: reasoning_levels
+        }
+      else
+        nil
+      end
+    end
+  end
+
+  defp normalize_registered_model(_, _, _), do: nil
+
+  defp canonical_registered_key("subq", id) do
+    "subq/" <> String.replace_prefix(id, "subq/", "")
+  end
+
+  defp canonical_registered_key(prov_id, id) do
+    prefix = prov_id <> ":"
+    if String.starts_with?(id, prefix), do: id, else: prefix <> id
+  end
+
+  defp parse_registered_pricing(entry) do
+    cond do
+      is_map(field(entry, ["pricing"])) ->
+        parse_pricing(field(entry, ["pricing"]))
+
+      is_map(field(entry, ["cost"])) ->
+        cost = field(entry, ["cost"])
+        # Pi models.json stores cost.input / cost.output already in USD per 1M tokens.
+        %{
+          prompt_usd: parse_usd_per_1m(field(cost, ["input", "prompt"])),
+          completion_usd: parse_usd_per_1m(field(cost, ["output", "completion"]))
+        }
+
+      true ->
+        %{prompt_usd: nil, completion_usd: nil}
+    end
+  end
+
+  defp parse_usd_per_1m(v) when is_number(v) and v >= 0, do: Float.round(v * 1.0, 4)
+
+  defp parse_usd_per_1m(v) when is_binary(v) do
+    case Float.parse(String.trim(v)) do
+      {f, _} when f >= 0 -> Float.round(f * 1.0, 4)
+      _ -> nil
+    end
+  end
+
+  defp parse_usd_per_1m(_), do: nil
+
+  defp parse_registered_capabilities(entry, id) do
+    inputs = field(entry, ["input"])
+
+    if is_list(inputs) and inputs != [] do
+      %{
+        vision: Enum.any?(inputs, &(to_string(&1) == "image")),
+        tools: true,
+        structured_output: true
+      }
+    else
+      parse_remote_capabilities(entry, id)
+    end
+  end
+
+  defp parse_registered_reasoning(entry, id) do
+    explicit = parse_remote_reasoning(entry, id)
+
+    cond do
+      explicit != [] -> explicit
+      field(entry, ["reasoning"]) == true -> ["low", "medium", "high"]
+      true -> []
+    end
   end
 
   defp query_remote_providers(ctx) do
@@ -570,15 +991,19 @@ defmodule FactoryHarnessUi.ModelCatalog do
   end
 
   defp fetch_remote_json(url, bearer_token, timeout_ms) do
+    extra_headers =
+      if is_binary(bearer_token) and bearer_token != "",
+        do: [{"authorization", "Bearer #{bearer_token}"}],
+        else: []
+
+    fetch_remote_json_with_headers(url, extra_headers, timeout_ms)
+  end
+
+  defp fetch_remote_json_with_headers(url, extra_headers, timeout_ms) do
     _ = Application.ensure_all_started(:inets)
     _ = Application.ensure_all_started(:ssl)
 
-    headers =
-      [{"accept", "application/json"}] ++
-        if(is_binary(bearer_token) and bearer_token != "",
-          do: [{"authorization", "Bearer #{bearer_token}"}],
-          else: []
-        )
+    headers = [{"accept", "application/json"} | extra_headers]
 
     charlist_headers = Enum.map(headers, fn {k, v} -> {String.to_charlist(k), String.to_charlist(v)} end)
 
@@ -1542,11 +1967,12 @@ defmodule FactoryHarnessUi.ModelCatalog do
 
   defp catalog_path(state_dir), do: Path.join(state_dir, "model_catalog.json")
 
-  defp persist(state, entries, remote) do
+  defp persist(state, entries, remote, registered) do
     data = %{
       "version" => @version,
       "harnesses" => Map.new(entries, fn {harness, entry} -> {harness, serialize(entry)} end),
-      "remote" => serialize_remote(remote)
+      "remote" => serialize_remote(remote),
+      "registered_providers" => serialize_registered_providers(registered)
     }
 
     RuntimeConfig.atomic_write_private!(catalog_path(state.state_dir), Jason.encode!(data))
@@ -1557,31 +1983,53 @@ defmodule FactoryHarnessUi.ModelCatalog do
       {:error, e}
   end
 
+  defp serialize_registered_providers(registered) when is_map(registered) do
+    Map.new(registered, fn {prov_id, entry} ->
+      {to_string(prov_id),
+       %{
+         "id" => entry.id,
+         "name" => entry.name,
+         "connected" => entry.connected == true,
+         "has_api_key" => Map.get(entry, :has_api_key?, entry.connected == true),
+         "base_url" => entry.base_url,
+         "api" => entry.api,
+         "headers" => Map.new(Map.get(entry, :headers, [])),
+         "models" => Enum.map(entry.models || [], &serialize_remote_model/1)
+       }}
+    end)
+  end
+
+  defp serialize_registered_providers(_), do: %{}
+
+  defp serialize_remote_model(m) do
+    %{
+      "key" => m.key,
+      "id" => m.id,
+      "name" => m.display_name,
+      "tier" => Atom.to_string(m.tier),
+      "context_length" => m.context_length,
+      "pricing" => %{
+        "prompt" =>
+          if(is_number(m.pricing_per_1m.prompt_usd), do: m.pricing_per_1m.prompt_usd / 1_000_000.0),
+        "completion" =>
+          if(is_number(m.pricing_per_1m.completion_usd),
+            do: m.pricing_per_1m.completion_usd / 1_000_000.0
+          )
+      },
+      "capabilities" => %{
+        "vision" => m.capabilities.vision,
+        "tools" => m.capabilities.tools,
+        "structured_output" => m.capabilities.structured_output
+      },
+      "reasoning_levels" => m.reasoning_levels
+    }
+  end
+
   defp serialize_remote(remote) when is_map(remote) do
     Map.new(@remote_providers, fn provider ->
       atom_key = String.to_atom(provider)
       models = Map.get(remote, atom_key) || []
-
-      {provider,
-       Enum.map(models, fn m ->
-         %{
-           "key" => m.key,
-           "id" => m.id,
-           "name" => m.display_name,
-           "tier" => Atom.to_string(m.tier),
-           "context_length" => m.context_length,
-           "pricing" => %{
-             "prompt" => if(is_number(m.pricing_per_1m.prompt_usd), do: m.pricing_per_1m.prompt_usd / 1_000_000.0),
-             "completion" => if(is_number(m.pricing_per_1m.completion_usd), do: m.pricing_per_1m.completion_usd / 1_000_000.0)
-           },
-           "capabilities" => %{
-             "vision" => m.capabilities.vision,
-             "tools" => m.capabilities.tools,
-             "structured_output" => m.capabilities.structured_output
-           },
-           "reasoning_levels" => m.reasoning_levels
-         }
-       end)}
+      {provider, Enum.map(models, &serialize_remote_model/1)}
     end)
   end
 
@@ -1633,18 +2081,58 @@ defmodule FactoryHarnessUi.ModelCatalog do
                 {String.to_atom(provider), normalize_remote_models(list, provider)}
               end)
 
-            {loaded_h, loaded_r}
+            raw_reg = Map.get(decoded, "registered_providers") || %{}
+
+            loaded_reg =
+              Enum.reduce(raw_reg, %{}, fn
+                {prov_id, %{} = raw_entry}, acc when is_binary(prov_id) ->
+                  prov_name = raw_entry["name"] || prov_id
+                  models = normalize_registered_models(raw_entry["models"] || [], prov_id, prov_name)
+
+                  Map.put(acc, prov_id, %{
+                    id: prov_id,
+                    name: prov_name,
+                    connected: raw_entry["connected"] == true,
+                    has_api_key?: raw_entry["has_api_key"] == true,
+                    base_url: raw_entry["base_url"],
+                    api: raw_entry["api"],
+                    headers: deserialize_headers(raw_entry["headers"]),
+                    models: models
+                  })
+
+                _, acc ->
+                  acc
+              end)
+
+            {loaded_h, loaded_r, loaded_reg}
 
           _ ->
-            {%{}, %{}}
+            {%{}, %{}, %{}}
         end
 
       _ ->
-        {%{}, %{}}
+        {%{}, %{}, %{}}
     end
   rescue
-    _ -> {%{}, %{}}
+    _ -> {%{}, %{}, %{}}
   end
+
+  defp deserialize_headers(%{} = map) do
+    Enum.reduce(map, [], fn {k, v}, acc ->
+      ks = k |> to_string() |> String.trim()
+      vs = v |> to_string() |> String.trim()
+      lower = String.downcase(ks)
+
+      if ks != "" and vs != "" and lower not in ["authorization", "content-type", "accept"] do
+        [{ks, vs} | acc]
+      else
+        acc
+      end
+    end)
+    |> Enum.reverse()
+  end
+
+  defp deserialize_headers(_), do: []
 
   defp deserialize(%{} = raw) do
     entry = %{}

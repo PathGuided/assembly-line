@@ -56,24 +56,33 @@ defmodule FactoryHarnessUi.ModelPreferences do
       |> String.replace_prefix("pi:", "")
       |> String.replace_prefix("openrouter/", "")
 
-    if String.starts_with?(stripped, "opencode-go/") do
-      model_part = String.replace_prefix(stripped, "opencode-go/", "")
+    cond do
+      String.starts_with?(stripped, "opencode-go/") ->
+        model_part = String.replace_prefix(stripped, "opencode-go/", "")
 
-      if model_part != "" and PlannerSelection.validate("x:" <> model_part) == :ok do
-        {:ok, stripped}
-      else
-        {:error, :invalid_model}
-      end
-    else
-      canonical = Models.harness_id(stripped)
-
-      case PlannerSelection.workhorse_value(canonical) do
-        {:ok, _stored} ->
-          if is_binary(canonical), do: {:ok, canonical}, else: {:error, :invalid_model}
-
-        {:error, _} ->
+        if model_part != "" and PlannerSelection.validate("x:" <> model_part) == :ok do
+          {:ok, stripped}
+        else
           {:error, :invalid_model}
-      end
+        end
+
+      Models.direct_provider_key?(stripped) ->
+        if PlannerSelection.validate(stripped) == :ok do
+          {:ok, stripped}
+        else
+          {:error, :invalid_model}
+        end
+
+      true ->
+        canonical = Models.harness_id(stripped)
+
+        case PlannerSelection.workhorse_value(canonical) do
+          {:ok, _stored} ->
+            if is_binary(canonical), do: {:ok, canonical}, else: {:error, :invalid_model}
+
+          {:error, _} ->
+            {:error, :invalid_model}
+        end
     end
   end
 

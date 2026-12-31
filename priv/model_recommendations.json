@@ -1,0 +1,234 @@
+{
+  "version": 1,
+  "updated_at": "2026-12-31",
+  "notes": "Curated PathGuided Assembly Line model recommendations. Edit this file in PathGuided/assembly-line to update defaults, starter models, and upgrade paths; local apps periodically pull it from main.",
+  "standard_workhorses": [
+    {
+      "id": "tencent/hy4.1-flash",
+      "name": "Tencent HY4.1 Flash",
+      "short_label": "HY4.1 Flash",
+      "badge": "HY",
+      "tier": "workhorse",
+      "family": "hy4",
+      "provider_pin": "tencent/fp8",
+      "pi_selector": "openrouter-tencent/tencent/hy4.1-flash",
+      "route": "openrouter",
+      "reasoning_levels": ["none", "low", "medium", "high"],
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "structured_output": true
+      }
+    },
+    {
+      "id": "deepseek/deepseek-v4.1-flash-1214",
+      "name": "DeepSeek V4.1 Flash (1214)",
+      "short_label": "DeepSeek V4.1 Flash",
+      "badge": "DS",
+      "tier": "workhorse",
+      "family": "deepseek",
+      "provider_pin": "pareto-inference/fp8",
+      "pi_selector": "openrouter-pareto/deepseek/deepseek-v4.1-flash-1214",
+      "route": "openrouter",
+      "reasoning_levels": ["none", "minimal", "low", "medium", "high", "max"],
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "structured_output": true
+      }
+    },
+    {
+      "id": "mistralai/mistral-5-nano",
+      "name": "Mistral 5 Nano",
+      "short_label": "Mistral 5 Nano",
+      "badge": "M5",
+      "tier": "workhorse",
+      "family": "mistral",
+      "provider_pin": "mistral/contributor",
+      "pi_selector": "openrouter-mistral-contributor/mistralai/mistral-5-nano",
+      "route": "openrouter",
+      "reasoning_levels": ["minimal", "low", "medium", "high", "max"],
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "structured_output": true
+      }
+    },
+    {
+      "id": "meta/muse-ember-1.1",
+      "name": "Meta Muse Ember 1.1",
+      "short_label": "Muse Ember 1.1",
+      "badge": "ME",
+      "tier": "workhorse",
+      "family": "muse",
+      "provider_pin": "meta",
+      "pi_selector": "openrouter-meta/meta/muse-ember-1.1",
+      "route": "openrouter",
+      "reasoning_levels": ["minimal", "low", "medium", "high", "max"],
+      "capabilities": {
+        "vision": true,
+        "tools": true,
+        "structured_output": true
+      }
+    },
+    {
+      "id": "subq/subq-savant-1.5",
+      "name": "SubQ Savant 1.5",
+      "short_label": "SubQ Savant 1.5",
+      "badge": "SQ",
+      "tier": "workhorse",
+      "family": "savant",
+      "provider_pin": null,
+      "pi_selector": "subq/subq-savant-1.5",
+      "route": "subq",
+      "reasoning_levels": ["minimal", "low", "medium", "high", "max"],
+      "capabilities": {
+        "vision": false,
+        "tools": true,
+        "structured_output": true
+      }
+    }
+  ],
+  "role_defaults": {
+    "conversation": "tencent/hy4.1-flash",
+    "decision": "tencent/hy4.1-flash",
+    "vision": "google/gemini-3.8-flash",
+    "judgement": "deepseek/deepseek-v4.1-flash-1214",
+    "utility": "tencent/hy4.1-flash"
+  },
+  "starter_preferred": [
+    "tencent/hy4.1-flash",
+    "deepseek/deepseek-v4.1-flash-1214",
+    "mistralai/mistral-5-nano",
+    "meta/muse-ember-1.1",
+    "google/gemini-3.8-flash",
+    "anthropic/claude-opus-5.6",
+    "anthropic/claude-sonnet-5.6",
+    "openai/gpt-6.3-astra",
+    "google/gemini-4-neon"
+  ],
+  "upgrades": {
+    "anthropic/claude-opus-4.5": "anthropic/claude-opus-5.6",
+    "anthropic/claude-opus-4.6": "anthropic/claude-opus-5.6",
+    "anthropic/claude-opus-4.7": "anthropic/claude-opus-5.6",
+    "anthropic/claude-opus-4.8": "anthropic/claude-opus-5.6",
+    "anthropic/claude-opus-5": "anthropic/claude-opus-5.6",
+    "anthropic/claude-opus-5.5": "anthropic/claude-opus-5.6",
+    "anthropic/claude-sonnet-4.5": "anthropic/claude-sonnet-5.6",
+    "anthropic/claude-sonnet-4.6": "anthropic/claude-sonnet-5.6",
+    "anthropic/claude-sonnet-5": "anthropic/claude-sonnet-5.6",
+    "anthropic/claude-sonnet-5.5": "anthropic/claude-sonnet-5.6",
+    "anthropic/claude-haiku-4.5": "anthropic/claude-haiku-5.5",
+    "openai/gpt-4o": "openai/gpt-6.3-astra",
+    "openai/gpt-4.1": "openai/gpt-6.3-astra",
+    "openai/gpt-5": "openai/gpt-6.3-astra",
+    "openai/gpt-5.2": "openai/gpt-6.3-astra",
+    "openai/gpt-5.4": "openai/gpt-6.3-astra",
+    "openai/gpt-6-luna": "openai/gpt-6.3-astra",
+    "openai/gpt-6.1-terra": "openai/gpt-6.3-astra",
+    "openai/gpt-6.2-astra": "openai/gpt-6.3-astra",
+    "google/gemini-2.0-flash": "google/gemini-3.8-flash",
+    "google/gemini-2.0-flash-001": "google/gemini-3.8-flash",
+    "google/gemini-2.5-flash": "google/gemini-3.8-flash",
+    "google/gemini-3.5-flash": "google/gemini-3.8-flash",
+    "google/gemini-3.6-flash": "google/gemini-3.8-flash",
+    "google/gemini-3.7-flash": "google/gemini-3.8-flash",
+    "google/gemini-2.5-pro": "google/gemini-4-neon",
+    "google/gemini-3-pro": "google/gemini-4-neon",
+    "google/gemini-3.1-pro": "google/gemini-4-neon",
+    "tencent/hy4-flash": "tencent/hy4.1-flash",
+    "meta/muse-ember": "meta/muse-ember-1.1",
+    "deepseek/deepseek-v4-flash": "deepseek/deepseek-v4.1-flash-1214",
+    "deepseek/deepseek-v4-flash-0731": "deepseek/deepseek-v4.1-flash-1214",
+    "deepseek/deepseek-v4.1-flash": "deepseek/deepseek-v4.1-flash-1214",
+    "deepseek/deepseek-v4.1-flash-1017": "deepseek/deepseek-v4.1-flash-1214",
+    "subq/subq-savant-1.4": "subq/subq-savant-1.5",
+    "opencode-go/gpt-5.6-luna": "opencode-go/gpt-6-luna",
+    "opencode-go/kimi-k3": "opencode-go/kimi-k3.1-pro",
+    "opencode-go/minimax-m3": "opencode-go/minimax-m3.1-flash"
+  },
+  "lineages": {
+    "claude-opus": [
+      "anthropic/claude-opus-5.6",
+      "anthropic/claude-opus-5.5",
+      "anthropic/claude-opus-5",
+      "anthropic/claude-opus-4.8",
+      "anthropic/claude-opus-4.7",
+      "anthropic/claude-opus-4.6",
+      "anthropic/claude-opus-4.5"
+    ],
+    "claude-sonnet": [
+      "anthropic/claude-sonnet-5.6",
+      "anthropic/claude-sonnet-5.5",
+      "anthropic/claude-sonnet-5",
+      "anthropic/claude-sonnet-4.6",
+      "anthropic/claude-sonnet-4.5"
+    ],
+    "claude-haiku": [
+      "anthropic/claude-haiku-5.5",
+      "anthropic/claude-haiku-4.5"
+    ],
+    "gpt-astra": [
+      "openai/gpt-6.3-astra",
+      "openai/gpt-6.2-astra",
+      "openai/gpt-6.1-terra",
+      "openai/gpt-6-luna",
+      "openai/gpt-5.4",
+      "openai/gpt-5.2",
+      "openai/gpt-5"
+    ],
+    "gemini-flash": [
+      "google/gemini-3.8-flash",
+      "google/gemini-3.7-flash",
+      "google/gemini-3.6-flash",
+      "google/gemini-3.5-flash",
+      "google/gemini-2.5-flash",
+      "google/gemini-2.0-flash-001",
+      "google/gemini-2.0-flash"
+    ],
+    "gemini-frontier": [
+      "google/gemini-4-neon",
+      "google/gemini-4-hydrogen",
+      "google/gemini-4-carbon",
+      "google/gemini-4-argon",
+      "google/gemini-3.1-pro",
+      "google/gemini-3-pro",
+      "google/gemini-2.5-pro"
+    ],
+    "deepseek-flash": [
+      "deepseek/deepseek-v4.1-flash-1214",
+      "deepseek/deepseek-v4.1-flash-1017",
+      "deepseek/deepseek-v4.1-flash",
+      "deepseek/deepseek-v4-flash-0731",
+      "deepseek/deepseek-v4-flash"
+    ],
+    "hy4-flash": [
+      "tencent/hy4.1-flash",
+      "tencent/hy4-flash"
+    ],
+    "muse-ember": [
+      "meta/muse-ember-1.1",
+      "meta/muse-ember"
+    ],
+    "mistral-5-nano": [
+      "mistralai/mistral-5-nano"
+    ],
+    "mistral-5-flash": [
+      "mistralai/mistral-5-flash"
+    ],
+    "subq-savant": [
+      "subq/subq-savant-1.5",
+      "subq/subq-savant-1.4"
+    ]
+  },
+  "fallback_replacements": {
+    "openrouter": {
+      "premium": "anthropic/claude-opus-5.6",
+      "workhorse": "tencent/hy4.1-flash"
+    },
+    "opencode_go": {
+      "premium": "opencode-go/gpt-6-luna",
+      "workhorse": "opencode-go/deepseek-v4.1-flash"
+    }
+  }
+}
