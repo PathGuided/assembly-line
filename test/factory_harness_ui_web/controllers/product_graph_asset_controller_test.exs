@@ -38,7 +38,7 @@ defmodule FactoryHarnessUiWeb.ProductGraphAssetControllerTest do
     File.write!(outside, <<137, 80, 78, 71, 13, 10, 26, 10>>)
     File.ln_s!(outside, Path.join(pg_root, "captures/escape.png"))
 
-    %{ws: ws, other_ws: other_ws, pg_root: pg_root}
+    %{ws: ws, other_ws: other_ws, pg_root: pg_root, pkg: pkg}
   end
 
   test "serves design fallback and live captures with honest provenance header", %{
@@ -61,5 +61,33 @@ defmodule FactoryHarnessUiWeb.ProductGraphAssetControllerTest do
 
     escape = get(conn, "/workspaces/#{ws.id}/product-graph/assets/captures/escape.png")
     assert escape.status == 403
+  end
+
+  test "an imported baseline needs its own workspace link", %{
+    conn: conn,
+    other_ws: other,
+    pkg: pkg
+  } do
+    {:ok, _} =
+      Journeys.upsert_surface(other, %{
+        "screen_id" => "SCRN-002",
+        "slug" => "foreign",
+        "design_baseline" => %{"package_path" => pkg, "screen_id" => "01-home"}
+      })
+
+    response = get(conn, "/workspaces/#{other.id}/product-graph/surfaces/SCRN-002/capture")
+    assert response.status in [403, 404]
+    assert get_resp_header(response, "x-capture-provenance") == []
+
+    {:ok, _} =
+      FactoryHarnessUi.Threads.create_thread(other, %{
+        title: "Linked design",
+        thread_type: "design",
+        design_package_path: pkg
+      })
+
+    linked = get(conn, "/workspaces/#{other.id}/product-graph/surfaces/SCRN-002/capture")
+    assert linked.status == 200
+    assert get_resp_header(linked, "x-capture-provenance") == ["design_fallback"]
   end
 end

@@ -11,6 +11,7 @@ defmodule FactoryHarnessUi.Journeys.Store do
   """
 
   alias FactoryHarnessUi.{DesignArtifacts, SpecFiles}
+  alias FactoryHarnessUi.Design.LibraryFiles
   alias FactoryHarnessUi.Journeys.State
 
   @max_index_bytes 1_048_576
@@ -115,8 +116,11 @@ defmodule FactoryHarnessUi.Journeys.Store do
           | {:error, :invalid_id | :conflict | :too_large | File.posix() | term()}
   def write_journey_owner(root, journey_id, doc, opts \\ [])
       when is_binary(root) and is_binary(journey_id) and is_map(doc) do
-    with true <- State.canonical_journey_id?(journey_id) do
-      rel = "journeys/#{journey_id}/journey.json"
+    dir = Keyword.get(opts, :owner_dir, journey_id)
+
+    with true <- State.canonical_journey_id?(journey_id),
+         true <- dir == journey_id or (valid_slug?(dir) and dir == doc["slug"]) do
+      rel = "journeys/#{dir}/journey.json"
       write_json_cas(root, rel, doc, @max_owner_bytes, opts)
     else
       _ -> {:error, :invalid_id}
@@ -135,6 +139,48 @@ defmodule FactoryHarnessUi.Journeys.Store do
   def write_journeys_index(root, journey_rows) when is_binary(root) and is_list(journey_rows) do
     payload = %{"version" => 1, "journeys" => journey_rows}
     write_json_cas(root, "journeys/index.json", payload, @max_index_bytes, [])
+  end
+
+  # Update only the addressed summary. Imported rows may be the only copy of a journey.
+  def put_indexed_owner(root, collection, summary, write_owner)
+      when collection in ["surfaces", "journeys"] do
+    rel = "#{collection}/index.json"
+
+    with {:ok, index, revision} <- read_index(root, collection, rel),
+         {:ok, updated} <- replace_summary(index, collection, summary),
+         {:ok, owner} <- write_owner.(),
+         {:ok, _} <-
+           write_json_cas(root, rel, updated, @max_index_bytes, expected_sha256: revision) do
+      {:ok, owner}
+    end
+  end
+
+  defp read_index(root, collection, rel) do
+    case read_json_doc(root, rel, @max_index_bytes) do
+      {:ok, %{doc: %{^collection => rows} = doc, digest: digest}} when is_list(rows) ->
+        if Enum.all?(rows, &is_map/1), do: {:ok, doc, digest}, else: {:error, :invalid_document}
+
+      {:error, :not_found} ->
+        {:ok, %{collection => [], "version" => 1}, ""}
+
+      {:error, _} = error ->
+        error
+
+      _ ->
+        {:error, :invalid_document}
+    end
+  end
+
+  defp replace_summary(index, collection, summary) do
+    id = if collection == "surfaces", do: "screen_id", else: "journey_id"
+    rows = index[collection]
+    pos = Enum.find_index(rows, fn row -> (row[id] || row["id"]) == summary[id] end)
+    rows = if pos, do: List.replace_at(rows, pos, summary), else: rows ++ [summary]
+    updated = Map.put(index, collection, rows)
+
+    if byte_size(Jason.encode!(updated, pretty: true)) < @max_index_bytes,
+      do: {:ok, updated},
+      else: {:error, :too_large}
   end
 
   # --- Confined asset & capture resolution --------------------------------
@@ -164,12 +210,12 @@ defmodule FactoryHarnessUi.Journeys.Store do
         resolve_live_capture(root, surface)
 
       :design ->
-        resolve_design_capture(root, surface)
+        resolve_design_capture(root, surface, opts)
 
       _auto ->
         case resolve_live_capture(root, surface) do
           {:ok, _, :live} = hit -> hit
-          _ -> resolve_design_capture(root, surface)
+          _ -> resolve_design_capture(root, surface, opts)
         end
     end
   end
@@ -217,7 +263,11 @@ defmodule FactoryHarnessUi.Journeys.Store do
             owners_by_key[row["id"]]
 
         # Owner document is the authority over index summaries when present.
-        if owner, do: Map.merge(row, owner), else: row
+        if owner do
+          Map.put_new(owner, "screen_id", State.canonical_surface_id(row))
+        else
+          row
+        end
       end)
 
     seen_ids =
@@ -251,8 +301,16 @@ defmodule FactoryHarnessUi.Journeys.Store do
       owner_dirs
       |> Enum.flat_map(fn dir ->
         case read_journey_owner(root, dir) do
-          {:ok, %{doc: doc, digest: digest}} -> [Map.put(doc, "__digest", digest)]
-          _ -> []
+          {:ok, %{doc: doc, digest: digest}} ->
+            doc =
+              if valid_slug?(dir),
+                do: Map.put_new(doc, "slug", dir),
+                else: Map.put_new(doc, "journey_id", dir)
+
+            [doc |> Map.put("__digest", digest) |> Map.put(:owner_dir, dir)]
+
+          _ ->
+            []
         end
       end)
 
@@ -275,7 +333,11 @@ defmodule FactoryHarnessUi.Journeys.Store do
           owners_by_key[row["journey_id"]] || owners_by_key[row["id"]] ||
             owners_by_key[row["slug"]]
 
-        if owner, do: Map.merge(row, owner), else: row
+        if owner do
+          Map.put_new(owner, "journey_id", owner["id"] || row["journey_id"] || row["id"])
+        else
+          row
+        end
       end)
 
     seen_ids =
@@ -338,7 +400,6 @@ defmodule FactoryHarnessUi.Journeys.Store do
                {:ok, canonical_root} <- DesignArtifacts.canonical_dir(root),
                :ok <- verify_cas(canonical_root, rel, expected),
                {:ok, dest} <- safe_write_target(canonical_root, rel),
-               :ok <- File.mkdir_p(Path.dirname(dest)),
                :ok <- atomic_write(dest, bytes) do
             {:ok, %{digest: sha256(bytes), rel: rel}}
           end
@@ -359,24 +420,19 @@ defmodule FactoryHarnessUi.Journeys.Store do
   end
 
   defp safe_write_target(canonical_root, rel) do
-    segments = String.split(rel, "/")
+    {filename, parents} = List.pop_at(Path.split(rel), -1)
 
-    valid? =
-      segments != [] and
-        Enum.all?(segments, fn seg ->
-          seg != "" and seg not in [".", ".."] and not String.starts_with?(seg, ".") and
-            not String.contains?(seg, ["\\", <<0>>])
-        end)
-
-    if valid? do
-      dest = Path.join([canonical_root | segments])
+    with true <- LibraryFiles.leaf?(filename),
+         {:ok, dir} <- LibraryFiles.directory({canonical_root, parents}, true) do
+      dest = Path.join(dir, filename)
 
       case File.lstat(dest) do
-        {:ok, %{type: :symlink}} -> {:error, :forbidden}
-        _ -> {:ok, dest}
+        {:ok, %{type: :regular}} -> {:ok, dest}
+        {:error, :enoent} -> {:ok, dest}
+        _ -> {:error, :forbidden}
       end
     else
-      {:error, :forbidden}
+      _ -> {:error, :forbidden}
     end
   end
 
@@ -404,7 +460,7 @@ defmodule FactoryHarnessUi.Journeys.Store do
     end
   end
 
-  defp resolve_design_capture(root, surface) do
+  defp resolve_design_capture(root, surface, opts) do
     rel = Map.get(surface, :design_capture_path) || Map.get(surface, "design_capture")
     pkg_path = Map.get(surface, :design_package_path) || Map.get(surface, "design_package_path")
     screen_id = Map.get(surface, :design_screen_id) || Map.get(surface, "design_screen_id")
@@ -413,43 +469,54 @@ defmodule FactoryHarnessUi.Journeys.Store do
       is_binary(rel) and rel != "" ->
         case resolve_image_under(root, rel) do
           {:ok, abs_path} -> {:ok, abs_path, :design_fallback}
-          _ -> resolve_package_screen_capture(pkg_path, screen_id)
+          _ -> resolve_package_screen_capture(root, pkg_path, screen_id, opts)
         end
 
       is_binary(pkg_path) and pkg_path != "" ->
-        resolve_package_screen_capture(pkg_path, screen_id)
+        resolve_package_screen_capture(root, pkg_path, screen_id, opts)
 
       true ->
         {:error, :not_found}
     end
   end
 
-  defp resolve_package_screen_capture(pkg_path, screen_id)
+  defp resolve_package_screen_capture(root, pkg_path, screen_id, opts)
        when is_binary(pkg_path) and pkg_path != "" do
-    case DesignArtifacts.inspect_package(pkg_path) do
-      %{valid?: true, path: canonical_pkg, screens: screens} ->
-        screen =
-          if is_binary(screen_id) and screen_id != "" do
-            Enum.find(screens, &(&1.id == screen_id or &1.html_rel == screen_id))
-          else
-            List.first(screens)
-          end
-
-        rel = screen && (screen.capture_1280_rel || screen.capture_1440_rel)
-
-        with true <- is_binary(rel),
-             {:ok, abs_path} <- resolve_image_under(canonical_pkg, rel) do
-          {:ok, abs_path, :design_fallback}
+    with {:ok, canonical_pkg} <- DesignArtifacts.canonical_dir(pkg_path),
+         true <- allowed_package?(root, canonical_pkg, opts),
+         %{valid?: true, path: ^canonical_pkg, screens: screens} <-
+           DesignArtifacts.inspect_package(canonical_pkg) do
+      screen =
+        if is_binary(screen_id) and screen_id != "" do
+          Enum.find(screens, &(&1.id == screen_id or &1.html_rel == screen_id))
         else
-          _ -> {:error, :not_found}
+          List.first(screens)
         end
 
-      _ ->
-        {:error, :not_found}
+      rel = screen && (screen.capture_1280_rel || screen.capture_1440_rel)
+
+      with true <- is_binary(rel),
+           {:ok, abs_path} <- resolve_image_under(canonical_pkg, rel) do
+        {:ok, abs_path, :design_fallback}
+      else
+        _ -> {:error, :not_found}
+      end
+    else
+      _ -> {:error, :not_found}
     end
   end
 
-  defp resolve_package_screen_capture(_, _), do: {:error, :not_found}
+  defp resolve_package_screen_capture(_, _, _, _), do: {:error, :not_found}
+
+  defp allowed_package?(root, package, opts) do
+    inside_graph =
+      case DesignArtifacts.canonical_dir(root) do
+        {:ok, dir} -> package == dir or String.starts_with?(package, dir <> "/")
+        _ -> false
+      end
+
+    inside_graph or Keyword.get(opts, :linked_package?, fn _ -> false end).(package)
+  end
 
   defp resolve_image_under(root, rel) do
     ext = rel |> Path.extname() |> String.downcase()

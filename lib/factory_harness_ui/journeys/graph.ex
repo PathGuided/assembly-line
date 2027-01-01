@@ -116,7 +116,7 @@ defmodule FactoryHarnessUi.Journeys.Graph do
       inbound_by_surface: inbound_by_surface,
       outbound_by_surface: outbound_by_surface,
       shared_journeys_by_surface: shared_journeys_by_surface,
-      cross_repo_seams: Enum.filter(edges, &(&1.kind == "cross_repo_seam")),
+      cross_repo_seams: Enum.filter(edges, &repository_crossing?(&1, nodes_by_id)),
       external_seams: Enum.filter(edges, &(&1.kind == "external_seam")),
       context_loss_edges: Enum.filter(edges, &(&1.context_lost != [])),
       dead_ends: nodes |> Enum.filter(& &1.dead_end?) |> Enum.map(& &1.screen_id),
@@ -195,7 +195,7 @@ defmodule FactoryHarnessUi.Journeys.Graph do
         MapSet.member?(id_set, e.from_surface_id) or MapSet.member?(id_set, e.to_surface_id)
       end)
 
-    cross_repo_seams = Enum.filter(affected_edges, &(&1.kind == "cross_repo_seam"))
+    cross_repo_seams = Enum.filter(affected_edges, &repository_crossing?(&1, graph.nodes_by_id))
 
     edge_surface_ids =
       affected_edges
@@ -277,8 +277,8 @@ defmodule FactoryHarnessUi.Journeys.Graph do
         implementation_status:
           fetch_str(row, [:implementation_status, "implementation_status"]) || "planned",
         polish_state:
-          fetch_str(row, [:polish_state, "polish_state"]) ||
-            get_in_str(row, ["polish", "state"]) || "planned",
+          get_in_str(row, ["polish", "state"]) ||
+            fetch_str(row, [:polish_state, "polish_state"]) || "planned",
         outbound_connections:
           List.wrap(Map.get(row, :outbound_connections) || Map.get(row, "outbound_connections"))
       }
@@ -318,7 +318,10 @@ defmodule FactoryHarnessUi.Journeys.Graph do
         branches = List.wrap(Map.get(step, "exits") || Map.get(step, "branches"))
 
         if from_surface do
-          Enum.map(branches, &build_exit_edge(journey_id, pos, from_surface, &1, lookup))
+          for branch <- branches, is_map(branch) or is_binary(branch) do
+            exit = if is_binary(branch), do: %{"label" => branch}, else: branch
+            build_exit_edge(journey_id, pos, from_surface, exit, lookup)
+          end
         else
           []
         end
@@ -489,13 +492,15 @@ defmodule FactoryHarnessUi.Journeys.Graph do
     from_keys = step_keys(from_step, from_surface)
     to_keys = step_keys(to_step, to_surface)
 
-    Enum.find(seams, fn seam ->
-      is_map(seam) and
-        ((is_binary(seam_id) and Map.get(seam, "id") == seam_id) or
-           Map.get(seam, "from_position") == pos or
-           (fetch_str(seam, ["from_surface", "from_surface_id", "from"]) in from_keys and
-              fetch_str(seam, ["to_surface", "to_surface_id", "to"]) in to_keys))
-    end)
+    seams = Enum.filter(seams, &is_map/1)
+
+    (seam_id && Enum.find(seams, &(&1["id"] == seam_id))) ||
+      Enum.find(seams, &(&1["from_position"] == pos)) ||
+      Enum.find(seams, fn seam ->
+        is_nil(seam["from_position"]) and
+          fetch_str(seam, ["from_surface", "from_surface_id", "from"]) in from_keys and
+          fetch_str(seam, ["to_surface", "to_surface_id", "to"]) in to_keys
+      end)
   end
 
   defp step_keys(step, surface) do
@@ -540,22 +545,20 @@ defmodule FactoryHarnessUi.Journeys.Graph do
     doc = Map.get(journey, :doc) || Map.get(journey, :raw) || journey
     steps = State.ordered_steps(Map.get(doc, "steps") || Map.get(journey, :steps) || [])
 
-    from_steps =
-      steps
-      |> Enum.map(&resolve_step_surface(&1, lookup))
-      |> Enum.reject(&is_nil/1)
-      |> Enum.map(& &1.screen_id)
-
-    from_index =
-      (Map.get(journey, :surface_ids) || Map.get(journey, :surface_ids_json) || [])
+    if steps == [] do
+      (Map.get(journey, :surface_ids) || Map.get(journey, :surface_ids_json) ||
+         Map.get(doc, "surface_ids"))
+      |> string_list()
       |> Enum.flat_map(fn sel ->
         case Map.get(lookup, sel) do
           %{screen_id: sid} -> [sid]
           _ -> if State.canonical_surface_id?(sel), do: [sel], else: []
         end
       end)
-
-    (from_steps ++ from_index) |> Enum.uniq()
+    else
+      for step <- steps, surface = resolve_step_surface(step, lookup), do: surface.screen_id
+    end
+    |> Enum.uniq()
   end
 
   defp terminal_surface_ids(journey, lookup) do
@@ -590,6 +593,13 @@ defmodule FactoryHarnessUi.Journeys.Graph do
     end
   end
 
+  # An external provider can also hand off between two workspace repositories.
+  defp repository_crossing?(edge, nodes) do
+    edge.kind == "cross_repo_seam" or
+      (edge.kind == "external_seam" and
+         cross_repo?(nodes[edge.from_surface_id], nodes[edge.to_surface_id]))
+  end
+
   defp cross_repo?(%{repository: r1}, %{repository: r2})
        when is_binary(r1) and r1 != "" and is_binary(r2) and r2 != "" and r1 != r2,
        do: true
@@ -597,14 +607,8 @@ defmodule FactoryHarnessUi.Journeys.Graph do
   defp cross_repo?(_, _), do: false
 
   defp compute_context_lost(established, required, explicit_lost) do
-    inferred =
-      if established != [] and required != [] do
-        est_set = MapSet.new(Enum.map(established, &String.downcase/1))
-        Enum.reject(required, &MapSet.member?(est_set, String.downcase(&1)))
-      else
-        []
-      end
-
+    est_set = MapSet.new(established, &String.downcase/1)
+    inferred = Enum.reject(required, &MapSet.member?(est_set, String.downcase(&1)))
     (explicit_lost ++ inferred) |> Enum.uniq()
   end
 

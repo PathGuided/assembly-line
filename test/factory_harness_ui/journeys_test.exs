@@ -64,6 +64,7 @@ defmodule FactoryHarnessUi.JourneysTest do
              )
 
     assert s1_updated.name == "Marketing Home v2"
+    assert s1_updated.route_pattern == nil
 
     {:ok, _} =
       Journeys.upsert_surface(ws, %{
@@ -238,5 +239,143 @@ defmodule FactoryHarnessUi.JourneysTest do
 
     {:ok, _} = Journeys.configure_root(ws, nil)
     assert Journeys.list_surfaces(ws) == []
+  end
+
+  test "editing an owner preserves unrelated imported entries and replaces its old status", %{
+    workspace: ws
+  } do
+    {:ok, root} = Journeys.root_dir(ws)
+    {:ok, _} = Journeys.upsert_surface(ws, %{"screen_id" => "SCRN-001", "slug" => "home"})
+
+    entry = %{
+      "id" => "JRNY-003",
+      "surface_ids" => ["home"],
+      "steps_count" => 3,
+      "owner" => "team"
+    }
+
+    path = Path.join(root, "journeys/index.json")
+    File.mkdir_p!(Path.dirname(path))
+
+    File.write!(
+      path,
+      Jason.encode!(%{"version" => 1, "journeys" => [entry], "source" => "import"})
+    )
+
+    journey = %{"journey_id" => "JRNY-002", "status" => "live"}
+    {:ok, _} = Journeys.upsert_journey(ws, journey)
+    {:ok, %{journey: changed}} = Journeys.upsert_journey(ws, %{journey | "status" => "planned"})
+    assert changed.status == "planned"
+    saved = Jason.decode!(File.read!(path))
+    assert saved["source"] == "import"
+    assert entry in saved["journeys"]
+
+    assert {:ok, %{record: %{step_count: 3, surface_ids_json: ["SCRN-001"]}}} =
+             Journeys.get_journey(ws, "JRNY-003")
+
+    assert {:ok, %{affected_journeys: ["JRNY-003"]}} = Journeys.blast_radius(ws, ["SCRN-001"])
+  end
+
+  test "missing identifiers and collisions do not change stored documents", %{workspace: ws} do
+    assert {:error, :invalid_id} = Journeys.upsert_surface(ws, %{})
+    assert {:error, :invalid_id} = Journeys.upsert_journey(ws, %{})
+    {:ok, root} = Journeys.root_dir(ws)
+    {:ok, _} = Journeys.upsert_surface(ws, %{"screen_id" => "SCRN-001", "slug" => "home"})
+
+    assert {:error, :conflict} =
+             Journeys.upsert_surface(ws, %{"screen_id" => "SCRN-002", "slug" => "home"})
+
+    assert {:error, :conflict} =
+             Journeys.upsert_surface(ws, %{"screen_id" => "SCRN-001", "slug" => "other"})
+
+    assert {:ok, %{doc: %{"screen_id" => "SCRN-001"}}} = Store.read_surface_owner(root, "home")
+    {:ok, _} = Journeys.upsert_journey(ws, %{"journey_id" => "JRNY-001", "slug" => "start"})
+
+    assert {:error, :conflict} =
+             Journeys.upsert_journey(ws, %{"journey_id" => "JRNY-002", "slug" => "start"})
+
+    assert {:error, :not_found} = Store.read_journey_owner(root, "JRNY-002")
+  end
+
+  test "a single repository with an external checkout is not cross-repository", %{workspace: ws} do
+    {:ok, _} =
+      Journeys.upsert_surface(ws, %{
+        "screen_id" => "SCRN-001",
+        "slug" => "home",
+        "repository" => "web"
+      })
+
+    {:ok, %{journey: j}} =
+      Journeys.upsert_journey(ws, %{
+        "journey_id" => "JRNY-001",
+        "steps" => [
+          %{"screen_id" => "SCRN-001", "channel" => "stripe"},
+          %{"screen_id" => "SCRN-001"}
+        ]
+      })
+
+    assert [%{kind: "external_seam"}] = Journeys.list_connections(ws)
+
+    assert FactoryHarnessUi.Journeys.State.filter_items([j], :journeys, %{filter: "cross_repo"}) ==
+             []
+
+    {:ok, _} =
+      Journeys.upsert_surface(ws, %{
+        "screen_id" => "SCRN-002",
+        "slug" => "login",
+        "repository" => "accounts"
+      })
+
+    {:ok, %{journey: both}} =
+      Journeys.upsert_journey(ws, %{
+        "journey_id" => "JRNY-002",
+        "steps" => [
+          %{"screen_id" => "SCRN-001", "channel" => "oauth"},
+          %{"screen_id" => "SCRN-002"}
+        ]
+      })
+
+    assert FactoryHarnessUi.Journeys.State.filter_items([j, both], :journeys, %{
+             filter: "cross_repo"
+           }) == [both]
+  end
+
+  test "owner and index writes require real parent directories", %{workspace: ws, root: root} do
+    {:ok, dir} = Journeys.root_dir(ws)
+    File.mkdir_p!(Path.join(dir, "surfaces"))
+    File.ln_s!(root, Path.join(dir, "surfaces/home"))
+    File.ln_s!(root, Path.join(dir, "journeys"))
+
+    assert {:error, :forbidden} =
+             Store.write_surface_owner(dir, "home", %{"screen_id" => "SCRN-001"})
+
+    assert {:error, :forbidden} = Store.write_journeys_index(dir, [])
+    refute File.exists?(Path.join(root, "surface.json"))
+    refute File.exists?(Path.join(root, "index.json"))
+  end
+
+  test "imported slug owners retain their indexed identities and accept digest-checked updates",
+       %{workspace: ws} do
+    {:ok, root} = Journeys.root_dir(ws)
+    {:ok, _} = Store.write_surfaces_index(root, [%{"screen_id" => "SCRN-090", "id" => "start"}])
+    {:ok, _} = Store.write_journeys_index(root, [%{"id" => "JRNY-090", "slug" => "onboarding"}])
+
+    surface = Path.join(root, "surfaces/start/surface.json")
+    path = Path.join(root, "journeys/onboarding/journey.json")
+    File.mkdir_p!(Path.dirname(surface))
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(surface, Jason.encode!(%{"name" => "Welcome"}))
+    File.write!(path, Jason.encode!(%{"title" => "Old"}))
+    assert {:ok, %{journeys: 1, surfaces: 1}} = Journeys.reindex(ws)
+    assert [%{screen_id: "SCRN-090", name: "Welcome"}] = Journeys.list_surfaces(ws)
+    {:ok, %{digest: digest}} = Journeys.get_journey(ws, "JRNY-090")
+    doc = %{"journey_id" => "JRNY-090", "slug" => "onboarding", "title" => "New"}
+
+    assert {:ok, %{journey: %{title: "New"}}} =
+             Journeys.upsert_journey(ws, doc, expected_sha256: digest)
+
+    assert Jason.decode!(File.read!(path)) == doc
+    refute File.exists?(Path.join(root, "journeys/JRNY-090/journey.json"))
+    assert {:error, :conflict} = Journeys.upsert_journey(ws, doc, expected_sha256: digest)
   end
 end

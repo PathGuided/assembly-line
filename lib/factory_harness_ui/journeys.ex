@@ -11,7 +11,9 @@ defmodule FactoryHarnessUi.Journeys do
 
   import Ecto.Query
 
-  alias FactoryHarnessUi.{DesignArtifacts, Repo, Workspaces}
+  alias FactoryHarnessUi.{DesignArtifacts, Repo, SpecFiles, Workspaces}
+  alias FactoryHarnessUi.Design.LibraryFiles
+  alias FactoryHarnessUi.Threads.Thread
 
   alias FactoryHarnessUi.Journeys.{
     Connection,
@@ -318,12 +320,33 @@ defmodule FactoryHarnessUi.Journeys do
     doc = stringify_keys(doc)
     slug = doc["slug"] || doc["id"]
 
-    with {:ok, root} <- root_dir(workspace_id),
-         {:ok, %{digest: digest}} <- Store.write_surface_owner(root, slug, doc, opts),
-         :ok <- refresh_surfaces_index(root),
-         {:ok, _} <- reindex(workspace_id),
-         %Surface{} = record <- Repo.get_by(Surface, workspace_id: workspace_id, slug: slug) do
-      {:ok, %{surface: record, digest: digest}}
+    if Store.valid_slug?(slug) and State.canonical_surface_id?(doc["screen_id"]) do
+      update_graph(workspace_id, fn root, corpus ->
+        conflict =
+          Enum.any?(corpus.surfaces, fn row ->
+            id = State.canonical_surface_id(row)
+            other_slug = normalize_slug(row["slug"] || row["id"], id)
+
+            (id == doc["screen_id"] and other_slug != slug) or
+              (id != doc["screen_id"] and other_slug == slug)
+          end)
+
+        with false <- conflict,
+             {:ok, %{digest: digest}} <-
+               Store.put_indexed_owner(root, "surfaces", surface_summary(doc), fn ->
+                 Store.write_surface_owner(root, slug, doc, opts)
+               end),
+             {:ok, _} <- reindex(workspace_id),
+             %Surface{} = record <- Repo.get_by(Surface, workspace_id: workspace_id, slug: slug) do
+          {:ok, %{surface: record, digest: digest}}
+        else
+          true -> {:error, :conflict}
+          nil -> {:error, :invalid_document}
+          error -> error
+        end
+      end)
+    else
+      {:error, :invalid_id}
     end
   end
 
@@ -338,13 +361,50 @@ defmodule FactoryHarnessUi.Journeys do
     doc = stringify_keys(doc)
     journey_id = doc["journey_id"] || doc["id"]
 
-    with {:ok, root} <- root_dir(workspace_id),
-         {:ok, %{digest: digest}} <- Store.write_journey_owner(root, journey_id, doc, opts),
-         :ok <- refresh_journeys_index(root),
-         {:ok, _} <- reindex(workspace_id),
-         %Journey{} = record <-
-           Repo.get_by(Journey, workspace_id: workspace_id, journey_id: journey_id) do
-      {:ok, %{journey: record, digest: digest}}
+    if State.canonical_journey_id?(journey_id) and
+         (is_nil(doc["slug"]) or Store.valid_slug?(doc["slug"])) do
+      update_graph(workspace_id, fn root, corpus ->
+        existing = Enum.find(corpus.journeys, &((&1["journey_id"] || &1["id"]) == journey_id))
+        owner_dir = (existing && existing[:owner_dir]) || journey_id
+        doc = if owner_dir != journey_id, do: Map.put_new(doc, "slug", owner_dir), else: doc
+        slug = normalize_slug(doc["slug"], journey_id)
+
+        conflict =
+          Enum.any?(corpus.journeys, fn row ->
+            id = row["journey_id"] || row["id"]
+            id != journey_id and normalize_slug(row["slug"], id) == slug
+          end)
+
+        with false <- conflict,
+             {:ok, %{digest: digest}} <-
+               Store.put_indexed_owner(root, "journeys", journey_summary(doc), fn ->
+                 Store.write_journey_owner(
+                   root,
+                   journey_id,
+                   doc,
+                   Keyword.put(opts, :owner_dir, owner_dir)
+                 )
+               end),
+             {:ok, _} <- reindex(workspace_id),
+             %Journey{} = record <-
+               Repo.get_by(Journey, workspace_id: workspace_id, journey_id: journey_id) do
+          {:ok, %{journey: record, digest: digest}}
+        else
+          true -> {:error, :conflict}
+          nil -> {:error, :invalid_document}
+          error -> error
+        end
+      end)
+    else
+      {:error, :invalid_id}
+    end
+  end
+
+  defp update_graph(workspace_id, fun) do
+    with {:ok, root} <- root_dir(workspace_id) do
+      LibraryFiles.lock({__MODULE__, root}, fn ->
+        with {:ok, corpus} <- Store.load_all(root), do: fun.(root, corpus)
+      end)
     end
   end
 
@@ -362,7 +422,8 @@ defmodule FactoryHarnessUi.Journeys do
       when is_integer(workspace_id) and workspace_id > 0 and is_binary(selector) do
     with {:ok, root} <- root_dir(workspace_id),
          {:ok, %{record: surface}} <- get_surface(workspace_id, selector) do
-      Store.resolve_capture(root, surface, opts)
+      allowed = &workspace_design?(workspace_id, &1)
+      Store.resolve_capture(root, surface, Keyword.put(opts, :linked_package?, allowed))
     else
       {:error, :not_found} -> {:error, :not_found}
       {:error, :invalid_id} -> {:error, :invalid_id}
@@ -388,6 +449,28 @@ defmodule FactoryHarnessUi.Journeys do
   def resolve_asset_path(_, _), do: {:error, :not_found}
 
   # --- Private projection helpers -----------------------------------------
+
+  defp workspace_design?(workspace_id, package) do
+    store = {SpecFiles.state_dir(), ["workspaces", to_string(workspace_id), "designs"]}
+
+    owned =
+      with {:ok, dir} <- LibraryFiles.directory(store),
+           {:ok, canonical} <- DesignArtifacts.canonical_dir(dir) do
+        String.starts_with?(package, canonical <> "/")
+      else
+        _ -> false
+      end
+
+    owned or
+      from(t in Thread,
+        where:
+          t.workspace_id == ^workspace_id and t.thread_type == "design" and
+            not is_nil(t.design_package_path),
+        select: t.design_package_path
+      )
+      |> Repo.all()
+      |> Enum.any?(&(DesignArtifacts.canonical_dir(&1) == {:ok, package}))
+  end
 
   defp upsert_settings(workspace_id, attrs) do
     existing = get_settings(workspace_id) || %ProductGraph{workspace_id: workspace_id}
@@ -419,63 +502,52 @@ defmodule FactoryHarnessUi.Journeys do
     end
   end
 
-  defp refresh_surfaces_index(root) do
-    with {:ok, %{surfaces: surfaces}} <- Store.load_all(root) do
-      rows =
-        Enum.map(surfaces, fn doc ->
-          %{
-            "screen_id" => doc["screen_id"],
-            "id" => doc["slug"] || doc["id"],
-            "slug" => doc["slug"] || doc["id"],
-            "name" => doc["name"] || doc["screen_id"],
-            "repository" => doc["repository"],
-            "route_pattern" => doc["route_pattern"],
-            "shell_group" => doc["shell_group"],
-            "implementation_status" => doc["implementation_status"] || "planned",
-            "polish_state" => extract_polish_state(doc),
-            "ai_triage_count" => extract_triage_count(doc),
-            "has_live_capture" => present?(doc["live_capture"]),
-            "has_design_capture" => present?(doc["design_capture"])
-          }
-        end)
-
-      case Store.write_surfaces_index(root, rows) do
-        {:ok, _} -> :ok
-        error -> error
-      end
-    end
+  defp surface_summary(doc) do
+    %{
+      "screen_id" => doc["screen_id"],
+      "id" => doc["slug"] || doc["id"],
+      "slug" => doc["slug"] || doc["id"],
+      "name" => doc["name"] || doc["screen_id"],
+      "repository" => doc["repository"],
+      "route_pattern" => doc["route_pattern"],
+      "shell_group" => doc["shell_group"],
+      "implementation_status" => doc["implementation_status"] || "planned",
+      "polish_state" => extract_polish_state(doc),
+      "ai_triage_count" => extract_triage_count(doc),
+      "has_live_capture" => present?(doc["live_capture"]),
+      "has_design_capture" => present?(doc["design_capture"])
+    }
   end
 
-  defp refresh_journeys_index(root) do
-    with {:ok, %{journeys: journeys}} <- Store.load_all(root) do
-      rows =
-        Enum.map(journeys, fn doc ->
-          steps = State.ordered_steps(doc["steps"])
+  defp journey_summary(doc) do
+    steps = State.ordered_steps(doc["steps"])
+    surface_ids = journey_surfaces(doc, steps)
 
-          surface_ids =
-            steps
-            |> Enum.map(&(&1["screen_id"] || &1["surface_id"]))
-            |> Enum.filter(&is_binary/1)
-
-          %{
-            "id" => doc["journey_id"] || doc["id"],
-            "journey_id" => doc["journey_id"] || doc["id"],
-            "slug" => doc["slug"] || String.downcase(doc["journey_id"] || doc["id"]),
-            "title" => doc["title"] || doc["journey_id"] || doc["id"],
-            "actor" => doc["actor"],
-            "implementation_status" => doc["implementation_status"] || doc["status"] || "planned",
-            "steps_count" => length(steps),
-            "surface_ids" => surface_ids,
-            "continues_in" => List.wrap(doc["continues_in"])
-          }
-        end)
-
-      case Store.write_journeys_index(root, rows) do
-        {:ok, _} -> :ok
-        error -> error
-      end
-    end
+    %{
+      "id" => doc["journey_id"] || doc["id"],
+      "journey_id" => doc["journey_id"] || doc["id"],
+      "slug" => doc["slug"] || String.downcase(doc["journey_id"] || doc["id"]),
+      "title" => doc["title"] || doc["journey_id"] || doc["id"],
+      "actor" => doc["actor"],
+      "implementation_status" => doc["implementation_status"] || doc["status"] || "planned",
+      "steps_count" => step_count(doc, steps, surface_ids),
+      "surface_ids" => surface_ids,
+      "continues_in" => List.wrap(doc["continues_in"])
+    }
   end
+
+  defp journey_surfaces(doc, []), do: string_list(doc["surface_ids"])
+
+  defp journey_surfaces(_doc, steps) do
+    steps
+    |> Enum.map(&(&1["screen_id"] || &1["surface_id"]))
+    |> Enum.filter(&is_binary/1)
+  end
+
+  defp step_count(%{"steps_count" => count}, [], ids) when is_integer(count),
+    do: max(count, length(ids))
+
+  defp step_count(_, steps, ids), do: max(length(steps), length(ids))
 
   defp build_surface_db_rows(workspace_id, raw_surfaces, graph, now) do
     Enum.map(raw_surfaces, fn doc ->
@@ -522,23 +594,14 @@ defmodule FactoryHarnessUi.Journeys do
         |> Map.put(row.slug, row)
       end)
 
-    edges_by_journey = Enum.group_by(graph.edges, & &1.journey_id)
+    crossings = Enum.frequencies_by(graph.cross_repo_seams, & &1.journey_id)
 
     Enum.map(raw_journeys, fn doc ->
       jid = doc["journey_id"] || doc["id"]
       slug = normalize_slug(doc["slug"], jid)
       steps = State.ordered_steps(doc["steps"])
 
-      step_surfaces =
-        case steps do
-          [] ->
-            string_list(doc["surface_ids"])
-
-          list ->
-            list
-            |> Enum.map(&(&1["screen_id"] || &1["surface_id"]))
-            |> Enum.filter(&is_binary/1)
-        end
+      step_surfaces = journey_surfaces(doc, steps)
 
       canonical_ids =
         Enum.map(step_surfaces, fn sel ->
@@ -555,9 +618,6 @@ defmodule FactoryHarnessUi.Journeys do
           match?(%{polish_state: "needs_polish"}, Map.get(surface_by_key, sid))
         end)
 
-      j_edges = Map.get(edges_by_journey, jid, [])
-      seam_count = Enum.count(j_edges, &(&1.kind in ["cross_repo_seam", "external_seam"]))
-
       %{
         workspace_id: workspace_id,
         journey_id: jid,
@@ -568,8 +628,8 @@ defmodule FactoryHarnessUi.Journeys do
         outcome: non_empty(doc["outcome"]),
         status:
           valid_in(doc["implementation_status"] || doc["status"], Journey.statuses(), "planned"),
-        step_count: max(length(steps), length(canonical_ids)),
-        seam_count: seam_count,
+        step_count: step_count(doc, steps, canonical_ids),
+        seam_count: Map.get(crossings, jid, 0),
         needs_polish_count: needs_polish,
         surface_ids_json: canonical_ids,
         continues_in_json: string_list(doc["continues_in"]),

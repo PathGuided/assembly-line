@@ -121,4 +121,35 @@ defmodule FactoryHarnessUi.Journeys.GraphTest do
     assert radius.multi_repo? == true
     assert radius.touched_repositories == ["app-monolith", "marketing-site"]
   end
+
+  test "repeated handoffs use their own evidence and report unmet requirements" do
+    a = %{"screen_id" => "SCRN-001"}
+    b = %{"screen_id" => "SCRN-002", "context_required" => ["session"]}
+    pair = %{"from" => "SCRN-001", "to" => "SCRN-002"}
+
+    seams = [
+      Map.merge(pair, %{"from_position" => 1, "context_established" => ["session"]}),
+      Map.merge(pair, %{"from_position" => 3, "trigger_cta" => "Finish"})
+    ]
+
+    graph =
+      Graph.build([a, b], [
+        %{"journey_id" => "JRNY-001", "steps" => [a, b, a, b], "seams" => seams}
+      ])
+
+    assert [
+             %{
+               step_position: 3,
+               trigger_cta: "Finish",
+               context_lost: ["session"],
+               risk_severity: "medium"
+             }
+           ] = graph.context_loss_edges
+  end
+
+  test "a named exit remains visible without a destination" do
+    a = %{"screen_id" => "SCRN-001", "exits" => ["Cancel"]}
+    graph = Graph.build([a], [%{"journey_id" => "JRNY-001", "steps" => [a]}])
+    assert [%{kind: "branch_or_exit", trigger_cta: "Cancel"}] = graph.edges
+  end
 end
