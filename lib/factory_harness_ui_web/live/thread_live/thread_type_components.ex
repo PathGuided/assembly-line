@@ -958,14 +958,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
     <div class="shrink-0 bg-white px-5 pb-4 pt-1">
       <div
         data-composer-root="true"
-        class="relative mx-auto max-w-[760px] rounded-[12px] border border-border-strong bg-white shadow-[0_1px_3px_rgba(19,32,48,0.04)] transition-all focus-within:border-pine focus-within:ring-2 focus-within:ring-pine/15"
+        class="relative mx-auto grid max-w-[760px] grid-cols-[auto_minmax(0,1fr)] rounded-[12px] border border-border-strong bg-white shadow-[0_1px_3px_rgba(19,32,48,0.04)] transition-all focus-within:border-pine focus-within:ring-2 focus-within:ring-pine/15"
       >
-        <form id="thread-composer-form" phx-submit="send_message" phx-change="composer_change">
+        <form
+          id="thread-composer-form"
+          class="contents"
+          phx-submit="send_message"
+          phx-change="composer_change"
+        >
           <div
             :if={@has_chips?}
             id="composer-attachments-strip"
             aria-label={if @design_chips != [], do: "Design attachments", else: "Attachments"}
-            class="flex flex-wrap items-center gap-1.5 rounded-t-[11px] border-b border-border/80 bg-canvas/70 px-3 py-2 text-[12px]"
+            class="col-span-2 flex flex-wrap items-center gap-1.5 rounded-t-[11px] border-b border-border/80 bg-canvas/70 px-3 py-2 text-[12px]"
           >
             <span
               :for={entry <- (@chat_uploads && @chat_uploads.entries) || []}
@@ -1024,7 +1029,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
             data-textarea-id="thread-composer"
             data-entities-id="thread-composer-entities"
             data-catalog={@composer_catalog_json}
-            class="relative px-3.5 pt-2.5 pb-1.5"
+            class="relative col-span-2 px-3.5 pt-2.5 pb-1.5"
           >
             <label for="thread-composer" class="sr-only">Message {@channel_display}</label>
             <div id={"chat-composer-tiptap-mount-#{@thread.id}"} data-tiptap-mount phx-update="ignore"></div>
@@ -1038,109 +1043,107 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
             >{@composer_body}</textarea>
           </div>
 
-          <div class="relative flex h-[42px] items-center justify-between gap-2 border-t border-border/70 px-2.5">
-            <div class="flex shrink-0 items-center gap-0.5">
-              <label
-                :if={@chat_uploads}
-                class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-ink"
-                title="Attach files or screenshots"
-                aria-label="Attach files or screenshots"
+          <div class="flex h-[42px] items-center gap-0.5 border-t border-border/70 pr-2 pl-2.5">
+            <label
+              :if={@chat_uploads}
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+              title="Attach files or screenshots"
+              aria-label="Attach files or screenshots"
+            >
+              <.plus_icon />
+              <.live_file_input upload={@chat_uploads} class="sr-only" />
+            </label>
+            <button
+              type="button"
+              data-composer-trigger="@"
+              title="Tag @model, @teammate, or @repo"
+              aria-label="Mention"
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+            >
+              <svg
+                class="h-3.5 w-3.5 shrink-0"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
               >
-                <.plus_icon />
-                <.live_file_input upload={@chat_uploads} class="sr-only" />
-              </label>
-              <button
-                type="button"
-                data-composer-trigger="@"
-                title="Tag @model, @teammate, or @repo"
-                aria-label="Mention"
-                class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+                <circle cx="8" cy="8" r="2.5" />
+                <path d="M10.5 8v.75a1.75 1.75 0 0 0 3.5 0V8a6 6 0 1 0-2.4 4.8" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              data-composer-trigger="/"
+              title="Insert /skill command"
+              aria-label="Slash skills"
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+            >
+              <svg
+                class="h-3.5 w-3.5 shrink-0"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                aria-hidden="true"
               >
-                <svg
-                  class="h-3.5 w-3.5 shrink-0"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.6"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <circle cx="8" cy="8" r="2.5" />
-                  <path d="M10.5 8v.75a1.75 1.75 0 0 0 3.5 0V8a6 6 0 1 0-2.4 4.8" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                data-composer-trigger="/"
-                title="Insert /skill command"
-                aria-label="Slash skills"
-                class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-ink"
-              >
-                <svg
-                  class="h-3.5 w-3.5 shrink-0"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.7"
-                  stroke-linecap="round"
-                  aria-hidden="true"
-                >
-                  <path d="M10.5 3 5.5 13" />
-                </svg>
-              </button>
-              <span class="mx-1 h-4 w-px bg-border" aria-hidden="true"></span>
-              <.dictation_control
-                id={"dictation-thread-#{@thread.id}"}
-                editor="thread-composer"
-                compact={true}
-              />
-            </div>
-
-            <div class="flex min-w-0 items-center gap-1.5">
-              <Components.composer_roles_control
-                thread={@thread}
-                workspace={@workspace}
-                roles={[:conversation, :planner]}
-                composer_roles_open?={@composer_roles_open?}
-                model_catalog={@model_catalog}
-                preferred_models={@preferred_models}
-                credential_statuses={@credential_statuses}
-                open_role={@open_role}
-                control_view={@control_view}
-                control_search={@control_search}
-                clamp_notice={@clamp_notice}
-                run_active?={false}
-                planner_active?={@planner_active?}
-                planner_other_open?={@planner_other_open?}
-                planner_other_value={@planner_other_value}
-                planner_other_error={@planner_other_error}
-                planner_other_location={@planner_other_location}
-                sidebar_open?={@sidebar_open?}
-              />
-
-              <button
-                type="submit"
-                form="thread-composer-form"
-                class="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink transition-colors hover:bg-canvas"
-              >
-                <span>Send</span>
-                <svg
-                  class="h-3.5 w-3.5 shrink-0"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.7"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M13.5 2.5 7 9M13.5 2.5 9.3 13.5 7 9 2.5 6.7Z" />
-                </svg>
-              </button>
-            </div>
+                <path d="M10.5 3 5.5 13" />
+              </svg>
+            </button>
+            <span class="mx-1 h-4 w-px bg-border" aria-hidden="true"></span>
+            <.dictation_control
+              id={"dictation-thread-#{@thread.id}"}
+              editor="thread-composer"
+              compact={true}
+            />
           </div>
         </form>
+
+        <div class="flex h-[42px] min-w-0 items-center justify-end gap-1.5 border-t border-border/70 pr-2.5">
+          <Components.composer_roles_control
+            thread={@thread}
+            workspace={@workspace}
+            roles={[:conversation, :planner]}
+            composer_roles_open?={@composer_roles_open?}
+            model_catalog={@model_catalog}
+            preferred_models={@preferred_models}
+            credential_statuses={@credential_statuses}
+            open_role={@open_role}
+            control_view={@control_view}
+            control_search={@control_search}
+            clamp_notice={@clamp_notice}
+            run_active?={false}
+            planner_active?={@planner_active?}
+            planner_other_open?={@planner_other_open?}
+            planner_other_value={@planner_other_value}
+            planner_other_error={@planner_other_error}
+            planner_other_location={@planner_other_location}
+            sidebar_open?={@sidebar_open?}
+          />
+
+          <button
+            type="submit"
+            form="thread-composer-form"
+            class="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink transition-colors hover:bg-canvas"
+          >
+            <span>Send</span>
+            <svg
+              class="h-3.5 w-3.5 shrink-0"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M13.5 2.5 7 9M13.5 2.5 9.3 13.5 7 9 2.5 6.7Z" />
+            </svg>
+          </button>
+        </div>
       </div>
     </div>
     """

@@ -15,6 +15,10 @@ export function findActiveTrigger(textBeforeCursor) {
   }
 }
 
+export function toolbarTriggerText(textBeforeCursor, token) {
+  return findActiveTrigger(textBeforeCursor + token) ? token : " " + token
+}
+
 export function filterCatalogForTrigger(catalog, trigger, query) {
   const q = (query || "").trim().toLowerCase()
   const matches = item => {

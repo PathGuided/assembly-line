@@ -4,6 +4,7 @@ import {
   filterCatalogForTrigger,
   flattenGroups,
   serializeEditorDocument,
+  toolbarTriggerText,
 } from "./chat_composer_core.mjs"
 
 function chipClasses(entity) {
@@ -86,11 +87,12 @@ export const ChatComposer = {
       if (!token) return
       event.preventDefault()
       if (this.editor) {
-        this.editor.chain().focus().insertContent(token).run()
+        const {doc, selection: {from}} = this.editor.state
+        const before = doc.textBetween(Math.max(0, from - 1), from, "\n", "\ufffc")
+        this.editor.chain().focus().insertContent(toolbarTriggerText(before, token)).run()
       } else if (this.textarea) {
         const cur = this.textarea.value || ""
-        const prefix = cur && !/\s$/.test(cur) ? " " : ""
-        this.textarea.value = cur + prefix + token
+        this.textarea.value = cur + toolbarTriggerText(cur.slice(-1), token)
         this.textarea.focus()
         this.textarea.dispatchEvent(new Event("input", {bubbles: true}))
       }

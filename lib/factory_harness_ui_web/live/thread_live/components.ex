@@ -5689,13 +5689,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     <div class="shrink-0 bg-white px-5 pb-4 pt-1">
       <div
         data-composer-root="true"
-        class="relative mx-auto max-w-[760px] rounded-[12px] border border-border-strong bg-white shadow-[0_1px_3px_rgba(19,32,48,0.04)] transition-all focus-within:border-pine focus-within:ring-2 focus-within:ring-pine/15"
+        class="relative mx-auto grid max-w-[760px] grid-cols-[auto_minmax(0,1fr)] rounded-[12px] border border-border-strong bg-white shadow-[0_1px_3px_rgba(19,32,48,0.04)] transition-all focus-within:border-pine focus-within:ring-2 focus-within:ring-pine/15"
       >
-        <form id="thread-composer-form" phx-submit="send_message" phx-change="composer_change">
+        <form
+          id="thread-composer-form"
+          class="contents"
+          phx-submit="send_message"
+          phx-change="composer_change"
+        >
           <div
             :if={@has_attachments?}
             id="composer-attachments-strip"
-            class="flex flex-wrap items-center gap-1.5 rounded-t-[11px] border-b border-border/80 bg-canvas/70 px-3 py-2 text-[12px]"
+            class="col-span-2 flex flex-wrap items-center gap-1.5 rounded-t-[11px] border-b border-border/80 bg-canvas/70 px-3 py-2 text-[12px]"
           >
             <span
               :for={entry <- (@chat_uploads && @chat_uploads.entries) || []}
@@ -5738,7 +5743,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             data-textarea-id="thread-composer"
             data-entities-id="thread-composer-entities"
             data-catalog={@composer_catalog_json}
-            class="relative px-3.5 pt-2.5 pb-1.5"
+            class="relative col-span-2 px-3.5 pt-2.5 pb-1.5"
           >
             <label for="thread-composer" class="sr-only">Message {@channel_display}</label>
             <div id={"chat-composer-tiptap-mount-#{@thread.id}"} data-tiptap-mount phx-update="ignore">
@@ -5753,82 +5758,80 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             >{@composer_body}</textarea>
           </div>
 
-          <div class="relative flex h-[42px] items-center justify-between gap-2 border-t border-border/70 px-2.5">
-            <div class="flex shrink-0 items-center gap-0.5">
-              <label
-                :if={@chat_uploads}
-                class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-ink"
-                title="Attach files or screenshots"
-                aria-label="Attach files or screenshots"
-              >
-                <.plus_icon />
-                <.live_file_input upload={@chat_uploads} class="sr-only" />
-              </label>
-              <button
-                type="button"
-                data-composer-trigger="@"
-                title="Tag @model, @teammate, or @repo"
-                aria-label="Mention"
-                class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-ink"
-              >
-                <.at_icon />
-              </button>
-              <button
-                type="button"
-                data-composer-trigger="/"
-                title="Insert /skill command"
-                aria-label="Slash skills"
-                class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-ink"
-              >
-                <.slash_icon />
-              </button>
-              <span class="mx-1 h-4 w-px bg-border" aria-hidden="true"></span>
-              <.dictation_control
-                id={"dictation-thread-#{@thread.id}"}
-                editor="thread-composer"
-                compact={true}
-              />
-            </div>
-
-            <div class="flex min-w-0 items-center gap-1.5">
-              <.composer_roles_control
-                thread={@thread}
-                workspace={@workspace}
-                roles={@roles}
-                composer_roles_open?={@composer_roles_open?}
-                model_catalog={@model_catalog}
-                preferred_models={@preferred_models}
-                credential_statuses={@credential_statuses}
-                open_role={@open_role}
-                control_view={@control_view}
-                control_search={@control_search}
-                clamp_notice={@clamp_notice}
-                latest_run={@latest_run}
-                run_active?={@run_active?}
-                planner_active?={@planner_active?}
-                planner_other_open?={@planner_other_open?}
-                planner_other_value={@planner_other_value}
-                planner_other_error={@planner_other_error}
-                planner_other_location={@planner_other_location}
-                sidebar_open?={@sidebar_open?}
-              />
-
-              <button
-                type="submit"
-                form="thread-composer-form"
-                class={[
-                  "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-control px-3 text-[12.5px] font-semibold transition-colors",
-                  @primary_cta == :composer_send && "bg-cta text-white hover:bg-cta-hover",
-                  @primary_cta != :composer_send &&
-                    "border border-border-strong bg-white text-ink hover:bg-canvas"
-                ]}
-              >
-                <span>Send</span>
-                <.send_icon />
-              </button>
-            </div>
+          <div class="flex h-[42px] items-center gap-0.5 border-t border-border/70 pr-2 pl-2.5">
+            <label
+              :if={@chat_uploads}
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+              title="Attach files or screenshots"
+              aria-label="Attach files or screenshots"
+            >
+              <.plus_icon />
+              <.live_file_input upload={@chat_uploads} class="sr-only" />
+            </label>
+            <button
+              type="button"
+              data-composer-trigger="@"
+              title="Tag @model, @teammate, or @repo"
+              aria-label="Mention"
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+            >
+              <.at_icon />
+            </button>
+            <button
+              type="button"
+              data-composer-trigger="/"
+              title="Insert /skill command"
+              aria-label="Slash skills"
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+            >
+              <.slash_icon />
+            </button>
+            <span class="mx-1 h-4 w-px bg-border" aria-hidden="true"></span>
+            <.dictation_control
+              id={"dictation-thread-#{@thread.id}"}
+              editor="thread-composer"
+              compact={true}
+            />
           </div>
         </form>
+
+        <div class="flex h-[42px] min-w-0 items-center justify-end gap-1.5 border-t border-border/70 pr-2.5">
+          <.composer_roles_control
+            thread={@thread}
+            workspace={@workspace}
+            roles={@roles}
+            composer_roles_open?={@composer_roles_open?}
+            model_catalog={@model_catalog}
+            preferred_models={@preferred_models}
+            credential_statuses={@credential_statuses}
+            open_role={@open_role}
+            control_view={@control_view}
+            control_search={@control_search}
+            clamp_notice={@clamp_notice}
+            latest_run={@latest_run}
+            run_active?={@run_active?}
+            planner_active?={@planner_active?}
+            planner_other_open?={@planner_other_open?}
+            planner_other_value={@planner_other_value}
+            planner_other_error={@planner_other_error}
+            planner_other_location={@planner_other_location}
+            sidebar_open?={@sidebar_open?}
+          />
+
+          <button
+            type="submit"
+            form="thread-composer-form"
+            class={[
+              "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-control px-3 text-[12.5px] font-semibold transition-colors",
+              @primary_cta == :composer_send && "bg-cta text-white hover:bg-cta-hover",
+              @primary_cta != :composer_send &&
+                "border border-border-strong bg-white text-ink hover:bg-canvas"
+            ]}
+          >
+            <span>Send</span>
+            <.send_icon />
+          </button>
+        </div>
       </div>
     </div>
     """
