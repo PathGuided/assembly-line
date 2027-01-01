@@ -1,0 +1,181 @@
+defmodule FactoryHarnessUiWeb.SkillsLiveTest do
+  use FactoryHarnessUiWeb.ConnCase, async: false
+
+  import Phoenix.LiveViewTest
+
+  alias FactoryHarnessUi.{Repo, Skills, WorkspaceSecrets, Workspaces}
+
+  @moduletag :tmp_dir
+
+  setup %{tmp_dir: root} do
+    repo_app = Path.join(root, "app")
+    File.mkdir_p!(repo_app)
+
+    prev_state = Application.fetch_env!(:factory_harness_ui, :state_dir)
+    prev_creds = Application.get_env(:factory_harness_ui, :credentials_dir)
+    Application.put_env(:factory_harness_ui, :state_dir, Path.join(root, "state"))
+    Application.put_env(:factory_harness_ui, :credentials_dir, Path.join(root, "creds"))
+
+    on_exit(fn ->
+      Application.put_env(:factory_harness_ui, :state_dir, prev_state)
+
+      if prev_creds,
+        do: Application.put_env(:factory_harness_ui, :credentials_dir, prev_creds),
+        else: Application.delete_env(:factory_harness_ui, :credentials_dir)
+    end)
+
+    {:ok, ws} = Workspaces.create_workspace(%{name: "Skill Studio", repo_paths: [repo_app]})
+    %{workspace: ws, repo_app: repo_app}
+  end
+
+  test "catalog lists built-in skills, creates a new workspace skill, validates live, manages secrets and files, diffs, promotes, and deletes",
+       %{conn: conn, workspace: ws, repo_app: repo_app} do
+    {:ok, view, html} = live(conn, ~p"/workspaces/#{ws.id}/skills")
+    assert html =~ "Skills Studio"
+    refute html =~ ~r/\sstyle=/
+
+    # Built-in skills appear
+    assert has_element?(view, "#skills-filter-builtin")
+    view |> element("#skills-filter-builtin") |> render_click()
+    assert render(view) =~ "journey-map"
+
+    # Create a new workspace skill via modal
+    view |> element("#new-skill-btn") |> render_click()
+    assert has_element?(view, "#new-skill-modal")
+
+    view
+    |> form("#new-skill-form", %{
+      "skill" => %{
+        "slug" => "release-audit",
+        "scope" => "workspace",
+        "description" => "Audit release checklist before tagging",
+        "argument_hint" => "<version>",
+        "secrets" => "RELEASE_TOKEN"
+      }
+    })
+    |> render_submit()
+
+    assert_patch(view, "/workspaces/#{ws.id}/skills/workspace/release-audit")
+    assert has_element?(view, "#skill-studio-workbench")
+    assert render(view) =~ "Missing in Workspace Secrets"
+
+    # Configure secret and reload -> shows run_env readiness
+    {:ok, _} = WorkspaceSecrets.put(ws, "RELEASE_TOKEN", "tok-123", scope: "run_env")
+    view |> element("#reload-skill-btn") |> render_click()
+    assert render(view) =~ "Configured (run_env)"
+
+    # Live frontmatter validation blocks Save on invalid draft
+    view
+    |> form("#skill-editor-form", %{
+      "content" => "---\nname: wrong-slug\ndescription: oops\n---\n"
+    })
+    |> render_change()
+
+    assert has_element?(view, "#skill-validation-banner")
+    assert render(view) =~ "name-mismatch"
+    assert has_element?(view, "#save-skill-btn[disabled]")
+
+    # Revert clears error, declare a second secret, inspect Diff, and Save
+    view |> element("#revert-draft-btn") |> render_click()
+    refute has_element?(view, "#skill-validation-banner")
+
+    view
+    |> form("#declare-secret-form", %{"secret_name" => "NOTIFY_HOOK"})
+    |> render_submit()
+
+    assert has_element?(view, "#skill-dirty-badge")
+    view |> element("#skill-tab-diff") |> render_click()
+    assert has_element?(view, "#skill-diff-view")
+    assert render(view) =~ "NOTIFY_HOOK"
+
+    view |> element("#save-skill-btn") |> render_click()
+    refute has_element?(view, "#skill-dirty-badge")
+
+    # Add a supporting file in templates/ and verify duplicate creation does not clobber it
+    view
+    |> form("#create-support-file-form", %{"dir" => "templates", "name" => "notes.md"})
+    |> render_submit()
+
+    assert render(view) =~ "templates/notes.md"
+
+    view
+    |> form("#create-support-file-form", %{"dir" => "templates", "name" => "notes.md"})
+    |> render_submit()
+
+    assert render(view) =~ "already exists"
+
+    # Simulate external disk change on SKILL.md -> CAS conflict message on Save
+    view |> element("button[phx-click='select_file'][phx-value-rel='SKILL.md']") |> render_click()
+    {:ok, on_disk} = Skills.detail(ws, :workspace, "release-audit")
+    File.write!(on_disk.source_path, on_disk.content <> "\n<!-- external edit -->\n")
+
+    view
+    |> form("#skill-editor-form", %{"content" => on_disk.content <> "\n<!-- stale edit -->\n"})
+    |> render_change()
+
+    view |> element("#save-skill-btn") |> render_click()
+    assert render(view) =~ "changed on disk"
+    view |> element("#reload-skill-btn") |> render_click()
+
+    # Promote workspace skill into bound repo .agents/skills/release-audit/
+    view |> element("#open-promote-modal-btn") |> render_click()
+    assert has_element?(view, "#promote-skill-modal")
+    view |> form("#promote-skill-form", %{"repo" => "app"}) |> render_submit()
+    assert_patch(view, "/workspaces/#{ws.id}/skills/repo%3Aapp/release-audit")
+    assert File.regular?(Path.join([repo_app, ".agents", "skills", "release-audit", "SKILL.md"]))
+
+    # Delete the repo copy via modal
+    view |> element("#open-delete-skill-btn") |> render_click()
+    view |> element("#confirm-delete-skill-btn") |> render_click()
+    assert_patch(view, "/workspaces/#{ws.id}/skills")
+    refute File.exists?(Path.join([repo_app, ".agents", "skills", "release-audit", "SKILL.md"]))
+  end
+
+  test "rejects reserved secret names in the New Skill modal", %{conn: conn, workspace: ws} do
+    {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}/skills")
+    view |> element("#new-skill-btn") |> render_click()
+
+    view
+    |> form("#new-skill-form", %{
+      "skill" => %{
+        "slug" => "bad-secret-skill",
+        "scope" => "workspace",
+        "description" => "Should reject reserved secret names",
+        "secrets" => "PATH"
+      }
+    })
+    |> render_submit()
+
+    assert has_element?(view, "#new-skill-modal")
+    assert render(view) =~ "reserved"
+  end
+
+  test "forks a built-in skill and hides mutations on read-only linked workspaces", %{
+    conn: conn,
+    workspace: ws
+  } do
+    {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}/skills")
+    view |> element("#fork-builtin-journey-map") |> render_click()
+    assert_patch(view, "/workspaces/#{ws.id}/skills/workspace/journey-map")
+    assert has_element?(view, "#skill-studio-workbench")
+
+    readonly_ws =
+      ws
+      |> Ecto.Changeset.change(
+        sync_mode: "linked",
+        cloud_workspace_id: "cw_ro",
+        cloud_user_id: "someone_else",
+        cloud_role: "viewer"
+      )
+      |> Repo.update!()
+
+    {:ok, ro_view, _html} = live(conn, ~p"/workspaces/#{readonly_ws.id}/skills")
+    refute has_element?(ro_view, "#new-skill-btn")
+    refute has_element?(ro_view, "#fork-builtin-journey-map")
+  end
+
+  test "workspace rail links to Skills Studio", %{conn: conn, workspace: ws} do
+    {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}")
+    assert has_element?(view, "#rail-skills")
+  end
+end

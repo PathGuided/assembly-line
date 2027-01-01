@@ -674,7 +674,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   def workspace_rail(assigns) do
     settings_active? = assigns.view_mode in [:models, :accounts, :environment]
     activity_active? = assigns.view_mode == :activity
-    assigns = assign(assigns, settings_active?: settings_active?, activity_active?: activity_active?)
+
+    assigns =
+      assign(assigns, settings_active?: settings_active?, activity_active?: activity_active?)
 
     ~H"""
     <nav
@@ -692,7 +694,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         </.link>
 
         <ul class="flex flex-col items-center gap-1.5">
-          <li :for={{ws, idx} <- Enum.with_index(@workspaces, 1)} class="relative flex items-center justify-center">
+          <li
+            :for={{ws, idx} <- Enum.with_index(@workspaces, 1)}
+            class="relative flex items-center justify-center"
+          >
             <% active? =
               not @settings_active? and not @activity_active? and not is_nil(@active_workspace) and
                 @active_workspace.id == ws.id %>
@@ -701,8 +706,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               :if={active?}
               class="absolute -left-[10px] h-4 w-[3px] rounded-r-full bg-pine"
               aria-hidden="true"
-            >
-            </span>
+            ></span>
             <.link
               patch={~p"/workspaces/#{ws.id}"}
               data-workspace-tile={ws.id}
@@ -722,8 +726,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 :if={unread?}
                 class="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-pill border-[1.5px] border-surface bg-pine"
                 title="Unread activity"
-              >
-              </span>
+              ></span>
             </.link>
           </li>
         </ul>
@@ -862,7 +865,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                     else: "Local mode"}
                 </div>
                 <div class="truncate font-mono text-[11px] text-muted">
-                  {if @github_user.authenticated, do: "GitHub CLI detected", else: "No GitHub CLI session"}
+                  {if @github_user.authenticated,
+                    do: "GitHub CLI detected",
+                    else: "No GitHub CLI session"}
                 </div>
               </div>
             </div>
@@ -984,6 +989,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 <span class="font-mono text-[11px] text-muted">↗</span>
               </.link>
             </li>
+            <li>
+              <.link
+                id="settings-skills-link"
+                navigate={~p"/workspaces/#{@workspace.id}/skills"}
+                class="flex h-[34px] items-center justify-between rounded-control px-2.5 text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
+              >
+                <span class="truncate">Skills Studio</span>
+                <span class="font-mono text-[11px] text-muted">↗</span>
+              </.link>
+            </li>
           </ul>
         </section>
 
@@ -1010,8 +1025,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                     :if={@freshness_count > 0}
                     class="h-1.5 w-1.5 rounded-pill bg-pine"
                     title={"#{@freshness_count} update(s)"}
-                  >
-                  </span>
+                  ></span>
                   <span class="font-mono text-[11px] text-muted">
                     {length(@preferred_models)}
                   </span>
@@ -1046,7 +1060,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             else: "Local mode"}
         </div>
         <div class="mt-0.5 font-mono text-[11px]">
-          {if @workspace, do: "#{@workspace.name} · #{length(@workspace.repo_paths)} repos", else: "Local machine"}
+          {if @workspace,
+            do: "#{@workspace.name} · #{length(@workspace.repo_paths)} repos",
+            else: "Local machine"}
         </div>
       </div>
     </nav>
@@ -1158,7 +1174,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         true -> "All"
       end
 
-    git_changes = assigns.sidebar_git_changes || %{files: [], count: 0, branch: nil, total_add: 0, total_del: 0, source: nil}
+    git_changes =
+      assigns.sidebar_git_changes ||
+        %{files: [], count: 0, branch: nil, total_add: 0, total_del: 0, source: nil}
+
     git_count = Map.get(git_changes, :count, length(Map.get(git_changes, :files, [])))
 
     assigns =
@@ -1379,7 +1398,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
 
           <%= if @threads == [] do %>
             <div class="mx-1 border-l-[3px] border-l-border bg-white/75 px-3 py-2 text-[12px] leading-[1.45] text-muted">
-              No threads yet. Start one with <span class="font-semibold text-ink-2">+</span> above or type in the prompt studio.
+              No threads yet. Start one with <span class="font-semibold text-ink-2">+</span>
+              above or type in the prompt studio.
             </div>
           <% else %>
             <p :if={@visible_active == []} class="px-2.5 py-1 text-[12.5px] text-muted">
@@ -1407,7 +1427,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                     "flex h-[34px] items-center justify-between gap-2 rounded-control px-2.5 -outline-offset-2 transition-colors",
                     current? && "border border-pine-border bg-pine-bg font-semibold text-pine-fg",
                     !current? && (unread? or needs?) && "font-semibold text-ink hover:bg-surface-2",
-                    !current? && not unread? and not needs? &&
+                    ((!current? && not unread?) and not needs?) &&
                       "text-ink-2 hover:bg-surface-2 hover:text-ink"
                   ]}
                 >
@@ -1445,8 +1465,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                         data-unread-dot={t.id}
                         class="h-2 w-2 shrink-0 rounded-pill bg-pine"
                         title="New activity since you last viewed"
-                      >
-                      </span>
+                      ></span>
                     <% effective_status == "pr_open" -> %>
                       <span class={[
                         "shrink-0 rounded-[4px] px-1.5 py-0.5 text-[10.5px] font-semibold leading-none",
@@ -1726,7 +1745,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
 
       <!-- Zone 4: Quiet Workspace Utility Strip + Engine Status Footer -->
       <div class="shrink-0 space-y-2 border-t border-border bg-white/75 px-3 py-2.5">
-        <div class="grid grid-cols-3 gap-1.5 text-[11.5px] font-medium">
+        <div class="grid grid-cols-2 gap-1.5 text-[11.5px] font-medium">
           <button
             id="sidebar-files-arch-btn"
             type="button"
@@ -1758,6 +1777,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             class="flex h-7 items-center justify-center gap-1 rounded-control border border-border bg-white text-ink-2 transition-colors hover:bg-surface hover:text-ink"
           >
             <span class="truncate">Journeys</span>
+          </.link>
+          <.link
+            id="rail-skills"
+            navigate={~p"/workspaces/#{@workspace.id}/skills"}
+            class="flex h-7 items-center justify-center gap-1 rounded-control border border-border bg-white text-ink-2 transition-colors hover:bg-surface hover:text-ink"
+          >
+            <span class="truncate">Skills</span>
           </.link>
         </div>
 
@@ -2685,7 +2711,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             class="flex w-full items-center justify-between gap-2 rounded-control border border-pine-border bg-pine-bg/70 px-2.5 py-1.5 text-[12px] font-medium text-pine-fg hover:bg-pine-bg"
           >
             <span class="truncate">
-              ← {provenance_label(@source_thread)}: <b class="font-mono font-semibold">{@source_thread.slug}</b>
+              ← {provenance_label(@source_thread)}:
+              <b class="font-mono font-semibold">{@source_thread.slug}</b>
             </span>
           </.link>
         </div>
@@ -2723,7 +2750,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               class="flex items-center justify-between gap-2 rounded-control px-2 py-1.5 text-[12px] font-medium text-pine-fg hover:bg-pine-bg/60"
             >
               <span class="truncate">
-                Spawned {Helpers.thread_type(spawned)}: <b class="font-mono font-semibold">#{spawned.slug}</b>
+                Spawned {Helpers.thread_type(spawned)}:
+                <b class="font-mono font-semibold">#{spawned.slug}</b>
               </span>
             </.link>
           </div>
@@ -3581,8 +3609,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         Spec required before running Factory Harness
       </div>
       <p class="mt-1 max-w-[82ch] text-[14px] leading-[1.5] text-ink-2">
-        A description isn't a runnable spec yet. Use
-        <b class="font-semibold text-ink">Write spec</b>
+        A description isn't a runnable spec yet. Use <b class="font-semibold text-ink">Write spec</b>
         or <b class="font-semibold text-ink">Fast spec</b>
         (or edit <code class="font-mono text-[12.5px] text-ink">spec.md</code>) first.
       </p>
@@ -4055,7 +4082,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           <Markdown.markdown content={@summary.summary} />
         </div>
 
-        <ol :if={@summary.requirements != []} class="mt-2 divide-y divide-border/70 border-t border-border/70 text-[13.5px] leading-[1.5]">
+        <ol
+          :if={@summary.requirements != []}
+          class="mt-2 divide-y divide-border/70 border-t border-border/70 text-[13.5px] leading-[1.5]"
+        >
           <li
             :for={req <- @summary.requirements}
             class="flex items-start gap-2.5 py-1.5"
@@ -4698,8 +4728,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       data-summary={@summary}
       data-summary-graphemes={String.length(@summary)}
       class="inline-flex items-center"
-    >
-    </span>
+    ></span>
     """
   end
 
@@ -4765,7 +4794,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         <span class="h-1.5 w-1.5 rounded-full bg-waypoint" aria-hidden="true"></span>
         <span>Builder needs a decision</span>
       </div>
-      <p class="mt-0.5 font-display text-[15.5px] font-semibold leading-snug text-ink">{@data.headline}</p>
+      <p class="mt-0.5 font-display text-[15.5px] font-semibold leading-snug text-ink">
+        {@data.headline}
+      </p>
       <div :if={@data.situation} class="mt-1 max-w-[80ch] text-[13.5px] leading-[1.5] text-ink-2">
         <Markdown.markdown content={@data.situation} />
       </div>
@@ -4832,7 +4863,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                           alt.reversible != "No" && "bg-canvas text-muted"
                         ]}
                       >
-                        {if alt.reversible == "No", do: "Not reversible", else: "Reversible: #{alt.reversible}"}
+                        {if alt.reversible == "No",
+                          do: "Not reversible",
+                          else: "Reversible: #{alt.reversible}"}
                       </span>
                     </span>
                     <span
@@ -4987,7 +5020,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               ]}>
                 {@review_pill.label}
               </span>
-              <span :if={@message.metadata["run_id"]} class="font-sans text-[11.5px] font-normal text-muted">
+              <span
+                :if={@message.metadata["run_id"]}
+                class="font-sans text-[11.5px] font-normal text-muted"
+              >
                 Also posted to channel
               </span>
             </h4>
@@ -5006,7 +5042,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               </span>
             </p>
           </div>
-          <div :if={not (@pr_form_open and @can_open_pr_form?)} class="flex flex-wrap items-center gap-1.5">
+          <div
+            :if={not (@pr_form_open and @can_open_pr_form?)}
+            class="flex flex-wrap items-center gap-1.5"
+          >
             <button
               :if={@can_publish_finished?}
               type="button"
@@ -5102,7 +5141,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           </li>
         </ul>
 
-        <ul :if={@data.files != []} class="divide-y divide-border/70 border-t border-b border-border/70">
+        <ul
+          :if={@data.files != []}
+          class="divide-y divide-border/70 border-t border-b border-border/70"
+        >
           <li :for={file <- @data.files}>
             <button
               type="button"
@@ -5619,6 +5661,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     channel_display = "##{prefix}#{name}"
     general? = Helpers.general_thread?(assigns.thread)
     roles = if general?, do: [:conversation], else: [:conversation, :planner, :builder, :reviewer]
+
     has_attachments? =
       (assigns.chat_uploads != nil and assigns.chat_uploads.entries != []) or
         assigns.staged_attachments != []
@@ -6043,7 +6086,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           </div>
 
           <ol :if={@replies != []} id="message-thread-replies" class="space-y-3 py-1">
-            <li :for={reply <- @replies} id={"thread-reply-#{reply.id}"} class="group/reply flex items-start gap-2.5">
+            <li
+              :for={reply <- @replies}
+              id={"thread-reply-#{reply.id}"}
+              class="group/reply flex items-start gap-2.5"
+            >
               <.avatar_badge role={reply.role} author={reply.author} />
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2">
@@ -6551,7 +6598,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     >
       <div class="w-full max-w-[480px] overflow-hidden rounded-[14px] border border-border-strong bg-white shadow-[0_20px_50px_rgba(19,32,48,0.18)]">
         <div class="flex h-[52px] items-center justify-between border-b border-border px-5">
-          <h2 id="create-workspace-modal-title" class="font-display text-[16px] font-semibold text-ink">
+          <h2
+            id="create-workspace-modal-title"
+            class="font-display text-[16px] font-semibold text-ink"
+          >
             Create workspace
           </h2>
           <button
