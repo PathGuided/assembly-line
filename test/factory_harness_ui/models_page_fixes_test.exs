@@ -458,8 +458,10 @@ defmodule FactoryHarnessUi.ModelsPageFixesTest do
       assert html =~ ~r/<main[^>]*min-h-0[^>]*overflow-hidden/
       assert html =~ ~s(id="models-page-scroll")
       assert html =~ "Recommendations #{ModelRecommendations.current().updated_at}"
-      assert html =~ "SubQ ("
-      assert html =~ "Decision"
+
+      catalog_html = view |> element("#models-tab-catalog") |> render_click()
+      assert catalog_html =~ "SubQ ("
+      assert catalog_html =~ "Decision"
 
       # Clicking dynamic provider chip and Decision chip updates filter cleanly
       subq_html = render_click(view, "models_filter", %{"filter" => "subq"})
@@ -467,6 +469,138 @@ defmodule FactoryHarnessUi.ModelsPageFixesTest do
 
       dec_html = render_click(view, "models_filter", %{"filter" => "decisions"})
       assert dec_html =~ ~s(phx-value-filter="decisions")
+    end
+
+    # mix test --only model_picker test/factory_harness_ui/models_page_fixes_test.exs
+    @tag :model_picker
+    test "the picker rejects incompatible routes and restores defaults without a remote catalog",
+         %{conn: conn, workspace: ws} do
+      {:ok, view, _} = live(conn, ~p"/models?workspace_id=#{ws.id}")
+
+      for {role, value} <- [
+            {"builder", "claude:opus"},
+            {"reviewer", "codex"},
+            {"planner", "subq/subq-savant-1.5"},
+            {"planner", "liquid/d1.3"}
+          ] do
+        render_click(view, "pick_role_model", %{"role" => role, "model" => value})
+      end
+
+      unchanged = Workspaces.get_workspace!(ws.id)
+      assert unchanged.default_planner == ws.default_planner
+      assert unchanged.default_builder == ws.default_builder
+      assert unchanged.default_reviewer == ws.default_reviewer
+
+      view |> element("#models-system-roles-toggle") |> render_click()
+
+      for {role, model} <- [
+            {:planner, "claude"},
+            {:decision, "liquid/d1.3-ultra"},
+            {:vision, "tencent/hy4.1-flash"},
+            {:vision, "google/gemini-3.8-flash"}
+          ] do
+        view |> element("#models-role-change-#{role}") |> render_click()
+
+        view
+        |> element("#models-picker-drawer button[phx-value-model='#{model}']")
+        |> render_click()
+
+        assert Map.fetch!(Workspaces.get_workspace!(ws.id), :"default_#{role}") == model
+      end
+    end
+
+    # mix test --only custom_planner test/factory_harness_ui/models_page_fixes_test.exs
+    @tag :custom_planner
+    test "custom planner IDs keep OpenRouter variants and reject unsupported routes",
+         %{conn: conn, workspace: ws} do
+      {:ok, view, _} = live(conn, ~p"/models?workspace_id=#{ws.id}&pick=planner")
+
+      for invalid <- ["liquid/d1.3", "pi:openrouter/subq/subq-savant-1.5"] do
+        view |> form("#models-planner-custom-form", workhorse_model: invalid) |> render_submit()
+        assert Workspaces.get_workspace!(ws.id).default_planner == ws.default_planner
+      end
+
+      view
+      |> form("#models-planner-custom-form", workhorse_model: "acme/chat:free")
+      |> render_submit()
+
+      assert Workspaces.get_workspace!(ws.id).default_planner == "pi:openrouter/acme/chat:free"
+
+      view |> element("#models-role-change-planner") |> render_click()
+
+      view
+      |> form("#models-planner-custom-form", workhorse_model: "openrouter/acme/fast")
+      |> render_submit()
+
+      assert Workspaces.get_workspace!(ws.id).default_planner == "pi:openrouter/acme/fast"
+    end
+
+    # mix test --only model_profile test/factory_harness_ui/models_page_fixes_test.exs
+    @tag :model_profile
+    test "profiles match every saved setting and a rejected role leaves all defaults intact",
+         %{workspace: ws} do
+      catalog = put_in(ModelCatalog.default_snapshot(), [:harnesses, "claude", :installed], false)
+      presets = ModelComponents.workspace_model_presets(catalog)
+      frontier = Enum.find(presets, &(&1.id == "frontier"))
+      assert frontier.assignments.planner.model == "codex"
+
+      {:ok, updated} = Workspaces.set_role_defaults(ws, frontier.assignments)
+      assert updated.default_reviewer_reasoning == "high"
+      assert ModelComponents.matching_preset_id(updated, presets) == "frontier"
+      refute ModelComponents.matching_preset_id(%{updated | default_planner: "claude"}, presets)
+
+      refute ModelComponents.matching_preset_id(
+               %{updated | default_reviewer_reasoning: "low"},
+               presets
+             )
+
+      invalid = %{
+        builder: %{model: "tencent/hy4.1-flash"},
+        reviewer: %{model: "subq/subq-savant-1.5"}
+      }
+
+      assert {:error, _} = Workspaces.set_role_defaults(updated, invalid)
+      assert Workspaces.get_workspace!(ws.id).default_builder == updated.default_builder
+    end
+
+    test "Concept A supports 1-click workspace profiles, compatible picker drawer filtering, and Catalog Assign jump",
+         %{conn: conn, workspace: workspace} do
+      {:ok, view, html} = live(conn, ~p"/models?workspace_id=#{workspace.id}")
+      assert html =~ "Quick workspace profiles"
+      assert has_element?(view, "#models-preset-balanced")
+      assert has_element?(view, "#models-preset-workhorse")
+      assert has_element?(view, "#models-preset-frontier")
+
+      # Apply Workhorse Saver profile
+      view |> element("#models-preset-workhorse") |> render_click()
+      updated = Workspaces.get_workspace!(workspace.id)
+      assert updated.default_builder == "deepseek/deepseek-v4.1-flash-1214"
+      assert updated.default_reviewer == "mistralai/mistral-5-nano"
+
+      view |> element("#models-role-reasoning-builder-max") |> render_click()
+      assert Workspaces.get_workspace!(workspace.id).default_builder_reasoning == "max"
+
+      # Open Builder compatible picker drawer and filter
+      view |> element("#models-role-change-builder") |> render_click()
+      assert has_element?(view, "#models-picker-drawer")
+      picker_html = render(view)
+      assert picker_html =~ "Choose Builder model"
+      refute picker_html =~ "liquid/d1.3"
+
+      view |> form("#models-picker-search-form", query: "muse") |> render_change()
+      assert has_element?(view, "#models-picker-drawer button[phx-value-model='meta/muse-ember-1.1']")
+
+      view
+      |> element("#models-picker-drawer button[phx-value-model='meta/muse-ember-1.1']")
+      |> render_click()
+
+      refute has_element?(view, "#models-picker-drawer")
+      assert Workspaces.get_workspace!(workspace.id).default_builder == "meta/muse-ember-1.1"
+
+      # Switch to Catalog tab and jump back to picker via Assign…
+      view |> element("#models-tab-catalog") |> render_click()
+      view |> element("tr[data-model-key='meta/muse-ember-1.1'] button", "Assign…") |> render_click()
+      assert has_element?(view, "#models-picker-drawer")
     end
 
     test "System & background roles disclosure stays open across :clock_tick and defaults to liquid/d1.3",

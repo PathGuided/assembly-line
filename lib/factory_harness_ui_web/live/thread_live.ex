@@ -253,6 +253,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:preferred_models, ModelPreferences.list())
       |> assign(:models_search, "")
       |> assign(:models_filter, "all")
+      |> assign(:models_tab, "roles")
+      |> assign(:models_picker_role, nil)
+      |> assign(:models_picker_search, "")
+      |> assign(:models_saved_role, nil)
       |> assign(:models_system_roles_open?, false)
       |> assign(:open_role, nil)
       |> assign(:control_view, "preferred")
@@ -451,6 +455,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           |> assign(:archived_threads, archived_threads)
           |> load_workspace_documents(workspace, thread, view_mode)
           |> maybe_assign_env_tab(view_mode, params["tab"])
+          |> maybe_assign_models_params(view_mode, params)
           |> assign(:workspace_secrets, WorkspaceSecrets.list(workspace))
           |> assign(:epics, epics)
           |> assign(:epic_rollups, epic_rollups)
@@ -885,6 +890,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 credential_statuses={@credential_statuses}
                 search={@models_search}
                 models_filter={@models_filter}
+                models_tab={@models_tab}
+                models_picker_role={@models_picker_role}
+                models_picker_search={@models_picker_search}
+                models_saved_role={@models_saved_role}
                 system_roles_open?={@models_system_roles_open?}
                 primary_cta={@primary_cta}
                 planner_other_open?={@planner_other_open?}
@@ -3215,7 +3224,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
   def handle_event("models_search", params, socket) do
     query = params["query"] || params["value"] || ""
-    {:noreply, assign(socket, :models_search, query)}
+    {:noreply, assign(socket, models_search: query, models_tab: "catalog")}
   end
 
   def handle_event("clear_models_search", _params, socket) do
@@ -3226,12 +3235,163 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply, assign(socket, :models_system_roles_open?, not socket.assigns.models_system_roles_open?)}
   end
 
+  def handle_event("switch_models_tab", %{"tab" => tab}, socket)
+      when tab in ["roles", "catalog"] do
+    socket =
+      socket
+      |> assign(:models_tab, tab)
+      |> then(fn s ->
+        if tab == "catalog", do: assign(s, models_picker_role: nil, models_picker_search: ""), else: s
+      end)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("open_models_picker", %{"role" => role_param}, socket) do
+    case role_from_param(role_param) do
+      nil ->
+        {:noreply, socket}
+
+      role ->
+        {:noreply,
+         assign(socket,
+           models_tab: "roles",
+           models_picker_role: role,
+           models_picker_search: "",
+           planner_other_value: "",
+           planner_other_error: nil
+         )}
+    end
+  end
+
+  def handle_event("close_models_picker", _params, socket) do
+    {:noreply,
+     assign(socket,
+       models_picker_role: nil,
+       models_picker_search: "",
+       planner_other_error: nil
+     )}
+  end
+
+  def handle_event("models_picker_search", params, socket) do
+    query = params["query"] || params["value"] || ""
+    {:noreply, assign(socket, :models_picker_search, query)}
+  end
+
+  def handle_event("pick_role_model", %{"role" => role_param, "model" => model}, socket) do
+    workspace = socket.assigns.active_workspace
+    role = role_from_param(role_param)
+
+    if is_nil(workspace) or role not in ModelComponents.roles() or
+         not ModelComponents.picker_model_allowed?(role, model, socket.assigns.model_catalog) do
+      {:noreply, put_flash(socket, :error, "Choose a compatible model for this role.")}
+    else
+      case Workspaces.set_role_default(workspace, role, %{model: model}) do
+        {:ok, updated_ws} ->
+          {:noreply,
+           socket
+           |> assign(:active_workspace, updated_ws)
+           |> assign(:workspaces, Workspaces.list_workspaces())
+           |> assign(:models_picker_role, nil)
+           |> assign(:models_picker_search, "")
+           |> assign(:models_saved_role, role)
+           |> close_planner_other()}
+
+        {:error, changeset} ->
+          {:noreply,
+           put_flash(
+             socket,
+             :error,
+             "Could not update default: #{format_changeset_errors(changeset)}"
+           )}
+      end
+    end
+  end
+
+  def handle_event("set_role_reasoning", %{"role" => role_param, "reasoning" => level}, socket) do
+    workspace = socket.assigns.active_workspace
+    role = role_from_param(role_param)
+
+    if is_nil(workspace) or is_nil(role) do
+      {:noreply, socket}
+    else
+      case Workspaces.set_role_default(workspace, role, %{reasoning: level}) do
+        {:ok, updated_ws} ->
+          {:noreply,
+           socket
+           |> assign(:active_workspace, updated_ws)
+           |> assign(:workspaces, Workspaces.list_workspaces())
+           |> assign(:models_saved_role, role)}
+
+        {:error, changeset} ->
+          {:noreply,
+           put_flash(
+             socket,
+             :error,
+             "Could not update reasoning: #{format_changeset_errors(changeset)}"
+           )}
+      end
+    end
+  end
+
+  def handle_event("pick_custom_planner_model", %{"workhorse_model" => raw}, socket) do
+    workspace = socket.assigns.active_workspace
+
+    with %{} <- workspace,
+         {:ok, value} <- custom_planner_value(String.trim(to_string(raw))),
+         {:ok, updated_ws} <- Workspaces.set_role_default(workspace, :planner, %{model: value}) do
+      {:noreply,
+       socket
+       |> assign(:active_workspace, updated_ws)
+       |> assign(:workspaces, Workspaces.list_workspaces())
+       |> assign(:models_picker_role, nil)
+       |> assign(:models_picker_search, "")
+       |> assign(:models_saved_role, :planner)
+       |> close_planner_other()}
+    else
+      nil ->
+        {:noreply, socket}
+
+      {:error, reason} ->
+        message = if is_binary(reason), do: reason, else: format_changeset_errors(reason)
+        {:noreply, assign(socket, planner_other_value: raw, planner_other_error: message)}
+    end
+  end
+
+  def handle_event("apply_models_preset", %{"preset" => preset_id}, socket) do
+    workspace = socket.assigns.active_workspace
+    presets = ModelComponents.workspace_model_presets(socket.assigns.model_catalog)
+
+    case {workspace, Enum.find(presets, &(&1.id == preset_id))} do
+      {nil, _} ->
+        {:noreply, socket}
+
+      {_, nil} ->
+        {:noreply, socket}
+
+      {ws, preset} ->
+        case Workspaces.set_role_defaults(ws, preset.assignments) do
+          {:ok, updated_ws} ->
+            {:noreply,
+             socket
+             |> assign(:active_workspace, updated_ws)
+             |> assign(:workspaces, Workspaces.list_workspaces())
+             |> assign(:models_saved_role, nil)
+             |> put_flash(:info, "Applied #{preset.name} model profile to #{updated_ws.name}")}
+
+          {:error, changeset} ->
+            {:noreply,
+             put_flash(socket, :error, "Could not apply profile: #{format_changeset_errors(changeset)}")}
+        end
+    end
+  end
+
   def handle_event("models_filter", %{"filter" => filter}, socket) when is_binary(filter) do
     trimmed = String.trim(filter)
 
     if trimmed in ~w(all preferred premium workhorse vision decisions openrouter opencode_go cli) or
          Regex.match?(~r/^[a-z][a-z0-9_-]{0,63}$/, trimmed) do
-      {:noreply, assign(socket, :models_filter, trimmed)}
+      {:noreply, assign(socket, models_filter: trimmed, models_tab: "catalog")}
     else
       {:noreply, socket}
     end
@@ -5502,6 +5662,21 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   defp maybe_assign_env_tab(socket, _mode, _tab), do: socket
+
+  defp maybe_assign_models_params(socket, :models, params) do
+    socket =
+      case params["tab"] do
+        tab when tab in ["roles", "catalog"] -> assign(socket, :models_tab, tab)
+        _ -> socket
+      end
+
+    case role_from_param(params["pick"]) do
+      nil -> socket
+      role -> assign(socket, models_tab: "roles", models_picker_role: role, models_picker_search: "")
+    end
+  end
+
+  defp maybe_assign_models_params(socket, _mode, _params), do: socket
 
   defp reset_workspace_documents(socket) do
     socket
@@ -8705,6 +8880,24 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     socket
   rescue
     _ -> socket
+  end
+
+  defp custom_planner_value("pi:openrouter/" <> id), do: openrouter_planner_value(id)
+
+  defp custom_planner_value("pi:" <> id = value) do
+    if PlannerSelection.valid?(value) and not Models.decision_model?(id),
+      do: {:ok, value},
+      else: {:error, "Enter a valid Pi planner model ID."}
+  end
+
+  defp custom_planner_value(id), do: openrouter_planner_value(id)
+
+  defp openrouter_planner_value(id) do
+    with {:ok, value} <- PlannerSelection.planner_workhorse_value(id) do
+      if Models.harness_supported?(value),
+        do: {:ok, value},
+        else: {:error, "This model is unavailable for the Pi planner."}
+    end
   end
 
   defp role_from_param("conversation"), do: :conversation

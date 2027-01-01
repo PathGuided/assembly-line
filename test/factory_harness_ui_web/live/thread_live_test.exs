@@ -2345,15 +2345,17 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
         Threads.create_thread(ws_b, %{title: "Thread B", builder: "tencent/hy4.1-flash"})
 
       {:ok, view, html} = live(conn, ~p"/models?workspace_id=#{ws_b.id}")
-      assert html =~ "Applies to new threads in Workspace B"
+      assert html =~ "Workspace B"
       refute html =~ "Applies to new threads in Workspace A"
 
+      view |> element("#models-role-change-builder") |> render_click()
+      assert has_element?(view, "#models-picker-drawer")
+
       view
-      |> form("#models-default-builder-form",
-        model: "meta/muse-ember-1.1",
-        reasoning: "medium"
-      )
-      |> render_change()
+      |> element("#models-picker-drawer button[phx-click='pick_role_model'][phx-value-model='meta/muse-ember-1.1']")
+      |> render_click()
+
+      view |> element("#models-role-reasoning-builder-medium") |> render_click()
 
       assert Workspaces.get_workspace!(ws_b.id).default_builder == "meta/muse-ember-1.1"
       assert Workspaces.get_workspace!(ws_b.id).default_builder_reasoning == "medium"
@@ -2406,8 +2408,9 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
       {:ok, ws} =
         Workspaces.create_workspace(%{name: "Search", repo_paths: ["/tmp/search"]})
 
-      {:ok, view, html} = live(conn, ~p"/models?workspace_id=#{ws.id}")
-      assert html =~ "Meta Muse Ember 1.1"
+      {:ok, view, _html} = live(conn, ~p"/models?workspace_id=#{ws.id}")
+      catalog_html = view |> element("#models-tab-catalog") |> render_click()
+      assert catalog_html =~ "Meta Muse Ember 1.1"
 
       view
       |> form("#models-search-form", query: "  MUSE  ")

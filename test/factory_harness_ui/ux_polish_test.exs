@@ -37,12 +37,13 @@ defmodule FactoryHarnessUi.UxPolishTest do
       workspace: ws
     } do
       {:ok, view, html} = live(conn, ~p"/models?workspace_id=#{ws.id}")
-
-      assert html =~ "models-filter-bar"
       assert html =~ "Refresh catalog"
-      assert html =~ "Preferred"
-      assert html =~ "Vision"
-      assert html =~ "OpenCode Go"
+
+      catalog_html = view |> element("#models-tab-catalog") |> render_click()
+      assert catalog_html =~ "models-filter-bar"
+      assert catalog_html =~ "Preferred"
+      assert catalog_html =~ "Vision"
+      assert catalog_html =~ "OpenCode Go"
 
       filtered = render_click(view, "models_filter", %{"filter" => "preferred"})
       assert filtered =~ ~s(aria-pressed="true")
