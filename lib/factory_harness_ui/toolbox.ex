@@ -11,6 +11,7 @@ defmodule FactoryHarnessUi.Toolbox do
 
   alias FactoryHarnessUi.{
     ChatAttachments,
+    FrozenData,
     Journeys,
     ModelCatalog,
     ModelPreferences,
@@ -120,6 +121,26 @@ defmodule FactoryHarnessUi.Toolbox do
       label: "Surface connections & blast radius",
       description:
         "Trace upstream/downstream screens, cross-repo seams, context continuity, and affected journeys for a SCRN-###",
+      tier: :read_only,
+      kind: :tool,
+      requires_vision?: false,
+      source_path: nil
+    },
+    %{
+      id: "list-frozen-datasets",
+      label: "List frozen datasets",
+      description:
+        "List immutable Frozen Data fixtures (frozen:<id>@<rev>), formats, parameters, and verification statuses",
+      tier: :read_only,
+      kind: :tool,
+      requires_vision?: false,
+      source_path: nil
+    },
+    %{
+      id: "inspect-frozen-dataset",
+      label: "Inspect frozen dataset",
+      description:
+        "Inspect a frozen dataset's manifest metadata, lineage, replay parameters, and usage guides (never raw payload bytes)",
       tier: :read_only,
       kind: :tool,
       requires_vision?: false,
@@ -600,6 +621,46 @@ defmodule FactoryHarnessUi.Toolbox do
             "required" => ["surface_id"]
           }
         }
+      },
+      %{
+        "type" => "function",
+        "function" => %{
+          "name" => "list_frozen_datasets",
+          "description" =>
+            "List immutable Frozen Data fixtures available in this workspace (IDs, latest revision refs, formats, parameters, and verification status).",
+          "parameters" => %{
+            "type" => "object",
+            "properties" => %{
+              "search" => %{
+                "type" => "string",
+                "description" =>
+                  "Optional search substring across dataset ID, description, or tags"
+              }
+            }
+          }
+        }
+      },
+      %{
+        "type" => "function",
+        "function" => %{
+          "name" => "inspect_frozen_dataset",
+          "description" =>
+            "Inspect one Frozen Data dataset's verified metadata, lineage, replay parameters, file inventory, and usage guide excerpts (never raw DB payload bytes).",
+          "parameters" => %{
+            "type" => "object",
+            "properties" => %{
+              "dataset_id" => %{
+                "type" => "string",
+                "description" => "Dataset ID (e.g. checkout-seed)"
+              },
+              "revision" => %{
+                "type" => "string",
+                "description" => "Optional 16-hex revision (defaults to latest)"
+              }
+            },
+            "required" => ["dataset_id"]
+          }
+        }
       }
     ]
   end
@@ -873,6 +934,82 @@ defmodule FactoryHarnessUi.Toolbox do
        }}
     else
       _ -> {:error, :not_found}
+    end
+  end
+
+  def execute_read_tool("list_frozen_datasets", args, %{workspace: ws}) when is_map(args) do
+    catalog = FrozenData.list_datasets(ws, search: args["search"] || "")
+
+    datasets =
+      Enum.map(catalog.items, fn item ->
+        %{
+          id: item.id,
+          latest_revision: item.latest_revision,
+          ref: item.latest_ref,
+          description: item.description,
+          tags: item.tags,
+          formats: item.formats,
+          generator_kind: item.generator_kind,
+          parameters: item.parameters,
+          verification_status: item.verification_status,
+          total_bytes: item.total_bytes
+        }
+      end)
+
+    {:ok, %{datasets: datasets, count: length(datasets), capped?: catalog.capped?}}
+  end
+
+  def execute_read_tool("inspect_frozen_dataset", %{"dataset_id" => dataset_id} = args, %{
+        workspace: ws
+      })
+      when is_binary(dataset_id) do
+    rev_result =
+      case args["revision"] do
+        rev when is_binary(rev) and rev != "" ->
+          FrozenData.get_revision(ws, dataset_id, rev)
+
+        _ ->
+          with {:ok, ds} <- FrozenData.get_dataset(ws, dataset_id) do
+            FrozenData.get_revision(ws, dataset_id, ds.latest_revision)
+          end
+      end
+
+    case rev_result do
+      {:ok, rev} ->
+        usage_docs =
+          rev.usage_docs
+          |> Enum.take(4)
+          |> Enum.map(fn doc ->
+            excerpt =
+              case FrozenData.read_usage_doc(ws, rev.id, rev.revision, doc["path"]) do
+                {:ok, %{content: content}} -> String.slice(content, 0, 1_500)
+                _ -> nil
+              end
+
+            %{path: doc["path"], role: doc["role"], format: doc["format"], excerpt: excerpt}
+          end)
+
+        {:ok,
+         %{
+           id: rev.id,
+           revision: rev.revision,
+           ref: rev.ref,
+           description: rev.description,
+           tags: rev.tags,
+           generator_kind: rev.generator_kind,
+           parameters: rev.parameters,
+           requirements: rev.requirements,
+           source: rev.source,
+           validation: rev.validation,
+           verification_status: rev.verification_status,
+           verified_at: rev.verified_at,
+           files:
+             Enum.map(rev.files, &Map.take(&1, ["path", "role", "format", "bytes", "sha256"])),
+           usage_docs: usage_docs
+         }}
+
+      _ ->
+        {:error, :not_found}
     end
   end
 
