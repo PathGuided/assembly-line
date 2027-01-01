@@ -358,15 +358,27 @@ defmodule FactoryHarnessUi.Wave4GeneralAndContainersTest do
       {:ok, saved} = WorkspaceDocs.read_containerfile(workspace)
       assert saved =~ "ENV MIX_ENV=test"
 
-      # AI refinement proposal -> Apply
+      # AI refinement proposal via Concept A collapsible Refine with AI drawer -> Apply
+      refute has_element?(view, "#env-ai-refine-drawer")
+      view |> element("#env-refine-toggle") |> render_click()
+      assert has_element?(view, "#env-ai-refine-drawer")
+
       view
       |> form("#workspace-container-refine-form", %{"instruction" => "Install jq and ripgrep"})
       |> render_submit()
 
+      refute has_element?(view, "#env-ai-refine-drawer")
       assert render(view) =~ "AI proposed Containerfile update"
       view |> element("#container-ai-proposal-card button", "Apply Containerfile") |> render_click()
       {:ok, refined} = WorkspaceDocs.read_containerfile(workspace)
       assert refined =~ "jq and ripgrep"
+
+      # 1-click refine preset stages a diff proposal
+      view |> element("#env-refine-toggle") |> render_click()
+      view |> element("#env-ai-refine-drawer button", "Add Postgres 16 client") |> render_click()
+      assert has_element?(view, "#container-ai-proposal-card")
+      view |> element("#container-ai-proposal-card button", "Discard") |> render_click()
+      refute has_element?(view, "#container-ai-proposal-card")
 
       # Local Podman runner test with stubbed run_with_log
       state_dir = Path.join(tmp, "podman_state")

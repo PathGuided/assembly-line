@@ -269,10 +269,20 @@ defmodule FactoryHarnessUi.Runtime.LocalSandboxingIntegrationTest do
   test "Environment LiveView edits sandbox policy, validates custom egress domains, and shows Seatbelt/OpenShell previews",
        %{conn: conn, workspace: workspace} do
     {:ok, view, html} = live(conn, ~p"/workspaces/#{workspace.id}/environment")
-    assert html =~ "Local Sandbox &amp; Egress Policy"
-    assert html =~ "Inference Proxy · Zero raw keys in harness"
-    assert html =~ "Preview compiled macOS Seatbelt (.sb)"
-    assert html =~ "Preview equivalent OpenShell YAML (Linux / Cloud)"
+    assert html =~ "Containerfile"
+    assert has_element?(view, "#env-tab-sandbox")
+    assert has_element?(view, "#env-tab-secrets")
+
+    # Switch to Sandbox & Egress tab
+    sandbox_html = view |> element("#env-tab-sandbox") |> render_click()
+    assert sandbox_html =~ "Local Sandbox &amp; Egress Policy"
+    assert sandbox_html =~ "Inference Proxy · Zero raw keys in harness"
+    assert has_element?(view, "#env-preview-seatbelt-btn")
+    assert has_element?(view, "#env-preview-openshell-btn")
+    assert sandbox_html =~ "(version 1)"
+
+    openshell_html = view |> element("#env-preview-openshell-btn") |> render_click()
+    assert openshell_html =~ "network_policy:"
 
     # Update policy via form (unchecking github_readonly and allow_loopback_tests)
     view
@@ -317,7 +327,9 @@ defmodule FactoryHarnessUi.Runtime.LocalSandboxingIntegrationTest do
 
     assert Workspaces.sandbox_policy(Workspaces.get_workspace!(workspace.id)).allowed_domains == []
 
-    # Encrypted Workspace Secrets panel: save, verify masked-only render, refuse reserved, delete
+    # Switch to Encrypted Workspace Secrets tab: save, verify masked-only render, refuse reserved, delete
+    view |> element("#env-tab-secrets") |> render_click()
+
     view
     |> form("#workspace-secret-form", %{
       "name" => "NPM_TOKEN",
