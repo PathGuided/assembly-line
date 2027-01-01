@@ -25,7 +25,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
   def search_view(assigns) do
     now = assigns.now || DateTime.utc_now()
     trimmed_query = String.trim(assigns.query)
-    notice = if assigns.scope != "files", do: model_notice_text(assigns.status)
+    notice = if assigns.scope not in ["files", "journeys"], do: model_notice_text(assigns.status)
 
     indexed_results = Enum.with_index(assigns.results)
     result_count = length(assigns.results)
@@ -43,6 +43,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
       [
         {"Code & Files", :code,
          Enum.filter(indexed_results, fn {r, _i} -> result_group(r) == :code end)},
+        {"Journeys & Surfaces", :journeys,
+         Enum.filter(indexed_results, fn {r, _i} -> result_group(r) == :journeys end)},
         {"Threads & Specs", :threads,
          Enum.filter(indexed_results, fn {r, _i} -> result_group(r) == :threads end)},
         {"Architecture Guides", :architecture,
@@ -151,7 +153,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
             class="flex h-full min-w-0 items-stretch gap-5 overflow-x-auto"
           >
             <button
-              :for={label <- ~w(All Threads Specs Files Code Architecture Documents)}
+              :for={label <- ~w(All Threads Specs Files Code Architecture Documents Journeys)}
               type="button"
               phx-click="search_scope"
               phx-value-scope={String.downcase(label)}
@@ -229,7 +231,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
             <% end %>
           </div>
 
-          <div id="search-state" aria-busy={to_string(@loading)} class="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div
+            id="search-state"
+            aria-busy={to_string(@loading)}
+            class="flex min-h-0 flex-1 flex-col overflow-hidden"
+          >
             <%= cond do %>
               <% @trimmed_query == "" -> %>
                 <div class="flex min-h-0 flex-1 items-center justify-center p-8">
@@ -246,7 +252,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
                     </p>
                   </div>
                 </div>
-
               <% String.length(@trimmed_query) > 500 -> %>
                 <div class="p-6">
                   <p
@@ -257,7 +262,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
                     Search queries are limited to 500 characters. Shorten this query to search.
                   </p>
                 </div>
-
               <% @error != nil -> %>
                 <div id="search-failed" class="flex flex-wrap items-center gap-3 p-6">
                   <p class="text-[14px] font-medium text-error-fg">Search failed</p>
@@ -270,7 +274,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
                     Retry search
                   </button>
                 </div>
-
               <% @preview -> %>
                 <div id="search-preview" class="min-h-0 flex-1 overflow-y-auto p-6">
                   <div class="flex flex-wrap items-center justify-between gap-2 pb-4">
@@ -293,7 +296,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
                     This excerpt ends before the full match.
                   </p>
                 </div>
-
               <% @loading and @results == [] and @loading_visible -> %>
                 <div
                   id="search-loading"
@@ -303,24 +305,20 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
                   <span class="inline-block h-4 w-4 animate-spin rounded-full border-2 border-border-strong border-t-pine"></span>
                   <span>Searching…</span>
                 </div>
-
               <% @loading and @results == [] -> %>
                 <div id="search-loading-placeholder" aria-hidden="true" class="h-4"></div>
-
               <% @results == [] and @repository_notice in [:pending, :disabled, :unavailable] -> %>
                 <div class="p-6">
                   <p :if={@scope == "all"} class="text-[13.5px] text-muted">
                     No matches in the available sources.
                   </p>
                 </div>
-
               <% @scope != "files" and @results == [] and @status && @status.indexing -> %>
                 <div class="p-6">
                   <p id="search-no-matches-indexing" class="text-[13.5px] text-ink-2">
                     No matches yet. Indexing is still running.
                   </p>
                 </div>
-
               <% @results == [] -> %>
                 <div id="search-no-matches" class="flex flex-wrap items-center gap-3 p-6">
                   <p class="text-[13.5px] text-ink-2">
@@ -334,7 +332,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
                     Clear search
                   </button>
                 </div>
-
               <% true -> %>
                 <div
                   :if={@loading}
@@ -432,6 +429,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
                   <span class={[
                     "shrink-0 rounded-badge px-1.5 py-0.5 text-[10.5px] font-semibold",
                     group_key == :code && "bg-pine-bg text-pine-fg",
+                    group_key == :journeys && "bg-pine-bg text-pine-fg",
                     group_key == :architecture && "bg-caution-bg text-caution-fg",
                     group_key == :threads && "bg-surface-2 text-ink-2"
                   ]}>
@@ -729,14 +727,22 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
           </button>
         </div>
 
-        <form id="start-work-from-file-form" phx-change="change_file_work" phx-submit="create_work_from_file">
+        <form
+          id="start-work-from-file-form"
+          phx-change="change_file_work"
+          phx-submit="create_work_from_file"
+        >
           <div class="space-y-4 p-5 text-[13px]">
             <div class="border-l-[3px] border-l-pine bg-pine-bg/45 px-3.5 py-2.5">
               <div class="text-[11px] font-semibold uppercase tracking-wide text-pine-fg">
                 Anchored source context
               </div>
               <div class="mt-0.5 break-all font-mono text-[12px] font-semibold text-ink">
-                {if @modal.repo != "", do: "#{@modal.repo} / ", else: ""}{@modal.path}{if @modal.lines != "", do: ":#{@modal.lines}", else: ""}
+                {if @modal.repo != "", do: "#{@modal.repo} / ", else: ""}{@modal.path}{if @modal.lines !=
+                                                                                            "",
+                                                                                          do:
+                                                                                            ":#{@modal.lines}",
+                                                                                          else: ""}
               </div>
             </div>
 
@@ -789,14 +795,20 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
               >{@modal.prompt}</textarea>
             </div>
 
-            <p :if={@modal.error} role="alert" class="border-l-[3px] border-l-error bg-error-bg px-3 py-2 text-[12.5px] font-medium text-error-fg">
+            <p
+              :if={@modal.error}
+              role="alert"
+              class="border-l-[3px] border-l-error bg-error-bg px-3 py-2 text-[12.5px] font-medium text-error-fg"
+            >
               {@modal.error}
             </p>
           </div>
 
           <div class="flex items-center justify-between border-t border-border bg-canvas/65 px-5 py-3">
             <span class="truncate font-mono text-[11.5px] text-muted">
-              Repo: {if @modal.repo != "", do: @modal.repo, else: Helpers.repo_basename(@modal.repo_path)}
+              Repo: {if @modal.repo != "",
+                do: @modal.repo,
+                else: Helpers.repo_basename(@modal.repo_path)}
             </span>
             <div class="flex shrink-0 items-center gap-2">
               <button
@@ -827,21 +839,25 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
     Enum.sort_by(results, fn result ->
       case result_group(result) do
         :code -> 0
-        :threads -> 1
-        :architecture -> 2
+        :journeys -> 1
+        :threads -> 2
+        :architecture -> 3
       end
     end)
   end
 
+  defp result_group(%{source: :journey}), do: :journeys
   defp result_group(%{source: :guide}), do: :architecture
   defp result_group(%{source: :repository, label: "Architecture"}), do: :architecture
   defp result_group(%{source: source}) when source in [:repository, :filename], do: :code
   defp result_group(_), do: :threads
 
   defp active_rail_class(:code), do: "border-l-pine bg-pine-bg/40"
+  defp active_rail_class(:journeys), do: "border-l-pine bg-pine-bg/40"
   defp active_rail_class(:architecture), do: "border-l-waypoint bg-caution-bg/35"
   defp active_rail_class(_), do: "border-l-border-strong bg-canvas"
 
+  defp primary_meta(%{source: :journey} = r), do: r[:badge] || r[:repo]
   defp primary_meta(%{source: source} = r) when source in [:guide, :filename], do: r.repo
   defp primary_meta(%{source: :repository} = r), do: location(r)
   defp primary_meta(%{source: :file, filename: f}), do: f
@@ -919,6 +935,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
   defp result_count_label(1), do: "1 result"
   defp result_count_label(count), do: "#{count} results"
 
+  defp source_label(%{source: :journey, kind: :surface}), do: "Surface"
+  defp source_label(%{source: :journey, kind: :seam}), do: "Seam"
+  defp source_label(%{source: :journey}), do: "Journey"
   defp source_label(%{source: :guide}), do: "Guide"
   defp source_label(%{source: :filename}), do: "File"
   defp source_label(%{source: :repository, label: label}), do: label

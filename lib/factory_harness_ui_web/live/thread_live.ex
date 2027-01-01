@@ -383,7 +383,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
         socket =
           if previous_workspace_id != nil and previous_workspace_id != workspace.id do
-            socket |> reset_search_for_workspace_change() |> reset_workspace_documents() |> reset_quick_start()
+            socket
+            |> reset_search_for_workspace_change()
+            |> reset_workspace_documents()
+            |> reset_quick_start()
           else
             socket
           end
@@ -393,7 +396,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
         socket =
           socket
-          |> assign(:quick_start_repo, socket.assigns.quick_start_repo || List.first(workspace.repo_paths))
+          |> assign(
+            :quick_start_repo,
+            socket.assigns.quick_start_repo || List.first(workspace.repo_paths)
+          )
           |> sync_workspace_subscription(workspace.id)
 
         general_thread =
@@ -1610,7 +1616,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   # --- Search Events ---
 
   def handle_event("search_scope", %{"scope" => scope}, socket)
-      when scope in ["all", "threads", "specs", "files", "code", "architecture", "documents"] do
+      when scope in [
+             "all",
+             "threads",
+             "specs",
+             "files",
+             "code",
+             "architecture",
+             "documents",
+             "journeys"
+           ] do
     socket = socket |> discard_search_work(clear_results: true) |> assign(:search_scope, scope)
     handle_event("search_submit", %{"query" => socket.assigns.search_query}, socket)
   end
@@ -1871,6 +1886,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     cond do
       is_nil(result) ->
         {:noreply, socket}
+
+      result.source == :journey and is_binary(result[:url]) ->
+        {:noreply, push_navigate(socket, to: result.url)}
 
       result.source in [:repository, :filename, :guide] ->
         case FactoryHarnessUi.FileSearch.destination(socket.assigns.active_workspace, result) do
@@ -6705,7 +6723,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     a = socket.assigns
 
     if a.view_mode == :search and a.active_workspace.id == id and a.search_submitted? and
-         a.search_scope not in ["threads", "specs", "files"] and
+         a.search_scope not in ["threads", "specs", "files", "journeys"] and
          info.status in [:ready, :error] and
          (info.status == :error or
             a.repository_notice in [:pending, :updating, :keyword, :unavailable] or

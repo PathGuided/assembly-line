@@ -13,6 +13,7 @@ defmodule FactoryHarnessUi.Journeys do
 
   alias FactoryHarnessUi.{DesignArtifacts, Repo, SpecFiles, Workspaces}
   alias FactoryHarnessUi.Design.LibraryFiles
+  alias FactoryHarnessUi.Sync.DocBridge
   alias FactoryHarnessUi.Threads.Thread
 
   alias FactoryHarnessUi.Journeys.{
@@ -55,7 +56,8 @@ defmodule FactoryHarnessUi.Journeys do
 
   @doc "Prepare only the two graph collections for a discovery run, outside all bound repositories."
   def prepare_discovery(%Workspace{} = ws) do
-    with {:ok, path} <- root_dir(ws),
+    with :ok <- ensure_writable(ws),
+         {:ok, path} <- root_dir(ws),
          :ok <- ensure_graph_dir(path, ws),
          {:ok, root} <- DesignArtifacts.canonical_dir(path),
          true <- root != Path.dirname(root),
@@ -64,6 +66,7 @@ defmodule FactoryHarnessUi.Journeys do
          :ok <- ensure_collection(root, "journeys") do
       {:ok, root}
     else
+      {:error, :read_only} -> {:error, :read_only}
       _ -> {:error, :invalid_graph_output}
     end
   end
@@ -100,8 +103,10 @@ defmodule FactoryHarnessUi.Journeys do
   def configure_root(%Workspace{id: id}, path), do: configure_root(id, path)
 
   def configure_root(workspace_id, nil) when is_integer(workspace_id) do
-    upsert_settings(workspace_id, %{root_path: nil})
-    |> after_settings_change(workspace_id)
+    with :ok <- ensure_writable(workspace_id) do
+      upsert_settings(workspace_id, %{root_path: nil})
+      |> after_settings_change(workspace_id)
+    end
   end
 
   def configure_root(workspace_id, "") when is_integer(workspace_id) do
@@ -109,7 +114,8 @@ defmodule FactoryHarnessUi.Journeys do
   end
 
   def configure_root(workspace_id, path) when is_integer(workspace_id) and is_binary(path) do
-    with {:ok, canonical} <- DesignArtifacts.canonical_dir(String.trim(path)),
+    with :ok <- ensure_writable(workspace_id),
+         {:ok, canonical} <- DesignArtifacts.canonical_dir(String.trim(path)),
          {:ok, record} <- upsert_settings(workspace_id, %{root_path: canonical}) do
       after_settings_change({:ok, record}, workspace_id)
     end
@@ -443,10 +449,22 @@ defmodule FactoryHarnessUi.Journeys do
   end
 
   defp update_graph(workspace_id, fun) do
-    with {:ok, root} <- root_dir(workspace_id) do
+    with :ok <- ensure_writable(workspace_id),
+         {:ok, root} <- root_dir(workspace_id) do
       LibraryFiles.lock({__MODULE__, root}, fn ->
         with {:ok, corpus} <- Store.load_all(root), do: fun.(root, corpus)
       end)
+    end
+  end
+
+  defp ensure_writable(%Workspace{} = ws) do
+    if DocBridge.writable?(ws), do: :ok, else: {:error, :read_only}
+  end
+
+  defp ensure_writable(workspace_id) when is_integer(workspace_id) do
+    case Workspaces.get_workspace(workspace_id) do
+      %Workspace{} = ws -> ensure_writable(ws)
+      nil -> {:error, :invalid_workspace}
     end
   end
 

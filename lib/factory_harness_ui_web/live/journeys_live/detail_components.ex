@@ -860,9 +860,27 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
               </div>
 
               <div>
-                <h4 class="font-mono text-[11px] font-semibold uppercase text-muted">
-                  Triage Notes ({length(@triage_notes)})
-                </h4>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <h4 class="font-mono text-[11px] font-semibold uppercase text-muted">
+                    Triage Notes ({length(@triage_notes)})
+                  </h4>
+                  <button
+                    :if={@writable? and @surface != nil}
+                    id="run-parity-check-btn"
+                    type="button"
+                    phx-click="run_parity_check"
+                    phx-value-surface_id={@surface.screen_id}
+                    disabled={not (@live_capture? and @design_capture?)}
+                    title={
+                      if @live_capture? and @design_capture?,
+                        do: "Compare Design baseline vs Live capture with Vision model",
+                        else: "Requires both Design baseline and Live captures"
+                    }
+                    class="inline-flex h-7 items-center rounded-control border border-pine-border bg-pine-bg px-2.5 text-[11.5px] font-semibold text-pine-fg hover:bg-pine hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Run visual parity check
+                  </button>
+                </div>
                 <p :if={@triage_notes == []} class="mt-1.5 text-[13px] text-muted">
                   No open triage notes recorded for this surface.
                 </p>
