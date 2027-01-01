@@ -261,6 +261,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:accounts_selected_id, "key:openrouter")
       |> assign(:accounts_filter, "all")
       |> assign(:accounts_scan, :idle)
+      |> assign(:quick_start_type, "spec")
+      |> assign(:quick_start_prompt, "")
+      |> assign(:quick_start_error, nil)
       |> assign(:models_tab, "roles")
       |> assign(:models_picker_role, nil)
       |> assign(:models_picker_search, "")
@@ -856,6 +859,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 activity_items={@global_activity_items}
                 unread_thread_ids={@unread_thread_ids}
                 live_working_ids={@live_working_ids}
+                active_workspace={@active_workspace}
               />
             <% @view_mode == :accounts -> %>
               <Components.accounts_view
@@ -979,6 +983,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 workspace={@active_workspace}
                 primary_cta={@primary_cta}
                 model_catalog={@model_catalog}
+                quick_start_type={@quick_start_type}
+                quick_start_prompt={@quick_start_prompt}
+                quick_start_error={@quick_start_error}
               />
             <% true -> %>
               <% shared_linked? = @active_workspace.sync_mode == "linked" and not is_nil(@cloud_account) %>
@@ -2904,6 +2911,57 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         {:error, changeset} ->
           {:noreply, assign(socket, :handoff_error, format_changeset_errors(changeset))}
       end
+    end
+  end
+
+  def handle_event("set_quick_start_type", %{"type" => type}, socket)
+      when type in ~w(spec research design) do
+    {:noreply, assign(socket, quick_start_type: type, quick_start_error: nil)}
+  end
+
+  def handle_event("quick_start_thread", %{"quick" => params}, socket) do
+    ws = socket.assigns.active_workspace
+    prompt = String.trim(params["prompt"] || "")
+
+    type =
+      if params["thread_type"] in ~w(spec research design),
+        do: params["thread_type"],
+        else: socket.assigns.quick_start_type
+
+    cond do
+      is_nil(ws) ->
+        {:noreply, socket}
+
+      prompt == "" ->
+        {:noreply,
+         assign(socket,
+           quick_start_prompt: "",
+           quick_start_error: "Describe what you want to work on to start a thread."
+         )}
+
+      true ->
+        ws = Workspaces.get_workspace!(ws.id)
+        title = derive_quick_start_title(prompt, type)
+        repo_path = params["repo_path"] || List.first(ws.repo_paths) || ""
+
+        thread_params = %{
+          "title" => title,
+          "thread_type" => type,
+          "repo_path" => repo_path,
+          "planner" => ws.default_planner,
+          "builder" => ws.default_builder,
+          "reviewer" => ws.default_reviewer,
+          "prompt" => prompt
+        }
+
+        attrs = new_thread_attrs(ws, title, thread_params, ws.default_planner)
+
+        socket =
+          socket
+          |> assign(:quick_start_prompt, "")
+          |> assign(:quick_start_error, nil)
+
+        create_thread_from_attrs(socket, ws, attrs, prompt, :full, thread_params)
     end
   end
 
@@ -9294,6 +9352,30 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       "design_package_path" =>
         if(thread_type == "design", do: params["design_package_path"], else: nil)
     }
+  end
+
+  defp derive_quick_start_title(prompt, type) do
+    first_line =
+      prompt
+      |> String.split(~r/\r?\n/, trim: true)
+      |> List.first("")
+      |> String.replace(~r/^[#*\-\s>]+/, "")
+      |> String.replace(~r/\s+/, " ")
+      |> String.trim()
+
+    cleaned =
+      first_line
+      |> String.split(~r/[.!?]\s+/, parts: 2)
+      |> List.first("")
+      |> String.trim_trailing(".!?")
+      |> String.slice(0, 60)
+      |> String.trim()
+
+    if cleaned == "" do
+      "New #{type} thread"
+    else
+      cleaned
+    end
   end
 
   defp create_thread_from_attrs(socket, ws, attrs, prompt, mode, params) do

@@ -541,20 +541,20 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     assigns = assign(assigns, :connected_count, connected_count)
 
     ~H"""
-    <div class="min-h-screen w-full overflow-y-auto bg-canvas">
-      <header class="border-b border-border bg-white">
-        <div class="mx-auto flex h-14 max-w-[920px] items-center justify-between px-6">
+    <div id="first-run-onboarding" class="flex min-h-screen w-full flex-col bg-canvas/55">
+      <header class="shrink-0 border-b border-border bg-white">
+        <div class="mx-auto flex h-[52px] max-w-[1040px] items-center justify-between gap-4 px-6">
           <.link patch={~p"/"} class="flex items-center gap-2.5 text-ink">
             <.brand_mark />
-            <span class="font-mono text-[17px] font-semibold tracking-[-0.035em]">
-              PathGuided Assembly Line <span class="font-medium text-muted">(PAL)</span>
+            <span class="font-display text-[15.5px] font-semibold tracking-[-0.02em]">
+              PathGuided Assembly Line <span class="font-normal text-muted">(PAL)</span>
             </span>
           </.link>
-          <div class="flex items-center gap-3 text-[13.5px] text-muted">
+          <div class="flex items-center gap-2.5 text-[12.5px] text-muted">
             <button
               type="button"
               phx-click="open_accounts"
-              class="inline-flex h-8 items-center gap-1.5 rounded-control border border-border-strong bg-white px-2.5 text-[13px] font-medium text-ink-2 hover:bg-surface"
+              class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border border-border bg-white px-2.5 font-medium text-ink-2 transition-colors hover:bg-surface-2"
             >
               <.gear_icon />
               <span>
@@ -566,11 +566,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 <.github_icon />
                 <span>@{@github_user.login}</span>
               </span>
-              <span class="rounded-badge bg-pine-bg px-2 py-0.5 text-[12px] font-medium text-pine-fg">
+              <span class="hidden rounded-badge bg-pine-bg px-2 py-0.5 text-[11.5px] font-medium text-pine-fg sm:inline">
                 Local GitHub recognized
               </span>
             <% else %>
-              <span class="rounded-badge bg-surface px-2 py-0.5 text-[12px] font-medium text-muted">
+              <span class="rounded-badge bg-surface px-2 py-0.5 text-[11.5px] font-medium text-muted">
                 Local mode
               </span>
             <% end %>
@@ -578,65 +578,32 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         </div>
       </header>
 
-      <main class="mx-auto max-w-[680px] px-6 py-7">
-        <div class="space-y-5">
-          <div>
-            <h1 class="font-display text-[30px] leading-[1.12] tracking-[-0.015em] text-ink">
-              Plan with a frontier CLI. Build with a workhorse.
+      <main class="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 py-10">
+        <div class="w-full max-w-[520px] space-y-6">
+          <div class="text-center">
+            <h1 class="font-display text-[28px] font-semibold leading-[1.15] tracking-[-0.02em] text-ink">
+              Create your first workspace
             </h1>
-            <p class="mt-2 text-[15px] leading-[1.55] text-ink-2">
-              Spec-driven development keeps your requirements, code changes, and proof in one place instead of scattered across terminals. Every task becomes a thread where you shape the spec, hand implementation to Factory Harness, and ship verified pull requests.
+            <p class="mt-2 text-[14.5px] leading-[1.55] text-ink-2">
+              Plan with a frontier CLI. Build with a workhorse.
             </p>
           </div>
-
-          <ol class="grid grid-cols-3 gap-5 border-y border-border py-3.5 text-[13.5px]">
-            <li>
-              <p class="font-mono text-[12px] font-semibold text-pine">1 · Plan</p>
-              <p class="mt-1 font-semibold text-ink">Write and edit pinned specs</p>
-              <p class="mt-1 leading-[1.45] text-muted">
-                Use your local <code class="font-mono text-[12px]">claude</code>, <code class="font-mono text-[12px]">codex</code>, or
-                <code class="font-mono text-[12px]">agy</code>
-                CLI, or click any pinned spec file to edit it directly.
-              </p>
-            </li>
-            <li>
-              <p class="font-mono text-[12px] font-semibold text-pine">2 · Build &amp; review</p>
-              <p class="mt-1 font-semibold text-ink">Run Factory Harness locally</p>
-              <p class="mt-1 leading-[1.45] text-muted">
-                Workhorse models implement and review in isolated checkouts while you keep working across threads.
-              </p>
-            </li>
-            <li>
-              <p class="font-mono text-[12px] font-semibold text-pine">3 · Prove &amp; PR</p>
-              <p class="mt-1 font-semibold text-ink">Inspect diff and open PRs</p>
-              <p class="mt-1 leading-[1.45] text-muted">
-                Inspect structured run results, unified diffs, and open GitHub pull requests directly from the thread.
-              </p>
-            </li>
-          </ol>
 
           <form
             id="onboarding-workspace-form"
             phx-submit="create_workspace"
-            class="space-y-4 rounded-panel border border-border-strong bg-white p-5"
+            class="space-y-4 border-t border-border pt-6"
           >
-            <div>
-              <h2 class="text-[17px] font-semibold text-ink">Create your first workspace</h2>
-              <p class="mt-0.5 text-[14px] text-muted">
-                A workspace groups one or more local Git repositories under one name so specs and threads stay organized.
-              </p>
-            </div>
-
             <div
               :if={@workspace_error}
               role="alert"
-              class="rounded-control border border-error-border bg-error-bg px-3 py-2 text-[13.5px] font-medium text-error-fg"
+              class="border-l-[3px] border-l-error bg-error-bg/75 px-3.5 py-2.5 text-[13px] font-medium text-error-fg"
             >
               {@workspace_error}
             </div>
 
             <div>
-              <label for="onboarding-ws-name" class="block text-[13.5px] font-semibold text-ink">
+              <label for="onboarding-ws-name" class="block text-[12.5px] font-semibold text-ink">
                 Workspace name
               </label>
               <input
@@ -646,12 +613,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 required
                 value={@workspace_form["name"]}
                 placeholder="e.g. Harbor Billing"
-                class="mt-1.5 h-10 w-full rounded-control border border-input-border bg-white px-3 text-[14.5px] text-ink placeholder:text-sublabel focus:border-pine focus:outline-none"
+                class="mt-1 h-10 w-full rounded-control border border-border-strong bg-white px-3 text-[14px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
               />
             </div>
 
             <div>
-              <label for="onboarding-ws-repo" class="block text-[13.5px] font-semibold text-ink">
+              <label for="onboarding-ws-repo" class="block text-[12.5px] font-semibold text-ink">
                 Local Git repository path
               </label>
               <input
@@ -661,26 +628,30 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 required
                 value={@workspace_form["repo_path"]}
                 placeholder="~/code/your-repository"
-                class="mt-1.5 h-10 w-full rounded-control border border-input-border bg-white px-3 font-mono text-[13.5px] text-ink placeholder:text-sublabel focus:border-pine focus:outline-none"
+                class="mt-1 h-10 w-full rounded-control border border-border-strong bg-white px-3 font-mono text-[13px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
               />
-              <p class="mt-1 text-[12.5px] text-muted">
-                You can enter multiple paths separated by commas. Local working trees are never modified during runs.
+              <p class="mt-1 text-[12px] text-muted">
+                Separate multiple paths with commas. Local working trees are never modified during runs, and all data stays locally in SQLite.
               </p>
             </div>
 
-            <div class="flex items-center gap-3 pt-1">
-              <button
-                type="submit"
-                phx-disable-with="Creating…"
-                class="inline-flex h-10 cursor-pointer items-center justify-center rounded-control bg-cta px-5 text-[14.5px] font-semibold text-white hover:bg-cta-hover disabled:cursor-wait disabled:opacity-60"
-              >
-                Create workspace
-              </button>
-              <span class="text-[13.5px] text-muted">
-                Your workspace and threads stay stored locally in SQLite.
-              </span>
-            </div>
+            <button
+              type="submit"
+              phx-disable-with="Creating…"
+              class="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-1.5 rounded-control bg-cta px-5 text-[13.5px] font-semibold text-white transition-colors hover:bg-cta-hover disabled:cursor-wait disabled:opacity-60"
+            >
+              <span>Create workspace</span>
+              <span aria-hidden="true">→</span>
+            </button>
           </form>
+
+          <ol class="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 pt-1 font-mono text-[12px] text-ink-2/80">
+            <li>1 · Plan</li>
+            <li aria-hidden="true">·</li>
+            <li>2 · Build &amp; review</li>
+            <li aria-hidden="true">·</li>
+            <li>3 · Prove &amp; PR</li>
+          </ol>
         </div>
       </main>
     </div>
@@ -1173,6 +1144,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :unread_thread_ids, :any, default: MapSet.new()
   attr :live_working_ids, :any, default: MapSet.new()
 
+  attr :active_workspace, :map, default: nil
+
   def activity_view(assigns) do
     needs_items = Enum.filter(assigns.activity_items, &Helpers.needs_attention?/1)
     other_items = Enum.reject(assigns.activity_items, &Helpers.needs_attention?/1)
@@ -1181,24 +1154,48 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     ~H"""
     <div class="flex min-h-0 flex-1 flex-col bg-white">
       <header class="flex h-[52px] shrink-0 items-center justify-between border-b border-border px-6">
-        <h1 class="font-display text-[17.5px] font-semibold tracking-[-0.02em] text-ink">
+        <h1 class="font-display text-[17px] font-semibold tracking-[-0.015em] text-ink">
           Global Activity
         </h1>
-        <span class="text-[12.5px] text-muted">
+        <span class="font-mono text-[11.5px] text-muted">
           {length(@needs_items)} waiting · {length(@other_items)} active / unread
         </span>
       </header>
-      <div class="flex-1 overflow-y-auto px-6 py-6">
-        <div class="mx-auto max-w-[760px] space-y-6">
-          <div
-            :if={@activity_items == []}
-            class="rounded-panel border border-border bg-canvas p-8 text-center"
-          >
-            <h2 class="font-display text-[17px] font-semibold text-ink">You're all caught up</h2>
-            <p class="mt-1 text-[13.5px] text-muted">
+      <%= if @activity_items == [] do %>
+        <div
+          id="activity-empty-slate"
+          class="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-8 text-center"
+        >
+          <div class="max-w-[440px]">
+            <div class="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-pine-bg text-pine-fg">
+              <.check_icon />
+            </div>
+            <h2 class="mt-3.5 font-display text-[20px] font-semibold text-ink">
+              You're all caught up
+            </h2>
+            <p class="mt-1.5 text-[13.5px] leading-[1.55] text-muted">
               Paused Builder decisions, failed verifiers, active runs, and unread replies across all workspaces appear here.
             </p>
+            <div :if={@active_workspace} class="mt-5 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                phx-click="start_new_thread"
+                class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control bg-cta px-3.5 text-[12.5px] font-semibold text-white hover:bg-cta-hover"
+              >
+                <.plus_icon /> Start a thread
+              </button>
+              <.link
+                patch={~p"/workspaces/#{@active_workspace.id}"}
+                class="inline-flex h-8 items-center rounded-control border border-border bg-white px-3 text-[12.5px] font-semibold text-ink-2 hover:bg-surface-2"
+              >
+                Back to {@active_workspace.name}
+              </.link>
+            </div>
           </div>
+        </div>
+      <% else %>
+        <div class="flex-1 overflow-y-auto px-6 py-6">
+          <div class="mx-auto max-w-[760px] space-y-6">
 
           <section :if={@needs_items != []} class="space-y-2.5">
             <h2 class="text-[12px] font-semibold uppercase tracking-wide text-muted">
@@ -1268,8 +1265,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               </.link>
             </div>
           </section>
+          </div>
         </div>
-      </div>
+      <% end %>
     </div>
     """
   end
@@ -1594,9 +1592,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           </div>
 
           <%= if @threads == [] do %>
-            <p class="px-2.5 text-[12.5px] leading-snug text-muted">
-              No threads yet. Start one with + above.
-            </p>
+            <div class="mx-1 border-l-[3px] border-l-border bg-white/75 px-3 py-2 text-[12px] leading-[1.45] text-muted">
+              No threads yet. Start one with <span class="font-semibold text-ink-2">+</span> above or type in the prompt studio.
+            </div>
           <% else %>
             <p :if={@visible_active == []} class="px-2.5 py-1 text-[12.5px] text-muted">
               {cond do
@@ -2013,16 +2011,21 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :workspace, :map, required: true
   attr :primary_cta, :atom, required: true
   attr :model_catalog, :map, default: %{}
+  attr :quick_start_type, :string, default: "spec"
+  attr :quick_start_prompt, :string, default: ""
+  attr :quick_start_error, :string, default: nil
 
   def empty_threads_state(assigns) do
     ~H"""
-    <header class="shrink-0 border-b border-border">
-      <div class="flex h-14 items-center justify-between gap-4 px-6">
-        <h1 class="truncate text-[17.5px] font-semibold text-ink">{@workspace.name}</h1>
+    <header class="shrink-0 border-b border-border bg-white">
+      <div class="flex h-[52px] items-center justify-between gap-4 px-6">
+        <h1 class="truncate font-display text-[17px] font-semibold tracking-[-0.015em] text-ink">
+          {@workspace.name}
+        </h1>
         <div class="flex shrink-0 items-center gap-1.5">
           <span
             :for={repo <- @workspace.repo_paths}
-            class="rounded-badge bg-surface px-2 py-0.5 font-mono text-[12px] text-ink-2"
+            class="rounded-pill bg-canvas px-2 py-0.5 font-mono text-[11px] text-muted"
           >
             {Helpers.repo_basename(repo)}
           </span>
@@ -2030,63 +2033,124 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       </div>
     </header>
 
-    <div class="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 py-10">
-      <div class="w-full max-w-[540px] space-y-5">
-        <div>
-          <h2 class="font-display text-[28px] leading-tight text-ink">
+    <div
+      id="empty-workspace-studio"
+      class="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 py-10"
+    >
+      <div class="w-full max-w-[620px] space-y-5">
+        <div class="text-center">
+          <h2 class="font-display text-[26px] font-semibold leading-tight tracking-[-0.02em] text-ink">
             Start your first spec thread
           </h2>
-          <p class="mt-2 text-[15px] leading-[1.55] text-ink-2">
-            {@workspace.name} is tracking {Enum.map_join(
-              @workspace.repo_paths,
-              ", ",
-              &Helpers.repo_basename/1
-            )}. Open a spec thread to draft or edit <code class="font-mono text-[13px]">spec.md</code>
-            and run Factory Harness in an isolated checkout.
+          <p class="mt-1.5 text-[13.5px] leading-[1.55] text-muted">
+            Describe what you want to work on—choose Spec, Research, or Design right in the composer.
           </p>
         </div>
 
-        <dl class="divide-y divide-border rounded-panel border border-border-strong bg-white text-[14px]">
-          <div class="flex items-center justify-between px-4 py-2.5">
-            <dt class="text-muted">Planner</dt>
-            <dd class="font-semibold text-ink">
-              {Helpers.planner_label_with_harness(@workspace.default_planner, @model_catalog)}
-            </dd>
-          </div>
-          <div class="flex items-center justify-between px-4 py-2.5">
-            <dt class="text-muted">Builder (workhorse)</dt>
-            <dd class="text-right">
-              <span class="font-semibold text-ink">
-                {Helpers.model_display_name(@workspace.default_builder)}
-              </span>
-              <span class="ml-1.5 font-mono text-[12px] text-muted">
-                {@workspace.default_builder}
-              </span>
-            </dd>
-          </div>
-          <div class="flex items-center justify-between px-4 py-2.5">
-            <dt class="text-muted">Reviewer (workhorse)</dt>
-            <dd class="text-right">
-              <span class="font-semibold text-ink">
-                {Helpers.model_display_name(@workspace.default_reviewer)}
-              </span>
-              <span class="ml-1.5 font-mono text-[12px] text-muted">
-                {@workspace.default_reviewer}
-              </span>
-            </dd>
-          </div>
-        </dl>
+        <form
+          id="quick-start-thread-form"
+          phx-submit="quick_start_thread"
+          class="overflow-hidden rounded-panel border border-border-strong bg-white shadow-[0_4px_20px_rgba(19,32,48,0.06)]"
+        >
+          <input type="hidden" name="quick[thread_type]" value={@quick_start_type} />
 
-        <div class="flex flex-wrap items-center gap-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-canvas/55 px-3 py-2">
+            <div role="group" aria-label="Thread type" class="flex items-center gap-1">
+              <button
+                :for={{val, label} <- [{"spec", "Spec"}, {"research", "Research"}, {"design", "Design"}]}
+                id={"quick-start-type-#{val}"}
+                type="button"
+                phx-click="set_quick_start_type"
+                phx-value-type={val}
+                aria-pressed={to_string(@quick_start_type == val)}
+                class={[
+                  "cursor-pointer rounded-control px-2.5 py-1 text-[12px] font-semibold transition-colors",
+                  @quick_start_type == val && "bg-pine-bg text-pine-fg",
+                  @quick_start_type != val && "text-muted hover:text-ink"
+                ]}
+              >
+                {label}
+              </button>
+            </div>
+
+            <%= if length(@workspace.repo_paths) > 1 do %>
+              <select
+                name="quick[repo_path]"
+                aria-label="Target repository"
+                class="h-7 rounded-control border border-border bg-white px-2 font-mono text-[11px] text-ink-2 focus:border-pine focus:outline-none"
+              >
+                <option :for={repo <- @workspace.repo_paths} value={repo}>
+                  {Helpers.repo_basename(repo)}
+                </option>
+              </select>
+            <% else %>
+              <input type="hidden" name="quick[repo_path]" value={List.first(@workspace.repo_paths) || ""} />
+            <% end %>
+          </div>
+
+          <div
+            :if={@quick_start_error}
+            role="alert"
+            class="border-b border-border border-l-[3px] border-l-error bg-error-bg/75 px-4 py-2 text-[12.5px] font-medium text-error-fg"
+          >
+            {@quick_start_error}
+          </div>
+
+          <label for="quick-start-prompt" class="sr-only">What should we work on?</label>
+          <textarea
+            id="quick-start-prompt"
+            name="quick[prompt]"
+            rows="3"
+            placeholder={
+              case @quick_start_type do
+                "research" -> "What codebase question or architecture risk should we investigate?"
+                "design" -> "Describe the UI screen, flow, or visual problem to prototype…"
+                _ -> "Describe the feature, constraints, or outcome you want to build…"
+              end
+            }
+            class="block w-full resize-none border-0 bg-white px-4 py-3 text-[14px] leading-[1.55] text-ink placeholder:text-muted focus:outline-none"
+          >{@quick_start_prompt}</textarea>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border px-3 py-2">
+            <span class="truncate text-[11.5px] text-muted">
+              Planner:
+              <strong class="font-medium text-ink-2">
+                {Helpers.planner_label_with_harness(@workspace.default_planner, @model_catalog)}
+              </strong>
+            </span>
+            <button
+              id="quick-start-submit-btn"
+              type="submit"
+              phx-disable-with="Starting…"
+              class={[
+                "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control px-3.5 text-[12.5px] font-semibold transition-colors disabled:opacity-60",
+                @primary_cta == :empty_start_thread && "bg-cta text-white hover:bg-cta-hover",
+                @primary_cta != :empty_start_thread &&
+                  "border border-border-strong bg-white text-ink hover:bg-surface-2"
+              ]}
+            >
+              <span>Start {@quick_start_type}</span>
+              <span aria-hidden="true">→</span>
+            </button>
+          </div>
+        </form>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 px-1 text-[12px] text-muted">
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>
+              Builder: <strong class="font-medium text-ink-2">{Helpers.model_display_name(@workspace.default_builder)}</strong>
+            </span>
+            <span>
+              Reviewer: <strong class="font-medium text-ink-2">{Helpers.model_display_name(@workspace.default_reviewer)}</strong>
+            </span>
+            <.link patch={~p"/models"} class="font-semibold text-pine-fg hover:underline">
+              Models →
+            </.link>
+          </div>
           <button
             type="button"
             phx-click="start_new_thread"
-            class={[
-              "inline-flex h-10 items-center gap-2 rounded-control px-5 text-[14.5px] font-semibold",
-              @primary_cta == :empty_start_thread && "bg-cta text-white hover:bg-cta-hover",
-              @primary_cta != :empty_start_thread &&
-                "border border-border-strong bg-white text-ink hover:bg-surface"
-            ]}
+            class="inline-flex cursor-pointer items-center gap-1 font-semibold text-pine-fg hover:underline"
           >
             <.plus_icon /> Start spec thread
           </button>
@@ -2129,14 +2193,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       |> assign(:heading, heading)
 
     ~H"""
-    <header class="shrink-0 border-b border-border">
-      <div class="flex h-14 items-center justify-between gap-4 px-6">
-        <h1 class="text-[17.5px] font-semibold leading-tight text-ink">{@heading}</h1>
+    <header class="shrink-0 border-b border-border bg-white">
+      <div class="flex h-[52px] items-center justify-between gap-4 px-6">
+        <h1 class="font-display text-[17px] font-semibold leading-tight tracking-[-0.015em] text-ink">
+          {@heading}
+        </h1>
         <button
           :if={@has_existing_threads}
           type="button"
           phx-click="cancel_new_thread"
-          class="inline-flex h-8 items-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-semibold text-ink hover:bg-surface"
+          class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border bg-white px-3 text-[12.5px] font-semibold text-ink-2 hover:bg-surface-2"
         >
           Cancel
         </button>
@@ -2153,7 +2219,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         <div
           :if={@new_thread_error}
           role="alert"
-          class="rounded-control border border-error-border bg-error-bg px-3 py-2 text-[13.5px] font-medium text-error-fg"
+          class="border-l-[3px] border-l-error bg-error-bg/75 px-3.5 py-2.5 text-[13px] font-medium text-error-fg"
         >
           {@new_thread_error}
         </div>
