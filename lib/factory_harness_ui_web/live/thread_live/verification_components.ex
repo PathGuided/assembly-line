@@ -68,13 +68,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
         match?(%{status: "finished"}, assigns.latest_run)
 
     merge_gates = extract_merge_gates(plan)
-    all_plan_gates = Map.get(plan, "gates", [])
-    plan_gates_by_id = Map.new(all_plan_gates, &{&1["id"], &1})
     exclusions = extract_exclusions(plan, contract)
     gaps = extract_open_gaps(plan)
     impact_notices = extract_impact_notices(contract)
-    verdict_gates = extract_verdict_gates(verdict, merge_gates)
-    enriched_gates = enrich_gates(verdict_gates, plan_gates_by_id, plan, v)
+    gates = EvidenceArtifacts.gates(plan, verdict)
+    verdict_gates = Enum.filter(gates, &(&1["phase"] in [nil, "merge"]))
+    enriched_gates = enrich_gates(gates, plan, v)
     available_kinds = enriched_gates |> Enum.map(& &1.evidence.kind) |> Enum.uniq()
 
     filtered_gates =
@@ -87,7 +86,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
     blockers = Map.get(verdict, "blockers", [])
     reviews = Map.get(verdict, "reviews", %{})
     ai_notes = non_blank(contract["ai_notes"])
-    signed? = verdict["signed"] == true or meta["signed"] == true
+    signed? = Map.get(verdict, "signed", meta["signed"]) == true
     phases = EvidenceArtifacts.phase_readiness(v)
 
     passed_count = Enum.count(verdict_gates, &(&1["status"] == "passed"))
@@ -117,7 +116,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
       |> assign(:can_open_pr?, can_open_pr?)
       |> assign(:show_inline_pr_form?, show_inline_pr_form?)
       |> assign(:merge_gates, merge_gates)
-      |> assign(:plan_gates_by_id, plan_gates_by_id)
       |> assign(:exclusions, exclusions)
       |> assign(:gaps, gaps)
       |> assign(:impact_notices, impact_notices)
@@ -519,8 +517,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                 <span :if={@short_sha}>
                   Commit <b class="text-ink">{@short_sha}</b> + working tree verified
                 </span>
-                <span :if={@short_sha}>·</span>
-                <span>
+                <span :if={@short_sha && @telemetry_summary}>·</span>
+                <span :if={@telemetry_summary}>
                   Telemetry: <b class="text-pine-fg">{@telemetry_summary.error_logs} error logs</b>
                   · <b class="text-pine-fg">{@telemetry_summary.outbound_hosts} stray hosts</b>
                 </span>
@@ -542,7 +540,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                 row={row}
                 verification_id={@verification_id}
                 selected?={@selected_gate_id == row.gate["id"]}
-                signed?={@signed?}
                 reviews={@reviews}
               />
             </div>
@@ -677,7 +674,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                 row={row}
                 verification_id={@verification_id}
                 selected?={@selected_gate_id == row.gate["id"]}
-                signed?={@signed?}
                 reviews={@reviews}
                 show_failure_excerpt?={true}
               />
@@ -1058,7 +1054,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
   attr :row, :map, required: true
   attr :verification_id, :integer, default: nil
   attr :selected?, :boolean, default: false
-  attr :signed?, :boolean, default: false
   attr :reviews, :map, default: %{}
   attr :show_failure_excerpt?, :boolean, default: false
 
@@ -1132,10 +1127,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
               ✕ exit {@gate["exit_code"] || 1}{format_gate_duration_suffix(@gate["duration_ms"])}
             </span>
             <span
-              :if={@passed? and (@gate["signed"] == true or @signed?)}
+              :if={@passed? and @gate["signed"] == true}
               class="hidden rounded-badge bg-surface px-1.5 py-0.5 text-[10.5px] text-ink-2 xl:inline"
             >
-              {receipt_signature_badge(@gate)}
+              Signed Ed25519
             </span>
             <span class={[
               "font-sans text-[11px] font-medium",
@@ -1196,7 +1191,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
           </div>
           <span>
             <b class="font-medium text-ink-2">{length(captures)} {if length(captures) == 1, do: "capture", else: "captures"}</b>
-            · {checks["consoleErrors"] || 0} console err · {checks["uxAuditFindings"] || 0} UX findings
+            · {checks["consoleErrors"] || "—"} console err · {checks["uxAuditFindings"] || "—"} UX findings
             <span :if={approved?} class="ml-1 font-semibold text-pine-fg">· Human reviewed ✓</span>
           </span>
         </div>
@@ -1217,36 +1212,36 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             </span>
           </div>
           <span class="text-muted">
-            {if @data["testsTotal"], do: "#{@data["testsPassed"] || @data["testsTotal"]}/#{@data["testsTotal"]} tests passed · ", else: ""}{@data["changedLinesCovered"] || 0}/{@data["changedLinesTotal"] || 0} changed lines
+            {if @data["testsTotal"], do: "#{@data["testsPassed"] || "—"}/#{@data["testsTotal"]} tests passed · ", else: ""}{@data["changedLinesCovered"] || 0}/{@data["changedLinesTotal"] || 0} changed lines
           </span>
         </div>
       <% "security" when @ev.structured? -> %>
         <% c = Map.get(@data, "counts", %{}) %>
-        <% stray = length(get_in(@data, ["egress", "strayHosts"]) || []) %>
+        <% stray = host_count(get_in(@data, ["egress", "strayHosts"])) %>
         <div class="mt-2 flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
           <span class={[
             "rounded-badge px-1.5 py-0.5",
             (c["critical"] || 0) > 0 && "bg-error-bg font-semibold text-error-fg",
-            (c["critical"] || 0) == 0 && "bg-canvas text-muted"
+            c["critical"] == 0 && "bg-canvas text-muted"
           ]}>
-            {c["critical"] || 0} Crit
+            {c["critical"] || "—"} Crit
           </span>
           <span class={[
             "rounded-badge px-1.5 py-0.5",
             (c["high"] || 0) > 0 && "bg-error-bg font-semibold text-error-fg",
-            (c["high"] || 0) == 0 && "bg-canvas text-muted"
+            c["high"] == 0 && "bg-canvas text-muted"
           ]}>
-            {c["high"] || 0} High
+            {c["high"] || "—"} High
           </span>
           <span class="rounded-badge bg-canvas px-1.5 py-0.5 text-muted">
-            {c["medium"] || 0} Med
+            {c["medium"] || "—"} Med
           </span>
           <span class={[
             "rounded-badge px-1.5 py-0.5",
             (c["low"] || 0) > 0 && "bg-caution-bg font-medium text-caution-fg",
-            (c["low"] || 0) == 0 && "bg-canvas text-muted"
+            c["low"] == 0 && "bg-canvas text-muted"
           ]}>
-            {c["low"] || 0} Low
+            {c["low"] || "—"} Low
           </span>
           <span class="font-sans text-[11.5px] text-muted">
             · {stray} stray hosts{if @ev.summary && not String.contains?(@ev.summary, "stray host"), do: " · #{@ev.summary}", else: ""}
@@ -1286,9 +1281,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
               / {budget}ms
             </span>
           </div>
-          <span class={[m["nPlusOne"] && "font-semibold text-error-fg", not m["nPlusOne"] && "text-muted"]}>
+          <span class={[m["nPlusOne"] && "font-semibold text-error-fg", m["nPlusOne"] != true && "text-muted"]}>
             {if is_integer(m["sqlQueries"]),
-              do: "#{m["sqlQueries"]} SQL queries#{if m["nPlusOne"], do: " (N+1 detected)", else: " (0 N+1)"}",
+              do: "#{m["sqlQueries"]} SQL queries#{n_plus_one_label(m["nPlusOne"])}",
               else: @ev.summary}
           </span>
         </div>
@@ -1299,9 +1294,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             <span class={[
               "rounded-badge px-1.5 py-0.5",
               step["status"] == "failed" && "bg-error-bg text-error-fg",
-              step["status"] != "failed" && "bg-pine-bg text-pine-fg"
+              step["status"] == "passed" && "bg-pine-bg text-pine-fg"
             ]}>
-              {idx}. {step["name"]} {if step["status"] == "failed", do: "✕", else: "✓"}
+              {idx}. {step["name"]} {step_marker(step["status"])}
             </span>
           <% end %>
         </div>
@@ -1339,10 +1334,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
     claims = extract_claims(plan)
     hypotheses = Map.get(plan, "failureHypotheses", [])
     merge_gates = extract_merge_gates(plan)
-    all_plan_gates = Map.get(plan, "gates", [])
-    plan_gates_by_id = Map.new(all_plan_gates, &{&1["id"], &1})
-    verdict_gates = extract_verdict_gates(verdict, merge_gates)
-    enriched_gates = enrich_gates(verdict_gates, plan_gates_by_id, plan, v)
+    enriched_gates = enrich_gates(EvidenceArtifacts.gates(plan, verdict), plan, v)
 
     selected_row =
       Enum.find(enriched_gates, &(&1.gate["id"] == assigns.selected_gate_id)) ||
@@ -1562,7 +1554,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
               <!-- Re-runnable Command Footer -->
               <div :if={non_blank(gate["command"])} class="border-t border-border pt-2.5">
                 <div class="font-mono text-[10.5px] font-semibold uppercase tracking-wide text-muted">
-                  Re-runnable command · {receipt_signature_badge(gate)}
+                  Re-runnable command<span :if={gate["signed"] == true}> · Signed Ed25519</span>
                 </div>
                 <code class="mt-1 block overflow-x-auto rounded bg-canvas px-2 py-1 font-mono text-[10.5px] text-ink-2">
                   {gate["command"]}
@@ -1577,7 +1569,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
         <% :pr -> %>
           <div id="verification-pr-receipts" class="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 text-[12.5px]">
             <p class="text-muted">
-              Matches <code class="font-mono text-[11.5px]">@pathguided/verification-planning</code> PR Markdown receipts—attached automatically when opening the pull request.
+              Copy these receipts into the pull request for detail beyond the automatic verification summary.
             </p>
             <pre class="whitespace-pre-wrap break-words border-l-[3px] border-l-pine bg-canvas p-3 font-mono text-[11px] leading-[1.55] text-ink"><code>{@pr_markdown}</code></pre>
           </div>
@@ -1782,7 +1774,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
   defp evidence_detail_body(assigns) do
     data = assigns.ev.data || %{}
-    assigns = assign(assigns, :data, data)
+    assigns =
+      assigns
+      |> assign(:data, data)
+      |> assign(:reviewable?, assigns.verification.status in ["safe", "unsafe", "incomplete"] and
+        is_map(assigns.verification.verdict_json))
 
     ~H"""
     <%= case @ev.kind do %>
@@ -1846,9 +1842,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
               <div class={[
                 "font-mono text-[13px] font-semibold",
                 (checks["consoleErrors"] || 0) > 0 && "text-error-fg",
-                (checks["consoleErrors"] || 0) == 0 && "text-pine-fg"
+                checks["consoleErrors"] == 0 && "text-pine-fg"
               ]}>
-                {checks["consoleErrors"] || 0}
+                {checks["consoleErrors"] || "—"}
               </div>
               <div class="text-[11px] text-muted">Console errors</div>
             </div>
@@ -1856,17 +1852,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
               <div class={[
                 "font-mono text-[13px] font-semibold",
                 (checks["uxAuditFindings"] || 0) > 0 && "text-error-fg",
-                (checks["uxAuditFindings"] || 0) == 0 && "text-pine-fg"
+                checks["uxAuditFindings"] == 0 && "text-pine-fg"
               ]}>
-                {checks["uxAuditFindings"] || 0}
+                {checks["uxAuditFindings"] || "—"}
               </div>
               <div class="text-[11px] text-muted">DOM UX findings</div>
             </div>
             <div>
-              <div class="font-mono text-[13px] font-semibold text-pine-fg">
-                {if (checks["a11yViolations"] || 0) == 0, do: "AA ✓", else: "#{checks["a11yViolations"]} err"}
+              <div class="font-mono text-[13px] font-semibold text-ink">
+                {checks["a11yViolations"] || "—"}
               </div>
-              <div class="text-[11px] text-muted">A11y &amp; layout</div>
+              <div class="text-[11px] text-muted">Accessibility violations</div>
             </div>
           </div>
 
@@ -1874,6 +1870,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             <button
               id={"approve-visual-btn-#{@gate["id"]}"}
               type="button"
+              :if={@reviewable?}
               phx-click="record_verification_review"
               phx-value-verification_id={@verification.id}
               phx-value-action="visual_approved"
@@ -1889,6 +1886,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             </button>
             <button
               type="button"
+              :if={@reviewable?}
               phx-click="record_verification_review"
               phx-value-verification_id={@verification.id}
               phx-value-action="visual_flagged"
@@ -1910,7 +1908,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             Enum.find(files, &(Map.get(&1, "snippets", []) != [])) ||
             List.first(files) %>
         <% cover_sent? =
-          active_file && Map.get(@reviews, "cover_lines:#{active_file["path"]}") == true %>
+          active_file && Map.get(@reviews, EvidenceArtifacts.review_key("cover_lines", @gate["id"], active_file["path"])) == true %>
 
         <div class="space-y-4">
           <div class="grid grid-cols-3 divide-x divide-border border-y border-border py-2.5 text-center">
@@ -1930,7 +1928,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             </div>
             <div>
               <div class="font-mono text-[15px] font-semibold text-ink">
-                {if @data["testsTotal"], do: "#{@data["testsPassed"] || @data["testsTotal"]}/#{@data["testsTotal"]}", else: "#{@data["changedLinesCovered"] || 0}/#{@data["changedLinesTotal"] || 0}"}
+                {if @data["testsTotal"], do: "#{@data["testsPassed"] || "—"}/#{@data["testsTotal"]}", else: "#{@data["changedLinesCovered"] || 0}/#{@data["changedLinesTotal"] || 0}"}
               </div>
               <div class="text-[11px] text-muted">
                 {if @data["testsTotal"], do: "Tests passed", else: "Lines covered"}
@@ -1960,7 +1958,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                     {Path.basename(f["path"])}
                   </div>
                   <div class="text-[10.5px] text-muted">
-                    {f["covered"]}/{f["total"]} changed lines{if Map.get(f, "uncoveredRanges", []) != [], do: " · uncovered L#{Enum.join(f["uncoveredRanges"], ", ")}", else: " · 100% covered"}
+                    {f["covered"]}/{f["total"]} changed lines{if Map.get(f, "uncoveredRanges", []) != [], do: " · uncovered L#{Enum.join(f["uncoveredRanges"], ", ")}", else: if(f["pct"] == 100, do: " · 100% covered", else: "")}
                   </div>
                 </div>
                 <div class="flex shrink-0 items-center gap-2">
@@ -1991,6 +1989,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
               </span>
               <button
                 type="button"
+                :if={@reviewable?}
                 phx-click="record_verification_review"
                 phx-value-verification_id={@verification.id}
                 phx-value-action="cover_lines"
@@ -2001,7 +2000,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                   not cover_sent? && "border-border-strong bg-white text-ink-2 hover:bg-canvas"
                 ]}
               >
-                {if cover_sent?, do: "Coverage follow-up noted ✓", else: "Ask Builder to cover lines"}
+                {if cover_sent?, do: "Coverage follow-up noted ✓", else: "Note coverage follow-up"}
               </button>
             </div>
             <div class="border-l-[3px] border-l-waypoint bg-canvas font-mono text-[10.5px] leading-[1.55]">
@@ -2010,7 +2009,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                 class={[
                   "flex px-2",
                   sn["hit"] && "text-ink-2",
-                  not sn["hit"] && "bg-caution-bg/75 font-medium text-caution-fg"
+                  sn["hit"] == false && "bg-caution-bg/75 font-medium text-caution-fg"
                 ]}
               >
                 <span class="w-6 shrink-0 select-none text-muted">{sn["line"]}</span>
@@ -2031,23 +2030,23 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
         <div class="space-y-4">
           <div class="grid grid-cols-4 divide-x divide-border border-y border-border py-2 text-center font-mono">
             <div>
-              <div class={["text-[14px] font-semibold", (counts["critical"] || 0) > 0 && "text-error-fg", (counts["critical"] || 0) == 0 && "text-ink"]}>
-                {counts["critical"] || 0}
+              <div class={["text-[14px] font-semibold", (counts["critical"] || 0) > 0 && "text-error-fg", counts["critical"] == 0 && "text-ink"]}>
+                {counts["critical"] || "—"}
               </div>
               <div class="font-sans text-[10.5px] text-muted">Critical</div>
             </div>
             <div>
-              <div class={["text-[14px] font-semibold", (counts["high"] || 0) > 0 && "text-error-fg", (counts["high"] || 0) == 0 && "text-ink"]}>
-                {counts["high"] || 0}
+              <div class={["text-[14px] font-semibold", (counts["high"] || 0) > 0 && "text-error-fg", counts["high"] == 0 && "text-ink"]}>
+                {counts["high"] || "—"}
               </div>
               <div class="font-sans text-[10.5px] text-muted">High</div>
             </div>
             <div>
-              <div class="text-[14px] font-semibold text-ink">{counts["medium"] || 0}</div>
+              <div class="text-[14px] font-semibold text-ink">{counts["medium"] || "—"}</div>
               <div class="font-sans text-[10.5px] text-muted">Medium</div>
             </div>
             <div>
-              <div class="text-[14px] font-semibold text-caution-fg">{counts["low"] || 0}</div>
+              <div class="text-[14px] font-semibold text-caution-fg">{counts["low"] || "—"}</div>
               <div class="font-sans text-[10.5px] text-muted">Low</div>
             </div>
           </div>
@@ -2076,7 +2075,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             </div>
             <div class="text-muted">
               Egress proxy ({if egress["blocked"], do: "blocked", else: "observed"}):
-              <b class="text-ink-2">{length(egress["strayHosts"] || [])} stray hosts</b>
+              <b class="text-ink-2">{host_count(egress["strayHosts"])} stray hosts</b>
               <span :if={cw && cw["total"]}>
                 · Casework: <b class="text-ink-2">{cw["passed"]}/{cw["total"]} refused</b>
               </span>
@@ -2085,8 +2084,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
           <div :if={findings != []} class="divide-y divide-border border-y border-border">
             <div :for={f <- findings} class="py-2 space-y-1">
-              <% sev = String.downcase(to_string(f["severity"] || "low")) %>
-              <% accepted? = Map.get(@reviews, "accept_risk:#{f["id"] || f["rule"]}") == true %>
+              <% sev = String.downcase(to_string(f["severity"] || "unknown")) %>
+              <% accepted? = Map.get(@reviews, EvidenceArtifacts.review_key("accept_risk", @gate["id"], f["id"] || f["rule"])) == true %>
               <div class="flex items-start gap-1.5">
                 <span class={[
                   "mt-0.5 shrink-0 rounded-badge px-1.5 py-0.5 font-mono text-[9.5px] font-semibold uppercase",
@@ -2107,6 +2106,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
               <div :if={sev in ["medium", "low"]} class="pt-0.5">
                 <button
                   type="button"
+                  :if={@reviewable?}
                   phx-click="record_verification_review"
                   phx-value-verification_id={@verification.id}
                   phx-value-action="accept_risk"
@@ -2117,17 +2117,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                     not accepted? && "border-border-strong bg-white text-ink-2 hover:bg-canvas"
                   ]}
                 >
-                  {if accepted?, do: "Accepted as documented limit ✓", else: "Accept low risk"}
+                  {if accepted?, do: "Accepted as documented limit ✓", else: "Accept risk"}
                 </button>
               </div>
-              <div :if={sev in ["critical", "high"]} class="pt-0.5">
+              <div :if={failed? and sev in ["critical", "high"]} class="pt-0.5">
                 <button
                   type="button"
                   phx-click="resume_from_verification_failure"
                   phx-value-verification_id={@verification.id}
                   class="cursor-pointer rounded-control border border-error-border bg-white px-2.5 py-1 text-[11px] font-semibold text-error-fg hover:bg-error-bg"
                 >
-                  Send finding to Builder →
+                  Fix failing gates
                 </button>
               </div>
             </div>
@@ -2234,7 +2234,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
               <div class={[
                 "font-mono text-[14px] font-semibold",
                 m["nPlusOne"] && "text-error-fg",
-                not m["nPlusOne"] && "text-pine-fg"
+                m["nPlusOne"] == false && "text-pine-fg"
               ]}>
                 {if is_integer(m["sqlQueries"]), do: "#{m["sqlQueries"]}#{if m["nPlusOne"], do: " (N+1!)", else: ""}", else: "—"}
               </div>
@@ -2250,9 +2250,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
               <div class={[
                 "font-mono text-[14px] font-semibold",
                 (m["errorLogs"] || 0) > 0 && "text-error-fg",
-                (m["errorLogs"] || 0) == 0 && "text-pine-fg"
+                m["errorLogs"] == 0 && "text-pine-fg"
               ]}>
-                {m["errorLogs"] || 0}
+                {m["errorLogs"] || "—"}
               </div>
               <div class="text-[11px] text-muted">Error logs</div>
             </div>
@@ -2270,7 +2270,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                 phx-value-verification_id={@verification.id}
                 class="cursor-pointer rounded-control border border-error-border bg-white px-2.5 py-0.5 text-[11px] font-semibold text-error-fg hover:bg-error-bg"
               >
-                Send N+1 trace to Builder →
+                Fix failing gates
               </button>
             </div>
             <div class="divide-y divide-border border-y border-border font-mono text-[11px]">
@@ -2279,7 +2279,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                 class={[
                   "flex items-center justify-between gap-2 py-2",
                   sp["anomaly"] && "-mx-2 bg-error-bg/40 px-2 font-semibold text-error-fg",
-                  not sp["anomaly"] && "text-ink-2"
+                  sp["anomaly"] != true && "text-ink-2"
                 ]}
               >
                 <span class="truncate">{sp["count"]} {sp["label"]}</span>
@@ -2294,7 +2294,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
         <div class="space-y-4">
           <div class="flex items-center justify-between text-[11.5px] text-muted">
-            <span><b class="text-ink">Deploy Phase</b> · {@data["engine"] || "sqlite"}</span>
+            <span><b class="text-ink">Deploy Phase</b> · {@data["engine"] || "—"}</span>
             <span :if={@data["rowCount"]} class="font-mono">{@data["rowCount"]} seeded rows</span>
           </div>
 
@@ -2315,9 +2315,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
               <span class={[
                 "shrink-0 font-mono text-[11px] font-semibold",
                 step["status"] == "failed" && "text-error-fg",
-                step["status"] != "failed" && "text-pine-fg"
+                step["status"] == "passed" && "text-pine-fg"
               ]}>
-                {if step["status"] == "failed", do: "✕", else: "✓"}{if is_number(step["durationMs"]), do: " #{format_ms(round(step["durationMs"]))}", else: ""}
+                {step_marker(step["status"])}{if is_number(step["durationMs"]), do: " #{format_ms(round(step["durationMs"]))}", else: ""}
               </span>
             </div>
           </div>
@@ -2440,13 +2440,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
   # --- Helpers ---
 
-  defp enrich_gates(verdict_gates, plan_gates_by_id, plan, verification) do
+  defp enrich_gates(gates, plan, verification) do
     claims = Map.get(plan, "claims", [])
 
-    Enum.map(verdict_gates, fn vg ->
-      pg = Map.get(plan_gates_by_id, vg["id"], %{})
-      merged = Map.merge(pg, vg)
-      ev = EvidenceArtifacts.gate_evidence(merged, pg, verification)
+    Enum.map(gates, fn merged ->
+      ev = EvidenceArtifacts.gate_evidence(merged, nil, verification)
       claim_ids = List.wrap(merged["claimIds"] || merged["claims"])
       first_claim = Enum.find(claims, &(&1["id"] in claim_ids))
 
@@ -2483,27 +2481,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
   end
 
   defp extract_merge_gates(%{"gates" => gates}) when is_list(gates) do
-    merge = Enum.filter(gates, &(&1["phase"] in [nil, "merge"]))
-    if merge != [], do: merge, else: gates
+    Enum.filter(gates, &(&1["phase"] in [nil, "merge"]))
   end
 
   defp extract_merge_gates(_), do: []
-
-  defp extract_verdict_gates(%{"gates" => gates}, _fallback)
-       when is_list(gates) and gates != [] do
-    gates
-  end
-
-  defp extract_verdict_gates(_, merge_gates) do
-    Enum.map(merge_gates, fn g ->
-      %{
-        "id" => g["id"],
-        "title" => g["title"] || g["type"] || "Gate",
-        "command" => g["command"],
-        "status" => "queued"
-      }
-    end)
-  end
 
   defp extract_exclusions(plan, contract) do
     raw =
@@ -2661,8 +2642,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
   defp short_sha(_), do: nil
 
   defp telemetry_summary(gates) do
-    Enum.reduce(gates, %{error_logs: 0, outbound_hosts: 0}, fn g, acc ->
-      tel = g["telemetry"] || %{}
+    gates
+    |> Enum.filter(&is_map(&1["telemetry"]))
+    |> Enum.reduce(nil, fn g, acc ->
+      acc = acc || %{error_logs: 0, outbound_hosts: 0}
+      tel = g["telemetry"]
       errs = if is_integer(tel["error_logs"]), do: tel["error_logs"], else: 0
 
       hosts =
@@ -2676,12 +2660,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
     end)
   end
 
-  defp receipt_signature_badge(gate) do
-    case gate["digest"] || gate["signature_short"] || gate["evidence_digest"] do
-      sig when is_binary(sig) and sig != "" -> "ed25519:#{String.slice(sig, 0, 6)}"
-      _ -> "ed25519 signed"
-    end
-  end
+  defp step_marker("failed"), do: "✕"
+  defp step_marker("passed"), do: "✓"
+  defp step_marker(status), do: status || "—"
+
+  defp host_count(hosts) when is_list(hosts), do: length(hosts)
+  defp host_count(_), do: "—"
+
+  defp n_plus_one_label(true), do: " (N+1 detected)"
+  defp n_plus_one_label(false), do: " (0 N+1)"
+  defp n_plus_one_label(_), do: ""
 
   defp first_tail_line(text) when is_binary(text) do
     text

@@ -261,6 +261,75 @@ defmodule FactoryHarnessUiWeb.MultiModalEvidenceLiveTest do
     {plan, verdict}
   end
 
+  # mix test --only artifact_roots test/factory_harness_ui_web/live/multi_modal_evidence_live_test.exs
+  @tag :artifact_roots
+  test "artifact and receipt reads stay within evidence directories", ctx do
+    dir = Path.dirname(ctx.plan_path)
+    outside = Path.join(Path.dirname(dir), "unrelated.json")
+    File.write!(outside, Jason.encode!(%{"evidence" => %{"kind" => "visual"}}))
+    File.mkdir_p!(ctx.receipts_dir)
+    File.cp!(outside, Path.join(ctx.receipts_dir, "valid.json"))
+    File.ln_s!(outside, Path.join(ctx.receipts_dir, "link.json"))
+    File.ln_s!(Path.dirname(dir), Path.join(dir, "linked"))
+    File.mkdir_p!(Path.join(dir, "snapshot"))
+    File.cp!(outside, Path.join(dir, "snapshot/package.json"))
+
+    {:ok, v} =
+      Threads.create_verification(ctx.thread, %{
+        run_id: ctx.run.id,
+        plan_path: ctx.plan_path,
+        receipts_dir: ctx.receipts_dir
+      })
+
+    for path <- ["link.json", "linked/unrelated.json", "snapshot/package.json"] do
+      assert get(ctx.conn, "/verifications/#{v.id}/artifacts/#{path}").status == 404
+    end
+
+    assert {:error, :invalid_path} = EvidenceArtifacts.resolve_artifact_file(v, [])
+    read = fn path -> EvidenceArtifacts.gate_evidence(%{"receipt_path" => path}, nil, v).raw end
+    assert read.(Path.join(ctx.receipts_dir, "valid.json")) == %{"kind" => "visual"}
+    assert read.("link.json") == nil
+    assert read.(outside) == nil
+  end
+
+  # mix test --only review_result test/factory_harness_ui_web/live/multi_modal_evidence_live_test.exs
+  @tag :review_result
+  test "reviews preserve independent decisions and cannot restore a superseded verdict", ctx do
+    {plan, verdict} = multi_modal_plan_and_verdict()
+    {:ok, seen} =
+      Threads.create_verification(ctx.thread, %{
+        run_id: ctx.run.id,
+        status: "safe",
+        plan_json: plan,
+        verdict_json: verdict
+      })
+
+    assert {:ok, _} = EvidenceArtifacts.record_review_action(seen, "EV-1", "visual_approved", "EV-1")
+    assert {:ok, updated} = EvidenceArtifacts.record_review_action(seen, "EV-3", "accept_risk", "SEC-001")
+    assert updated.verdict_json["reviews"]["visual_approved:EV-1"]
+    assert map_size(updated.verdict_json["reviews"]) == 2
+
+    rerun = Map.put(verdict, "headSha", "bedead12")
+    {:ok, _} = Threads.update_verification(updated, %{verdict_json: rerun})
+    assert {:error, :invalid_review} =
+             EvidenceArtifacts.record_review_action(seen, "EV-1", "visual_approved", "EV-1")
+
+    assert Threads.get_verification(seen.id).verdict_json == rerun
+  end
+
+  # mix test --only evidence_phases test/factory_harness_ui_web/live/multi_modal_evidence_live_test.exs
+  @tag :evidence_phases
+  test "merge-only results retain planned deployment evidence without signing it" do
+    rehearsal = %{"id" => "D", "phase" => "deploy", "evidence" => %{"kind" => "migration"}}
+    plan = %{"gates" => [%{"id" => "M"}, rehearsal]}
+    verdict = %{"gates" => [%{"id" => "M", "signed" => true, "status" => "passed"}]}
+    v = %FactoryHarnessUi.Threads.Verification{plan_json: plan, verdict_json: verdict}
+
+    assert [%{"signed" => true}, ^rehearsal] = EvidenceArtifacts.gates(plan, verdict)
+    assert %{merge: %{passed: 1, total: 1}, deploy: %{passed: 0, total: 1}} =
+             EvidenceArtifacts.phase_readiness(v)
+  end
+
   test "renders all 5 multi-modal evidence types, interactive drawer viewers, stateful review sign-offs, and safe screenshot serving",
        %{conn: conn, ws: ws, thread: thread, run: run, plan_path: plan_path, receipts_dir: receipts_dir, png_bytes: png_bytes} do
     {plan, verdict} = multi_modal_plan_and_verdict()

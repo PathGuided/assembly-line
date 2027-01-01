@@ -16,6 +16,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     Credentials,
     DesignArtifacts,
     Epics,
+    EvidenceArtifacts,
     LocalEnv,
     ModelCatalog,
     ModelFreshness,
@@ -5348,68 +5349,45 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     end
   end
 
-  def handle_event("open_verification_plan", params, socket) do
-    verification = lookup_verification_from_params(socket, params)
-
-    if is_nil(verification) do
-      {:noreply, put_flash(socket, :error, "Verification plan not found.")}
-    else
-      json_text =
-        case call_runtime(:read_verification_plan, [verification]) do
-          {:ok, text} when is_binary(text) -> text
-          _ -> encode_plan_fallback(verification.plan_json)
-        end
-
-      {:noreply,
-       socket
-       |> reset_model_control()
-       |> clear_run_param()
-       |> assign(:sidebar_mode, :verification_plan)
-       |> assign(:sidebar_verification_id, verification.id)
-       |> assign(:verification_drawer_tab, parse_verification_drawer_tab(params["tab"], :structured))
-       |> assign(:verification_selected_gate_id, params["gate_id"] || first_gate_id(verification))
-       |> assign(:verification_visual_capture_id, nil)
-       |> assign(:verification_coverage_file, nil)
-       |> assign(:verification_plan_json, json_text)
-       |> assign(:verification_plan_saved_json, json_text)
-       |> assign(:verification_plan_error, nil)}
-    end
+  def handle_event("inspect_verification_gate", params, socket) do
+    handle_event("open_verification_plan", Map.put(params, "tab", "evidence"), socket)
   end
 
-  def handle_event("inspect_verification_gate", params, socket) do
-    verification =
-      lookup_verification_from_params(socket, params) ||
-        Map.get(socket.assigns.verifications_by_id, socket.assigns.sidebar_verification_id)
+  def handle_event("open_verification_plan", params, socket) do
+    id = parse_int(params["verification_id"])
 
-    gate_id = params["gate_id"]
+    case Map.get(socket.assigns.verifications_by_id, id) do
+      nil ->
+        {:noreply, put_flash(socket, :error, "Verification plan not found.")}
 
-    if is_nil(verification) do
-      {:noreply, socket}
-    else
-      json_text =
-        if socket.assigns.sidebar_verification_id == verification.id and
-             socket.assigns.verification_plan_json != "" do
-          socket.assigns.verification_plan_json
-        else
-          case call_runtime(:read_verification_plan, [verification]) do
-            {:ok, text} when is_binary(text) -> text
-            _ -> encode_plan_fallback(verification.plan_json)
+      verification ->
+        socket =
+          if socket.assigns.sidebar_verification_id == id do
+            socket
+          else
+            json_text =
+              case call_runtime(:read_verification_plan, [verification]) do
+                {:ok, text} when is_binary(text) -> text
+                _ -> encode_plan_fallback(verification.plan_json)
+              end
+
+            assign(socket,
+              sidebar_verification_id: id,
+              verification_plan_json: json_text,
+              verification_plan_saved_json: json_text,
+              verification_plan_error: nil
+            )
           end
-        end
 
-      {:noreply,
-       socket
-       |> reset_model_control()
-       |> clear_run_param()
-       |> assign(:sidebar_mode, :verification_plan)
-       |> assign(:sidebar_verification_id, verification.id)
-       |> assign(:verification_drawer_tab, :evidence)
-       |> assign(:verification_selected_gate_id, gate_id || first_gate_id(verification))
-       |> assign(:verification_visual_capture_id, nil)
-       |> assign(:verification_coverage_file, nil)
-       |> assign(:verification_plan_json, json_text)
-       |> assign(:verification_plan_saved_json, json_text)
-       |> assign(:verification_plan_error, nil)}
+        {:noreply,
+         socket
+         |> reset_model_control()
+         |> clear_run_param()
+         |> assign(:sidebar_mode, :verification_plan)
+         |> assign(:verification_drawer_tab, parse_verification_drawer_tab(params["tab"], :structured))
+         |> assign(:verification_selected_gate_id, params["gate_id"] || first_gate_id(verification))
+         |> assign(:verification_visual_capture_id, nil)
+         |> assign(:verification_coverage_file, nil)}
     end
   end
 
@@ -5428,33 +5406,22 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   def handle_event("record_verification_review", params, socket) do
-    verification =
-      lookup_verification_from_params(socket, params) ||
-        Map.get(socket.assigns.verifications_by_id, socket.assigns.sidebar_verification_id)
+    id = parse_int(params["verification_id"])
+    gate_id = socket.assigns.verification_selected_gate_id
 
-    action = params["action"] || ""
-    target = params["target"] || "default"
-    review_key = "#{action}:#{target}"
-
-    if is_nil(verification) or action == "" do
-      {:noreply, socket}
-    else
-      current = get_in(verification.verdict_json || %{}, ["reviews", review_key])
-
-      next_val =
-        if action in ["visual_approved", "accept_risk"], do: not (current == true), else: true
-
-      case FactoryHarnessUi.EvidenceArtifacts.record_review_action(
+    with true <- socket.assigns.sidebar_mode == :verification_plan,
+         true <- id == socket.assigns.sidebar_verification_id,
+         %{} = verification <- Map.get(socket.assigns.verifications_by_id, id),
+         {:ok, updated} <-
+           EvidenceArtifacts.record_review_action(
              verification,
-             review_key,
-             next_val
+             gate_id,
+             params["action"],
+             params["target"]
            ) do
-        {:ok, updated} ->
-          {:noreply, load_thread_details(socket, updated.thread_id)}
-
-        {:error, _} ->
-          {:noreply, socket}
-      end
+      {:noreply, load_thread_details(socket, updated.thread_id)}
+    else
+      _ -> {:noreply, put_flash(socket, :error, "Review not saved. Reopen the current evidence.")}
     end
   end
 
