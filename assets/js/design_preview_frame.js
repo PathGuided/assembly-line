@@ -75,6 +75,11 @@ export const DesignPreviewFrame = {
       }
       if (this.mode() === "play" && msg.kind === "play")
         return this.pushEventTo(box, "design_flow", {screen: msg.payload.screen})
+      if (this.mode() === "play" && msg.kind === "surface")
+        return this.pushEventTo(box, "design_surface_flow", {
+          surface: msg.payload.surface,
+          seam: msg.payload.seam || "",
+        })
       if (["pick","edit"].includes(this.mode()) && ["select","copy"].includes(msg.kind))
         this.pushEventTo(tools, "tool_target", {kind: msg.kind, digest: msg.digest, data: msg.payload})
     }, {signal})

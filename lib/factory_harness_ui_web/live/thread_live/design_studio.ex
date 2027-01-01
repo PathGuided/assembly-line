@@ -3,7 +3,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
   use FactoryHarnessUiWeb, :html
   import Phoenix.LiveView, only: [put_flash: 3]
   alias FactoryHarnessUi.{DesignArtifacts, DesignSystems, Threads}
-  alias FactoryHarnessUi.Design.{Handoff, Revisions, UrlIntake}
+  alias FactoryHarnessUi.Design.{Handoff, JourneyBridge, Revisions, UrlIntake}
   alias FactoryHarnessUiWeb.DesignTools
 
   def reset(socket) do
@@ -16,6 +16,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
       design_systems: [],
       design_chips: [],
       design_audit: nil,
+      design_journey_impact: nil,
       design_theme: nil,
       design_width: 1440,
       design_undo: nil
@@ -35,12 +36,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
           Handoff.audit_package(package, bundle.theme)
         end
 
+      impact = JourneyBridge.package_impact(thread.workspace_id, package, audit.flow_graph)
+
       assign(socket,
         design_package: package,
         design_system: system,
         design_systems: DesignSystems.list(thread.workspace_id),
         design_theme: bundle.theme,
-        design_audit: audit
+        design_audit: audit,
+        design_journey_impact: impact
       )
     else
       socket
@@ -219,6 +223,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
     """
   end
 
+  attr :audit, :map, required: true
+  attr :theme, :map, required: true
+  attr :undo, :any, default: nil
+  attr :journey_impact, :map, default: nil
+  attr :workspace_id, :integer, default: nil
+
   def readiness(assigns) do
     ~H"""
     <aside
@@ -234,6 +244,36 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
       </div>
       <strong>{Handoff.status(@audit)}</strong>
       <p>Review differences before creating a spec or epic. You can hand off any design.</p>
+      <section
+        :if={
+          @journey_impact &&
+            (@journey_impact.affected_journeys != [] ||
+               @journey_impact.cross_surface_links != [] ||
+               @journey_impact.surface_bindings != %{})
+        }
+        id="handoff-journey-impact"
+        class="rounded-control border border-pine-border bg-pine-bg/40 p-3 text-[12.5px] space-y-1.5"
+      >
+        <p class="font-semibold text-pine-fg">
+          Journey &amp; Seam Impact · {length(@journey_impact.affected_journeys)}
+          {if length(@journey_impact.affected_journeys) == 1, do: "journey", else: "journeys"}
+        </p>
+        <p :if={@journey_impact.multi_repo_impact?} class="font-medium text-caution-fg">
+          Cross-repo seams touched ({Enum.join(
+            @journey_impact.blast_radius.touched_repositories,
+            ", "
+          )}) — consider creating an Epic.
+        </p>
+        <div :if={@journey_impact.affected_journeys != []} class="flex flex-wrap gap-1.5">
+          <.link
+            :for={jid <- @journey_impact.affected_journeys}
+            navigate={if @workspace_id, do: "/workspaces/#{@workspace_id}/journeys/#{jid}", else: "#"}
+            class="rounded-pill border border-pine-border bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-pine-fg hover:bg-pine hover:text-white"
+          >
+            {jid}
+          </.link>
+        </div>
+      </section>
       <div class="flex flex-wrap gap-1">
         <code
           :for={key <- Map.keys(@theme.light) |> Enum.sort()}

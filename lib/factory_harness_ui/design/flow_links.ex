@@ -16,7 +16,11 @@ defmodule FactoryHarnessUi.Design.FlowLinks do
 
   @back_target "__back__"
   @link_attr "data-pg-link-screen"
+  @surface_link_attr "data-pg-link-surface"
+  @seam_attr "data-pg-seam"
   @safe_target_regex ~r/\A[A-Za-z0-9._-]{1,160}\z/
+  @surface_id_regex ~r/\ASCRN-[0-9]{3,}\z/
+  @valid_seam_kinds MapSet.new(~w(in_app cross_repo_seam external_seam branch_or_exit))
   @max_bytes 524_288
   @max_links_per_screen 64
   @max_screens 128
@@ -152,6 +156,87 @@ defmodule FactoryHarnessUi.Design.FlowLinks do
   def extract_screen_links(_html, _opts), do: {:error, :invalid_html}
 
   @doc """
+  Extracts cross-surface prototype exits (`data-pg-link-surface="SCRN-###"`)
+  and optional `data-pg-seam` kinds in one pass over `HtmlScanner`.
+  """
+  @spec extract_surface_links(binary(), keyword()) ::
+          {:ok, %{links: [map()], valid_links: [map()], broken_links: [map()]}}
+          | {:error, :invalid_html | :file_too_large}
+  def extract_surface_links(html, opts \\ [])
+
+  def extract_surface_links(html, opts) when is_binary(html) and is_list(opts) do
+    cond do
+      byte_size(html) > @max_bytes ->
+        {:error, :file_too_large}
+
+      not String.valid?(html) or String.contains?(html, <<0>>) ->
+        {:error, :invalid_html}
+
+      true ->
+        with {:ok, doc} <- HtmlScanner.scan(html) do
+          allowed =
+            case Keyword.get(opts, :allowed_surfaces) do
+              list when is_list(list) -> MapSet.new(list)
+              %MapSet{} = set -> set
+              _ -> nil
+            end
+
+          links =
+            doc.nodes
+            |> Map.values()
+            |> Enum.filter(fn node ->
+              node.in_body? and not node.in_head? and
+                not MapSet.member?(@protected_tags, node.tag) and
+                is_binary(attr_value(node, @surface_link_attr))
+            end)
+            |> Enum.sort_by(& &1.id)
+            |> Enum.take(@max_links_per_screen)
+            |> Enum.map(fn node ->
+              raw_target = node |> attr_value(@surface_link_attr) |> String.trim()
+              raw_seam = attr_value(node, @seam_attr)
+              seam_kind = normalize_seam_kind(raw_seam)
+              label = extract_node_label(doc, node)
+
+              {valid?, reason, to_surface_id} =
+                cond do
+                  not Regex.match?(@surface_id_regex, raw_target) ->
+                    {false, :invalid_surface_id, nil}
+
+                  not is_nil(allowed) and not MapSet.member?(allowed, raw_target) ->
+                    {false, :unknown_surface, raw_target}
+
+                  true ->
+                    {true, nil, raw_target}
+                end
+
+              %{
+                raw_target: raw_target,
+                to_surface_id: to_surface_id,
+                seam_kind: seam_kind,
+                label: label,
+                tag: node.tag,
+                body_path: node.body_path,
+                valid?: valid?,
+                reason: reason
+              }
+            end)
+
+          {valid_links, broken_links} = Enum.split_with(links, & &1.valid?)
+          {:ok, %{links: links, valid_links: valid_links, broken_links: broken_links}}
+        end
+    end
+  end
+
+  def extract_surface_links(_html, _opts), do: {:error, :invalid_html}
+
+  defp normalize_seam_kind(val) when is_binary(val) do
+    down = String.downcase(String.trim(val))
+    if MapSet.member?(@valid_seam_kinds, down), do: down, else: "in_app"
+  end
+
+  defp normalize_seam_kind(_), do: "in_app"
+
+  @doc """
   Builds a deduplicated cross-screen prototype flow graph from in-memory screen
   snapshots (`%{id, step, label, html_path, file_name, html}`).
 
@@ -171,6 +256,8 @@ defmodule FactoryHarnessUi.Design.FlowLinks do
       edge_map: %{},
       by_screen: %{},
       by_path: %{},
+      surface_links: [],
+      surface_links_by_path: %{},
       broken_links: [],
       total_links: 0
     }
@@ -192,6 +279,8 @@ defmodule FactoryHarnessUi.Design.FlowLinks do
       canvas_edges: canvas_edges,
       by_screen: acc.by_screen,
       by_path: acc.by_path,
+      surface_links: Enum.reverse(acc.surface_links),
+      surface_links_by_path: acc.surface_links_by_path,
       broken_links: Enum.reverse(acc.broken_links),
       total_links: acc.total_links,
       canvas_edge_count: length(canvas_edges)
@@ -251,6 +340,8 @@ defmodule FactoryHarnessUi.Design.FlowLinks do
       canvas_edges: [],
       by_screen: %{},
       by_path: %{},
+      surface_links: [],
+      surface_links_by_path: %{},
       broken_links: [],
       total_links: 0,
       canvas_edge_count: 0
@@ -319,12 +410,31 @@ defmodule FactoryHarnessUi.Design.FlowLinks do
         end
       end)
 
+    surface_valid =
+      if is_binary(screen.html) do
+        case extract_surface_links(screen.html) do
+          {:ok, %{valid_links: valid}} -> Enum.map(valid, &annotate_source(&1, screen))
+          _ -> []
+        end
+      else
+        []
+      end
+
+    surface_links_by_path =
+      if is_binary(screen.html_path) and screen.html_path != "" and surface_valid != [] do
+        Map.put(state.surface_links_by_path, screen.html_path, surface_valid)
+      else
+        state.surface_links_by_path
+      end
+
     %{
       state
       | edge_order: edge_order,
         edge_map: edge_map,
         by_screen: by_screen,
         by_path: by_path,
+        surface_links: Enum.reverse(surface_valid, state.surface_links),
+        surface_links_by_path: surface_links_by_path,
         broken_links: Enum.reverse(broken_links, state.broken_links),
         total_links: state.total_links + length(valid_links)
     }

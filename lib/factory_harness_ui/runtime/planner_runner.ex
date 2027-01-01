@@ -1892,6 +1892,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     history_context = recent_chat_context(thread)
     package_label = thread.design_package_path || "(not linked yet)"
     system = DesignSystems.prompt_context(thread)
+    journey_ctx = FactoryHarnessUi.Design.JourneyBridge.prompt_context(thread)
     handoff = handoff_context(thread)
 
     [
@@ -1913,6 +1914,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
       6. Reply clearly in Markdown with concrete UX recommendations.
       """,
       design_context,
+      journey_ctx,
       if(String.contains?(handoff, String.trim(system)), do: "", else: system),
       handoff,
       notes_context,

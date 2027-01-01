@@ -981,7 +981,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 model_catalog={@model_catalog}
               />
             <% true -> %>
-              <% shared_linked? = @active_workspace.sync_mode == "linked" and not is_nil(@cloud_account) %>
+              <% shared_linked? =
+                @active_workspace.sync_mode == "linked" and not is_nil(@cloud_account) %>
               <% shared_people =
                 if shared_linked?,
                   do: viewing_teammates(@shared_presence, @active_thread, @cloud_account),
@@ -1236,13 +1237,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                               }
                               shared_can_write={
                                 if @active_workspace.sync_mode == "linked",
-                                  do: not is_nil(@cloud_account) and @active_workspace.cloud_role in ["admin", "editor"],
+                                  do:
+                                    not is_nil(@cloud_account) and
+                                      @active_workspace.cloud_role in ["admin", "editor"],
                                   else: true
                               }
                               reaction_picker_open?={@open_reaction_picker_id == msg.id}
                               thread_replies={Map.get(message_threads, msg.id, [])}
                               own_comment={
-                                Threads.own_comment?(msg, @active_workspace, get_in(@cloud_account, ["user", "id"]))
+                                Threads.own_comment?(
+                                  msg,
+                                  @active_workspace,
+                                  get_in(@cloud_account, ["user", "id"])
+                                )
                               }
                               editing_message_id={@editing_message_id}
                               editing_message_body={@editing_message_body}
@@ -1419,13 +1426,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                   audit={@design_audit}
                   theme={@design_theme}
                   undo={@design_undo}
+                  journey_impact={@design_journey_impact}
+                  workspace_id={@active_workspace && @active_workspace.id}
                 />
               </div>
           <% end %>
         </main>
 
         <WorkspaceSurfacesComponents.general_todo_panel
-          :if={@active_thread != nil and @view_mode == :thread and Helpers.general_thread?(@active_thread) and is_nil(@sidebar_mode)}
+          :if={
+            @active_thread != nil and @view_mode == :thread and
+              Helpers.general_thread?(@active_thread) and is_nil(@sidebar_mode)
+          }
           workspace={@active_workspace}
           todo_content={@workspace_todo_content}
           todo_tab={@workspace_todo_tab}
@@ -1748,7 +1760,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   def handle_event("toggle_search_action_menu", _params, socket) do
-    {:noreply, assign(socket, :search_action_menu_open, not socket.assigns.search_action_menu_open)}
+    {:noreply,
+     assign(socket, :search_action_menu_open, not socket.assigns.search_action_menu_open)}
   end
 
   def handle_event("open_start_work_from_file", %{"type" => type} = params, socket)
@@ -2403,7 +2416,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           if socket.assigns.view_mode == :thread do
             socket
           else
-            socket |> cancel_search_timer() |> invalidate_search_submission() |> return_to_thread()
+            socket
+            |> cancel_search_timer()
+            |> invalidate_search_submission()
+            |> return_to_thread()
           end
 
         handle_event("open_diff", %{"run_id" => to_string(run_id), "path" => path}, socket)
@@ -2618,7 +2634,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   def handle_event("studio_" <> action, params, socket),
-    do: {:noreply, socket |> assign(:header_popover, nil) |> then(&DesignStudio.event(action, params, &1))}
+    do:
+      {:noreply,
+       socket |> assign(:header_popover, nil) |> then(&DesignStudio.event(action, params, &1))}
 
   def handle_event("design_suggest", params, socket),
     do: {:noreply, DesignStudio.event("suggest", params, socket)}
@@ -3427,7 +3445,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   def handle_event("toggle_models_system_roles", _params, socket) do
-    {:noreply, assign(socket, :models_system_roles_open?, not socket.assigns.models_system_roles_open?)}
+    {:noreply,
+     assign(socket, :models_system_roles_open?, not socket.assigns.models_system_roles_open?)}
   end
 
   def handle_event("switch_models_tab", %{"tab" => tab}, socket)
@@ -3436,7 +3455,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       socket
       |> assign(:models_tab, tab)
       |> then(fn s ->
-        if tab == "catalog", do: assign(s, models_picker_role: nil, models_picker_search: ""), else: s
+        if tab == "catalog",
+          do: assign(s, models_picker_role: nil, models_picker_search: ""),
+          else: s
       end)
 
     {:noreply, socket}
@@ -3576,7 +3597,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
           {:error, changeset} ->
             {:noreply,
-             put_flash(socket, :error, "Could not apply profile: #{format_changeset_errors(changeset)}")}
+             put_flash(
+               socket,
+               :error,
+               "Could not apply profile: #{format_changeset_errors(changeset)}"
+             )}
         end
     end
   end
@@ -3794,7 +3819,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
      |> assign(:preferred_models, ModelPreferences.list())
      |> assign(:active_workspace, ws)
      |> assign(:workspaces, Workspaces.list_workspaces())
-     |> put_flash(:info, "Upgraded #{count} flagged #{if count == 1, do: "model", else: "models"}")}
+     |> put_flash(
+       :info,
+       "Upgraded #{count} flagged #{if count == 1, do: "model", else: "models"}"
+     )}
   end
 
   def handle_event("toggle_archived_threads", _params, socket) do
@@ -3804,7 +3832,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   def handle_event("archive_thread", %{"id" => id}, socket) do
     with {thread_id, ""} <- Integer.parse(to_string(id)),
          %Thread{} = thread <- Threads.get_thread(thread_id),
-         %{id: workspace_id} when workspace_id == thread.workspace_id <- socket.assigns.active_workspace,
+         %{id: workspace_id} when workspace_id == thread.workspace_id <-
+           socket.assigns.active_workspace,
          {:ok, archived} <- Threads.archive_thread(thread) do
       threads = Threads.list_threads(archived.workspace_id)
       archived_threads = Threads.list_threads(archived.workspace_id, archived: :archived)
@@ -3833,7 +3862,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   def handle_event("unarchive_thread", %{"id" => id}, socket) do
     with {thread_id, ""} <- Integer.parse(to_string(id)),
          %Thread{} = thread <- Threads.get_thread(thread_id),
-         %{id: workspace_id} when workspace_id == thread.workspace_id <- socket.assigns.active_workspace,
+         %{id: workspace_id} when workspace_id == thread.workspace_id <-
+           socket.assigns.active_workspace,
          {:ok, restored} <- Threads.unarchive_thread(thread) do
       threads = Threads.list_threads(restored.workspace_id)
       archived_threads = Threads.list_threads(restored.workspace_id, archived: :archived)
@@ -4269,7 +4299,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     end
   end
 
-  def handle_event("save_workspace_secret", %{"name" => name, "secret_value" => value} = params, socket) do
+  def handle_event(
+        "save_workspace_secret",
+        %{"name" => name, "secret_value" => value} = params,
+        socket
+      ) do
     case socket.assigns.active_workspace do
       nil ->
         {:noreply, socket}
@@ -4301,7 +4335,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
              )}
 
           {:error, :invalid_secret} ->
-            {:noreply, put_flash(socket, :error, "Secret value cannot be empty or contain newlines.")}
+            {:noreply,
+             put_flash(socket, :error, "Secret value cannot be empty or contain newlines.")}
 
           {:error, _} ->
             {:noreply, put_flash(socket, :error, "Could not save encrypted workspace secret.")}
@@ -4406,7 +4441,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
               {:noreply, load_thread_details(socket, thread.id)}
 
             {:error, _} ->
-              {:noreply, put_flash(socket, :error, "Could not update the proposal. Check run status.")}
+              {:noreply,
+               put_flash(socket, :error, "Could not update the proposal. Check run status.")}
           end
 
         _ ->
@@ -4421,7 +4457,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     else
       {:error, :containerfile_missing} ->
         {:noreply,
-         put_flash(socket, :error, "Generate a Containerfile in Environment, then retry this proposal.")}
+         put_flash(
+           socket,
+           :error,
+           "Generate a Containerfile in Environment, then retry this proposal."
+         )}
 
       {:error, :stale} ->
         {:noreply, document_error(socket, {:error, :stale})}
@@ -4491,7 +4531,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     with %Thread{} = thread <- socket.assigns.active_thread,
          true <- workspace_writable?(thread),
          {att_id, ""} <- Integer.parse(to_string(id)),
-         %ChatAttachments{thread_id: tid} = att when tid == thread.id <- ChatAttachments.get(att_id),
+         %ChatAttachments{thread_id: tid} = att when tid == thread.id <-
+           ChatAttachments.get(att_id),
          {:ok, _} <- ChatAttachments.delete_staged(att) do
       staged = ChatAttachments.list_staged_for_thread(thread.id)
       {:noreply, assign(socket, :staged_attachments, staged)}
@@ -5613,7 +5654,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply,
      socket
      |> assign(:header_popover, :checkout)
-     |> put_flash(:error, "Could not copy the checkout path. Select the path and copy it manually.")}
+     |> put_flash(
+       :error,
+       "Could not copy the checkout path. Select the path and copy it manually."
+     )}
   end
 
   def handle_event("toggle_epic_picker", _params, socket) do
@@ -5866,8 +5910,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       end
 
     case role_from_param(params["pick"]) do
-      nil -> socket
-      role -> assign(socket, models_tab: "roles", models_picker_role: role, models_picker_search: "")
+      nil ->
+        socket
+
+      role ->
+        assign(socket, models_tab: "roles", models_picker_role: role, models_picker_search: "")
     end
   end
 
@@ -6529,7 +6576,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
   def handle_info({:attachment_analyzed, thread_id, _attachment}, socket) do
     if match?(%Thread{id: ^thread_id}, socket.assigns.active_thread) do
-      {:noreply, assign(socket, :message_attachments, ChatAttachments.grouped_by_message(thread_id))}
+      {:noreply,
+       assign(socket, :message_attachments, ChatAttachments.grouped_by_message(thread_id))}
     else
       {:noreply, socket}
     end
@@ -7339,11 +7387,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
     cond do
       not match?(%{status: "finished"}, run) or assigns.run_active? or
-          assigns.planner_active? or assigns.verification_active? ->
+        assigns.planner_active? or assigns.verification_active? ->
         {:error, put_flash(socket, :error, "Wait for a finished run and idle verification.")}
 
-      parse_int(params["run_id"]) != run.id or parse_int(params["verification_id"]) != (plan && plan.id) ->
-        {:error, put_flash(socket, :error, "The run or verification plan changed. Review it and retry.")}
+      parse_int(params["run_id"]) != run.id or
+          parse_int(params["verification_id"]) != (plan && plan.id) ->
+        {:error,
+         put_flash(socket, :error, "The run or verification plan changed. Review it and retry.")}
 
       plan && plan.status in ["planning", "running"] ->
         {:error, put_flash(socket, :error, "Verification is already in progress.")}
@@ -7494,7 +7544,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   # Include live events even when they fall in the same second as last_read_at.
   defp unread_workspaces(all_active, unread_ids) do
     Enum.reduce(all_active, Threads.unread_workspace_ids(), fn thread, ids ->
-      if MapSet.member?(unread_ids, thread.id), do: MapSet.put(ids, thread.workspace_id), else: ids
+      if MapSet.member?(unread_ids, thread.id),
+        do: MapSet.put(ids, thread.workspace_id),
+        else: ids
     end)
   end
 

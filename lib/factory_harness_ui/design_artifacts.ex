@@ -28,6 +28,7 @@ defmodule FactoryHarnessUi.DesignArtifacts do
           title: String.t(),
           html_rel: String.t(),
           sha256: String.t(),
+          surface_id: String.t() | nil,
           md_rel: String.t() | nil,
           md_content: String.t() | nil,
           capture_1280_rel: String.t() | nil,
@@ -341,7 +342,7 @@ defmodule FactoryHarnessUi.DesignArtifacts do
   defp screen_info(rel, body, docs, captures, index, source) do
     stem = Path.basename(rel) |> Path.rootname()
     unprefixed = Regex.replace(~r/^\d+-/, stem, "")
-    {order, title} = index[stem] || index[unprefixed] || {map_size(index), nil}
+    {order, title, surface_id} = index[stem] || index[unprefixed] || {map_size(index), nil, nil}
     guide = Enum.find(docs, &(&1.rel == Path.rootname(rel) <> ".md"))
     content = guide && guide.content
 
@@ -351,6 +352,7 @@ defmodule FactoryHarnessUi.DesignArtifacts do
       title: title || extract_markdown_heading(content) || humanize_stem(stem),
       html_rel: rel,
       sha256: LibraryFiles.sha(body),
+      surface_id: surface_id,
       md_rel: guide && guide.rel,
       md_content: content,
       capture_1280_rel:
@@ -361,6 +363,117 @@ defmodule FactoryHarnessUi.DesignArtifacts do
       capture_1440_rel:
         Enum.find(["captures/#{stem}@1440.png", "captures/#{stem}-1440.png"], &(&1 in captures))
     }
+  end
+
+  @doc """
+  Binds or clears a canonical Product Graph `surface_id` (`SCRN-###`) for one
+  screen inside `package_path/design.json`, preserving all other manifest fields.
+  """
+  @spec bind_screen_surface(String.t(), String.t(), String.t() | nil) ::
+          :ok | {:error, :forbidden | :invalid_surface_id | :not_found | File.posix()}
+  def bind_screen_surface(package_path, screen_id, surface_id)
+      when is_binary(package_path) and is_binary(screen_id) and screen_id != "" do
+    clean_surface =
+      case surface_id do
+        nil -> nil
+        "" -> nil
+        val when is_binary(val) -> String.trim(val)
+        _ -> :invalid
+      end
+
+    valid_surface? =
+      is_nil(clean_surface) or
+        (is_binary(clean_surface) and Regex.match?(~r/\ASCRN-[0-9]{3,}\z/, clean_surface))
+
+    with true <- valid_surface?,
+         {:ok, canonical_root} <- canonical_dir(package_path),
+         pkg when pkg.valid? <- inspect_package(canonical_root),
+         screen when not is_nil(screen) <- Enum.find(pkg.screens, &(&1.id == screen_id)) do
+      manifest_path = Path.join(canonical_root, "design.json")
+
+      case File.lstat(manifest_path) do
+        {:ok, %{type: :regular}} ->
+          write_surface_binding(canonical_root, manifest_path, screen, clean_surface)
+
+        {:error, :enoent} ->
+          write_surface_binding(canonical_root, manifest_path, screen, clean_surface)
+
+        _ ->
+          {:error, :forbidden}
+      end
+    else
+      false -> {:error, :invalid_surface_id}
+      nil -> {:error, :not_found}
+      %{valid?: false} -> {:error, :not_found}
+      err -> err
+    end
+  end
+
+  def bind_screen_surface(_, _, _), do: {:error, :invalid_surface_id}
+
+  defp write_surface_binding(canonical_root, manifest_path, screen, clean_surface) do
+    manifest = read_manifest(canonical_root)
+    existing = if is_list(manifest["screens"]), do: manifest["screens"], else: []
+    unprefixed = Regex.replace(~r/^\d+-/, screen.id, "")
+
+    {updated_screens, matched?} =
+      Enum.map_reduce(existing, false, fn item, found ->
+        if is_map(item) and screen_manifest_matches?(item, screen.id, unprefixed) do
+          next_item =
+            if clean_surface,
+              do: Map.put(item, "surface_id", clean_surface),
+              else: Map.delete(item, "surface_id")
+
+          {next_item, true}
+        else
+          {item, found}
+        end
+      end)
+
+    final_screens =
+      if matched? do
+        updated_screens
+      else
+        entry =
+          %{"id" => screen.id, "title" => screen.title}
+          |> then(fn m ->
+            if clean_surface, do: Map.put(m, "surface_id", clean_surface), else: m
+          end)
+
+        updated_screens ++ [entry]
+      end
+
+    next_manifest = Map.put(manifest, "screens", final_screens)
+    bytes = Jason.encode!(next_manifest, pretty: true) <> "\n"
+    tmp = "#{manifest_path}.tmp.#{System.unique_integer([:positive])}"
+
+    with :ok <- File.write(tmp, bytes, [:exclusive]),
+         :ok <- File.rename(tmp, manifest_path) do
+      :ok
+    else
+      err ->
+        File.rm(tmp)
+        err
+    end
+  end
+
+  defp screen_manifest_matches?(item, screen_id, unprefixed) do
+    id = item["id"]
+
+    cond do
+      not is_binary(id) ->
+        false
+
+      id == screen_id or id == unprefixed ->
+        true
+
+      is_integer(item["step"]) ->
+        step = item["step"] |> Integer.to_string() |> String.pad_leading(2, "0")
+        "#{step}-#{id}" == screen_id
+
+      true ->
+        false
+    end
   end
 
   defp text(root, rel, cap \\ @max_text_bytes) do
@@ -389,7 +502,18 @@ defmodule FactoryHarnessUi.DesignArtifacts do
     |> Enum.reduce(%{}, fn
       {%{"id" => id} = item, order}, acc when is_binary(id) and id != "" ->
         title = if is_binary(item["title"]), do: String.trim(item["title"])
-        value = {order, if(title != "", do: title)}
+
+        surface_id =
+          case item["surface_id"] do
+            sid when is_binary(sid) ->
+              trimmed = String.trim(sid)
+              if Regex.match?(~r/\ASCRN-[0-9]{3,}\z/, trimmed), do: trimmed, else: nil
+
+            _ ->
+              nil
+          end
+
+        value = {order, if(title != "", do: title), surface_id}
         acc = Map.put(acc, id, value)
 
         if is_integer(item["step"]) do

@@ -10,6 +10,12 @@ export function frameMessage(event, frame, digest, generation) {
     const target = data.payload.screen
     return typeof target === "string" && /^[A-Za-z0-9._-]{1,160}$/.test(target) && !target.includes("..") ? data : null
   }
+  if (data.kind === "surface") {
+    const surface = data.payload.surface
+    const seam = data.payload.seam
+    const seamOk = seam === undefined || seam === "" || (typeof seam === "string" && /^[a-z_]{1,32}$/.test(seam))
+    return typeof surface === "string" && /^SCRN-[0-9]{3,}$/.test(surface) && seamOk ? data : null
+  }
   if (!["select", "copy"].includes(data.kind)) return null
   const target = data.payload.target
   if (typeof target?.tag !== "string" || !Array.isArray(target.body_path) || !target.body_path.length ||

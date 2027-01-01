@@ -19,6 +19,12 @@ test("preview messages are bound to one window, opaque origin, version, digest a
     {payload:{screen:"../secret"}}, {padding:"a".repeat(33000)}, {kind:"tool_apply"}]) {
     assert.equal(read({...event, data: {...data,...change}}),null)
   }
+
+  const surfaceData = {version: 1, digest, generation, kind: "surface", payload: {surface: "SCRN-003", seam: "cross_repo_seam"}}
+  assert.equal(read({...event, data: surfaceData}), surfaceData)
+  for (const badPayload of [{surface: "../secret"}, {surface: "javascript:alert(1)"}, {surface: "SCRN-003", seam: "bad-seam!"}]) {
+    assert.equal(read({...event, data: {...surfaceData, payload: badPayload}}), null)
+  }
 })
 
 // node --test --test-name-pattern="sketch" assets/js/design_tools.test.mjs

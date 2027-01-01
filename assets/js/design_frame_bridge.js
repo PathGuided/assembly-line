@@ -36,7 +36,7 @@
       text_prefix: (node.textContent || "").trim().slice(0, 120),
       box: [bp(r.x / innerWidth), bp(r.y / innerHeight), bp(r.width / innerWidth), bp(r.height / innerHeight)]}
   }
-  const hotspot = "[data-pg-link-screen],[data-pg-link-target],a[href$='.html']"
+  const hotspot = "[data-pg-link-screen],[data-pg-link-target],[data-pg-link-surface],a[href$='.html']"
   const css = document.createElement("style")
   css.textContent = '[data-ds-hover]{outline:2px solid #078e7c!important;outline-offset:-2px!important}' +
     '[data-ds-selected]{outline:3px solid #286cdd!important;outline-offset:-3px!important}' +
@@ -101,6 +101,11 @@
     if (mode !== "play") return select(event.target)
     const node = event.target.closest(hotspot)
     if (!node) return
+    const surface = node.dataset.pgLinkSurface
+    if (typeof surface === "string" && /^SCRN-[0-9]{3,}$/.test(surface)) {
+      const seam = (node.dataset.pgSeam || "").slice(0, 32)
+      return post("surface", {surface, seam})
+    }
     const screen = node.dataset.pgLinkScreen ?? node.dataset.pgLinkTarget ?? node.getAttribute("href")?.replace(/^\.\//, "")
     if (/^[A-Za-z0-9._-]{1,160}$/.test(screen) && !screen.includes("..")) post("play", {screen})
   }, true)
