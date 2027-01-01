@@ -1009,6 +1009,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 <span class="font-mono text-[11px] text-muted">↗</span>
               </.link>
             </li>
+            <li>
+              <.link
+                id="settings-qa-link"
+                navigate={~p"/workspaces/#{@workspace.id}/qa"}
+                class="flex h-[34px] items-center justify-between rounded-control px-2.5 text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
+              >
+                <span class="truncate">QA Workbench</span>
+                <span class="font-mono text-[11px] text-muted">↗</span>
+              </.link>
+            </li>
           </ul>
         </section>
 
@@ -1794,6 +1804,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             class="flex h-7 items-center justify-center gap-1 rounded-control border border-border bg-white text-ink-2 transition-colors hover:bg-surface hover:text-ink"
           >
             <span class="truncate">Skills</span>
+          </.link>
+          <.link
+            id="rail-qa"
+            navigate={~p"/workspaces/#{@workspace.id}/qa"}
+            class="flex h-7 items-center justify-center gap-1 rounded-control border border-border bg-white text-ink-2 transition-colors hover:bg-surface hover:text-ink"
+          >
+            <span class="truncate">QA</span>
           </.link>
         </div>
 

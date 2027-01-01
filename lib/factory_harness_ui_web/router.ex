@@ -59,6 +59,10 @@ defmodule FactoryHarnessUiWeb.Router do
         DesignAssetController,
         :show
 
+    get "/workspaces/:workspace_id/qa-runs/:run_id/captures/*path",
+        DesignAssetController,
+        :qa_capture
+
     get "/verifications/:id/artifacts/*path",
         VerificationArtifactController,
         :show
@@ -86,6 +90,8 @@ defmodule FactoryHarnessUiWeb.Router do
     live "/workspaces/:workspace_id/skills/:scope/:slug", SkillsLive, :show
     live "/workspaces/:workspace_id/frozen-data", FrozenDataLive, :index
     live "/workspaces/:workspace_id/frozen-data/:dataset_id", FrozenDataLive, :show
+    live "/workspaces/:workspace_id/qa", QaLive, :index
+    live "/workspaces/:workspace_id/qa/runs/:run_id", QaLive, :show
     live "/workspaces/:workspace_id/epics", ThreadLive, :epics
     live "/workspaces/:workspace_id/epics/:epic_slug", ThreadLive, :epic
     live "/workspaces/:workspace_id/threads/:thread_id", ThreadLive, :thread

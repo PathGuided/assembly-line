@@ -1,7 +1,7 @@
 defmodule FactoryHarnessUiWeb.DesignAssetController do
   @moduledoc "Confined assets and opaque-origin previews for the local design studio."
   use FactoryHarnessUiWeb, :controller
-  alias FactoryHarnessUi.{DesignArtifacts, DesignSystems, Journeys, Threads, Workspaces}
+  alias FactoryHarnessUi.{DesignArtifacts, DesignSystems, Journeys, Qa, Threads, Workspaces}
 
   alias FactoryHarnessUi.Design.{
     BrandFonts,
@@ -83,6 +83,67 @@ defmodule FactoryHarnessUiWeb.DesignAssetController do
       |> send_asset(file)
     else
       reason -> denied(conn, reason)
+    end
+  end
+
+  def qa_capture(conn, %{"workspace_id" => ws, "run_id" => run_id, "path" => path}) do
+    with {:ok, w} <- positive(ws),
+         {:ok, r} <- positive(run_id),
+         %{} <- Workspaces.get_workspace(w),
+         %{} <- Qa.get_run(w, r),
+         {:ok, file} <- resolve_qa_capture(w, r, path) do
+      send_asset(conn, file)
+    else
+      reason -> denied(conn, reason)
+    end
+  end
+
+  @qa_capture_exts ~w(.png .jpg .jpeg .webp)
+
+  defp resolve_qa_capture(workspace_id, run_id, [filename])
+       when is_binary(filename) and filename != "" do
+    captures_dir = Qa.Runner.captures_dir_for_run(workspace_id, run_id)
+    ext = filename |> Path.extname() |> String.downcase()
+
+    with true <- ext in @qa_capture_exts,
+         true <-
+           not String.contains?(filename, ["/", "\\", "\0"]) and filename not in [".", ".."],
+         :ok <-
+           refuse_symlinks_under(FactoryHarnessUi.SpecFiles.state_dir(), [
+             "workspaces",
+             to_string(workspace_id),
+             "qa_runs",
+             to_string(run_id),
+             "captures",
+             filename
+           ]),
+         {:ok, canonical_captures} <- DesignArtifacts.canonical_dir(captures_dir),
+         file = Path.join(canonical_captures, filename),
+         {:ok, %File.Stat{type: :regular}} <- File.lstat(file) do
+      {:ok, file}
+    else
+      false -> {:error, :forbidden}
+      {:error, :forbidden} -> {:error, :forbidden}
+      _ -> {:error, :not_found}
+    end
+  end
+
+  defp resolve_qa_capture(_, _, _), do: {:error, :forbidden}
+
+  defp refuse_symlinks_under(base, segments) do
+    Enum.reduce_while(segments, {:ok, Path.expand(base)}, fn seg, {:ok, cur} ->
+      next = Path.join(cur, seg)
+
+      case File.lstat(next) do
+        {:ok, %File.Stat{type: :symlink}} -> {:halt, {:error, :forbidden}}
+        {:ok, _} -> {:cont, {:ok, next}}
+        {:error, :enoent} -> {:halt, {:error, :not_found}}
+        _ -> {:halt, {:error, :forbidden}}
+      end
+    end)
+    |> case do
+      {:ok, _} -> :ok
+      err -> err
     end
   end
 
