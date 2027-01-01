@@ -1003,6 +1003,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 <span class="font-mono text-[11px] text-muted">↗</span>
               </.link>
             </li>
+            <li>
+              <.link
+                id="settings-journeys-link"
+                navigate={~p"/workspaces/#{@workspace.id}/journeys"}
+                class="flex h-[34px] items-center justify-between rounded-control px-2.5 text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
+              >
+                <span class="truncate">Journeys &amp; Screens</span>
+                <span class="font-mono text-[11px] text-muted">↗</span>
+              </.link>
+            </li>
           </ul>
         </section>
 
@@ -1932,7 +1942,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
 
       <!-- Zone 4: Quiet Workspace Utility Strip + Engine Status Footer -->
       <div class="shrink-0 space-y-2 border-t border-border bg-white/75 px-3 py-2.5">
-        <div class="grid grid-cols-2 gap-1.5 text-[12px] font-medium">
+        <div class="grid grid-cols-3 gap-1.5 text-[11.5px] font-medium">
           <button
             id="sidebar-files-arch-btn"
             type="button"
@@ -1940,7 +1950,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             phx-value-view="files"
             aria-current={if @view_mode in [:files, :architecture, :changes], do: "page", else: nil}
             class={[
-              "flex h-7 items-center justify-center gap-1.5 rounded-control border transition-colors",
+              "flex h-7 items-center justify-center gap-1 rounded-control border transition-colors",
               @view_mode in [:files, :architecture, :changes] &&
                 "border-pine-border bg-pine-bg font-semibold text-pine-fg",
               @view_mode not in [:files, :architecture, :changes] &&
@@ -1948,15 +1958,22 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             ]}
           >
             <.folder_icon />
-            <span>Files &amp; Arch</span>
+            <span class="truncate">Files</span>
           </button>
           <.link
             id="rail-design-systems"
             navigate={~p"/workspaces/#{@workspace.id}/design-systems"}
-            class="flex h-7 items-center justify-center gap-1.5 rounded-control border border-border bg-white text-ink-2 transition-colors hover:bg-surface hover:text-ink"
+            class="flex h-7 items-center justify-center gap-1 rounded-control border border-border bg-white text-ink-2 transition-colors hover:bg-surface hover:text-ink"
           >
             <.swatch_icon />
-            <span>Systems</span>
+            <span class="truncate">Systems</span>
+          </.link>
+          <.link
+            id="rail-journeys"
+            navigate={~p"/workspaces/#{@workspace.id}/journeys"}
+            class="flex h-7 items-center justify-center gap-1 rounded-control border border-border bg-white text-ink-2 transition-colors hover:bg-surface hover:text-ink"
+          >
+            <span class="truncate">Journeys</span>
           </.link>
         </div>
 

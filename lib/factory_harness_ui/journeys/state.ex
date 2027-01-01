@@ -896,14 +896,11 @@ defmodule FactoryHarnessUi.Journeys.State do
           hint_fallback(steps, first, hint)
         end
 
-      :error ->
-        feedback =
-          cond do
-            not is_nil(position_param) -> :invalid_position
-            is_binary(hint) -> :missing_position
-            true -> nil
-          end
+      :error when is_nil(position_param) and is_binary(hint) ->
+        hint_fallback(steps, first, hint)
 
+      :error ->
+        feedback = if not is_nil(position_param), do: :invalid_position
         %{step: first, source: :default, feedback: feedback}
     end
   end

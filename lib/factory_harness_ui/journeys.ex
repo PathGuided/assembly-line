@@ -53,6 +53,48 @@ defmodule FactoryHarnessUi.Journeys do
 
   def root_dir(_), do: {:error, :invalid_workspace}
 
+  @doc "Prepare only the two graph collections for a discovery run, outside all bound repositories."
+  def prepare_discovery(%Workspace{} = ws) do
+    with {:ok, path} <- root_dir(ws),
+         :ok <- ensure_graph_dir(path, ws),
+         {:ok, root} <- DesignArtifacts.canonical_dir(path),
+         true <- root != Path.dirname(root),
+         true <- Enum.all?(ws.repo_paths, &separate_from_graph?(&1, root)),
+         :ok <- ensure_collection(root, "surfaces"),
+         :ok <- ensure_collection(root, "journeys") do
+      {:ok, root}
+    else
+      _ -> {:error, :invalid_graph_output}
+    end
+  end
+
+  defp ensure_graph_dir(path, ws) do
+    if path == Store.default_root(ws.id) do
+      with :ok <- File.mkdir_p(Path.dirname(path)),
+           {:ok, parent} <- DesignArtifacts.canonical_dir(Path.dirname(path)) do
+        ensure_collection(parent, "product_graph")
+      end
+    else
+      :ok
+    end
+  end
+
+  defp ensure_collection(root, name) do
+    path = Path.join(root, name)
+    with :ok <- File.mkdir_p(path), {:ok, ^path} <- DesignArtifacts.canonical_dir(path), do: :ok
+  end
+
+  defp separate_from_graph?(repo, root) do
+    case DesignArtifacts.canonical_dir(repo) do
+      {:ok, target} ->
+        not DesignArtifacts.inside_repo?(root, [target]) and
+          not DesignArtifacts.inside_repo?(target, [root])
+
+      _ ->
+        false
+    end
+  end
+
   @spec configure_root(Workspace.t() | pos_integer(), String.t() | nil) ::
           {:ok, ProductGraph.t()} | {:error, term()}
   def configure_root(%Workspace{id: id}, path), do: configure_root(id, path)
