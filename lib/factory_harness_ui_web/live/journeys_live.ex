@@ -220,11 +220,16 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
          )}
 
       {:error, _} ->
-        {:noreply, set_error(socket, "Could not refresh the Product Graph directory.")}
+        {:noreply,
+         socket
+         |> assign(:refreshed?, false)
+         |> set_error("Could not refresh the Product Graph directory.")}
     end
   end
 
   def handle_event("check_drift", _params, socket) do
+    socket = assign(socket, :drift_checked?, false)
+
     case Maintenance.check_workspace(socket.assigns.workspace) do
       {:ok, %{flagged_surfaces: [], affected_journeys: []}} ->
         {:noreply,
@@ -773,6 +778,15 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
 
         {s.screen_id, prov}
       end)
+
+    previous = socket.assigns[:settings]
+
+    socket =
+      if (previous && previous.root_path) != (settings && settings.root_path) do
+        assign(socket, refreshed?: false, drift_checked?: false, notice: nil, error: nil)
+      else
+        socket
+      end
 
     socket
     |> assign(

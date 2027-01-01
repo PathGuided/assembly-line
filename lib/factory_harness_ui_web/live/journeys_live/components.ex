@@ -349,7 +349,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.Components do
       id="screen-connection-map"
       phx-hook="JourneyGraph"
       tabindex="0"
-      class="flex min-h-0 flex-1 flex-col outline-none"
+      class="flex min-h-0 flex-1 flex-col overflow-y-auto outline-none"
     >
       <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-white px-5 py-2">
         <div class="flex flex-wrap items-center gap-2 text-[12px]">
@@ -446,10 +446,10 @@ defmodule FactoryHarnessUiWeb.JourneysLive.Components do
         </div>
       </div>
 
-      <div class="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_350px]">
+      <div class="grid shrink-0 grid-cols-1 grid-rows-[480px_auto] lg:min-h-[320px] lg:flex-1 lg:grid-cols-[minmax(0,1fr)_350px] lg:grid-rows-1">
         <div
           data-journey-map-viewport
-          class="relative min-h-[480px] overflow-hidden bg-canvas"
+          class="relative overflow-hidden bg-canvas"
         >
           <%= if @map_layout.nodes == [] do %>
             <div class="flex h-full items-center justify-center p-8 text-[13.5px] text-muted">
@@ -664,7 +664,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.Components do
         <aside
           id="map-inspector-panel"
           aria-label="Selection inspector"
-          class="flex flex-col overflow-y-auto border-t border-border bg-white p-5 lg:border-l lg:border-t-0"
+          class="flex flex-col border-t border-border bg-white p-5 lg:overflow-y-auto lg:border-l lg:border-t-0"
         >
           <%= cond do %>
             <% @selected_neighborhood != nil and @selected_neighborhood.surface != nil -> %>
