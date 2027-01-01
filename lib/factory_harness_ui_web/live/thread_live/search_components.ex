@@ -4,7 +4,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
   """
   use FactoryHarnessUiWeb, :html
 
-  alias FactoryHarnessUiWeb.ThreadLive.Helpers
+  alias FactoryHarnessUiWeb.ThreadLive.{FileWork, Helpers}
 
   attr :scope, :string, default: "all"
   attr :preview, :map, default: nil
@@ -281,11 +281,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
                     >
                       ← Back to results
                     </button>
-                    <.start_work_trigger_button
-                      result={@preview}
-                      menu_open={false}
-                      inline_direct={true}
-                    />
                   </div>
                   <p class="break-all font-mono text-[13.5px] font-semibold text-ink">
                     {location(@preview)}
@@ -497,8 +492,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
 
   defp live_result_preview(assigns) do
     pattern = Regex.compile!(Regex.escape(assigns.query), "iu")
-    file_result? = assigns.result.source in [:repository, :filename]
+    file_result? = FileWork.file_result?(assigns.result)
     lines_label = result_lines_label(assigns.result)
+
     assigns =
       assigns
       |> assign(:pattern, pattern)
@@ -582,9 +578,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
           </button>
 
           <.start_work_trigger_button
-            result={@result}
+            :if={@file_result?}
+            index={@index}
             menu_open={@action_menu_open}
-            inline_direct={false}
           />
         </div>
       </div>
@@ -595,17 +591,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
         <% @result.source == :repository and is_binary(@result[:excerpt]) -> %>
           <% start_n = @result[:start] || 1 %>
           <pre class="overflow-x-auto border-l-[3px] border-l-pine bg-canvas/55 py-3 font-mono text-[12.5px] leading-[1.65] text-ink"><code><span :for={{line, n} <- Enum.with_index(String.split(@result.excerpt, "\n"), start_n)} class="flex pl-3 pr-5"><span class="mr-4 w-9 shrink-0 select-none text-right text-muted">{n}</span><span class="whitespace-pre">{highlight_text(line, @pattern)}</span></span></code></pre>
-
         <% @result.source == :filename -> %>
           <div class="border-l-[3px] border-l-pine bg-canvas/55 px-4 py-3">
             <div class="font-mono text-[13px] font-semibold text-ink">
               {@result.repo} / {@result.path}
             </div>
             <p class="mt-1 text-[13px] text-ink-2">
-              Matched workspace file path. Open it to inspect or edit, or click <strong class="font-semibold text-ink">Start work</strong> to anchor a new Spec, Research, or Design thread to this file.
+              Matched workspace file path. Open it to inspect or edit, or click
+              <strong class="font-semibold text-ink">Start work</strong>
+              to anchor a new Spec, Research, or Design thread to this file.
             </p>
           </div>
-
         <% true -> %>
           <div class="max-w-[74ch] border-l-[3px] border-l-border-strong pl-4">
             <h3 class="font-display text-[15.5px] font-semibold text-ink">
@@ -617,120 +613,84 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
           </div>
       <% end %>
 
-      <div class="mt-4 border-t border-border pt-3 text-[12px] text-muted">
-        Use <strong class="font-semibold text-ink-2">Start work</strong> to launch a new Spec, Research, or Design thread pre-anchored to this context.
+      <div :if={@file_result?} class="mt-4 border-t border-border pt-3 text-[12px] text-muted">
+        Use <strong class="font-semibold text-ink-2">Start work</strong>
+        to launch a new Spec, Research, or Design thread pre-anchored to this context.
       </div>
     </div>
     """
   end
 
-  attr :result, :map, required: true
+  attr :index, :integer, required: true
   attr :menu_open, :boolean, default: false
-  attr :inline_direct, :boolean, default: false
 
   defp start_work_trigger_button(assigns) do
-    repo = assigns.result[:repo] || ""
-    path = assigns.result[:path] || assigns.result[:filename] || assigns.result[:title] || ""
-    lines = result_lines_label(assigns.result) || ""
-    excerpt = String.slice(to_string(assigns.result[:excerpt] || ""), 0, 240)
-
-    assigns =
-      assigns
-      |> assign(:repo, repo)
-      |> assign(:path, path)
-      |> assign(:lines, lines)
-      |> assign(:excerpt, excerpt)
-
     ~H"""
-    <%= if @inline_direct do %>
+    <div class="relative">
       <button
+        id="search-start-work-toggle"
         type="button"
-        phx-click="open_start_work_from_file"
-        phx-value-type="spec"
-        phx-value-repo={@repo}
-        phx-value-path={@path}
-        phx-value-lines={@lines}
-        phx-value-excerpt={@excerpt}
-        class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control bg-cta px-3 text-[12px] font-semibold text-white hover:bg-cta-hover"
+        phx-click="toggle_search_action_menu"
+        aria-expanded={to_string(@menu_open)}
+        aria-haspopup="menu"
+        class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control bg-cta px-3 text-[12px] font-semibold text-white transition-colors hover:bg-cta-hover"
       >
         <span>Start work</span>
+        <svg
+          class="h-3.5 w-3.5 shrink-0"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m4.5 6.5 3.5 3.5 3.5-3.5" />
+        </svg>
       </button>
-    <% else %>
-      <div class="relative">
-        <button
-          id="search-start-work-toggle"
-          type="button"
-          phx-click="toggle_search_action_menu"
-          aria-expanded={to_string(@menu_open)}
-          aria-haspopup="menu"
-          class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control bg-cta px-3 text-[12px] font-semibold text-white transition-colors hover:bg-cta-hover"
-        >
-          <span>Start work</span>
-          <svg
-            class="h-3.5 w-3.5 shrink-0"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.6"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="m4.5 6.5 3.5 3.5 3.5-3.5" />
-          </svg>
-        </button>
 
-        <div
-          :if={@menu_open}
-          id="search-start-work-menu"
-          role="menu"
-          class="absolute right-0 top-9 z-30 w-[240px] rounded-panel border border-border-strong bg-white p-1.5 text-[12.5px] shadow-[0_12px_28px_rgba(19,32,48,0.16)]"
+      <div
+        :if={@menu_open}
+        id="search-start-work-menu"
+        role="menu"
+        class="absolute right-0 top-9 z-30 w-[240px] rounded-panel border border-border-strong bg-white p-1.5 text-[12.5px] shadow-[0_12px_28px_rgba(19,32,48,0.16)]"
+      >
+        <button
+          type="button"
+          role="menuitem"
+          phx-click="open_start_work_from_file"
+          phx-value-type="spec"
+          phx-value-index={@index}
+          class="flex w-full cursor-pointer flex-col rounded-control px-2.5 py-1.5 text-left hover:bg-pine-bg"
         >
-          <button
-            type="button"
-            role="menuitem"
-            phx-click="open_start_work_from_file"
-            phx-value-type="spec"
-            phx-value-repo={@repo}
-            phx-value-path={@path}
-            phx-value-lines={@lines}
-            phx-value-excerpt={@excerpt}
-            class="flex w-full cursor-pointer flex-col rounded-control px-2.5 py-1.5 text-left hover:bg-pine-bg"
-          >
-            <span class="font-semibold text-ink">New Spec from file</span>
-            <span class="text-[11px] text-muted">Plan &amp; build changes anchored here</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            phx-click="open_start_work_from_file"
-            phx-value-type="research"
-            phx-value-repo={@repo}
-            phx-value-path={@path}
-            phx-value-lines={@lines}
-            phx-value-excerpt={@excerpt}
-            class="flex w-full cursor-pointer flex-col rounded-control px-2.5 py-1.5 text-left hover:bg-pine-bg"
-          >
-            <span class="font-semibold text-ink">Start Research thread</span>
-            <span class="text-[11px] text-muted">Investigate risks &amp; tradeoffs</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            phx-click="open_start_work_from_file"
-            phx-value-type="design"
-            phx-value-repo={@repo}
-            phx-value-path={@path}
-            phx-value-lines={@lines}
-            phx-value-excerpt={@excerpt}
-            class="flex w-full cursor-pointer flex-col rounded-control px-2.5 py-1.5 text-left hover:bg-pine-bg"
-          >
-            <span class="font-semibold text-ink">Start Design thread</span>
-            <span class="text-[11px] text-muted">Prototype UI grounded in this file</span>
-          </button>
-        </div>
+          <span class="font-semibold text-ink">New Spec from file</span>
+          <span class="text-[11px] text-muted">Plan &amp; build changes anchored here</span>
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          phx-click="open_start_work_from_file"
+          phx-value-type="research"
+          phx-value-index={@index}
+          class="flex w-full cursor-pointer flex-col rounded-control px-2.5 py-1.5 text-left hover:bg-pine-bg"
+        >
+          <span class="font-semibold text-ink">Start Research thread</span>
+          <span class="text-[11px] text-muted">Investigate risks &amp; tradeoffs</span>
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          phx-click="open_start_work_from_file"
+          phx-value-type="design"
+          phx-value-index={@index}
+          class="flex w-full cursor-pointer flex-col rounded-control px-2.5 py-1.5 text-left hover:bg-pine-bg"
+        >
+          <span class="font-semibold text-ink">Start Design thread</span>
+          <span class="text-[11px] text-muted">Prototype UI grounded in this file</span>
+        </button>
       </div>
-    <% end %>
+    </div>
     """
   end
 
@@ -769,10 +729,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
           </button>
         </div>
 
-        <form id="start-work-from-file-form" phx-submit="create_work_from_file">
-          <input type="hidden" name="work[thread_type]" value={@modal.type} />
-          <input type="hidden" name="work[repo_path]" value={@modal.repo_path} />
-
+        <form id="start-work-from-file-form" phx-change="change_file_work" phx-submit="create_work_from_file">
           <div class="space-y-4 p-5 text-[13px]">
             <div class="border-l-[3px] border-l-pine bg-pine-bg/45 px-3.5 py-2.5">
               <div class="text-[11px] font-semibold uppercase tracking-wide text-pine-fg">
@@ -863,6 +820,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
       </div>
     </div>
     """
+  end
+
+  # Use one order for displayed rows, selection, arrow actions and file targets.
+  def display_order(results) do
+    Enum.sort_by(results, fn result ->
+      case result_group(result) do
+        :code -> 0
+        :threads -> 1
+        :architecture -> 2
+      end
+    end)
   end
 
   defp result_group(%{source: :guide}), do: :architecture

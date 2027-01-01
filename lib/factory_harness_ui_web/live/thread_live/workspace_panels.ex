@@ -105,7 +105,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
                   <span>Edit</span>
                 </button>
 
-                <div :if={@checkout} class="relative">
+                <div :if={@checkout && @file} class="relative">
                   <button
                     id="wb-start-work-toggle"
                     type="button"
@@ -151,8 +151,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
                         |> JS.push("open_start_work_from_file",
                           value: %{
                             type: work_type,
-                            repo: @checkout.repo,
-                            repo_path: @checkout.root,
+                            checkout_id: @checkout.id,
+                            hash: @file.hash,
                             path: @path,
                             lines: wb_lines(@line, @last)
                           }

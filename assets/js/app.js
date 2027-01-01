@@ -103,7 +103,7 @@ const SearchInput = {
     this.view = this.el.closest("#search-view")
     this.navigate = event => {
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-      const rows = [...this.view.querySelectorAll("#search-results button")]
+      const rows = [...this.view.querySelectorAll('#search-results button[phx-click="open_search_result"]')]
       const current = rows.indexOf(event.target)
       if (event.target !== this.el && current === -1) return
       if (event.key === "ArrowDown" && rows[current + 1]) {

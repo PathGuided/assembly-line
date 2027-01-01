@@ -209,7 +209,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceBrowser do
     socket = open(socket, path, target)
 
     if target[:edit] == true and socket.assigns.mode == :files and
-         is_nil(socket.assigns.error) and
+         is_nil(socket.assigns.error) and is_nil(socket.assigns.note) and
          match?(%{kind: :text}, socket.assigns.file) do
       assign(socket,
         editing: true,

@@ -50,10 +50,15 @@ defmodule FactoryHarnessUiWeb.WorkspaceBrowserTest do
   end
 
   test "an indexed line is used only while the live file matches", ctx do
-    assert loaded(ctx).assigns.line == 2
+    ctx = %{ctx | target: Map.put(ctx.target, :edit, true)}
+    editor = loaded(ctx).assigns
+    assert editor.line == 2
+    assert editor.editing
+    assert editor.draft == File.read!(ctx.path)
     File.write!(ctx.path, "other")
     changed = loaded(ctx).assigns
     assert changed.file.content == "other"
+    refute changed.editing
     assert changed.line == nil
     assert changed.excerpt == "two"
     File.rm!(ctx.path)
