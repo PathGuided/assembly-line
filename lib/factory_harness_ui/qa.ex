@@ -279,7 +279,10 @@ defmodule FactoryHarnessUi.Qa do
           |> Map.put("suite_id", current.id)
           |> Map.put("site_id", current.site_id)
 
-        %Run{} |> Run.changeset(attrs) |> validate_links(ws.id) |> Repo.insert()
+        changeset = %Run{} |> Run.changeset(attrs) |> validate_links(ws.id)
+
+        # Bind execution to the same suite revision that supplied the recorded site.
+        with {:ok, run} <- Repo.insert(changeset), do: {:ok, %{run | suite: current}}
       end
     end)
   end

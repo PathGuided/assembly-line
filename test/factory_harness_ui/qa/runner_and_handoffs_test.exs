@@ -297,6 +297,150 @@ defmodule FactoryHarnessUi.Qa.RunnerAndHandoffsTest do
     end
   end
 
+  # mix test --only runner_safety test/factory_harness_ui/qa/runner_and_handoffs_test.exs
+  describe "runner safeguards" do
+    @describetag :runner_safety
+    setup %{ws: ws} do
+      {:ok, site} =
+        Qa.create_site(ws, %{slug: "local", name: "Local", base_url: "http://localhost:4000"})
+
+      {:ok, suite} =
+        Qa.create_suite(ws, %{
+          site_id: site.id,
+          slug: "smoke",
+          title: "Smoke",
+          scenarios_json: [%{"id" => "home", "name" => "Home", "route" => "/"}]
+        })
+
+      {:ok, _} =
+        Qa.put_auth_profile(ws, site, %{
+          "cookies" => [%{"name" => "sid", "value" => "private-cookie"}],
+          "origins" => [
+            %{
+              "origin" => site.base_url,
+              "localStorage" => [%{"name" => "token", "value" => "private-token"}]
+            }
+          ]
+        })
+
+      %{suite: suite}
+    end
+
+    @tag :runner_launch_failure
+    test "a failed launch removes decrypted state and finishes the run", %{
+      ws: ws,
+      suite: suite,
+      root: root
+    } do
+      pattern = Path.join(System.tmp_dir!(), "pal_qa_run_auth_#{suite.site_id}_*")
+      before = Path.wildcard(pattern)
+      assert {:ok, run} = Runner.run_sync(ws, suite, node_bin: Path.join(root, "absent"))
+      assert run.status == "error"
+      assert run.finished_at
+      assert Path.wildcard(pattern) == before
+      assert File.ls!(run.artifacts_dir) == ["captures"]
+    end
+
+    @tag :runner_link
+    test "refuses a linked run root before creating artifacts", %{
+      ws: ws,
+      suite: suite,
+      root: root
+    } do
+      base = Runner.captures_dir_for_run(ws.id, 1) |> Path.dirname() |> Path.dirname()
+      outside = Path.join(root, "outside")
+      File.mkdir_p!(Path.dirname(base))
+      File.mkdir!(outside)
+      File.ln_s!(outside, base)
+      assert {:ok, run} = Runner.run_sync(ws, suite)
+      assert run.status == "error"
+      assert run.error_message =~ "unsafe_path"
+      assert File.ls!(outside) == []
+    end
+
+    @tag :runner_snapshot
+    test "executes the saved suite and filters browser diagnostics before storage", %{
+      ws: ws,
+      suite: stale,
+      root: root
+    } do
+      {:ok, _} =
+        Qa.update_suite(ws, stale, %{
+          scenarios_json: [%{"id" => "new", "name" => "New", "route" => "/new"}]
+        })
+
+      script =
+        write_executable!(Path.join(root, "diagnostics.mjs"), """
+        import fs from "node:fs";
+        const cfg = JSON.parse(fs.readFileSync(process.argv.at(-1)));
+        fs.writeFileSync(cfg.capturesDir + "/new.png", "invalid PNG");
+        console.log(JSON.stringify({
+          type: "scenario_result", scenario_id: cfg.scenarios[0].id,
+          capture_rel_path: "captures/new.png",
+          pillars: {console: {state: "fail", reason: "private-cookie"}},
+          console_errors: [
+            {kind: "http", status: 403, url: "https://example.org/file?signature=private-key"},
+            {kind: "console", message: "private-token https://example.org/file?signature=private-key"}
+          ]
+        }));
+        """)
+
+      assert {:ok, run} = Runner.run_sync(ws, stale, runner_script: script)
+      assert run.status == "failed"
+      assert [result] = run.scenario_results
+      assert result.scenario_id == "new"
+      assert result.capture_rel_path == nil
+      assert result.pillars_json["console"]["reason"] == "[REDACTED]"
+      assert [http, console] = result.console_errors_json
+      assert http["url"] == "https://example.org/file"
+      assert console["message"] == "[REDACTED] https://example.org/file"
+      refute result.failure_group_key =~ "private"
+    end
+
+    @tag :runner_partial
+    test "a passing result cannot hide a failed process or a missing scenario", %{
+      ws: ws,
+      suite: suite,
+      root: root
+    } do
+      script =
+        write_executable!(Path.join(root, "partial.mjs"), """
+        import fs from "node:fs";
+        const cfg = JSON.parse(fs.readFileSync(process.argv.at(-1)));
+        console.log(JSON.stringify({type: "scenario_result", scenario_id: "home",
+          pillars: {functional: "pass", visual: "pass", console: "pass", a11y: "pass"}}));
+        if (cfg.scenarios.length === 1) process.exitCode = 1;
+        """)
+
+      assert {:ok, failed} = Runner.run_sync(ws, suite, runner_script: script)
+      assert failed.status == "error"
+      assert [%{status: "pass"}] = failed.scenario_results
+
+      {:ok, suite} =
+        Qa.update_suite(ws, suite, %{
+          scenarios_json:
+            suite.scenarios_json ++ [%{"id" => "next", "name" => "Next", "route" => "/next"}]
+        })
+
+      assert {:ok, partial} = Runner.run_sync(ws, suite, runner_script: script)
+      assert partial.status == "error"
+      assert partial.error_message =~ "one result per scenario"
+    end
+
+    @tag :runner_timeout
+    test "a synchronous timeout cancels the worker instead of returning a running result", %{
+      ws: ws,
+      suite: suite,
+      root: root
+    } do
+      script = write_executable!(Path.join(root, "waiting.mjs"), "setTimeout(() => {}, 30000);")
+      assert {:error, :timeout} = Runner.run_sync(ws, suite, runner_script: script, timeout: 0)
+      run = Qa.latest_run_for_suite(suite.id)
+      assert run.status == "cancelled"
+      refute Runner.active?(run.id)
+    end
+  end
+
   describe "Qa.Handoffs Spec vs Cross-Repo Epic creation" do
     test "spawns a scoped Spec thread for single-repo failure and multi-repo Epic for cross-repo seam failure",
          %{ws: ws, root: root} do

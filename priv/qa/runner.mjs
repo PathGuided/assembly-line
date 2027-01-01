@@ -12,11 +12,12 @@
  *   2. Interactive local sign-in capture (never bypasses auth/CAPTCHA):
  *        node priv/qa/runner.mjs --mode signin --url https://... --out /path/to/storage_state.json
  *      Opens a visible browser window so the human operator can sign in manually,
- *      then writes Playwright storageState JSON when the browser closes.
+ *      then saves storageState when the operator presses Enter in the terminal.
  */
 
 import fs from "node:fs";
 import path from "node:path";
+import { createInterface } from "node:readline";
 
 function emit(obj) {
   process.stdout.write(`${JSON.stringify(obj)}\n`);
@@ -82,14 +83,28 @@ async function runSignIn(args) {
     const page = await context.newPage();
     await page.goto(url, { waitUntil: "domcontentloaded" });
 
-    // Wait for operator to close the visible window after completing sign-in
-    await new Promise((resolve) => {
-      page.on("close", resolve);
-      browser.on("disconnected", resolve);
-    });
-
-    const state = await context.storageState();
-    fs.writeFileSync(outPath, JSON.stringify(state), { mode: 0o600 });
+    const input = createInterface({ input: process.stdin, output: process.stderr });
+    try {
+      await new Promise((resolve, reject) => {
+        const cancel = () => reject(new Error("Sign-in cancelled before saving."));
+        browser.once("disconnected", cancel);
+        page.once("close", cancel);
+        input.once("close", cancel);
+        input.question("Finish signing in, then press Enter here with the browser open. ", resolve);
+      });
+      const state = await context.storageState();
+      // Replace the directory entry atomically without following links or inheriting old modes.
+      const temp = fs.mkdtempSync(path.join(path.dirname(outPath), ".qa-signin-"));
+      try {
+        const file = path.join(temp, "state.json");
+        fs.writeFileSync(file, JSON.stringify(state), { mode: 0o600, flag: "wx" });
+        fs.renameSync(file, outPath);
+      } finally {
+        fs.rmSync(temp, { recursive: true, force: true });
+      }
+    } finally {
+      input.close();
+    }
     emit({ type: "signin_saved", ok: true });
   } finally {
     await browser.close().catch(() => {});
@@ -127,6 +142,18 @@ async function runBasicA11y(page) {
   }
 }
 
+function checkCaptureDirectory(dir) {
+  if (fs.realpathSync(dir) !== path.resolve(dir)) {
+    throw new Error("Unsafe QA capture directory.");
+  }
+}
+
+// Bound each event without cutting session values in half before the runner redacts them.
+function diagnostic(value) {
+  const text = String(value);
+  return text.length > 4096 ? "[Oversized diagnostic omitted]" : text;
+}
+
 async function runScenarios(args) {
   const configPath = args.config;
   if (!configPath) {
@@ -153,14 +180,14 @@ async function runScenarios(args) {
   }
 
   const capturesDir = config.capturesDir;
-  fs.mkdirSync(capturesDir, { recursive: true });
+  checkCaptureDirectory(capturesDir);
 
   const browser = await pw.chromium.launch({ headless: true });
   try {
     const contextOpts = {
       viewport: { width: 1280, height: 800 }
     };
-    if (config.storageStatePath && fs.existsSync(config.storageStatePath)) {
+    if (config.storageStatePath) {
       contextOpts.storageState = config.storageStatePath;
     }
 
@@ -172,27 +199,28 @@ async function runScenarios(args) {
       const consoleErrors = [];
 
       page.on("console", (msg) => {
-        if (msg.type() === "error") {
-          consoleErrors.push({ kind: "console", message: msg.text().slice(0, 400) });
+        if (msg.type() === "error" && consoleErrors.length < 50) {
+          consoleErrors.push({ kind: "console", message: diagnostic(msg.text()) });
         }
       });
 
       page.on("pageerror", (err) => {
-        consoleErrors.push({ kind: "pageerror", message: String(err?.message || err).slice(0, 400) });
+        if (consoleErrors.length >= 50) return;
+        consoleErrors.push({ kind: "pageerror", message: diagnostic(err?.message || err) });
       });
 
       page.on("response", (res) => {
-        if (res.status() >= 400) {
+        if (res.status() >= 400 && consoleErrors.length < 50) {
           consoleErrors.push({
             kind: "http",
             status: res.status(),
-            url: res.url().slice(0, 400)
+            url: diagnostic(res.url().split(/[?#]/, 1)[0])
           });
         }
       });
 
       let functional = { state: "pass", reason: "Route loaded cleanly." };
-      let visual = { state: "unassessed", reason: "No visual baseline comparison run yet." };
+      const visual = { state: "unassessed", reason: "No visual baseline comparison run yet." };
       let a11y = { state: "unassessed", reason: "Not evaluated." };
       let captureRelPath = null;
 
@@ -204,7 +232,11 @@ async function runScenarios(args) {
           });
         }
 
-        const targetUrl = new URL(scenario.route || "/", config.baseUrl).toString();
+        const target = new URL(scenario.route || "/", config.baseUrl);
+        if (target.origin !== new URL(config.baseUrl).origin || target.username || target.password) {
+          throw new Error("Scenario route must stay on the configured site.");
+        }
+        const targetUrl = target.toString();
         const response = await page.goto(targetUrl, { waitUntil: "networkidle", timeout: 20_000 }).catch(() =>
           page.goto(targetUrl, { waitUntil: "load", timeout: 20_000 })
         );
@@ -230,16 +262,14 @@ async function runScenarios(args) {
 
         const fileName = `${sanitizeFileStem(scenario.id)}.png`;
         const absCapture = path.join(capturesDir, fileName);
-        await page.screenshot({ path: absCapture, fullPage: true });
+        const png = await page.screenshot({ fullPage: true });
+        checkCaptureDirectory(capturesDir);
+        fs.writeFileSync(absCapture, png, { flag: "wx", mode: 0o600 });
         captureRelPath = `captures/${fileName}`;
-
-        if (scenario.require_visual_pass === true) {
-          visual = { state: "pass", reason: "Full-page capture recorded." };
-        }
 
         a11y = await runBasicA11y(page);
       } catch (err) {
-        functional = { state: "error", reason: String(err?.message || err).slice(0, 400) };
+        functional = { state: "error", reason: diagnostic(err?.message || err) };
       } finally {
         await page.close().catch(() => {});
       }
@@ -262,7 +292,7 @@ async function runScenarios(args) {
           a11y
         },
         capture_rel_path: captureRelPath,
-        console_errors: consoleErrors.slice(0, 50),
+        console_errors: consoleErrors,
         duration_ms: Math.max(0, Date.now() - started)
       });
     }
@@ -274,12 +304,12 @@ async function runScenarios(args) {
 const args = parseArgs(process.argv);
 if (args.mode === "signin") {
   runSignIn(args).catch((err) => {
-    emit({ type: "error", code: "signin_failed", message: String(err?.message || err) });
+    emit({ type: "error", code: "signin_failed", message: diagnostic(err?.message || err) });
     process.exit(1);
   });
 } else {
   runScenarios(args).catch((err) => {
-    emit({ type: "error", code: "runner_failed", message: String(err?.message || err) });
+    emit({ type: "error", code: "runner_failed", message: diagnostic(err?.message || err) });
     process.exit(1);
   });
 }
