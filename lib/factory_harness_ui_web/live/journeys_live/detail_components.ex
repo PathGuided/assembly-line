@@ -61,7 +61,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
     ~H"""
     <section id="explorable-journey-detail" class="space-y-5">
       <%!-- Top Journey Summary & Action Bar --%>
-      <div class="flex flex-wrap items-start justify-between gap-4 rounded-panel border border-border bg-white p-5">
+      <div class="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
         <div class="min-w-0 flex-1">
           <div class="flex flex-wrap items-center gap-2">
             <span class="rounded-badge bg-surface px-2 py-0.5 font-mono text-[11.5px] font-semibold text-ink-2">
@@ -172,7 +172,12 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
             id="journey-create-epic-btn"
             type="button"
             phx-click="spawn_epic_for_journey"
-            class="inline-flex h-8 items-center gap-1 rounded-control bg-cta px-3 text-[12.5px] font-semibold text-white hover:bg-cta-hover"
+            class={[
+              "inline-flex h-8 cursor-pointer items-center gap-1 rounded-control px-3 text-[12.5px] font-semibold",
+              is_nil(@refine_modal) && "bg-cta text-white hover:bg-cta-hover",
+              not is_nil(@refine_modal) &&
+                "border border-border-strong bg-white text-ink hover:bg-surface"
+            ]}
           >
             Create Epic →
           </button>
@@ -184,7 +189,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
         :if={@selection && @selection.feedback != nil}
         id="journey-selection-feedback"
         role="status"
-        class="rounded-control border border-caution-border bg-caution-bg px-3.5 py-2 text-[12.5px] text-caution-fg"
+        class="border-l-[3px] border-l-caution-fg bg-caution-bg px-3.5 py-2 text-[12.5px] font-medium text-caution-fg"
       >
         {feedback_copy(@selection.feedback)}
       </div>
@@ -192,7 +197,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
       <%!-- Interactive Filmstrip + Seam Ribbon --%>
       <div
         id="journey-step-seam-ribbon"
-        class="rounded-panel border border-border bg-white p-4"
+        class="border-y border-border bg-canvas/55 px-4 py-3.5"
       >
         <div class="mb-2.5 flex items-center justify-between text-[12px]">
           <span class="font-mono text-[11px] font-semibold uppercase tracking-wide text-muted">
@@ -380,7 +385,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
       |> assign(:citations, citations)
 
     ~H"""
-    <div id="journey-seam-inspector" class="space-y-4 rounded-panel border border-border bg-white p-5">
+    <div id="journey-seam-inspector" class="space-y-4 border-l-[3px] border-l-pine bg-canvas/45 py-4 pl-5 pr-4">
       <div class="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
         <div>
           <span class="rounded-badge bg-pine-bg px-2 py-0.5 font-mono text-[11px] font-semibold text-pine-fg">
@@ -410,7 +415,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
             type="button"
             phx-click="spawn_spec_for_seam"
             phx-value-edge_key={@edge.edge_key}
-            class="inline-flex h-8 items-center rounded-control bg-cta px-3.5 text-[12px] font-semibold text-white hover:bg-cta-hover"
+            class="inline-flex h-8 cursor-pointer items-center rounded-control border border-pine-border bg-pine-bg px-3.5 text-[12px] font-semibold text-pine-fg hover:bg-pine hover:text-white"
           >
             Fix seam →
           </button>
@@ -551,7 +556,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
     ~H"""
     <div
       id="journey-step-inspector"
-      class="overflow-hidden rounded-panel border border-border bg-white"
+      class="overflow-hidden border-y border-border bg-white"
     >
       <div class="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-canvas/70 px-5 py-3">
         <div class="flex items-center gap-2">
@@ -588,7 +593,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
             type="button"
             phx-click="spawn_spec_for_step"
             phx-value-surface_id={@surface.screen_id}
-            class="inline-flex h-8 items-center rounded-control bg-cta px-3 text-[12px] font-semibold text-white hover:bg-cta-hover"
+            class="inline-flex h-8 cursor-pointer items-center rounded-control border border-pine-border bg-pine-bg px-3 text-[12px] font-semibold text-pine-fg hover:bg-pine hover:text-white"
           >
             Create Spec →
           </button>
