@@ -5,10 +5,17 @@ defmodule FactoryHarnessUiWeb.GlobalActivityLiveTest do
   alias FactoryHarnessUi.{Repo, Threads, Workspaces}
   alias FactoryHarnessUi.Threads.Thread
 
-  test "Global Activity Concept A triages across workspaces, previews context, marks read, and sends quick reply",
+  defp state(view), do: :sys.get_state(view.pid).socket.assigns
+
+  # mix test --only activity_reply test/factory_harness_ui_web/live/global_activity_live_test.exs
+  @tag :activity_reply
+  test "cross-workspace replies stay read until new activity arrives",
        %{conn: conn} do
-    {:ok, ws1} = Workspaces.create_workspace(%{name: "Harbor Billing", repo_paths: ["/tmp/harbor"]})
-    {:ok, ws2} = Workspaces.create_workspace(%{name: "TransitOPS Core", repo_paths: ["/tmp/transit"]})
+    {:ok, ws1} =
+      Workspaces.create_workspace(%{name: "Harbor Billing", repo_paths: ["/tmp/harbor"]})
+
+    {:ok, ws2} =
+      Workspaces.create_workspace(%{name: "TransitOPS Core", repo_paths: ["/tmp/transit"]})
 
     {:ok, t1} =
       Threads.create_thread(ws1, %{
@@ -42,39 +49,131 @@ defmodule FactoryHarnessUiWeb.GlobalActivityLiveTest do
         body: "Root cause traced to indexer write lock batching."
       })
 
+    previous = Application.fetch_env(:factory_harness_ui, :local_env_opts)
+
+    on_exit(fn ->
+      case previous do
+        {:ok, opts} -> Application.put_env(:factory_harness_ui, :local_env_opts, opts)
+        :error -> Application.delete_env(:factory_harness_ui, :local_env_opts)
+      end
+    end)
+
+    Application.put_env(:factory_harness_ui, :local_env_opts,
+      probe_github: true,
+      find_executable: fn
+        "gh" -> "gh"
+        _ -> nil
+      end,
+      cmd_runner: fn "gh", _, _ -> {"local-user", 0} end
+    )
+
     {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws1.id}/threads/#{t1.id}")
+    render_async(view)
+
+    send(
+      view.pid,
+      {:pathguided_account, %{"user" => %{"id" => "sample", "name" => "Cloud User"}}}
+    )
+
     view |> element("#rail-activity-btn") |> render_click()
 
-    assert has_element?(view, "#activity-view")
-    assert has_element?(view, "#activity-queue")
-    assert has_element?(view, "#activity-preview")
-    assert has_element?(view, "#activity-item-#{t1.id}")
-    assert has_element?(view, "#activity-item-#{t2.id}")
+    assert state(view).activity_selected_id == t1.id
 
-    # Default selection is highest-priority Needs Attention item (t1)
-    assert view |> element("#activity-preview") |> render() =~
+    assert state(view).activity_previews[t1.id].body =~
              "Paused before migrating webhook_deliveries"
 
-    # Switch live preview to t2 without leaving Global Activity
     view |> element("#activity-item-#{t2.id}") |> render_click()
-    assert view |> element("#activity-preview") |> render() =~ "Root cause traced to indexer"
-    assert has_element?(view, "#activity-mark-read-btn", "Mark read")
+    assert state(view).activity_selected_id == t2.id
+    assert state(view).activity_previews[t2.id].body =~ "Root cause traced to indexer"
+    assert t2.id in state(view).unread_thread_ids
+    Threads.subscribe_thread(t2.id)
 
-    # Send inline quick reply to t2 without leaving Activity
     view
     |> form("#activity-quick-reply-form", reply: %{body: "Split batches to 50 rows please."})
     |> render_submit()
 
-    assert has_element?(view, "#activity-quick-reply-confirmed")
-    assert Enum.any?(Threads.list_messages(t2.id), &(&1.body == "Split batches to 50 rows please."))
+    id = t2.id
+    assert_receive {:message_created, ^id, %{body: "Split batches to 50 rows please."}}
 
-    # Filter by workspace to ws2 and verify t1 is filtered out, then reset
+    assert %{author: "@local-user", body: "Split batches to 50 rows please."} =
+             List.last(Threads.list_messages(id))
+
+    assert state(view).view_mode == :activity
+    refute id in state(view).unread_thread_ids
+    refute id in Threads.unread_thread_ids_for_workspace(ws2.id)
+    refute Map.has_key?(state(view).activity_previews, id)
+
+    {:ok, _} = Threads.create_message(t2, %{role: "planner", author: "Planner", body: "Done"})
+    assert id in state(view).unread_thread_ids
     view |> element("#activity-ws-filter-#{ws2.id}") |> render_click()
-    refute has_element?(view, "#activity-item-#{t1.id}")
-
+    assert state(view).activity_selected_id == id
     view |> element("#activity-side-filter-running") |> render_click()
-    assert has_element?(view, "#activity-empty-slate")
+    assert state(view).activity_visible_items == []
     view |> element("#activity-reset-filters-btn") |> render_click()
-    assert has_element?(view, "#activity-item-#{t1.id}")
+    assert state(view).activity_selected_id == t1.id
+  end
+
+  # mix test --only activity_account test/factory_harness_ui_web/live/global_activity_live_test.exs
+  @tag :activity_account
+  test "an account change removes linked previews and prevents stale read actions", %{conn: conn} do
+    {:ok, local} = Workspaces.create_workspace(%{name: "Local", repo_paths: ["/tmp/local"]})
+    {:ok, other} = Workspaces.create_workspace(%{name: "Team", repo_paths: ["/tmp/team"]})
+    {:ok, home} = Threads.create_thread(local, %{title: "Home"})
+    {:ok, thread} = Threads.create_thread(other, %{title: "Private", status: "blocked"})
+
+    {:ok, _} =
+      Threads.create_message(thread, %{role: "planner", author: "Planner", body: "Private"})
+
+    past = DateTime.add(DateTime.utc_now(), -120, :second) |> DateTime.truncate(:second)
+    thread |> Ecto.Changeset.change(last_read_at: past) |> Repo.update!()
+
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{local.id}/threads/#{home.id}")
+    render_click(view, "open_activity")
+    assert state(view).activity_previews[thread.id].body == "Private"
+
+    other
+    |> Ecto.Changeset.change(sync_mode: "linked", cloud_user_id: Ecto.UUID.generate())
+    |> Repo.update!()
+
+    render_click(view, "mark_activity_read", %{"id" => thread.id})
+    assert Threads.get_thread(thread.id).last_read_at == past
+    send(view.pid, {:pathguided_account, nil})
+    assert state(view).global_activity_items == []
+    assert state(view).activity_previews == %{}
+    assert state(view).global_needs_count == 0
+    render_click(view, "mark_all_activity_read")
+    assert Threads.get_thread(thread.id).last_read_at == past
+  end
+
+  # mix test --only activity_target test/factory_harness_ui_web/live/global_activity_live_test.exs
+  @tag :activity_target
+  test "live arrivals keep the reply target and bulk read leaves General unread", %{conn: conn} do
+    {:ok, ws} = Workspaces.create_workspace(%{name: "Demo", repo_paths: ["/tmp/demo"]})
+    {:ok, home} = Threads.create_thread(ws, %{title: "Home"})
+    {:ok, general} = Threads.ensure_general_thread(ws)
+    {:ok, target} = Threads.create_thread(ws, %{title: "Research", thread_type: "research"})
+    past = DateTime.add(DateTime.utc_now(), -120, :second) |> DateTime.truncate(:second)
+    Repo.update_all(Thread, set: [last_read_at: past])
+
+    for t <- [general, target] do
+      {:ok, _} = Threads.create_message(t, %{role: "planner", author: "Planner", body: "Update"})
+    end
+
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{home.id}")
+    render_click(view, "open_activity")
+    assert state(view).activity_selected_id == target.id
+    {:ok, urgent} = Threads.create_thread(ws, %{title: "Urgent", status: "blocked"})
+    assert hd(state(view).global_activity_items).id == urgent.id
+    assert state(view).activity_selected_id == target.id
+
+    render_submit(view, "send_activity_quick_reply", %{
+      "reply" => %{"thread_id" => urgent.id, "body" => "Wrong destination"}
+    })
+
+    assert Threads.list_messages(urgent.id) == []
+    render_click(view, "mark_all_activity_read")
+    assert general.id in state(view).unread_thread_ids
+    refute target.id in state(view).unread_thread_ids
+    assert Threads.unread_thread_ids_for_workspace(ws.id) == MapSet.new([general.id])
   end
 end

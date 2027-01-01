@@ -94,6 +94,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:activity_filter, "all")
       |> assign(:activity_workspace_id, nil)
       |> assign(:activity_selected_id, nil)
+      |> assign(:activity_visible_items, [])
       |> assign(:activity_previews, %{})
       |> assign(:activity_quick_reply_sent, nil)
       |> assign(:unread_filter, false)
@@ -871,6 +872,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 active_workspace={@active_workspace}
                 filter={@activity_filter}
                 workspace_filter_id={@activity_workspace_id}
+                visible={@activity_visible_items}
                 selected_id={@activity_selected_id}
                 previews={@activity_previews}
                 quick_reply_sent={@activity_quick_reply_sent}
@@ -2410,66 +2412,64 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply,
      socket
      |> assign(:activity_filter, filter)
-     |> assign(:activity_quick_reply_sent, nil)}
+     |> assign(:activity_quick_reply_sent, nil)
+     |> select_visible_activity()}
   end
 
   def handle_event("set_activity_workspace", %{"workspace_id" => "all"}, socket) do
     {:noreply,
      socket
      |> assign(:activity_workspace_id, nil)
-     |> assign(:activity_quick_reply_sent, nil)}
+     |> assign(:activity_quick_reply_sent, nil)
+     |> select_visible_activity()}
   end
 
   def handle_event("set_activity_workspace", %{"workspace_id" => id_str}, socket) do
     {:noreply,
      socket
      |> assign(:activity_workspace_id, parse_int(id_str))
-     |> assign(:activity_quick_reply_sent, nil)}
+     |> assign(:activity_quick_reply_sent, nil)
+     |> select_visible_activity()}
   end
 
   def handle_event("reset_activity_filters", _params, socket) do
     {:noreply,
      socket
      |> assign(:activity_filter, "all")
-     |> assign(:activity_workspace_id, nil)}
+     |> assign(:activity_workspace_id, nil)
+     |> assign(:activity_quick_reply_sent, nil)
+     |> select_visible_activity()}
   end
 
   def handle_event("select_activity_item", %{"id" => id_str}, socket) do
     {:noreply,
      socket
      |> assign(:activity_selected_id, parse_int(id_str))
-     |> assign(:activity_quick_reply_sent, nil)}
+     |> assign(:activity_quick_reply_sent, nil)
+     |> select_visible_activity()}
   end
 
   def handle_event("mark_activity_read", %{"id" => id_str}, socket) do
-    case parse_int(id_str) do
-      id when is_integer(id) ->
-        _ = Threads.mark_thread_read(id)
-
-        socket =
-          socket
-          |> assign(:unread_thread_ids, MapSet.delete(socket.assigns.unread_thread_ids, id))
-          |> refresh_global_activity()
-
-        {:noreply, socket}
-
-      _ ->
-        {:noreply, socket}
+    case selected_activity_thread(socket, parse_int(id_str)) do
+      %Thread{id: id} -> {:noreply, mark_activity_read(socket, [id])}
+      _ -> {:noreply, socket}
     end
   end
 
   def handle_event("mark_all_activity_read", _params, socket) do
-    for id <- socket.assigns.unread_thread_ids do
-      _ = Threads.mark_thread_read(id)
+    if socket.assigns.view_mode == :activity do
+      active_ids = MapSet.new(Threads.list_all_active_threads(), & &1.id)
+
+      ids =
+        for t <- socket.assigns.global_activity_items,
+            t.id in active_ids,
+            t.id in socket.assigns.unread_thread_ids,
+            do: t.id
+
+      {:noreply, mark_activity_read(socket, ids)}
+    else
+      {:noreply, socket}
     end
-
-    socket =
-      socket
-      |> assign(:unread_thread_ids, MapSet.new())
-      |> assign(:unread_workspace_ids, MapSet.new())
-      |> refresh_global_activity()
-
-    {:noreply, socket}
   end
 
   def handle_event(
@@ -2477,27 +2477,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         %{"reply" => %{"thread_id" => tid_str, "body" => raw_body}},
         socket
       ) do
-    body = String.trim(raw_body || "")
+    with body when body != "" <- String.trim(raw_body || ""),
+         %Thread{} = thread <- selected_activity_thread(socket, parse_int(tid_str)),
+         true <- workspace_writable?(thread) do
+      author = current_user_author(socket, thread.workspace)
+      attrs = %{role: "user", author: author, kind: "chat", body: body}
 
-    with id when is_integer(id) <- parse_int(tid_str),
-         true <- body != "",
-         %Thread{} = thread <- Threads.get_thread(id) do
-      author = get_in(socket.assigns.cloud_account || %{}, ["user", "name"]) || "You"
-
-      case Threads.create_message(thread, %{
-             role: "user",
-             author: author,
-             kind: "chat",
-             body: body
-           }) do
-        {:ok, _msg} ->
-          _ = Threads.mark_thread_read(id)
-
+      # This view refreshes directly. Its own queued broadcasts would mark the reply unread.
+      case Threads.create_message(thread, attrs, exclude: self()) do
+        {:ok, message} ->
           socket =
             socket
-            |> assign(:unread_thread_ids, MapSet.delete(socket.assigns.unread_thread_ids, id))
-            |> assign(:activity_quick_reply_sent, id)
-            |> refresh_global_activity()
+            |> assign(:activity_quick_reply_sent, message.id)
+            |> mark_activity_read([thread.id])
 
           {:noreply, socket}
 
@@ -2505,6 +2497,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           {:noreply, put_flash(socket, :error, "Could not send reply")}
       end
     else
+      false -> {:noreply, read_only_notice(socket)}
+      nil -> {:noreply, put_flash(socket, :error, "Select the thread again before replying.")}
       _ -> {:noreply, socket}
     end
   end
@@ -6575,6 +6569,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
   def handle_info({:pathguided_account, account}, socket) do
     socket = assign(socket, cloud_account: account, workspaces: Workspaces.list_workspaces())
+
+    socket =
+      if socket.assigns.view_mode == :activity do
+        socket |> assign(:activity_quick_reply_sent, nil) |> refresh_global_activity()
+      else
+        socket
+      end
+
     workspace = socket.assigns.active_workspace
 
     if workspace && workspace.sync_mode == "linked" &&
@@ -7718,10 +7720,54 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     |> assign(:global_needs_count, global_needs)
   end
 
+  defp selected_activity_thread(socket, id) when is_integer(id) do
+    if socket.assigns.view_mode == :activity and socket.assigns.activity_selected_id == id do
+      Enum.find(Threads.list_all_active_threads(), &(&1.id == id))
+    end
+  end
+
+  defp selected_activity_thread(_, _), do: nil
+
+  defp mark_activity_read(socket, ids) do
+    Enum.each(ids, &Threads.mark_thread_read/1)
+
+    socket
+    |> update(:unread_thread_ids, &MapSet.difference(&1, MapSet.new(ids)))
+    |> refresh_global_activity()
+  end
+
+  # Pin even the initial selection so a live reorder cannot redirect a draft.
+  defp select_visible_activity(socket) do
+    assigns = socket.assigns
+
+    visible =
+      Enum.filter(assigns.global_activity_items, fn t ->
+        workspace? =
+          is_nil(assigns.activity_workspace_id) or t.workspace_id == assigns.activity_workspace_id
+
+        matches? =
+          case assigns.activity_filter do
+            "needs" -> Helpers.needs_attention?(t)
+            "running" -> Helpers.working_thread?(t, assigns.live_working_ids)
+            "unread" -> MapSet.member?(assigns.unread_thread_ids, t.id)
+            _ -> true
+          end
+
+        workspace? and matches?
+      end)
+
+    selected = Enum.find(visible, &(&1.id == assigns.activity_selected_id)) || List.first(visible)
+    assign(socket, activity_visible_items: visible, activity_selected_id: selected && selected.id)
+  end
+
   defp refresh_global_activity(socket) do
-    all_active = Threads.list_all_active_threads()
+    workspaces = Workspaces.list_workspaces()
+    all_active = Threads.list_all_active_threads(workspaces)
     live_working = compute_live_working_ids(all_active)
-    unread_ws = unread_workspaces(all_active, socket.assigns.unread_thread_ids)
+
+    unread_ws =
+      unread_workspaces(all_active, socket.assigns.unread_thread_ids)
+      |> MapSet.intersection(MapSet.new(workspaces, & &1.id))
 
     db_unread_all =
       unread_ws
@@ -7747,12 +7793,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     previews = load_activity_previews(items)
 
     socket
+    |> assign(:workspaces, workspaces)
     |> assign(:global_activity_items, items)
     |> assign(:global_needs_count, global_needs)
     |> assign(:activity_previews, previews)
     |> assign(:unread_thread_ids, db_unread_all)
     |> assign(:unread_workspace_ids, unread_ws)
     |> assign(:live_working_ids, live_working)
+    |> select_visible_activity()
   end
 
   defp load_activity_previews([]), do: %{}
@@ -8793,15 +8841,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       List.first(threads)
   end
 
-  defp current_user_author(%{
-         assigns: %{
-           active_workspace: %{sync_mode: "linked"},
-           cloud_account: %{"user" => %{"name" => name}}
-         }
-       }),
+  defp current_user_author(socket), do: current_user_author(socket, socket.assigns.active_workspace)
+
+  defp current_user_author(
+         %{assigns: %{cloud_account: %{"user" => %{"name" => name}}}},
+         %{sync_mode: "linked"}
+       ),
        do: name
 
-  defp current_user_author(socket) do
+  defp current_user_author(socket, _workspace) do
     case socket.assigns.github_user do
       %{authenticated: true, login: login} when is_binary(login) and login != "" ->
         "@#{login}"

@@ -169,6 +169,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
   attr :active_workspace, :map, default: nil
   attr :filter, :string, default: "all"
   attr :workspace_filter_id, :integer, default: nil
+  attr :visible, :list, required: true
   attr :selected_id, :integer, default: nil
   attr :previews, :map, default: %{}
   attr :quick_reply_sent, :integer, default: nil
@@ -177,21 +178,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
   def activity_view(assigns) do
     now = assigns.now || DateTime.utc_now()
 
-    visible =
-      assigns.activity_items
-      |> Enum.filter(fn t ->
-        ws_ok? = is_nil(assigns.workspace_filter_id) or t.workspace_id == assigns.workspace_filter_id
-
-        filter_ok? =
-          case assigns.filter do
-            "needs" -> Helpers.needs_attention?(t)
-            "running" -> Helpers.working_thread?(t, assigns.live_working_ids)
-            "unread" -> MapSet.member?(assigns.unread_thread_ids, t.id)
-            _ -> true
-          end
-
-        ws_ok? and filter_ok?
-      end)
+    visible = assigns.visible
 
     needs_items = Enum.filter(visible, &Helpers.needs_attention?/1)
 
@@ -213,8 +200,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
       ]
       |> Enum.reject(fn {_label, _kind, list} -> list == [] end)
 
-    selected =
-      Enum.find(visible, &(&1.id == assigns.selected_id)) || List.first(visible)
+    selected = Enum.find(visible, &(&1.id == assigns.selected_id))
 
     visible_unread_count =
       Enum.count(visible, &MapSet.member?(assigns.unread_thread_ids, &1.id))
@@ -227,7 +213,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
     assigns =
       assigns
       |> assign(:now, now)
-      |> assign(:visible, visible)
       |> assign(:groups, groups)
       |> assign(:selected, selected)
       |> assign(:needs_count, length(needs_items))
@@ -266,6 +251,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
           </button>
         </div>
       </header>
+
+      <div
+        :if={@quick_reply_sent}
+        id="activity-quick-reply-confirmed"
+        role="status"
+        class="border-l-[3px] border-l-pine bg-pine-bg/65 px-4 py-2.5 text-[12.5px] font-medium text-pine-fg"
+      >
+        Reply sent and thread marked as read.
+      </div>
 
       <%= if @visible == [] do %>
         <div
@@ -473,15 +467,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
                   </p>
                 <% end %>
               </div>
-
-              <div
-                :if={@quick_reply_sent == @selected.id}
-                id="activity-quick-reply-confirmed"
-                role="status"
-                class="border-l-[3px] border-l-pine bg-pine-bg/65 px-4 py-2.5 text-[12.5px] font-medium text-pine-fg"
-              >
-                Sent reply to #{sel_prefix}{sel_name} and marked as read.
-              </div>
             </div>
 
             <form
@@ -491,11 +476,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
             >
               <input type="hidden" name="reply[thread_id]" value={@selected.id} />
               <div class="flex items-center gap-2">
-                <label for="activity-quick-reply-input" class="sr-only">
+                <% input_id = "activity-quick-reply-#{@selected.id}-#{@quick_reply_sent || 0}" %>
+                <label for={input_id} class="sr-only">
                   Reply to #{sel_prefix}{sel_name}
                 </label>
                 <input
-                  id="activity-quick-reply-input"
+                  id={input_id}
                   type="text"
                   name="reply[body]"
                   autocomplete="off"
