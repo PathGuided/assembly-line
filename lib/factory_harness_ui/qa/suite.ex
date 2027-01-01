@@ -49,7 +49,15 @@ defmodule FactoryHarnessUi.Qa.Suite do
       :include_in_verification
     ])
     |> normalize_fields()
-    |> validate_required([:workspace_id, :site_id, :slug, :title])
+    |> validate_required([
+      :workspace_id,
+      :site_id,
+      :slug,
+      :title,
+      :scenarios_json,
+      :surface_ids_json,
+      :include_in_verification
+    ])
     |> validate_format(:slug, @slug_regex,
       message: "must start with a lowercase letter or digit and use only a-z, 0-9, -, _"
     )

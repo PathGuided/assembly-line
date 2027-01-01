@@ -60,7 +60,15 @@ defmodule FactoryHarnessUi.Qa.Run do
       :started_at,
       :finished_at
     ])
-    |> validate_required([:workspace_id, :suite_id, :site_id, :trigger, :status])
+    |> validate_required([
+      :workspace_id,
+      :suite_id,
+      :site_id,
+      :trigger,
+      :status,
+      :pillars_summary_json,
+      :open_p1_count
+    ])
     |> validate_inclusion(:status, @statuses)
     |> validate_inclusion(:trigger, @triggers)
     |> validate_number(:open_p1_count, greater_than_or_equal_to: 0)

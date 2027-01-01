@@ -52,7 +52,15 @@ defmodule FactoryHarnessUi.Qa.ScenarioResult do
       :failure_group_key,
       :duration_ms
     ])
-    |> validate_required([:qa_run_id, :scenario_id, :title, :status])
+    |> validate_required([
+      :qa_run_id,
+      :scenario_id,
+      :title,
+      :status,
+      :pillars_json,
+      :pins_json,
+      :console_errors_json
+    ])
     |> validate_inclusion(:status, @statuses)
     |> validate_screen_id()
     |> validate_capture_rel_path()

@@ -3,6 +3,7 @@ defmodule FactoryHarnessUi.Workspaces do
   Context for managing workspaces, tracked local repositories, and sticky model defaults.
   """
 
+  require Logger
   import Ecto.Query, warn: false
 
   alias FactoryHarnessUi.{ModelCatalog, Models, PlannerSelection, Reasoning}
@@ -434,23 +435,42 @@ defmodule FactoryHarnessUi.Workspaces do
 
   def delete_workspace(%Workspace{} = workspace) do
     # A cascade would discard the only handles for cleaning up live databases.
-    site_ids = Enum.map(FactoryHarnessUi.Qa.list_sites(workspace), & &1.id)
-
     result =
-      Repo.transact(fn ->
-        case FactoryHarnessUi.FrozenData.list_active_runs(workspace) do
-          [] -> Repo.delete(workspace)
-          _ -> {:error, :active_frozen_runs}
+      Repo.transact(
+        fn ->
+          case FactoryHarnessUi.FrozenData.list_active_runs(workspace) do
+            [] ->
+              ids =
+                Repo.all(
+                  from s in FactoryHarnessUi.Qa.Site,
+                    where: s.workspace_id == ^workspace.id,
+                    select: s.id
+                )
+
+              with {:ok, deleted} <- Repo.delete(workspace), do: {:ok, {deleted, ids}}
+
+            _ ->
+              {:error, :active_frozen_runs}
+          end
+        end,
+        mode: :immediate
+      )
+
+    with {:ok, {deleted, site_ids}} <- result do
+      # Clean up only after the cascade commits so a rejected deletion keeps every profile.
+      Enum.each(site_ids, fn id ->
+        case FactoryHarnessUi.Qa.AuthProfile.remove_file_only(id) do
+          :ok ->
+            :ok
+
+          {:error, reason} ->
+            Logger.warning(
+              "QA profile cleanup failed for deleted site #{id} (#{inspect(reason)})"
+            )
         end
       end)
 
-    case result do
-      {:ok, deleted} ->
-        Enum.each(site_ids, &FactoryHarnessUi.Qa.AuthProfile.remove_file_only/1)
-        {:ok, deleted}
-
-      other ->
-        other
+      {:ok, deleted}
     end
   end
 

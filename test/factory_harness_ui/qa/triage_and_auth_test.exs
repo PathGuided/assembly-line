@@ -27,6 +27,146 @@ defmodule FactoryHarnessUi.Qa.TriageAndAuthTest do
     %{ws: ws, other_ws: other_ws, creds_dir: creds_dir, root: root}
   end
 
+  defp fixture_run(ws) do
+    {:ok, site} =
+      Qa.create_site(ws, %{slug: "app", name: "App", base_url: "http://localhost:4000"})
+
+    {:ok, suite} = Qa.create_suite(ws, %{site_id: site.id, slug: "checkout", title: "Checkout"})
+    {:ok, run} = Qa.create_run(ws, suite)
+    {site, suite, run}
+  end
+
+  defp links(ws, root) do
+    alias FactoryHarnessUi.Threads
+    {:ok, thread} = Threads.ensure_general_thread(ws)
+    {:ok, run} = Threads.create_run(thread, %{run_dir: root, repo_path: root, status: "working"})
+    verification = Repo.insert!(%Threads.Verification{thread_id: thread.id, run_id: run.id})
+
+    frozen =
+      Repo.insert!(%FactoryHarnessUi.FrozenData.Run{
+        workspace_id: ws.id,
+        dataset_id: "demo",
+        revision: "one",
+        format: "sqlite",
+        engine: "sqlite_clone",
+        status: "stopped"
+      })
+
+    %{verification_id: verification.id, frozen_run_id: frozen.id}
+  end
+
+  test "run updates and scenario writes recheck the workspace role", %{ws: ws} do
+    {_, _, run} = fixture_run(ws)
+
+    Repo.update!(
+      Ecto.Changeset.change(ws, sync_mode: "linked", cloud_user_id: "u-1", cloud_role: "viewer")
+    )
+
+    assert {:error, :read_only} = Qa.update_run(run, %{status: "running"})
+
+    assert {:error, :read_only} =
+             Qa.record_scenario_result(run, %{scenario_id: "cart", title: "Cart"})
+
+    assert %{status: "queued", scenario_results: []} = Qa.get_run(ws, run.id)
+  end
+
+  test "related records must belong to the run workspace", %{ws: ws, other_ws: other, root: root} do
+    {_, suite, run} = fixture_run(ws)
+    local = links(ws, root)
+    foreign = links(other, root)
+    assert {:ok, linked} = Qa.update_run(run, local)
+    assert linked.verification_id == local.verification_id
+    assert linked.frozen_run_id == local.frozen_run_id
+
+    for {field, id} <- foreign do
+      assert {:error, _} = Qa.create_run(ws, suite, %{field => id})
+      assert {:error, _} = Qa.update_run(run, %{to_string(field) => to_string(id)})
+    end
+  end
+
+  test "new runs follow the current suite while old runs retain their site", %{ws: ws} do
+    {original, suite, run} = fixture_run(ws)
+
+    {:ok, next} =
+      Qa.create_site(ws, %{slug: "next", name: "Next", base_url: "http://localhost:5000"})
+
+    {:ok, _} = Qa.update_suite(ws, suite, %{site_id: next.id})
+    assert {:ok, fresh} = Qa.create_run(ws, suite)
+    assert fresh.site_id == next.id
+    assert {:ok, updated} = Qa.update_run(run, %{"site_id" => next.id, "status" => "running"})
+    assert updated.site_id == original.id
+    {:ok, _} = Qa.delete_site(ws, next)
+    assert {:error, _} = Qa.update_site(ws, next, %{name: "New"})
+    assert {:error, _} = Qa.delete_suite(ws, suite)
+    assert {:error, _} = Qa.create_run(ws, suite)
+    assert {:error, _} = Qa.record_scenario_result(run, %{scenario_id: "cart", title: "Cart"})
+  end
+
+  test "null values for required fields return changeset errors", %{ws: ws} do
+    {_, suite, run} = fixture_run(ws)
+
+    for key <- [:scenarios_json, :surface_ids_json, :include_in_verification] do
+      assert {:error, %Ecto.Changeset{}} = Qa.update_suite(ws, suite, %{key => nil})
+    end
+
+    assert {:error, %Ecto.Changeset{}} = Qa.update_run(run, %{open_p1_count: nil})
+
+    assert {:error, %Ecto.Changeset{}} =
+             Qa.record_scenario_result(run, %{scenario_id: "cart", title: "Cart", pins_json: nil})
+  end
+
+  test "failed profile changes preserve both the saved file and current status", %{ws: ws} do
+    {site, _, _} = fixture_run(ws)
+    data = %{"cookies" => [], "origins" => []}
+    {:ok, _} = Qa.put_auth_profile(ws, site, data)
+    path = AuthProfile.profile_path(site)
+    before = File.read!(path)
+    assert {:error, _} = Qa.put_auth_profile(ws, site, data, status: "unknown")
+    assert File.read!(path) == before
+    File.rename!(path, path <> ".saved")
+    File.mkdir!(path)
+    assert {:error, _} = Qa.delete_auth_profile(ws, site)
+    assert {:error, _} = Qa.delete_site(ws, site)
+    assert Qa.get_site(ws, site.id).auth_profile_status == "valid"
+    File.rmdir!(path)
+    File.rename!(path <> ".saved", path)
+    assert {:ok, _} = Qa.delete_site(ws, site)
+    refute File.exists?(path)
+    assert {:error, _} = Qa.put_auth_profile(ws, site, data)
+    refute File.exists?(path)
+  end
+
+  test "sign-in checks use current site settings and discard a stale probe", %{ws: ws} do
+    {site, _, _} = fixture_run(ws)
+    {:ok, _} = Qa.put_auth_profile(ws, site, %{"cookies" => [], "origins" => []})
+    {:ok, _} = Qa.update_site(ws, site, %{health_path: "/new"})
+
+    probe = fn "http://localhost:4000/new", true ->
+      {:ok, _} = Qa.delete_auth_profile(ws, site)
+      {:ok, :valid}
+    end
+
+    assert {:error, :site_changed} = Qa.check_site_sign_in(ws, site, probe_fun: probe)
+    assert Qa.get_site(ws, site.id).auth_profile_status == "none"
+  end
+
+  test "error takes precedence over failures and incomplete runs contribute no P1s" do
+    errored = %{"status" => "fail", "pillars" => %{"console" => "error"}}
+    assert %{status: "error", open_p1_count: 0} = Triage.summarize_run([errored])
+
+    assert %{status: "error", open_p1_count: 0} =
+             Triage.summarize_run([%{status: "fail"}, %{status: "error"}])
+  end
+
+  test "selection accepts partial maps and failure summaries respect UTF-8 byte limits" do
+    rows = [%{scenario_id: "cart", status: "fail", route: "/" <> String.duplicate("界", 200)}]
+    assert %{scenario_id: "cart"} = Triage.scenario_selection(rows, %{})
+    assert %{"scenario_id" => "cart"} = Triage.scenario_selection(rows, %{"scenario_id" => "old"})
+    assert [group] = Triage.group_failures(rows)
+    assert String.valid?(group.key) and byte_size(group.key) <= 96
+    assert String.valid?(group.summary) and byte_size(group.summary) <= 160
+  end
+
   defp fake_png(width, height) do
     <<137, 80, 78, 71, 13, 10, 26, 10, 13::unsigned-big-32, "IHDR", width::unsigned-big-32,
       height::unsigned-big-32, 8, 2, 0, 0, 0, 0::32>>
@@ -120,6 +260,7 @@ defmodule FactoryHarnessUi.Qa.TriageAndAuthTest do
   describe "Qa.Triage PNG IHDR parser & verified_pins/2" do
     test "parses valid PNG IHDR dimensions and rejects non-PNG bytes" do
       assert {:ok, {1440, 900}} = Triage.png_dimensions(fake_png(1440, 900))
+      assert :error = Triage.png_dimensions(binary_part(fake_png(1440, 900), 0, 24))
       assert :error = Triage.png_dimensions("not a png")
       assert :error = Triage.png_dimensions(fake_png(0, 900))
     end
@@ -169,6 +310,9 @@ defmodule FactoryHarnessUi.Qa.TriageAndAuthTest do
                  put_in(detail, [:pillars, :visual, :capture], "captures/other.png"),
                  preview
                )
+
+      sheet = %{detail | capture_selection: :contact_sheet} |> Jason.encode!() |> Jason.decode!()
+      assert [] == Triage.verified_pins(sheet, preview)
 
       # Contact sheet preview -> []
       assert [] ==

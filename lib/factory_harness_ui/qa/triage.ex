@@ -37,7 +37,7 @@ defmodule FactoryHarnessUi.Qa.Triage do
   @spec png_dimensions(term()) :: {:ok, {pos_integer(), pos_integer()}} | :error
   def png_dimensions(
         <<@png_signature, 13::unsigned-big-32, "IHDR", width::unsigned-big-32,
-          height::unsigned-big-32, _rest::binary>>
+          height::unsigned-big-32, _ihdr_tail::binary-size(5), _crc::32, _rest::binary>>
       )
       when width in 1..@max_png_dim and height in 1..@max_png_dim do
     {:ok, {width, height}}
@@ -120,13 +120,9 @@ defmodule FactoryHarnessUi.Qa.Triage do
   def summarize_run(results) when is_list(results) do
     graded =
       Enum.map(results, fn r ->
-        pillars_map =
-          Map.get(r, :pillars_json) || Map.get(r, "pillars_json") || Map.get(r, :pillars) || %{}
-
-        status =
-          normalize_scenario_status(Map.get(r, :status) || Map.get(r, "status"), pillars_map)
-
-        %{status: status, grade: grade_pillars(pillars_map)}
+        grade = grade_pillars(fetch_key(r, :pillars_json) || fetch_key(r, :pillars) || %{})
+        status = normalize_scenario_status(fetch_key(r, :status), grade.status)
+        %{status: status, grade: grade}
       end)
 
     pillars_summary =
@@ -159,7 +155,7 @@ defmodule FactoryHarnessUi.Qa.Triage do
 
     %{
       status: run_status,
-      open_p1_count: fail_count,
+      open_p1_count: if(run_status == "failed", do: fail_count, else: 0),
       pillars_summary: pillars_summary
     }
   end
@@ -263,7 +259,8 @@ defmodule FactoryHarnessUi.Qa.Triage do
   @spec scenario_selection([map()], map() | nil) :: map() | nil
   def scenario_selection(rows, selection) when is_list(rows) and is_map(selection) do
     ids = Enum.map(rows, &scenario_id_of/1) |> Enum.reject(&is_nil/1)
-    current = Map.get(selection, :scenario_id)
+    key = if Map.has_key?(selection, "scenario_id"), do: "scenario_id", else: :scenario_id
+    current = Map.get(selection, key)
 
     cond do
       is_binary(current) and current in ids ->
@@ -274,7 +271,7 @@ defmodule FactoryHarnessUi.Qa.Triage do
           Enum.find(rows, &(normalize_state(fetch_key(&1, :status)) == :fail)) ||
             List.first(rows)
 
-        %{selection | scenario_id: chosen && scenario_id_of(chosen)}
+        Map.put(selection, key, chosen && scenario_id_of(chosen))
     end
   end
 
@@ -378,21 +375,14 @@ defmodule FactoryHarnessUi.Qa.Triage do
   defp normalize_state("error"), do: :error
   defp normalize_state(_), do: :unassessed
 
-  defp normalize_scenario_status(explicit, pillars_map) do
-    case explicit do
-      s when s in [:error, "error"] ->
-        :error
-
-      _ ->
-        graded = grade_pillars(pillars_map)
-
-        case {normalize_state(explicit), graded.status} do
-          {:fail, _} -> :fail
-          {_, :fail} -> :fail
-          {_, :error} -> :error
-          {:pass, :pass} -> :pass
-          _ -> :unassessed
-        end
+  defp normalize_scenario_status(explicit, grade) do
+    case {normalize_state(explicit), grade} do
+      {:error, _} -> :error
+      {_, :error} -> :error
+      {:fail, _} -> :fail
+      {_, :fail} -> :fail
+      {:pass, :pass} -> :pass
+      _ -> :unassessed
     end
   end
 
@@ -401,7 +391,7 @@ defmodule FactoryHarnessUi.Qa.Triage do
     kind = fetch_key(detail, :capture_selection)
     preview_name = fetch_key(preview, :name)
 
-    kind != :contact_sheet and
+    kind not in [:contact_sheet, "contact_sheet"] and
       is_binary(selected) and selected != "" and
       is_binary(preview_name) and preview_name == selected
   end
@@ -531,7 +521,7 @@ defmodule FactoryHarnessUi.Qa.Triage do
     path =
       case URI.parse(url_or_path) do
         %URI{path: p} when is_binary(p) and p != "" -> p
-        _ -> url_or_path
+        _ -> "/"
       end
 
     path
@@ -556,7 +546,7 @@ defmodule FactoryHarnessUi.Qa.Triage do
 
   defp truncate_bytes(str, max) do
     str
-    |> String.slice(0, max)
+    |> String.byte_slice(0, max)
     |> String.trim_trailing()
   end
 

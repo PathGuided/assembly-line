@@ -17,9 +17,8 @@ defmodule FactoryHarnessUi.Qa.AuthProfile do
     authentication controls.
   """
 
-  alias FactoryHarnessUi.{LocalVault, Repo, RuntimeConfig, Secret, Workspaces}
-  alias FactoryHarnessUi.Qa.Site
-  alias FactoryHarnessUi.Sync.DocBridge
+  alias FactoryHarnessUi.{LocalVault, Repo, RuntimeConfig, Secret}
+  alias FactoryHarnessUi.Qa.{Site, Write}
   alias FactoryHarnessUi.Workspaces.Workspace
 
   @max_storage_state_bytes 2 * 1024 * 1024
@@ -54,29 +53,16 @@ defmodule FactoryHarnessUi.Qa.AuthProfile do
   @spec put_storage_state(Workspace.t(), Site.t(), String.t() | map(), keyword()) ::
           {:ok, Site.t()} | {:error, term()}
   def put_storage_state(%Workspace{} = ws, %Site{} = site, storage_state, opts \\ []) do
-    with {:ok, current_ws} <- writable_workspace(ws),
-         true <- site.workspace_id == current_ws.id,
-         {:ok, canonical_json} <- validate_storage_state(storage_state),
-         {:ok, envelope} <-
-           LocalVault.encrypt(canonical_json, aad_context(current_ws.id, site.id), opts),
-         :ok <- write_encrypted_file(site.id, envelope, opts) do
-      status = Keyword.get(opts, :status, "valid")
-      now = DateTime.utc_now() |> DateTime.truncate(:second)
-
-      case site
-           |> Site.changeset(%{auth_profile_status: status, auth_checked_at: now})
-           |> Repo.update() do
-        {:ok, updated} ->
-          Workspaces.broadcast(current_ws.id, {:qa_updated, current_ws.id})
-          {:ok, updated}
-
-        err ->
-          err
+    Write.transact(ws.id, fn ->
+      with {:ok, current} <- Write.current(ws.id, site),
+           {:ok, canonical_json} <- validate_storage_state(storage_state),
+           {:ok, envelope} <-
+             LocalVault.encrypt(canonical_json, aad_context(ws.id, current.id), opts),
+           {:ok, updated} <- update_status(current, Keyword.get(opts, :status, "valid")),
+           :ok <- write_encrypted_file(current.id, envelope, opts) do
+        {:ok, updated}
       end
-    else
-      false -> {:error, :workspace_mismatch}
-      err -> err
-    end
+    end)
   end
 
   @doc "Decrypts the stored auth profile into an opaque `%Secret{}`."
@@ -107,24 +93,13 @@ defmodule FactoryHarnessUi.Qa.AuthProfile do
   @spec delete_storage_state(Workspace.t(), Site.t(), keyword()) ::
           {:ok, Site.t()} | {:error, term()}
   def delete_storage_state(%Workspace{} = ws, %Site{} = site, opts \\ []) do
-    with {:ok, current_ws} <- writable_workspace(ws),
-         true <- site.workspace_id == current_ws.id do
-      _ = remove_file_only(site.id, opts)
-
-      case site
-           |> Site.changeset(%{auth_profile_status: "none", auth_checked_at: nil})
-           |> Repo.update() do
-        {:ok, updated} ->
-          Workspaces.broadcast(current_ws.id, {:qa_updated, current_ws.id})
-          {:ok, updated}
-
-        err ->
-          err
+    Write.transact(ws.id, fn ->
+      with {:ok, current} <- Write.current(ws.id, site),
+           {:ok, updated} <- update_status(current, "none"),
+           :ok <- remove_file_only(current.id, opts) do
+        {:ok, updated}
       end
-    else
-      false -> {:error, :workspace_mismatch}
-      err -> err
-    end
+    end)
   end
 
   @doc false
@@ -198,12 +173,12 @@ defmodule FactoryHarnessUi.Qa.AuthProfile do
   @spec check_sign_in(Workspace.t(), Site.t(), keyword()) ::
           {:ok, %{site: Site.t(), status: String.t(), detail: String.t()}} | {:error, term()}
   def check_sign_in(%Workspace{} = ws, %Site{} = site, opts \\ []) do
-    with {:ok, current_ws} <- writable_workspace(ws),
-         true <- site.workspace_id == current_ws.id do
+    with :ok <- Write.writable(ws.id),
+         {:ok, site} <- Write.current(ws.id, site) do
       url = site.base_url <> (site.health_path || "/")
 
       {status, detail} =
-        case load_storage_state(current_ws, site, opts) do
+        case load_storage_state(ws, site, opts) do
           {:error, :not_found} ->
             {"none", "No saved auth session for this site."}
 
@@ -232,19 +207,26 @@ defmodule FactoryHarnessUi.Qa.AuthProfile do
             end
         end
 
-      now = DateTime.utc_now() |> DateTime.truncate(:second)
-
-      with {:ok, updated} <-
-             site
-             |> Site.changeset(%{auth_profile_status: status, auth_checked_at: now})
-             |> Repo.update() do
-        Workspaces.broadcast(current_ws.id, {:qa_updated, current_ws.id})
-        {:ok, %{site: updated, status: status, detail: detail}}
-      end
-    else
-      false -> {:error, :workspace_mismatch}
-      err -> err
+      # Do not keep a database transaction open during the probe.
+      Write.transact(ws.id, fn ->
+        with {:ok, current} <- Write.current(ws.id, site),
+             true <- current == site,
+             {:ok, updated} <- update_status(current, status) do
+          {:ok, %{site: updated, status: status, detail: detail}}
+        else
+          false -> {:error, :site_changed}
+          err -> err
+        end
+      end)
     end
+  end
+
+  defp update_status(site, status) do
+    checked_at = if status != "none", do: DateTime.utc_now() |> DateTime.truncate(:second)
+
+    site
+    |> Site.changeset(%{auth_profile_status: status, auth_checked_at: checked_at})
+    |> Repo.update()
   end
 
   # --- Private Helpers ----------------------------------------------------
@@ -255,16 +237,6 @@ defmodule FactoryHarnessUi.Qa.AuthProfile do
       workspace_id: to_string(workspace_id),
       site_id: to_string(site_id)
     }
-  end
-
-  defp writable_workspace(%Workspace{id: id}) do
-    case Workspaces.get_workspace(id) do
-      nil ->
-        {:error, :workspace_not_found}
-
-      %Workspace{} = fresh ->
-        if DocBridge.writable?(fresh), do: {:ok, fresh}, else: {:error, :read_only}
-    end
   end
 
   defp workspace_id_of(%Workspace{id: id}), do: id

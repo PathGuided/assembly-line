@@ -9,9 +9,8 @@ defmodule FactoryHarnessUi.Qa do
 
   import Ecto.Query
 
-  alias FactoryHarnessUi.{Repo, Workspaces}
-  alias FactoryHarnessUi.Qa.{AuthProfile, Run, ScenarioResult, Site, Suite, Triage}
-  alias FactoryHarnessUi.Sync.DocBridge
+  alias FactoryHarnessUi.Repo
+  alias FactoryHarnessUi.Qa.{AuthProfile, Run, ScenarioResult, Site, Suite, Triage, Write}
   alias FactoryHarnessUi.Workspaces.Workspace
 
   # --- Pure Triage & Auth Delegations -------------------------------------
@@ -75,41 +74,33 @@ defmodule FactoryHarnessUi.Qa do
 
   @spec create_site(Workspace.t(), map()) :: {:ok, Site.t()} | {:error, term()}
   def create_site(%Workspace{} = ws, attrs) when is_map(attrs) do
-    with {:ok, current} <- writable_workspace(ws) do
+    Write.transact(ws.id, fn ->
       %Site{}
-      |> Site.changeset(put_workspace_id(attrs, current.id))
+      |> Site.changeset(put_workspace_id(attrs, ws.id))
       |> Repo.insert()
-      |> broadcast_if_ok(current.id)
-    end
+    end)
   end
 
   @spec update_site(Workspace.t(), Site.t(), map()) :: {:ok, Site.t()} | {:error, term()}
   def update_site(%Workspace{} = ws, %Site{} = site, attrs) when is_map(attrs) do
-    with {:ok, current} <- writable_workspace(ws),
-         true <- site.workspace_id == current.id do
-      site
-      |> Site.changeset(Map.drop(attrs, [:workspace_id, "workspace_id"]))
-      |> Repo.update()
-      |> broadcast_if_ok(current.id)
-    else
-      false -> {:error, :workspace_mismatch}
-      err -> err
-    end
+    Write.transact(ws.id, fn ->
+      with {:ok, current} <- Write.current(ws.id, site) do
+        current
+        |> Site.changeset(Map.drop(attrs, [:workspace_id, "workspace_id"]))
+        |> Repo.update()
+      end
+    end)
   end
 
   @spec delete_site(Workspace.t(), Site.t(), keyword()) :: {:ok, Site.t()} | {:error, term()}
   def delete_site(%Workspace{} = ws, %Site{} = site, opts \\ []) do
-    with {:ok, current} <- writable_workspace(ws),
-         true <- site.workspace_id == current.id do
-      _ = AuthProfile.remove_file_only(site.id, opts)
-
-      site
-      |> Repo.delete()
-      |> broadcast_if_ok(current.id)
-    else
-      false -> {:error, :workspace_mismatch}
-      err -> err
-    end
+    Write.transact(ws.id, fn ->
+      with {:ok, current} <- Write.current(ws.id, site),
+           {:ok, deleted} <- Repo.delete(current),
+           :ok <- AuthProfile.remove_file_only(deleted.id, opts) do
+        {:ok, deleted}
+      end
+    end)
   end
 
   # --- Suites -------------------------------------------------------------
@@ -168,45 +159,28 @@ defmodule FactoryHarnessUi.Qa do
 
   @spec create_suite(Workspace.t(), map()) :: {:ok, Suite.t()} | {:error, term()}
   def create_suite(%Workspace{} = ws, attrs) when is_map(attrs) do
-    with {:ok, current} <- writable_workspace(ws),
-         site_id <- attrs[:site_id] || attrs["site_id"],
-         %Site{} <- get_site(current.id, parse_int(site_id)) do
-      %Suite{}
-      |> Suite.changeset(put_workspace_id(attrs, current.id))
-      |> Repo.insert()
-      |> broadcast_if_ok(current.id)
-    else
-      nil -> {:error, :site_not_found}
-      err -> err
-    end
+    Write.transact(ws.id, fn ->
+      changeset = Suite.changeset(%Suite{}, put_workspace_id(attrs, ws.id))
+      with :ok <- validate_site(ws.id, changeset), do: Repo.insert(changeset)
+    end)
   end
 
   @spec update_suite(Workspace.t(), Suite.t(), map()) :: {:ok, Suite.t()} | {:error, term()}
   def update_suite(%Workspace{} = ws, %Suite{} = suite, attrs) when is_map(attrs) do
-    with {:ok, current} <- writable_workspace(ws),
-         true <- suite.workspace_id == current.id,
-         :ok <- validate_optional_site_ownership(current.id, attrs) do
-      suite
-      |> Suite.changeset(Map.drop(attrs, [:workspace_id, "workspace_id"]))
-      |> Repo.update()
-      |> broadcast_if_ok(current.id)
-    else
-      false -> {:error, :workspace_mismatch}
-      err -> err
-    end
+    Write.transact(ws.id, fn ->
+      with {:ok, current} <- Write.current(ws.id, suite),
+           changeset = Suite.changeset(current, Map.drop(attrs, [:workspace_id, "workspace_id"])),
+           :ok <- validate_site(ws.id, changeset) do
+        Repo.update(changeset)
+      end
+    end)
   end
 
   @spec delete_suite(Workspace.t(), Suite.t()) :: {:ok, Suite.t()} | {:error, term()}
   def delete_suite(%Workspace{} = ws, %Suite{} = suite) do
-    with {:ok, current} <- writable_workspace(ws),
-         true <- suite.workspace_id == current.id do
-      suite
-      |> Repo.delete()
-      |> broadcast_if_ok(current.id)
-    else
-      false -> {:error, :workspace_mismatch}
-      err -> err
-    end
+    Write.transact(ws.id, fn ->
+      with {:ok, current} <- Write.current(ws.id, suite), do: Repo.delete(current)
+    end)
   end
 
   # --- Runs & Scenario Results --------------------------------------------
@@ -276,44 +250,50 @@ defmodule FactoryHarnessUi.Qa do
 
   @spec create_run(Workspace.t(), Suite.t(), map()) :: {:ok, Run.t()} | {:error, term()}
   def create_run(%Workspace{} = ws, %Suite{} = suite, attrs \\ %{}) when is_map(attrs) do
-    with {:ok, current} <- writable_workspace(ws),
-         true <- suite.workspace_id == current.id do
-      merged =
-        attrs
-        |> Map.new(fn {k, v} -> {to_string(k), v} end)
-        |> Map.put("workspace_id", current.id)
-        |> Map.put("suite_id", suite.id)
-        |> Map.put("site_id", suite.site_id)
+    Write.transact(ws.id, fn ->
+      with {:ok, current} <- Write.current(ws.id, suite) do
+        attrs =
+          attrs
+          |> put_workspace_id(ws.id)
+          |> Map.put("suite_id", current.id)
+          |> Map.put("site_id", current.site_id)
 
-      %Run{}
-      |> Run.changeset(merged)
-      |> Repo.insert()
-      |> broadcast_if_ok(current.id)
-    else
-      false -> {:error, :workspace_mismatch}
-      err -> err
-    end
+        %Run{} |> Run.changeset(attrs) |> validate_links(ws.id) |> Repo.insert()
+      end
+    end)
   end
 
   @spec update_run(Run.t(), map()) :: {:ok, Run.t()} | {:error, term()}
   def update_run(%Run{} = run, attrs) when is_map(attrs) do
-    run
-    |> Run.changeset(Map.drop(attrs, [:workspace_id, "workspace_id", :suite_id, "suite_id"]))
-    |> Repo.update()
-    |> broadcast_if_ok(run.workspace_id)
+    Write.transact(run.workspace_id, fn ->
+      with {:ok, current} <- Write.current(run.workspace_id, run) do
+        attrs =
+          Map.drop(attrs, [
+            :workspace_id,
+            "workspace_id",
+            :suite_id,
+            "suite_id",
+            :site_id,
+            "site_id"
+          ])
+
+        current |> Run.changeset(attrs) |> validate_links(current.workspace_id) |> Repo.update()
+      end
+    end)
   end
 
   @spec record_scenario_result(Run.t(), map()) :: {:ok, ScenarioResult.t()} | {:error, term()}
   def record_scenario_result(%Run{} = run, attrs) when is_map(attrs) do
-    merged =
-      attrs
-      |> Map.new(fn {k, v} -> {to_string(k), v} end)
-      |> Map.put("qa_run_id", run.id)
+    Write.transact(run.workspace_id, fn ->
+      with {:ok, current} <- Write.current(run.workspace_id, run) do
+        merged =
+          attrs
+          |> Map.new(fn {k, v} -> {to_string(k), v} end)
+          |> Map.put("qa_run_id", current.id)
 
-    %ScenarioResult{}
-    |> ScenarioResult.changeset(merged)
-    |> Repo.insert()
-    |> broadcast_if_ok(run.workspace_id)
+        %ScenarioResult{} |> ScenarioResult.changeset(merged) |> Repo.insert()
+      end
+    end)
   end
 
   @spec recent_results_for_surface(Workspace.t() | pos_integer(), String.t(), keyword()) :: [
@@ -349,24 +329,29 @@ defmodule FactoryHarnessUi.Qa do
     Enum.uniq((top || []) ++ from_scenarios)
   end
 
-  defp writable_workspace(%Workspace{id: id}) do
-    case Workspaces.get_workspace(id) do
-      nil ->
-        {:error, :workspace_not_found}
-
-      %Workspace{} = fresh ->
-        if DocBridge.writable?(fresh), do: {:ok, fresh}, else: {:error, :read_only}
-    end
+  defp validate_site(workspace_id, changeset) do
+    if get_site(workspace_id, Ecto.Changeset.get_field(changeset, :site_id)),
+      do: :ok,
+      else: {:error, :site_not_found}
   end
 
-  defp validate_optional_site_ownership(workspace_id, attrs) do
-    case attrs[:site_id] || attrs["site_id"] do
-      nil ->
-        :ok
+  defp validate_links(changeset, workspace_id) do
+    changeset
+    |> Ecto.Changeset.validate_change(:verification_id, fn field, id ->
+      query =
+        from v in FactoryHarnessUi.Threads.Verification,
+          join: t in assoc(v, :thread),
+          where: v.id == ^id and t.workspace_id == ^workspace_id
 
-      raw_id ->
-        if get_site(workspace_id, parse_int(raw_id)), do: :ok, else: {:error, :site_not_found}
-    end
+      if Repo.exists?(query), do: [], else: [{field, "not found in this workspace"}]
+    end)
+    |> Ecto.Changeset.validate_change(:frozen_run_id, fn field, id ->
+      query =
+        from r in FactoryHarnessUi.FrozenData.Run,
+          where: r.id == ^id and r.workspace_id == ^workspace_id
+
+      if Repo.exists?(query), do: [], else: [{field, "not found in this workspace"}]
+    end)
   end
 
   defp put_workspace_id(attrs, workspace_id) do
@@ -375,24 +360,6 @@ defmodule FactoryHarnessUi.Qa do
     |> Map.put("workspace_id", workspace_id)
   end
 
-  defp parse_int(id) when is_integer(id), do: id
-
-  defp parse_int(id) when is_binary(id) do
-    case Integer.parse(id) do
-      {n, ""} -> n
-      _ -> nil
-    end
-  end
-
-  defp parse_int(_), do: nil
-
   defp workspace_id(%Workspace{id: id}), do: id
   defp workspace_id(id) when is_integer(id) and id > 0, do: id
-
-  defp broadcast_if_ok({:ok, record}, workspace_id) do
-    Workspaces.broadcast(workspace_id, {:qa_updated, workspace_id})
-    {:ok, record}
-  end
-
-  defp broadcast_if_ok(other, _workspace_id), do: other
 end
