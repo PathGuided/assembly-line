@@ -70,6 +70,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceBrowser do
       error: nil,
       note: nil,
       excerpt: nil,
+      start_work_menu: false,
       version: System.unique_integer([:positive])
     )
   end
@@ -205,7 +206,21 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceBrowser do
 
   defp restore(socket, %{path: path} = target) do
     socket = if socket.assigns.mode == :files, do: reveal(socket, path), else: socket
-    open(socket, path, target)
+    socket = open(socket, path, target)
+
+    if target[:edit] == true and socket.assigns.mode == :files and
+         is_nil(socket.assigns.error) and is_nil(socket.assigns.note) and
+         match?(%{kind: :text}, socket.assigns.file) do
+      assign(socket,
+        editing: true,
+        draft: socket.assigns.file.content,
+        start_work_menu: false,
+        note: nil,
+        error: nil
+      )
+    else
+      socket
+    end
   end
 
   defp restore(socket, %{change: change}) do
@@ -336,7 +351,21 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceBrowser do
     do: {:noreply, open(clear(socket), path, %{})}
 
   def handle_event("edit", _, %{assigns: %{file: %{kind: :text} = file, mode: :files}} = socket),
-    do: {:noreply, assign(socket, editing: true, draft: file.content, note: nil, error: nil)}
+    do:
+      {:noreply,
+       assign(socket,
+         editing: true,
+         draft: file.content,
+         start_work_menu: false,
+         note: nil,
+         error: nil
+       )}
+
+  def handle_event("toggle_start_work_menu", _, socket),
+    do: {:noreply, update(socket, :start_work_menu, &(!&1))}
+
+  def handle_event("close_start_work_menu", _, socket),
+    do: {:noreply, assign(socket, :start_work_menu, false)}
 
   def handle_event("diff", %{"group" => group, "path" => path}, socket) do
     case Enum.find(socket.assigns.changes, &(&1.path == path and to_string(&1.group) == group)) do

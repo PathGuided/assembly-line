@@ -38,6 +38,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
   alias FactoryHarnessUi.LocalSearch.{IndexManager, Settings}
   alias FactoryHarnessUi.Runtime.{ConversationRunner, DecisionRouter, SandboxPolicy}
+  alias FactoryHarnessUi.Workspaces.Workspace
   alias FactoryHarnessUi.Sync.{Attachments, Connection, DocBridge, Events, Link, RunMirror}
   alias FactoryHarnessUi.Threads.{Compaction, Message, Proposal, Thread}
 
@@ -45,6 +46,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     Components,
     DesignStudio,
     EpicComponents,
+    FileWork,
     Helpers,
     ModelComponents,
     RunThreadComponents,
@@ -208,6 +210,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:search_settings, false)
       |> assign(:search_query, "")
       |> assign(:search_results, [])
+      |> assign(:search_selected_index, 0)
+      |> assign(:search_action_menu_open, false)
+      |> assign(:start_work_modal, nil)
       |> assign(:search_mode, :keyword)
       |> assign(:search_loading, false)
       |> assign(:search_loading_visible, false)
@@ -936,6 +941,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 workspace={@active_workspace}
                 query={@search_query}
                 results={@search_results}
+                selected_index={@search_selected_index}
+                action_menu_open={@search_action_menu_open}
                 mode={@search_mode}
                 loading={@search_loading}
                 loading_visible={@search_loading_visible}
@@ -1524,6 +1531,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           :if={@pending_discard}
           filename={@sidebar_file}
         />
+
+        <SearchComponents.start_work_from_file_modal
+          :if={@start_work_modal != nil and @active_workspace != nil}
+          modal={@start_work_modal}
+          workspace={@active_workspace}
+        />
       </div>
     <% end %>
     """
@@ -1700,9 +1713,113 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply, assign(socket, :search_status, Search.status())}
   end
 
-  def handle_event("open_search_result", %{"index" => index_param}, socket) do
+  def handle_event("select_search_result", %{"index" => index_param}, socket) do
+    case parse_int(index_param) do
+      index when is_integer(index) and index >= 0 ->
+        {:noreply, assign(socket, search_selected_index: index, search_action_menu_open: false)}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("toggle_search_action_menu", _params, socket) do
+    {:noreply, assign(socket, :search_action_menu_open, not socket.assigns.search_action_menu_open)}
+  end
+
+  def handle_event("open_start_work_from_file", %{"type" => type} = params, socket)
+      when type in ~w(spec research design) do
+    ws = socket.assigns.active_workspace
+
+    modal =
+      case {ws, socket.assigns.view_mode, params} do
+        {%Workspace{}, :search, %{"index" => raw}} ->
+          index = parse_int(raw)
+
+          if index == socket.assigns.search_selected_index do
+            FileWork.from_result(ws, Enum.at(socket.assigns.search_results, index), type)
+          end
+
+        {%Workspace{}, mode, %{"checkout_id" => id, "path" => path, "lines" => lines}}
+        when mode in [:files, :architecture, :changes] and is_binary(path) and is_binary(lines) ->
+          FileWork.open(ws, id, path, lines, type, params["hash"])
+
+        _ ->
+          nil
+      end
+
+    socket = assign(socket, start_work_modal: modal, search_action_menu_open: false)
+
+    if modal do
+      {:noreply, socket}
+    else
+      {:noreply,
+       put_flash(
+         socket,
+         :error,
+         "Open the current workspace copy of this file before starting work."
+       )}
+    end
+  end
+
+  def handle_event("change_file_work", %{"work" => params}, socket),
+    do: {:noreply, update(socket, :start_work_modal, &FileWork.change(&1, params))}
+
+  def handle_event("set_start_work_type", %{"type" => type}, socket)
+      when type in ~w(spec research design),
+      do: {:noreply, update(socket, :start_work_modal, &FileWork.switch_type(&1, type))}
+
+  def handle_event("close_start_work_modal", _params, socket),
+    do: {:noreply, assign(socket, :start_work_modal, nil)}
+
+  def handle_event("create_work_from_file", %{"work" => params}, socket) do
+    modal = FileWork.change(socket.assigns.start_work_modal, params)
+
+    ws =
+      socket.assigns.active_workspace &&
+        Workspaces.get_workspace(socket.assigns.active_workspace.id)
+
+    cond do
+      is_nil(modal) or is_nil(ws) or modal.workspace_id != ws.id ->
+        {:noreply, assign(socket, :start_work_modal, nil)}
+
+      String.trim(modal.title) == "" ->
+        {:noreply, assign(socket, :start_work_modal, %{modal | error: "Title is required."})}
+
+      not FileWork.current?(ws, modal) ->
+        {:noreply,
+         assign(socket, :start_work_modal, %{
+           modal
+           | error: "This source is no longer available. Reopen the file to start work."
+         })}
+
+      true ->
+        params = %{"thread_type" => modal.type, "repo_path" => modal.repo_path}
+        attrs = new_thread_attrs(ws, String.trim(modal.title), params, ws.default_planner)
+
+        creating =
+          assign(socket,
+            start_work_modal: nil,
+            customizing_proposal: nil,
+            pending_new_thread_epic_id: nil
+          )
+
+        {:noreply, result} =
+          create_thread_from_attrs(creating, ws, attrs, String.trim(modal.prompt), :full, params)
+
+        case result.assigns.new_thread_error do
+          nil -> {:noreply, result}
+          error -> {:noreply, assign(socket, :start_work_modal, %{modal | error: error})}
+        end
+    end
+  end
+
+  def handle_event(event, %{"index" => index_param}, socket)
+      when event in ["open_search_result", "edit_search_result"] do
     index = parse_int(index_param)
-    result = if is_integer(index), do: Enum.at(socket.assigns.search_results, index)
+
+    result =
+      if is_integer(index) and index >= 0, do: Enum.at(socket.assigns.search_results, index)
 
     cond do
       is_nil(result) ->
@@ -1710,10 +1827,20 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
       result.source in [:repository, :filename, :guide] ->
         case FactoryHarnessUi.FileSearch.destination(socket.assigns.active_workspace, result) do
-          {:spec, target} -> open_thread_result(socket, target)
-          {mode, target} -> {:noreply, show_workspace_view(socket, mode, target)}
-          :excerpt -> {:noreply, assign(socket, :search_preview, result)}
-          :expired -> handle_event("open_search", %{}, socket)
+          {:files, target} when event == "edit_search_result" ->
+            {:noreply, show_workspace_view(socket, :files, Map.put(target, :edit, true))}
+
+          {:spec, target} ->
+            open_thread_result(socket, target)
+
+          {mode, target} ->
+            {:noreply, show_workspace_view(socket, mode, target)}
+
+          :excerpt ->
+            {:noreply, assign(socket, :search_preview, result)}
+
+          :expired ->
+            handle_event("open_search", %{}, socket)
         end
 
       true ->
@@ -6612,7 +6739,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     socket = invalidate_search_submission(socket)
 
     if Keyword.get(opts, :clear_results, true) do
-      assign(socket, search_results: [], search_preview: nil, repository_notice: nil)
+      assign(socket,
+        search_results: [],
+        search_selected_index: 0,
+        search_action_menu_open: false,
+        search_preview: nil,
+        repository_notice: nil
+      )
     else
       socket
     end
@@ -6641,6 +6774,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
   defp reset_search_for_workspace_change(socket) do
     socket
+    |> assign(:start_work_modal, nil)
     |> cancel_search_timer()
     |> discard_search_work(clear_results: true)
     |> assign(:search_query, "")
@@ -8630,7 +8764,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             socket
             |> assign(:repository_notice, response[:notice])
             |> assign(:search_mode, mode)
-            |> assign(:search_results, results)
+            |> assign(:search_results, SearchComponents.display_order(results))
+            |> assign(:search_selected_index, 0)
+            |> assign(:search_action_menu_open, false)
             |> assign(:search_loading, false)
             |> assign(:search_loading_visible, false)
             |> assign(:search_error, nil)
