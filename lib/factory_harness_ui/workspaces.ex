@@ -3,6 +3,7 @@ defmodule FactoryHarnessUi.Workspaces do
   Context for managing workspaces, tracked local repositories, and sticky model defaults.
   """
 
+  require Logger
   import Ecto.Query, warn: false
 
   alias FactoryHarnessUi.{ModelCatalog, Models, PlannerSelection, Reasoning}
@@ -65,7 +66,8 @@ defmodule FactoryHarnessUi.Workspaces do
   def effective_utility_reasoning(_), do: nil
 
   @spec effective_conversation_model(Workspace.t() | nil) :: String.t()
-  def effective_conversation_model(%Workspace{default_conversation: model}) when is_binary(model) do
+  def effective_conversation_model(%Workspace{default_conversation: model})
+      when is_binary(model) do
     trimmed = String.trim(model)
     if trimmed == "", do: Models.default_conversation_model(), else: trimmed
   end
@@ -165,7 +167,14 @@ defmodule FactoryHarnessUi.Workspaces do
     conversation =
       optional_role_update(
         attrs,
-        [:default_conversation, "default_conversation", :conversation, "conversation", :conversation_model, "conversation_model"],
+        [
+          :default_conversation,
+          "default_conversation",
+          :conversation,
+          "conversation",
+          :conversation_model,
+          "conversation_model"
+        ],
         workspace.default_conversation
       )
 
@@ -254,7 +263,16 @@ defmodule FactoryHarnessUi.Workspaces do
   refuses an unsupported Builder or Reviewer.
   """
   def set_role_default(%Workspace{} = workspace, role, attrs)
-      when role in [:conversation, :planner, :builder, :reviewer, :utility, :decision, :vision, :judgement] and
+      when role in [
+             :conversation,
+             :planner,
+             :builder,
+             :reviewer,
+             :utility,
+             :decision,
+             :vision,
+             :judgement
+           ] and
              is_map(attrs) do
     set_role_defaults(workspace, %{role => attrs})
   end
@@ -273,7 +291,8 @@ defmodule FactoryHarnessUi.Workspaces do
 
     with {:ok, fields} <- result,
          false <- Map.take(workspace, Map.keys(fields)) == fields,
-         {:ok, updated} <- workspace |> Workspace.model_defaults_changeset(fields) |> Repo.update() do
+         {:ok, updated} <-
+           workspace |> Workspace.model_defaults_changeset(fields) |> Repo.update() do
       broadcast(updated.id, {:workspace_updated, updated.id})
       {:ok, updated}
     else
@@ -416,12 +435,43 @@ defmodule FactoryHarnessUi.Workspaces do
 
   def delete_workspace(%Workspace{} = workspace) do
     # A cascade would discard the only handles for cleaning up live databases.
-    Repo.transact(fn ->
-      case FactoryHarnessUi.FrozenData.list_active_runs(workspace) do
-        [] -> Repo.delete(workspace)
-        _ -> {:error, :active_frozen_runs}
-      end
-    end)
+    result =
+      Repo.transact(
+        fn ->
+          case FactoryHarnessUi.FrozenData.list_active_runs(workspace) do
+            [] ->
+              ids =
+                Repo.all(
+                  from s in FactoryHarnessUi.Qa.Site,
+                    where: s.workspace_id == ^workspace.id,
+                    select: s.id
+                )
+
+              with {:ok, deleted} <- Repo.delete(workspace), do: {:ok, {deleted, ids}}
+
+            _ ->
+              {:error, :active_frozen_runs}
+          end
+        end,
+        mode: :immediate
+      )
+
+    with {:ok, {deleted, site_ids}} <- result do
+      # Clean up only after the cascade commits so a rejected deletion keeps every profile.
+      Enum.each(site_ids, fn id ->
+        case FactoryHarnessUi.Qa.AuthProfile.remove_file_only(id) do
+          :ok ->
+            :ok
+
+          {:error, reason} ->
+            Logger.warning(
+              "QA profile cleanup failed for deleted site #{id} (#{inspect(reason)})"
+            )
+        end
+      end)
+
+      {:ok, deleted}
+    end
   end
 
   def change_workspace(%Workspace{} = workspace, attrs \\ %{}) do
