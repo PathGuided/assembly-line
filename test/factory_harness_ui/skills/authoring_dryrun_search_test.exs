@@ -319,6 +319,8 @@ defmodule FactoryHarnessUi.Skills.AuthoringDryRunSearchTest do
     refute has_element?(view, "#skill-dirty-badge")
 
     # Introduce invalid frontmatter -> Fix with AI generates valid repair candidate
+    view |> element("#skill-tab-edit") |> render_click()
+
     view
     |> form("#skill-editor-form", %{"content" => "---\nname: bad\ndescription: oops\n---\n"})
     |> render_change()

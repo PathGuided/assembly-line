@@ -380,12 +380,23 @@ defmodule FactoryHarnessUi.Skills.Store do
           {:ok, map()} | {:error, term()}
   def fork_builtin(%Workspace{} = ws, builtin_slug, target_slug \\ nil)
       when is_binary(builtin_slug) do
-    slug = target_slug || builtin_slug
+    fork_skill(ws, :builtin, builtin_slug, target_slug)
+  end
+
+  @doc """
+  Forks any skill (`:builtin`, `{:repo, name}`, or `:workspace`) into `:workspace`
+  scope under `target_slug`, preserving frontmatter metadata and supporting bundle files.
+  """
+  @spec fork_skill(Workspace.t(), scope(), String.t(), String.t() | nil) ::
+          {:ok, map()} | {:error, term()}
+  def fork_skill(%Workspace{} = ws, source_scope, source_slug, target_slug \\ nil)
+      when is_binary(source_slug) do
+    slug = target_slug || source_slug
 
     with :ok <- ensure_writable(ws),
-         true <- Frontmatter.valid_slug?(builtin_slug) and Frontmatter.valid_slug?(slug),
-         {:ok, src} <- detail(ws, :builtin, builtin_slug),
-         normalized_content = normalize_forked_skill(src.content, slug),
+         true <- Frontmatter.valid_slug?(source_slug) and Frontmatter.valid_slug?(slug),
+         {:ok, src} <- detail(ws, source_scope, source_slug),
+         normalized_content = normalize_forked_skill(src.content, src.document, slug),
          {:ok, created} <- create(ws, :workspace, slug, normalized_content) do
       bundle_dir = Path.dirname(created.source_path)
 
@@ -572,7 +583,7 @@ defmodule FactoryHarnessUi.Skills.Store do
     end)
   end
 
-  defp normalize_forked_skill(content, slug) do
+  defp normalize_forked_skill(content, src_doc, slug) do
     clean = content |> String.replace("\r\n", "\n") |> String.replace("\r", "\n")
 
     case Frontmatter.validate_document(slug, clean) do
@@ -580,8 +591,29 @@ defmodule FactoryHarnessUi.Skills.Store do
         clean
 
       _ ->
-        {desc, body} = extract_loose_frontmatter(clean, slug)
-        Frontmatter.starter_template(slug, desc, body: body)
+        case src_doc do
+          %{description: desc, body: body} = doc ->
+            base =
+              Frontmatter.starter_template(slug, desc,
+                argument_hint: doc.argument_hint,
+                body: body
+              )
+
+            case doc.declared_secrets do
+              [] ->
+                base
+
+              secrets ->
+                case Frontmatter.upsert_declared_secrets(slug, base, secrets) do
+                  {:ok, with_secrets} -> with_secrets
+                  _ -> base
+                end
+            end
+
+          _ ->
+            {desc, body} = extract_loose_frontmatter(clean, slug)
+            Frontmatter.starter_template(slug, desc, body: body)
+        end
     end
   end
 
