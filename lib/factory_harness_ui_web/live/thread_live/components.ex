@@ -4114,6 +4114,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :verifications_by_run_id, :map, default: %{}
   attr :latest_verification_id, :integer, default: nil
   attr :verification_active?, :boolean, default: false
+  attr :verification_selected_gate_id, :string, default: nil
+  attr :verification_evidence_filter, :string, default: "all"
   attr :shared_reactions, :list, default: []
   attr :linked?, :boolean, default: false
   attr :shared_user_id, :string, default: nil
@@ -4327,6 +4329,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                   run_active?={@run_active?}
                   planner_active?={@planner_active?}
                   verification_active?={@verification_active?}
+                  selected_gate_id={@verification_selected_gate_id}
+                  evidence_filter={@verification_evidence_filter}
                   primary_cta={@primary_cta}
                   pr_form_open={@verification_pr_form_open}
                   pr_form={@pr_form}
@@ -5828,6 +5832,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :design_brief_open?, :boolean, default: false
   attr :sidebar_verification, :map, default: nil
   attr :verification_drawer_tab, :atom, default: :structured
+  attr :verification_selected_gate_id, :string, default: nil
+  attr :verification_visual_capture_id, :string, default: nil
+  attr :verification_coverage_file, :string, default: nil
   attr :verification_plan_json, :string, default: ""
   attr :verification_plan_saved_json, :string, default: ""
   attr :verification_plan_error, :string, default: nil
@@ -5919,6 +5926,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             :if={@sidebar_verification}
             verification={@sidebar_verification}
             tab={@verification_drawer_tab}
+            selected_gate_id={@verification_selected_gate_id}
+            visual_capture_id={@verification_visual_capture_id}
+            coverage_file={@verification_coverage_file}
             plan_json_text={@verification_plan_json}
             plan_saved_json_text={@verification_plan_saved_json}
             plan_error={@verification_plan_error}

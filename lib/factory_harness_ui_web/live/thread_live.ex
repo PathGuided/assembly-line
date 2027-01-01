@@ -16,6 +16,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     Credentials,
     DesignArtifacts,
     Epics,
+    EvidenceArtifacts,
     LocalEnv,
     ModelCatalog,
     ModelFreshness,
@@ -127,6 +128,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:verification_active?, false)
       |> assign(:sidebar_verification_id, nil)
       |> assign(:verification_drawer_tab, :structured)
+      |> assign(:verification_selected_gate_id, nil)
+      |> assign(:verification_evidence_filter, "all")
+      |> assign(:verification_visual_capture_id, nil)
+      |> assign(:verification_coverage_file, nil)
       |> assign(:verification_plan_json, "")
       |> assign(:verification_plan_saved_json, "")
       |> assign(:verification_plan_error, nil)
@@ -1288,6 +1293,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                               attachments={Map.get(@message_attachments, msg.id, [])}
                               latest_verification_id={@latest_verification && @latest_verification.id}
                               verification_active?={@verification_active?}
+                              verification_selected_gate_id={
+                                if @sidebar_mode == :verification_plan and
+                                     @verification_drawer_tab == :evidence,
+                                   do: @verification_selected_gate_id,
+                                   else: nil
+                              }
+                              verification_evidence_filter={@verification_evidence_filter}
                               now={@now}
                             />
                           <% {:run, run} -> %>
@@ -1543,6 +1555,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           design_brief_open?={@design_brief_open?}
           sidebar_verification={@sidebar_verification}
           verification_drawer_tab={@verification_drawer_tab}
+          verification_selected_gate_id={@verification_selected_gate_id}
+          verification_visual_capture_id={@verification_visual_capture_id}
+          verification_coverage_file={@verification_coverage_file}
           verification_plan_json={@verification_plan_json}
           verification_plan_saved_json={@verification_plan_saved_json}
           verification_plan_error={@verification_plan_error}
@@ -5334,33 +5349,84 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     end
   end
 
+  def handle_event("inspect_verification_gate", params, socket) do
+    handle_event("open_verification_plan", Map.put(params, "tab", "evidence"), socket)
+  end
+
   def handle_event("open_verification_plan", params, socket) do
-    verification = lookup_verification_from_params(socket, params)
+    id = parse_int(params["verification_id"])
 
-    if is_nil(verification) do
-      {:noreply, put_flash(socket, :error, "Verification plan not found.")}
+    case Map.get(socket.assigns.verifications_by_id, id) do
+      nil ->
+        {:noreply, put_flash(socket, :error, "Verification plan not found.")}
+
+      verification ->
+        socket =
+          if socket.assigns.sidebar_verification_id == id do
+            socket
+          else
+            json_text =
+              case call_runtime(:read_verification_plan, [verification]) do
+                {:ok, text} when is_binary(text) -> text
+                _ -> encode_plan_fallback(verification.plan_json)
+              end
+
+            assign(socket,
+              sidebar_verification_id: id,
+              verification_plan_json: json_text,
+              verification_plan_saved_json: json_text,
+              verification_plan_error: nil
+            )
+          end
+
+        {:noreply,
+         socket
+         |> reset_model_control()
+         |> clear_run_param()
+         |> assign(:sidebar_mode, :verification_plan)
+         |> assign(:verification_drawer_tab, parse_verification_drawer_tab(params["tab"], :structured))
+         |> assign(:verification_selected_gate_id, params["gate_id"] || first_gate_id(verification))
+         |> assign(:verification_visual_capture_id, nil)
+         |> assign(:verification_coverage_file, nil)}
+    end
+  end
+
+  def handle_event("select_verification_evidence_filter", %{"filter" => filter}, socket) do
+    allowed = ~w(all visual coverage security performance migration generic)
+    next = if filter in allowed, do: filter, else: "all"
+    {:noreply, assign(socket, :verification_evidence_filter, next)}
+  end
+
+  def handle_event("select_verification_visual_capture", %{"capture_id" => id}, socket) do
+    {:noreply, assign(socket, :verification_visual_capture_id, id)}
+  end
+
+  def handle_event("select_verification_coverage_file", %{"path" => path}, socket) do
+    {:noreply, assign(socket, :verification_coverage_file, path)}
+  end
+
+  def handle_event("record_verification_review", params, socket) do
+    id = parse_int(params["verification_id"])
+    gate_id = socket.assigns.verification_selected_gate_id
+
+    with true <- socket.assigns.sidebar_mode == :verification_plan,
+         true <- id == socket.assigns.sidebar_verification_id,
+         %{} = verification <- Map.get(socket.assigns.verifications_by_id, id),
+         {:ok, updated} <-
+           EvidenceArtifacts.record_review_action(
+             verification,
+             gate_id,
+             params["action"],
+             params["target"]
+           ) do
+      {:noreply, load_thread_details(socket, updated.thread_id)}
     else
-      json_text =
-        case call_runtime(:read_verification_plan, [verification]) do
-          {:ok, text} when is_binary(text) -> text
-          _ -> encode_plan_fallback(verification.plan_json)
-        end
-
-      {:noreply,
-       socket
-       |> reset_model_control()
-       |> clear_run_param()
-       |> assign(:sidebar_mode, :verification_plan)
-       |> assign(:sidebar_verification_id, verification.id)
-       |> assign(:verification_drawer_tab, :structured)
-       |> assign(:verification_plan_json, json_text)
-       |> assign(:verification_plan_saved_json, json_text)
-       |> assign(:verification_plan_error, nil)}
+      _ -> {:noreply, put_flash(socket, :error, "Review not saved. Reopen the current evidence.")}
     end
   end
 
   def handle_event("set_verification_drawer_tab", %{"tab" => tab}, socket) do
-    next_tab = if tab == "json", do: :json, else: :structured
+    next_tab = parse_verification_drawer_tab(tab, :structured)
     {:noreply, assign(socket, :verification_drawer_tab, next_tab)}
   end
 
@@ -9861,6 +9927,23 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   defp parse_epic_tab("list", _fallback), do: :list
   defp parse_epic_tab("status", _fallback), do: :status
   defp parse_epic_tab(_other, fallback), do: fallback
+
+  defp parse_verification_drawer_tab("evidence", _fallback), do: :evidence
+  defp parse_verification_drawer_tab("structured", _fallback), do: :structured
+  defp parse_verification_drawer_tab("pr", _fallback), do: :pr
+  defp parse_verification_drawer_tab("json", _fallback), do: :json
+  defp parse_verification_drawer_tab(_, fallback), do: fallback
+
+  defp first_gate_id(verification) do
+    gates =
+      (verification.verdict_json && verification.verdict_json["gates"]) ||
+        (verification.plan_json && verification.plan_json["gates"]) || []
+
+    case gates do
+      [%{"id" => id} | _] -> id
+      _ -> nil
+    end
+  end
 
   defp refresh_epics_state(socket, workspace_id) do
     epics = Epics.list_epics(workspace_id)

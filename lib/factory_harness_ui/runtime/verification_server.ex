@@ -766,14 +766,21 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
 
         ok? = result["ok"] == true
         output_tail = if ok?, do: nil, else: read_gate_artifact_tail(gate, plan_dir)
+        evidence = result["evidence"] || (receipt && receipt["evidence"]) || gate["evidence"]
 
         %{
           "status" => if(ok?, do: "passed", else: "failed"),
+          "type" => gate["type"] || (evidence && evidence["receiptType"]),
+          "phase" => gate["phase"] || "merge",
           "exit_code" => result["exitCode"],
           "duration_ms" => round_ms(result["durationMs"]),
-          "proof" => result["proof"],
+          "proof" => result["proof"] || (evidence && evidence["summary"]),
+          "boundary" => gate["boundary"] || get_in(evidence || %{}, ["epistemic", "limit"]),
+          "falsified" => (receipt && receipt["falsification"]) || gate["falsified"],
           "anomalies" => result["anomalies"] || [],
           "receipt_path" => result["receiptPath"],
+          "evidence" => evidence,
+          "evidence_digest" => receipt && receipt["evidenceDigest"],
           "signed" =>
             match?(
               %{"signature" => %{"algorithm" => "ed25519", "value" => value}}

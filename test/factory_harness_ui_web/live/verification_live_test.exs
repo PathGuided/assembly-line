@@ -236,6 +236,32 @@ defmodule FactoryHarnessUiWeb.VerificationLiveTest do
     {v, msg}
   end
 
+  # mix test --only evidence_edit test/factory_harness_ui_web/live/verification_live_test.exs
+  @tag :evidence_edit
+  test "switching gates keeps a pending plan edit saveable with partial performance data", ctx do
+    evidence = %{
+      "kind" => "performance",
+      "data" => %{"metrics" => %{"p95Ms" => 42}, "spans" => [%{"durationMs" => 5}]}
+    }
+
+    {v, _} =
+      create_verification_with_message!(ctx.thread, ctx.run, %{
+        status: "safe",
+        plan_json: sample_plan(),
+        verdict_json: %{"gates" => [%{"id" => "EV-2", "status" => "passed", "evidence" => evidence}]}
+      })
+
+    {:ok, view, _} = live(ctx.conn, ~p"/workspaces/#{ctx.ws.id}/threads/#{ctx.thread.id}")
+    params = %{"verification_id" => to_string(v.id)}
+    edit = Jason.encode!(Map.put(sample_plan(), "claims", []))
+    render_click(view, "open_verification_plan", Map.put(params, "tab", "json"))
+    render_change(view, "verification_plan_json_change", %{"plan_json" => edit})
+    render_click(view, "inspect_verification_gate", Map.put(params, "gate_id", "EV-2"))
+    render_click(view, "set_verification_drawer_tab", %{"tab" => "json"})
+    render_click(view, "save_verification_plan", %{})
+    assert Threads.get_verification(v.id).plan_json["claims"] == []
+  end
+
   # mix test --only decision_routing test/factory_harness_ui_web/live/verification_live_test.exs
   @tag :decision_routing
   test "a rejected build remains retryable and a verification click runs the existing plan once",
