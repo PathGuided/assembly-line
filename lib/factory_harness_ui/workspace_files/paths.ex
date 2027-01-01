@@ -26,8 +26,8 @@ defmodule FactoryHarnessUi.WorkspaceFiles.Paths do
       not String.match?(name, ~r/^\.?(credentials?|secrets?|service[-_]account)([._-]|$)/)
   end
 
-  def list(root, dir) do
-    with :ok <- directory(root, dir),
+  def list(root, dir, mode \\ :checkout) do
+    with :ok <- directory(root, dir, mode),
          {:ok, names} <- File.ls(Path.join(root, dir)),
          true <- length(names) <= 10_000 do
       children =
@@ -38,8 +38,8 @@ defmodule FactoryHarnessUi.WorkspaceFiles.Paths do
             stat.type == :regular or (stat.type == :directory and not nested?(root, path)),
             do: %{name: name, path: path, directory?: stat.type == :directory}
 
-      with {:ok, ignored} <- Git.ignored(root, Enum.map(children, & &1.path)),
-           :ok <- directory(root, dir) do
+      with {:ok, ignored} <- ignored(root, Enum.map(children, & &1.path), mode),
+           :ok <- directory(root, dir, mode) do
         {:ok,
          children
          |> Enum.reject(&MapSet.member?(ignored, &1.path))
@@ -106,11 +106,11 @@ defmodule FactoryHarnessUi.WorkspaceFiles.Paths do
     end
   end
 
-  def file(root, path) do
+  def file(root, path, mode \\ :checkout) do
     with :ok <- allowed?(path),
          :ok <- parents(root, Path.dirname(path)),
          {:ok, %{type: :regular} = stat} <- File.lstat(Path.join(root, path), time: :posix),
-         :ok <- visible(root, path) do
+         :ok <- visible(root, path, mode) do
       {:ok, stat}
     else
       {:ok, _} -> {:error, :forbidden}
@@ -118,17 +118,29 @@ defmodule FactoryHarnessUi.WorkspaceFiles.Paths do
     end
   end
 
-  defp directory(_, ""), do: :ok
+  defp directory(root, "", _mode), do: parents(root, ".")
 
-  defp directory(root, path) do
-    with :ok <- allowed?(path), :ok <- parents(root, path), do: visible(root, path)
+  defp directory(root, path, mode) do
+    with :ok <- allowed?(path), :ok <- parents(root, path), do: visible(root, path, mode)
   end
 
-  defp visible(root, path) do
-    with {:ok, ignored} <- Git.ignored(root, [path]) do
+  defp visible(root, path, mode) do
+    with {:ok, ignored} <- ignored(root, [path], mode) do
       if MapSet.size(ignored) == 0, do: :ok, else: {:error, :forbidden}
     end
   end
+
+  # A workspace can bind a plain directory. Only skip Git exclusions when
+  # there is no Git metadata, never on a failed ignore check.
+  defp ignored(root, paths, :workspace) do
+    case File.lstat(Path.join(root, ".git")) do
+      {:error, :enoent} -> {:ok, MapSet.new()}
+      {:ok, %{type: type}} when type in [:directory, :regular] -> Git.ignored(root, paths)
+      _ -> {:error, :forbidden}
+    end
+  end
+
+  defp ignored(root, paths, :checkout), do: Git.ignored(root, paths)
 
   def parents(root, ".") do
     case File.lstat(root) do

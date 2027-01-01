@@ -74,7 +74,7 @@ defmodule FactoryHarnessUi.Skills.Search do
         end
 
       url =
-        "/workspaces/#{ws.id}/skills/#{URI.encode_www_form(item.scope_key)}/#{URI.encode_www_form(item.slug)}"
+        "/workspaces/#{ws.id}/skills/#{URI.encode(item.scope_key, &URI.char_unreserved?/1)}/#{item.slug}"
 
       [
         %{

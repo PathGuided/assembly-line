@@ -88,6 +88,9 @@ defmodule FactoryHarnessUi.Skills.Authoring do
       byte_size(current_content) > @max_content_bytes ->
         {:error, :file_too_large}
 
+      secret_assignment?(current_content) ->
+        {:error, :secret_assignment}
+
       true ->
         prompt =
           """
@@ -130,6 +133,9 @@ defmodule FactoryHarnessUi.Skills.Authoring do
       byte_size(invalid_content) > @max_content_bytes ->
         {:error, :file_too_large}
 
+      secret_assignment?(invalid_content) ->
+        {:error, :secret_assignment}
+
       true ->
         case Frontmatter.validate_document(slug, invalid_content) do
           {:ok, doc} ->
@@ -161,6 +167,13 @@ defmodule FactoryHarnessUi.Skills.Authoring do
   end
 
   # --- Internal -----------------------------------------------------------
+
+  # Check before parsing. A malformed fence or CRLF can stop validation
+  # before it reaches the secrets field in a draft submitted for repair.
+  defp secret_assignment?(content) do
+    [header | _] = :binary.split(String.trim_leading(content), "\n---")
+    Regex.match?(~r/^[ \t]*secrets[ \t]*:[^\r\n]*[=:]/m, header)
+  end
 
   defp generate_and_validate(ws, slug, prompt, opts) do
     model = Keyword.get(opts, :model) || Workspaces.effective_conversation_model(ws)

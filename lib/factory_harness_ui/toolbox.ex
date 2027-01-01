@@ -22,6 +22,7 @@ defmodule FactoryHarnessUi.Toolbox do
   }
 
   alias FactoryHarnessUi.Journeys.Graph
+  alias FactoryHarnessUi.WorkspaceFiles.{Contents, Paths}
 
   alias FactoryHarnessUi.Workspaces.Workspace
 
@@ -626,6 +627,13 @@ defmodule FactoryHarnessUi.Toolbox do
     end
   end
 
+  def execute_read_tool(name, args, %{workspace: ws, dry_run: true} = ctx)
+      when name in ["read_repo_file", "list_repo_files"] and is_map(args) do
+    with {:ok, root} <- resolve_bound_repo(ws, args["repo"], ctx[:thread]) do
+      preview_repo(name, root, args)
+    end
+  end
+
   def execute_read_tool("read_repo_file", args, %{workspace: ws} = ctx) when is_map(args) do
     with {:ok, repo_root} <- resolve_bound_repo(ws, args["repo"], ctx[:thread]),
          {:ok, full_path} <- safe_join_repo(repo_root, args["path"] || ""),
@@ -871,6 +879,49 @@ defmodule FactoryHarnessUi.Toolbox do
   def execute_read_tool(name, _args, _ctx), do: {:error, {:unknown_tool, name}}
 
   # --- Helpers ---
+
+  defp preview_repo("list_repo_files", root, args) do
+    dir = args["dir"] || "."
+
+    with {:ok, children} <- Paths.list(root, if(dir == ".", do: "", else: dir), :workspace) do
+      entries =
+        children
+        |> Enum.map(& &1.name)
+        |> Enum.reject(&(&1 in ["node_modules", "_build", "deps", "target"]))
+        |> Enum.sort()
+        |> Enum.take(100)
+
+      {:ok, %{repo: Path.basename(root), dir: dir, entries: entries}}
+    end
+  end
+
+  defp preview_repo("read_repo_file", root, args) do
+    path = args["path"]
+    limit = args["max_bytes"] || 8_000
+
+    with true <- is_integer(limit) and limit > 0,
+         {:ok, %{kind: :text, content: text}} <- Contents.read(root, path, :workspace) do
+      size = min(byte_size(text), min(limit, 24_000))
+
+      excerpt =
+        case :unicode.characters_to_binary(binary_part(text, 0, size)) do
+          {:incomplete, prefix, _} -> prefix
+          prefix -> prefix
+        end
+
+      {:ok,
+       %{
+         repo: Path.basename(root),
+         path: path,
+         content: excerpt,
+         truncated: size < byte_size(text)
+       }}
+    else
+      false -> {:error, :invalid_limit}
+      {:ok, _} -> {:error, :not_previewable}
+      error -> error
+    end
+  end
 
   defp resolve_bound_repo(%Workspace{repo_paths: paths}, requested, thread) do
     cond do

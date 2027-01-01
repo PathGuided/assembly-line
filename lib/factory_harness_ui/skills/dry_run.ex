@@ -73,7 +73,7 @@ defmodule FactoryHarnessUi.Skills.DryRun do
               []
             end
 
-          ctx = %{workspace: ws, thread: %{repo_path: repo_path}}
+          ctx = %{workspace: ws, thread: %{repo_path: repo_path}, dry_run: true}
 
           case run_loop(model, messages, tools, ctx, opts, 0, []) do
             {:ok, %{content: output, model: used_model, tools_used: tools_used}} ->
@@ -134,8 +134,14 @@ defmodule FactoryHarnessUi.Skills.DryRun do
               if MapSet.member?(@allowed_dry_run_tools, name) do
                 res =
                   case Toolbox.execute_read_tool(name, args, ctx) do
-                    {:ok, data} -> Jason.encode!(data)
-                    {:error, err} -> Jason.encode!(%{error: inspect(err)})
+                    {:ok, data} ->
+                      case Jason.encode(data) do
+                        {:ok, encoded} -> encoded
+                        {:error, _} -> Jason.encode!(%{error: "not_previewable"})
+                      end
+
+                    {:error, err} ->
+                      Jason.encode!(%{error: inspect(err)})
                   end
 
                 {res, acc ++ [name]}

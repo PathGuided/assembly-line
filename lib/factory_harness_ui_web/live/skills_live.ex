@@ -496,6 +496,8 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
                |> assign(
                  skill: updated_skill,
                  selected_file: fresh.rel,
+                 ai_candidate: nil,
+                 ai_error: nil,
                  file_content: fresh.content,
                  file_saved_content: fresh.content,
                  file_sha256: fresh.sha256,
@@ -588,6 +590,8 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
                 |> assign(
                   skill: updated_skill,
                   selected_file: "SKILL.md",
+                  ai_candidate: nil,
+                  ai_error: nil,
                   file_content: md.content,
                   file_saved_content: md.content,
                   file_sha256: md.sha256,
@@ -725,6 +729,9 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
                }
              )}
 
+          {:error, :secret_assignment} ->
+            {:noreply, reject_secret_assignment(socket)}
+
           {:error, {:invalid_candidate, [first | _], _raw}} ->
             {:noreply,
              assign(socket,
@@ -769,6 +776,9 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
                model: model
              }
            )}
+
+        {:error, :secret_assignment} ->
+          {:noreply, reject_secret_assignment(socket)}
 
         {:error, {:invalid_candidate, [first | _], _raw}} ->
           {:noreply,
@@ -879,6 +889,14 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
   end
 
   # --- Internal Helpers ---------------------------------------------------
+
+  defp reject_secret_assignment(socket) do
+    assign(socket,
+      assistant_tab: :author,
+      ai_candidate: nil,
+      ai_error: "Remove secret values before using AI. Keep only names in the secrets list."
+    )
+  end
 
   defp reload_catalog(socket) do
     all = Skills.list(socket.assigns.workspace)
