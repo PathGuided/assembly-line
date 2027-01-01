@@ -56,7 +56,7 @@ defmodule FactoryHarnessUi.Journeys do
 
   @doc "Prepare only the two graph collections for a discovery run, outside all bound repositories."
   def prepare_discovery(%Workspace{} = ws) do
-    with :ok <- ensure_writable(ws),
+    with {:ok, ws} <- writable_workspace(ws.id),
          {:ok, path} <- root_dir(ws),
          :ok <- ensure_graph_dir(path, ws),
          {:ok, root} <- DesignArtifacts.canonical_dir(path),
@@ -457,14 +457,28 @@ defmodule FactoryHarnessUi.Journeys do
     end
   end
 
-  defp ensure_writable(%Workspace{} = ws) do
-    if DocBridge.writable?(ws), do: :ok, else: {:error, :read_only}
+  defp ensure_writable(id) do
+    with {:ok, _} <- writable_workspace(id), do: :ok
   end
 
-  defp ensure_writable(workspace_id) when is_integer(workspace_id) do
-    case Workspaces.get_workspace(workspace_id) do
-      %Workspace{} = ws -> ensure_writable(ws)
+  @doc false
+  def writable_workspace(id) do
+    case Workspaces.get_workspace(id) do
+      %Workspace{} = ws -> if DocBridge.writable?(ws), do: {:ok, ws}, else: {:error, :read_only}
       nil -> {:error, :invalid_workspace}
+    end
+  end
+
+  @doc false
+  def surface_owner(id, selector) do
+    with {:ok, %{record: record, doc: doc, digest: digest} = owner} <- get_surface(id, selector),
+         true <-
+           is_map(doc) and record.screen_id == doc["screen_id"] and
+             record.slug == (doc["slug"] || doc["id"]) and record.digest == digest do
+      {:ok, owner}
+    else
+      {:error, _} = error -> error
+      _ -> {:error, :stale}
     end
   end
 

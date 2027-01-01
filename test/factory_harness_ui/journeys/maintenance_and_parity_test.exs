@@ -21,7 +21,7 @@ defmodule FactoryHarnessUi.Journeys.MaintenanceAndParityTest do
     on_exit(fn -> Application.put_env(:factory_harness_ui, :state_dir, previous) end)
 
     # Initialize a real local Git repo with an initial commit
-    git!(repo_app, ["init", "-q"])
+    git!(repo_app, ["init", "-q", "-b", "main"])
     git!(repo_app, ["config", "user.email", "test@example.com"])
     git!(repo_app, ["config", "user.name", "Test User"])
     File.mkdir_p!(Path.join(repo_app, "lib/web"))
@@ -149,9 +149,10 @@ defmodule FactoryHarnessUi.Journeys.MaintenanceAndParityTest do
     live_src = Path.join(root, "verify-login.png")
     File.write!(live_src, @png_bytes)
 
-    assert {:ok, %{capture_path: "captures/login-live.png"}} =
+    assert {:ok, %{capture_path: capture}} =
              Maintenance.attach_verification_capture(ws, "SCRN-001", live_src)
 
+    assert String.starts_with?(capture, "captures/login-live-")
     # Without design capture, Parity reports :missing_captures
     assert {:error, :missing_captures} = Parity.analyze_surface(ws, "SCRN-001")
 
@@ -163,7 +164,9 @@ defmodule FactoryHarnessUi.Journeys.MaintenanceAndParityTest do
     {:ok, _} =
       Journeys.upsert_surface(
         ws.id,
-        Map.put(doc, "design_capture", "captures/login-design.png"),
+        doc
+        |> Map.put("design_capture", "captures/login-design.png")
+        |> Map.put("ai_triage_count", 5),
         expected_sha256: d
       )
 
@@ -188,6 +191,20 @@ defmodule FactoryHarnessUi.Journeys.MaintenanceAndParityTest do
     assert surface.ai_triage_count == 2
     assert surface.polish_state == "needs_polish"
 
+    invalid = fn _, _, _, _ -> {:ok, %{model: "stub/vision-1", content: ""}} end
+
+    assert {:error, :invalid_response} =
+             Parity.analyze_surface(ws, "SCRN-001", complete_fn: invalid)
+
+    assert {:ok, %{record: %{ai_triage_count: 2}}} = Journeys.get_surface(ws, "SCRN-001")
+
+    assert {:ok, %{capture_path: next}} =
+             Maintenance.attach_verification_capture(ws, "SCRN-001", live_src, viewport: "1440")
+
+    assert next != capture
+    assert File.read!(Path.join(pg_root, capture)) == @png_bytes
+    assert {:ok, _, :live} = Journeys.resolve_capture(ws, "SCRN-001", kind: :live, width: "1440")
+
     # Clean parity run clears notes
     clean_vision = fn _ws, _sys, _q, _opts ->
       {:ok, %{model: "stub/vision-1", content: "- No visual parity issues observed."}}
@@ -197,6 +214,16 @@ defmodule FactoryHarnessUi.Journeys.MaintenanceAndParityTest do
              Parity.analyze_surface(ws, "SCRN-001", complete_fn: clean_vision)
 
     assert clean_surface.ai_triage_count == 0
+
+    change_capture = fn _, _, _, _ ->
+      File.write!(Path.join(pg_root, next), @png_bytes <> "new")
+      {:ok, %{model: "stub/vision-1", content: "- Changed"}}
+    end
+
+    assert {:error, :stale} = Parity.analyze_surface(ws, "SCRN-001", complete_fn: change_capture)
+    File.rm!(Path.join(pg_root, "surfaces/login/surface.json"))
+    assert {:error, :stale} = Maintenance.attach_verification_capture(ws, "SCRN-001", live_src)
+    assert {:error, :stale} = Parity.analyze_surface(ws, "SCRN-001", complete_fn: stub_vision)
   end
 
   test "read-only linked workspaces fail closed on all mutating Product Graph operations", %{
@@ -220,6 +247,9 @@ defmodule FactoryHarnessUi.Journeys.MaintenanceAndParityTest do
                "name" => "Blocked"
              })
 
+    assert {:error, :read_only} = Journeys.prepare_discovery(ws)
+    assert {:error, :read_only} = Maintenance.check_workspace(ws)
+    assert {:error, :read_only} = Parity.analyze_surface(ws, "SCRN-001")
     assert {:error, :read_only} = Journeys.prepare_discovery(readonly_ws)
     assert {:error, :read_only} = Maintenance.check_workspace(readonly_ws)
     assert {:error, :read_only} = Parity.analyze_surface(readonly_ws, "SCRN-001")
@@ -229,6 +259,89 @@ defmodule FactoryHarnessUi.Journeys.MaintenanceAndParityTest do
 
     assert {:error, :read_only} =
              Maintenance.attach_verification_capture(readonly_ws, "SCRN-001", live_src)
+  end
+
+  test "root commits are checked and work on a feature branch is not published drift", %{
+    workspace: ws,
+    repo_app: repo,
+    sha1: sha
+  } do
+    assert {:ok, %{flagged_surfaces: ["SCRN-001"]}} = Maintenance.check_workspace(ws)
+    git!(repo, ["checkout", "-qb", "draft"])
+    File.write!(Path.join(repo, "lib/web/login_live.ex"), "draft")
+    git!(repo, ["commit", "-qam", "Change draft login"])
+    assert {:ok, %{flagged_surfaces: []}} = Maintenance.check_workspace(ws)
+    assert Maintenance.status(ws).last_commits == %{"app" => sha}
+  end
+
+  test "partial checks leave omitted repositories for the next full scan", %{
+    workspace: ws,
+    root: root,
+    sha1: sha
+  } do
+    other = Path.join(root, "other")
+    File.mkdir_p!(other)
+    ws = ws |> Ecto.Changeset.change(repo_paths: ws.repo_paths ++ [other]) |> Repo.update!()
+
+    assert {:ok, %{checked_repos: 1}} =
+             Maintenance.check_workspace(ws, changed_files: %{"other" => []}, commit_sha: sha)
+
+    assert Maintenance.status(ws).last_commits == %{"other" => sha}
+
+    assert {:ok, %{flagged_surfaces: ["SCRN-001"]}} =
+             Maintenance.check_workspace(ws,
+               changed_files: %{"app" => ["lib/web/login_live.ex"]},
+               commit_sha: sha
+             )
+
+    assert Maintenance.status(ws).last_commits == %{"other" => sha, "app" => sha}
+  end
+
+  test "the first scan includes a merge relative to its first parent", %{
+    workspace: ws,
+    repo_app: repo
+  } do
+    git!(repo, ["checkout", "-qb", "change"])
+    File.write!(Path.join(repo, "lib/web/login_live.ex"), "change")
+    git!(repo, ["commit", "-qam", "Update login"])
+    git!(repo, ["checkout", "-q", "main"])
+    git!(repo, ["merge", "-q", "--no-ff", "change", "-m", "Merge login changes"])
+    assert {:ok, %{flagged_surfaces: ["SCRN-001"]}} = Maintenance.check_workspace(ws)
+  end
+
+  test "an unreadable owner cannot consume the pending diff", %{workspace: ws} do
+    {:ok, root} = Journeys.root_dir(ws)
+    path = Path.join(root, "surfaces/login/surface.json")
+    bytes = File.read!(path)
+    File.rm!(path)
+    assert {:error, _} = Maintenance.check_workspace(ws)
+    assert Maintenance.status(ws).last_commits == %{}
+    File.write!(path, bytes)
+    assert {:ok, %{flagged_surfaces: ["SCRN-001"]}} = Maintenance.check_workspace(ws)
+  end
+
+  test "a failed repository check leaves the previous cursor in place", %{
+    workspace: ws,
+    repo_app: repo
+  } do
+    assert {:ok, _} = Maintenance.check_workspace(ws)
+    before = Maintenance.status(ws).last_commits
+    File.rename!(repo, repo <> "-away")
+    assert {:error, _} = Maintenance.check_workspace(ws)
+    assert Maintenance.status(ws).last_commits == before
+  end
+
+  test "a same-name replacement needs fresh approval even from an old tab", %{
+    workspace: ws,
+    root: root
+  } do
+    {:ok, old} = Maintenance.review(ws)
+    other = Path.join(root, "other/app")
+    File.mkdir_p!(other)
+    updated = ws |> Ecto.Changeset.change(repo_paths: [other]) |> Repo.update!()
+    {:ok, current} = Maintenance.review(updated)
+    refute current.consent == old.consent
+    assert {:error, :scope_changed} = Maintenance.change(ws, {:enable, old.consent})
   end
 
   defp git!(dir, args) do

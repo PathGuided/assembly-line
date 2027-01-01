@@ -8,7 +8,6 @@ defmodule FactoryHarnessUi.Journeys.Parity do
   """
 
   alias FactoryHarnessUi.{Journeys, UtilityModel, Workspaces}
-  alias FactoryHarnessUi.Sync.DocBridge
   alias FactoryHarnessUi.Workspaces.Workspace
 
   @max_image_bytes 10_485_760
@@ -50,17 +49,14 @@ defmodule FactoryHarnessUi.Journeys.Parity do
   end
 
   def analyze_surface(%Workspace{} = ws, selector, opts) when is_binary(selector) do
-    persist? = Keyword.get(opts, :persist, true)
-
-    if persist? and not DocBridge.writable?(ws) do
-      {:error, :read_only}
-    else
+    with {:ok, ws} <- Journeys.writable_workspace(ws.id) do
+      persist? = Keyword.get(opts, :persist, true)
       viewport = Keyword.get(opts, :viewport, "original")
       vision_model = Keyword.get(opts, :model) || Workspaces.effective_vision_model(ws)
       complete_fn = Keyword.get(opts, :complete_fn, &UtilityModel.complete/4)
 
       with {:ok, %{record: surface, doc: doc, digest: digest}} <-
-             Journeys.get_surface(ws.id, selector),
+             Journeys.surface_owner(ws.id, selector),
            {:ok, design_path, :design_fallback} <-
              Journeys.resolve_capture(ws.id, surface.screen_id,
                kind: :design,
@@ -82,11 +78,16 @@ defmodule FactoryHarnessUi.Journeys.Parity do
                |> Keyword.put_new(:reasoning, nil)
                |> Keyword.put(:images, [design_img, live_img])
                |> Keyword.put_new(:max_tokens, 600)
-             ) do
-        notes = parse_notes(content)
-
+             ),
+           {:ok, notes} <- validated_notes(content) do
         if persist? do
-          persist_notes(ws.id, doc, digest, notes, used_model)
+          with {:ok, ^design_img} <- read_image(design_path),
+               {:ok, ^live_img} <- read_image(live_path),
+               {:ok, %{digest: ^digest}} <- Journeys.surface_owner(ws.id, selector) do
+            persist_notes(ws.id, doc, digest, notes, used_model)
+          else
+            _ -> {:error, :stale}
+          end
         else
           {:ok, %{surface: surface, notes: notes, model: used_model}}
         end
@@ -125,6 +126,27 @@ defmodule FactoryHarnessUi.Journeys.Parity do
 
   def parse_notes(_), do: []
 
+  defp validated_notes(content) when is_binary(content) do
+    lines =
+      String.split(content, "\n", trim: true)
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+
+    cond do
+      lines == ["- No visual parity issues observed."] ->
+        {:ok, []}
+
+      lines != [] and Enum.all?(lines, &Regex.match?(~r/^(?:[-*•]|\d+[.)])\s+\S/, &1)) and
+          parse_notes(content) != [] ->
+        {:ok, parse_notes(content)}
+
+      true ->
+        {:error, :invalid_response}
+    end
+  end
+
+  defp validated_notes(_), do: {:error, :invalid_response}
+
   defp persist_notes(workspace_id, doc, digest, notes, used_model) do
     now_iso = DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
     polish = if is_map(doc["polish"]), do: doc["polish"], else: %{}
@@ -132,6 +154,7 @@ defmodule FactoryHarnessUi.Journeys.Parity do
     next_polish =
       polish
       |> Map.put("ai_triage_notes", notes)
+      |> Map.put("ai_triage_count", length(notes))
       |> Map.put("last_parity_checked_at", now_iso)
       |> Map.put("last_parity_model", used_model)
       |> then(fn p ->
@@ -145,6 +168,7 @@ defmodule FactoryHarnessUi.Journeys.Parity do
     next_doc =
       doc
       |> Map.put("polish", next_polish)
+      |> Map.put("ai_triage_count", length(notes))
       |> Map.put("ai_triage_notes", notes)
 
     case Journeys.upsert_surface(workspace_id, next_doc, expected_sha256: digest) do

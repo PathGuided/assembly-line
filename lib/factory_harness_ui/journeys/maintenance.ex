@@ -3,7 +3,7 @@ defmodule FactoryHarnessUi.Journeys.Maintenance do
   Opt-in, serialized post-merge drift monitor for workspace Product Graphs.
 
   Mirrors `FactoryHarnessUi.Architecture.Maintenance`:
-  - Checks default-branch / HEAD Git commits across each bound repository.
+  - Checks locally available default-branch Git commits across each bound repository.
   - Matches changed files against canonical `SCRN-###` surfaces' `source_files`.
   - Runs `Journeys.SurfacePolish.verify/4` when a refinement ID is supplied;
     otherwise flags touched surfaces as `needs_polish` (`dirty_by: ["merge:<sha>"]`)
@@ -13,9 +13,10 @@ defmodule FactoryHarnessUi.Journeys.Maintenance do
   """
   use GenServer
 
-  alias FactoryHarnessUi.{DesignArtifacts, Journeys, Workspaces}
+  alias FactoryHarnessUi.{DesignArtifacts, Journeys, WorkspaceFiles, Workspaces}
   alias FactoryHarnessUi.Journeys.{Graph, Store, SurfacePolish}
   alias FactoryHarnessUi.Sync.DocBridge
+  alias FactoryHarnessUi.Design.LibraryFiles
   alias FactoryHarnessUi.Workspaces.Workspace
 
   @interval :timer.minutes(5)
@@ -31,7 +32,7 @@ defmodule FactoryHarnessUi.Journeys.Maintenance do
   @spec review(Workspace.t()) :: {:ok, map()} | {:error, term()}
   def review(%Workspace{} = ws) do
     repos = Enum.map(ws.repo_paths || [], &Path.basename/1) |> Enum.sort()
-    consent = consent_digest(ws.id, repos)
+    consent = consent_digest(ws.id, Enum.sort(ws.repo_paths || []))
     {:ok, %{workspace_id: ws.id, repos: repos, consent: consent}}
   end
 
@@ -45,7 +46,7 @@ defmodule FactoryHarnessUi.Journeys.Maintenance do
         else: :idle
 
     %{
-      enabled: policy["enabled"] == true,
+      enabled: enabled?(ws, policy),
       state: state || :idle,
       last_checked_at: policy["last_checked_at"],
       last_commits: policy["last_commits"] || %{}
@@ -54,9 +55,7 @@ defmodule FactoryHarnessUi.Journeys.Maintenance do
 
   @spec change(Workspace.t(), {:enable, String.t()} | :check | :stop) :: :ok | {:error, term()}
   def change(%Workspace{} = ws, action) do
-    if not DocBridge.writable?(ws) do
-      {:error, :read_only}
-    else
+    with {:ok, ws} <- Journeys.writable_workspace(ws.id) do
       if Process.whereis(__MODULE__) do
         GenServer.call(__MODULE__, {:change, ws, action}, 20_000)
       else
@@ -78,44 +77,47 @@ defmodule FactoryHarnessUi.Journeys.Maintenance do
   """
   @spec check_workspace(Workspace.t(), keyword()) :: {:ok, map()} | {:error, term()}
   def check_workspace(%Workspace{} = ws, opts \\ []) do
-    if not DocBridge.writable?(ws) do
-      {:error, :read_only}
-    else
-      policy = load_policy(ws)
-      last_commits = policy["last_commits"] || %{}
-      surfaces = Journeys.list_surfaces(ws.id)
-      refinement_id = Keyword.get(opts, :refinement_id)
+    LibraryFiles.lock({__MODULE__, ws.id}, fn ->
+      with {:ok, current} <- Journeys.writable_workspace(ws.id),
+           :ok <- if(opts[:scheduled], do: approve(current, :check), else: :ok) do
+        check_current(current, opts)
+      end
+    end)
+  end
 
-      {repo_changes, next_commits} =
-        collect_repo_changes(ws, last_commits, opts)
+  defp check_current(ws, opts) do
+    policy = load_policy(ws)
+    {:ok, %{consent: scope}} = review(ws)
+    last = if policy["cursor_scope"] == scope, do: policy["last_commits"] || %{}, else: %{}
 
-      {flagged, verified, errors} =
-        evaluate_surfaces(ws, surfaces, repo_changes, refinement_id)
-
-      affected_journeys =
-        case Journeys.workspace_graph(ws.id) do
-          {:ok, graph} -> Graph.blast_radius(graph, flagged).affected_journeys
-          _ -> []
-        end
-
-      now_iso = DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
-
-      _ =
-        save_policy(
-          ws,
-          policy
-          |> Map.put("last_checked_at", now_iso)
-          |> Map.put("last_commits", next_commits)
-        )
-
+    with {:ok, changes, next} <- collect_repo_changes(ws, last, opts),
+         {flagged, verified, []} <-
+           evaluate_surfaces(ws, Journeys.list_surfaces(ws.id), changes, opts[:refinement_id]),
+         {:ok, graph} <- Journeys.workspace_graph(ws.id),
+         {:ok, current} <- Journeys.writable_workspace(ws.id),
+         {:ok, %{consent: ^scope}} <- review(current),
+         :ok <-
+           save_policy(
+             ws,
+             Map.merge(policy, %{
+               "last_checked_at" =>
+                 DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601(),
+               "cursor_scope" => scope,
+               "last_commits" => next
+             })
+           ) do
       {:ok,
        %{
-         checked_repos: map_size(next_commits),
+         checked_repos: map_size(changes),
          flagged_surfaces: Enum.uniq(flagged),
          verified_polished: Enum.uniq(verified),
-         affected_journeys: affected_journeys,
-         errors: errors
+         affected_journeys: Graph.blast_radius(graph, flagged).affected_journeys,
+         errors: []
        }}
+    else
+      {_, _, errors} -> {:error, {:surface_updates, errors}}
+      {:error, _} = error -> error
+      _ -> {:error, :scope_changed}
     end
   end
 
@@ -127,9 +129,7 @@ defmodule FactoryHarnessUi.Journeys.Maintenance do
           {:ok, map()} | {:error, term()}
   def attach_verification_capture(%Workspace{} = ws, selector, source_path, opts \\ [])
       when is_binary(selector) and is_binary(source_path) do
-    if not DocBridge.writable?(ws) do
-      {:error, :read_only}
-    else
+    with {:ok, ws} <- Journeys.writable_workspace(ws.id) do
       ext = source_path |> Path.extname() |> String.downcase()
       viewport = Keyword.get(opts, :viewport, "original")
 
@@ -139,37 +139,37 @@ defmodule FactoryHarnessUi.Journeys.Maintenance do
            {:ok, bytes} when byte_size(bytes) <= @max_capture_bytes <- File.read(source_path),
            {:ok, root} <- Journeys.root_dir(ws.id),
            {:ok, %{record: surface, doc: doc, digest: digest}} <-
-             Journeys.get_surface(ws.id, selector),
+             Journeys.surface_owner(ws.id, selector),
            :ok <- File.mkdir_p(Path.join(root, "captures")),
            {:ok, canonical_captures} <- DesignArtifacts.canonical_dir(Path.join(root, "captures")),
            true <- String.starts_with?(canonical_captures, root <> "/") do
         suffix = if viewport in ["1280", "1440", "390"], do: "-#{viewport}", else: ""
-        filename = "#{surface.slug}-live#{suffix}#{ext}"
+        filename = "#{surface.slug}-live-#{Ecto.UUID.generate()}#{suffix}#{ext}"
         rel_path = "captures/#{filename}"
         dest = Path.join(canonical_captures, filename)
-        tmp = "#{dest}.tmp.#{System.unique_integer([:positive])}"
 
-        with true <- regular_or_missing?(dest),
-             :ok <- File.write(tmp, bytes, [:exclusive]),
-             :ok <- File.rename(tmp, dest) do
-          now_iso = DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
-
+        with :ok <- File.write(dest, bytes, [:exclusive]) do
           updated_doc =
             doc
             |> Map.put("live_capture", rel_path)
-            |> Map.put("last_captured_at", now_iso)
+            |> Map.put(
+              "last_captured_at",
+              DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
+            )
 
           case Journeys.upsert_surface(ws.id, updated_doc, expected_sha256: digest) do
             {:ok, %{surface: updated}} ->
               {:ok, %{surface: updated, capture_path: rel_path}}
 
             error ->
+              # The owner can have been published even if the index update failed.
+              case Store.read_surface_owner(root, surface.slug) do
+                {:ok, %{doc: owner}} -> if owner["live_capture"] != rel_path, do: File.rm(dest)
+                _ -> :ok
+              end
+
               error
           end
-        else
-          err ->
-            File.rm(tmp)
-            err
         end
       else
         false -> {:error, :invalid_capture}
@@ -191,20 +191,8 @@ defmodule FactoryHarnessUi.Journeys.Maintenance do
   def handle_call({:state, id}, _, state), do: {:reply, state.states[id], state}
 
   def handle_call({:change, ws, :stop}, _, state) do
-    policy = load_policy(ws) |> Map.put("enabled", false)
-
-    case save_policy(ws, policy) do
+    case change_policy(ws, :stop) do
       :ok ->
-        state =
-          case state.active do
-            {%{id: id}, task} when id == ws.id ->
-              Task.shutdown(task, :brutal_kill)
-              %{state | active: nil}
-
-            _ ->
-              state
-          end
-
         state = %{
           state
           | queue: Enum.reject(state.queue, &(&1.id == ws.id)),
@@ -219,7 +207,7 @@ defmodule FactoryHarnessUi.Journeys.Maintenance do
   end
 
   def handle_call({:change, ws, action}, _, state) do
-    case approve(ws, action) do
+    case change_policy(ws, action) do
       :ok -> {:reply, :ok, enqueue(state, ws) |> dispatch()}
       error -> {:reply, error, state}
     end
@@ -232,7 +220,7 @@ defmodule FactoryHarnessUi.Journeys.Maintenance do
     jobs =
       for ws <- Workspaces.list_workspaces(),
           DocBridge.writable?(ws),
-          load_policy(ws)["enabled"] == true,
+          enabled?(ws, load_policy(ws)),
           do: ws
 
     {:noreply, Enum.reduce(jobs, state, &enqueue(&2, &1)) |> dispatch()}
@@ -246,16 +234,26 @@ defmodule FactoryHarnessUi.Journeys.Maintenance do
 
   def handle_info(_, state), do: {:noreply, state}
 
-  defp apply_direct_change(ws, :stop) do
-    save_policy(ws, load_policy(ws) |> Map.put("enabled", false))
-  end
+  defp apply_direct_change(ws, :stop), do: change_policy(ws, :stop)
 
   defp apply_direct_change(ws, action) do
-    with :ok <- approve(ws, action),
-         {:ok, _} <- check_workspace(ws) do
-      :ok
-    end
+    with :ok <- change_policy(ws, action),
+         {:ok, _} <- check_workspace(ws, scheduled: true),
+         do: :ok
   end
+
+  defp change_policy(ws, action) do
+    LibraryFiles.lock({__MODULE__, ws.id}, fn ->
+      with {:ok, current} <- Journeys.writable_workspace(ws.id), do: approve(current, action)
+    end)
+  end
+
+  defp enabled?(ws, policy) do
+    {:ok, %{consent: consent}} = review(ws)
+    policy["enabled"] == true and policy["consent"] == consent
+  end
+
+  defp approve(ws, :stop), do: save_policy(ws, Map.put(load_policy(ws), "enabled", false))
 
   defp approve(ws, {:enable, consent}) do
     with {:ok, %{consent: ^consent}} <- review(ws) do
@@ -271,7 +269,7 @@ defmodule FactoryHarnessUi.Journeys.Maintenance do
   end
 
   defp approve(ws, :check) do
-    if load_policy(ws)["enabled"] == true, do: :ok, else: {:error, :scope_changed}
+    if enabled?(ws, load_policy(ws)), do: :ok, else: {:error, :scope_changed}
   end
 
   defp approve(_, _), do: {:error, :invalid_action}
@@ -288,7 +286,7 @@ defmodule FactoryHarnessUi.Journeys.Maintenance do
   defp dispatch(%{active: nil, queue: [ws | rest]} = state) do
     task =
       Task.async(fn ->
-        case check_workspace(ws) do
+        case check_workspace(ws, scheduled: true) do
           {:ok, _} -> :checked
           {:error, reason} -> {:error, reason}
         end
@@ -302,58 +300,47 @@ defmodule FactoryHarnessUi.Journeys.Maintenance do
   # --- Git Inspection & Surface Matching ----------------------------------
 
   defp collect_repo_changes(ws, last_commits, opts) do
-    override_files = Keyword.get(opts, :changed_files)
-    override_sha = Keyword.get(opts, :commit_sha)
+    paths = ws.repo_paths || []
 
-    Enum.reduce(ws.repo_paths || [], {%{}, last_commits}, fn repo_path,
-                                                             {changes_acc, commits_acc} ->
-      repo_name = Path.basename(repo_path)
+    if Enum.uniq_by(paths, &Path.basename/1) != paths do
+      {:error, :ambiguous_repository}
+    else
+      selected =
+        if is_map(opts[:changed_files]),
+          do: Enum.filter(paths, &Map.has_key?(opts[:changed_files], Path.basename(&1))),
+          else: paths
 
-      head_sha =
-        cond do
-          is_map(override_sha) and is_binary(override_sha[repo_name]) ->
-            override_sha[repo_name]
+      Enum.reduce_while(selected, {:ok, %{}, last_commits}, fn path, {:ok, changes, commits} ->
+        name = Path.basename(path)
+        override = opts[:commit_sha]
+        sha = if is_map(override), do: override[name], else: override
 
-          is_binary(override_sha) ->
-            override_sha
-
-          true ->
-            git_head_sha(repo_path)
-        end
-
-      files =
-        cond do
-          is_map(override_files) ->
-            Map.get(override_files, repo_name, [])
-
-          is_binary(head_sha) ->
-            prev_sha = Map.get(last_commits, repo_name)
-            git_changed_files(repo_path, prev_sha, head_sha)
-
-          true ->
-            []
-        end
-
-      next_commits =
-        if is_binary(head_sha), do: Map.put(commits_acc, repo_name, head_sha), else: commits_acc
-
-      next_changes =
-        if files != [] and is_binary(head_sha) do
-          Map.put(changes_acc, repo_name, %{
-            sha: head_sha,
-            files: Enum.map(files, &normalize_path/1)
-          })
+        with {:ok, head} <- if(sha, do: {:ok, sha}, else: default_head(path)),
+             true <- is_binary(head) and Regex.match?(@sha_re, head),
+             {:ok, files} <-
+               if(is_map(opts[:changed_files]),
+                 do: {:ok, Map.get(opts[:changed_files], name, [])},
+                 else: git_changed_files(path, last_commits[name], head)
+               ) do
+          entry = %{sha: head, files: Enum.map(files, &normalize_path/1)}
+          {:cont, {:ok, Map.put(changes, name, entry), Map.put(commits, name, head)}}
         else
-          changes_acc
+          _ -> {:halt, {:error, {:git_inspection, name}}}
         end
-
-      {next_changes, next_commits}
-    end)
+      end)
+    end
   end
 
   defp evaluate_surfaces(ws, surfaces, repo_changes, refinement_id) do
+    names = Map.new(ws.repo_paths, &{&1, Path.basename(&1)})
+
+    aliases =
+      Map.new(WorkspaceFiles.workspace_checkouts(ws.id), &{&1.repo, Path.basename(&1.root)})
+
+    lookup = Map.merge(names, aliases)
+
     Enum.reduce(surfaces, {[], [], []}, fn surface, {flagged, verified, errs} ->
-      repo_name = surface.repository
+      repo_name = Map.get(lookup, surface.repository, surface.repository)
 
       case Map.get(repo_changes, repo_name) do
         %{sha: sha, files: changed_files} ->
@@ -385,7 +372,7 @@ defmodule FactoryHarnessUi.Journeys.Maintenance do
   defp mark_surface_dirty(workspace_id, screen_id, sha) do
     marker = "merge:#{sha}"
 
-    with {:ok, %{doc: doc, digest: digest}} <- Journeys.get_surface(workspace_id, screen_id) do
+    with {:ok, %{doc: doc, digest: digest}} <- Journeys.surface_owner(workspace_id, screen_id) do
       polish = if is_map(doc["polish"]), do: doc["polish"], else: %{}
       existing_dirty = List.wrap(polish["dirty_by"])
 
@@ -429,55 +416,66 @@ defmodule FactoryHarnessUi.Journeys.Maintenance do
 
   defp normalize_path(_), do: ""
 
-  defp git_head_sha(repo_path) do
-    if File.dir?(repo_path) do
-      case System.cmd("git", ["-C", repo_path, "rev-parse", "HEAD"], stderr_to_stdout: true) do
-        {out, 0} ->
-          sha = String.trim(out)
-          if Regex.match?(~r/\A[0-9a-f]{40}\z/, sha), do: sha, else: nil
+  defp default_head(path) do
+    # Prefer the local snapshot of the remote default. Never inspect a feature checkout.
+    Enum.find_value(
+      [
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+        "refs/remotes/origin/master",
+        "refs/heads/main",
+        "refs/heads/master"
+      ],
+      {:error, :no_default_branch},
+      fn ref ->
+        case git(path, ["rev-parse", "--verify", "--quiet", "#{ref}^{commit}"]) do
+          {:ok, sha} -> {:ok, String.trim(sha)}
+          _ -> nil
+        end
+      end
+    )
+  end
 
-        _ ->
+  defp git_changed_files(_, sha, sha), do: {:ok, []}
+
+  defp git_changed_files(path, prev, sha) do
+    args =
+      cond do
+        is_nil(prev) ->
+          [
+            "diff-tree",
+            "--root",
+            "--diff-merges=first-parent",
+            "--no-commit-id",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            "-r",
+            sha,
+            "--"
+          ]
+
+        is_binary(prev) and Regex.match?(@sha_re, prev) ->
+          ["diff", "--name-only", "--no-renames", "-z", prev, sha, "--"]
+
+        true ->
           nil
       end
+
+    with true <- is_list(args),
+         {:ok, output} <- git(path, args) do
+      {:ok, String.split(output, <<0>>, trim: true)}
     end
-  rescue
-    _ -> nil
   end
 
-  defp git_changed_files(_repo_path, prev_sha, head_sha) when prev_sha == head_sha, do: []
-
-  defp git_changed_files(repo_path, prev_sha, head_sha)
-       when is_binary(prev_sha) and is_binary(head_sha) do
-    if Regex.match?(@sha_re, prev_sha) and Regex.match?(@sha_re, head_sha) do
-      args = ["-C", repo_path, "diff", "--name-only", "#{prev_sha}..#{head_sha}", "--"]
-
-      case System.cmd("git", args, stderr_to_stdout: true) do
-        {out, 0} -> String.split(out, "\n", trim: true)
-        _ -> git_changed_files(repo_path, nil, head_sha)
-      end
-    else
-      git_changed_files(repo_path, nil, head_sha)
+  defp git(path, args) do
+    case System.cmd("git", ["-C", path | args], stderr_to_stdout: true) do
+      {out, 0} -> {:ok, out}
+      _ -> {:error, :git_inspection}
     end
   rescue
-    _ -> []
+    ErlangError -> {:error, :git_inspection}
   end
-
-  defp git_changed_files(repo_path, _prev, head_sha) when is_binary(head_sha) do
-    if Regex.match?(@sha_re, head_sha) do
-      args = ["-C", repo_path, "diff-tree", "--no-commit-id", "--name-only", "-r", head_sha]
-
-      case System.cmd("git", args, stderr_to_stdout: true) do
-        {out, 0} -> String.split(out, "\n", trim: true)
-        _ -> []
-      end
-    else
-      []
-    end
-  rescue
-    _ -> []
-  end
-
-  defp git_changed_files(_, _, _), do: []
 
   # --- Confined Policy Storage --------------------------------------------
 

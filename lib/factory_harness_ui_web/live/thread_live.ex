@@ -7374,18 +7374,24 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   defp apply_chat_decision(socket, thread, _, {:propose_action, proposal}, _) do
+    scope =
+      proposal
+      |> Map.take([:surface_ids, :scope_digest, :destination])
+      |> Map.new(fn {k, v} -> {Atom.to_string(k), v} end)
+
     case Threads.create_message(thread, %{
            role: "system",
            author: "Decision Router",
            kind: "action_proposal",
            body: proposal.title,
-           metadata: %{
-             "kind" => proposal.kind,
-             "title" => proposal.title,
-             "repo_alias" => proposal.repo_alias,
-             "summary" => proposal.summary,
-             "proposal_status" => "pending"
-           }
+           metadata:
+             Map.merge(scope, %{
+               "kind" => proposal.kind,
+               "title" => proposal.title,
+               "repo_alias" => proposal.repo_alias,
+               "summary" => proposal.summary,
+               "proposal_status" => "pending"
+             })
          }) do
       {:ok, _} -> socket
       _ -> put_flash(socket, :error, "Could not save the proposal.")
@@ -8766,6 +8772,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   defp latest_user_prompt(_), do: nil
+
+  defp format_runtime_error(:invalid_surface_selection),
+    do: "Choose 1 to 16 current surfaces with connected repositories and try again."
 
   defp format_runtime_error(:workspace_model_policy),
     do: "This workspace requires a model route the local CLI cannot verify."

@@ -80,3 +80,13 @@ test("serializes TipTap entity chips into markdown body and structured entity li
   assert.equal(serialized.entities.length, 4)
   assert.equal(chipDisplayText({entity: "thread", alias: "oauth-pkce"}), "#oauth-pkce")
 })
+
+test("graph chips retain typed canonical IDs when serialized", () => {
+  for (const [entity, id] of [["journey", "JRNY-001"], ["surface", "SCRN-002"]]) {
+    const item = {entity, id, alias: "login"}
+    const [group] = filterCatalogForTrigger({[entity + "s"]: [item]}, "@", "login")
+    const result = serializeEditorDocument({content: [{type: "entityChip", attrs: group.items[0]}]})
+    assert.equal(chipDisplayText(item), "@" + entity + ":" + id)
+    assert.equal(result.entities[0].id, id)
+  }
+})

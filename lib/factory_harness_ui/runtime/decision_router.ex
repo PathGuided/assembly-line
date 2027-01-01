@@ -67,7 +67,7 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
         {:summon_model, %{model: first.resolved_key, alias: first.alias, directives: directives}}
 
       proposal_skill = find_proposal_skill(directives.skill_directives) ->
-        {:propose_action, build_skill_proposal(proposal_skill, body, directives, workspace)}
+        route_proposal(proposal_skill, body, directives, workspace)
 
       heavy_skill = Enum.find(directives.skill_directives, &(&1.tier == :heavy_skill)) ->
         {:invoke_skill, %{skill: heavy_skill, directives: directives}}
@@ -88,12 +88,48 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
   end
 
   defp find_proposal_skill(skills) do
-    Enum.find(skills, &(&1.id in ["create-spec", "create-design", "create-epic"]))
+    Enum.find(
+      skills,
+      &(&1.id in [
+          "create-spec",
+          "create-design",
+          "create-epic",
+          "map-journeys",
+          "refine-surfaces"
+        ])
+    )
+  end
+
+  defp route_proposal(%{id: "refine-surfaces"}, body, directives, workspace) do
+    ids = Enum.map(directives.surface_mentions, & &1.screen_id)
+
+    with false <- directives.unresolved_surface?,
+         {:ok, plan} <- Threads.Proposal.refinement_plan(workspace, ids) do
+      {:propose_action,
+       %{
+         kind: "refine_surfaces",
+         title: "Refine " <> Enum.join(ids, ", "),
+         repo_alias: Enum.join(plan.repositories, ", "),
+         summary: String.trim(body),
+         surface_ids: ids,
+         scope_digest: plan.digest,
+         destination: if(plan.multi?, do: "epic", else: "spec"),
+         reason: "Explicit surface refinement",
+         directives: directives
+       }}
+    else
+      _ -> {:error, :invalid_surface_selection}
+    end
+  end
+
+  defp route_proposal(skill, body, directives, workspace) do
+    {:propose_action, build_skill_proposal(skill, body, directives, workspace)}
   end
 
   defp build_skill_proposal(skill, body, directives, workspace) do
     kind =
       case skill.id do
+        "map-journeys" -> "map_journeys"
         "create-spec" -> "create_spec"
         "create-design" -> "create_design"
         "create-epic" -> "create_epic"
@@ -114,7 +150,11 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
     %{
       kind: kind,
       title:
-        if(clean_title == "", do: "New #{String.replace(kind, "create_", "")}", else: clean_title),
+        cond do
+          clean_title != "" -> clean_title
+          kind == "map_journeys" -> "Map workspace journeys"
+          true -> "New #{String.replace(kind, "create_", "")}"
+        end,
       repo_alias: repo_alias,
       summary: String.trim(body),
       reason: "Triggered via /#{skill.id}",

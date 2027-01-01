@@ -415,7 +415,7 @@ defmodule FactoryHarnessUi.Toolbox do
     journey_mentions =
       resolve_journey_mentions(body, chips, workspace)
 
-    surface_mentions =
+    {surface_mentions, unresolved_surface?} =
       resolve_surface_mentions(body, chips, workspace)
 
     person_mentions =
@@ -444,6 +444,7 @@ defmodule FactoryHarnessUi.Toolbox do
       thread_mentions: thread_mentions,
       journey_mentions: journey_mentions,
       surface_mentions: surface_mentions,
+      unresolved_surface?: unresolved_surface?,
       person_mentions: person_mentions,
       skill_directives: skill_directives,
       target_model_override: target_model,
@@ -1098,10 +1099,10 @@ defmodule FactoryHarnessUi.Toolbox do
       end)
 
     from_inline =
-      (~r/(?:^|[\s(])@surface:([a-zA-Z0-9_-]{2,64})\b/
+      (~r/(?:^|[\s(,])@surface:([a-zA-Z0-9_-]{2,64})\b/
        |> Regex.scan(body)
        |> Enum.map(&List.last/1)) ++
-        (~r/(?:^|[\s(])#?(SCRN-[0-9]{3,})\b/i
+        (~r/(?:^|[\s(,])#?(SCRN-[0-9]{3,})\b/i
          |> Regex.scan(body)
          |> Enum.map(&List.last/1))
 
@@ -1113,7 +1114,11 @@ defmodule FactoryHarnessUi.Toolbox do
         end
       end)
 
-    Enum.uniq_by(from_chips ++ resolved_inline, & &1.screen_id)
+    missing? =
+      length(resolved_inline) != length(from_inline) or
+        length(from_chips) != Enum.count(chips, &(entity_type(&1) == "surface"))
+
+    {Enum.uniq_by(from_chips ++ resolved_inline, & &1.screen_id), missing?}
   end
 
   defp resolve_skill_directives(body, chips, workspace) do

@@ -31,6 +31,8 @@ export function filterCatalogForTrigger(catalog, trigger, query) {
     const groups = [
       {title: "Models (Preferred)", entity: "model", items: (catalog.models || []).filter(matches).slice(0, 6)},
       {title: "Repositories", entity: "repo", items: (catalog.repos || []).filter(matches).slice(0, 6)},
+      {title: "Surfaces", entity: "surface", items: (catalog.surfaces || []).filter(matches).slice(0, 6)},
+      {title: "Journeys", entity: "journey", items: (catalog.journeys || []).filter(matches).slice(0, 6)},
       {title: "People", entity: "person", items: (catalog.people || []).filter(matches).slice(0, 6)},
     ].filter(g => g.items.length > 0)
     return groups
@@ -66,6 +68,7 @@ export function chipPrefix(entity) {
 }
 
 export function chipDisplayText(item) {
+  if (["surface", "journey"].includes(item.entity)) return "@" + item.entity + ":" + item.id
   const prefix = chipPrefix(item.entity)
   const core = (item.alias || item.label || item.id || "").replace(/^[@#/]+/, "")
   return `${prefix}${core}`

@@ -365,7 +365,8 @@ defmodule FactoryHarnessUi.Journeys.Handoffs do
   end
 
   # Never combine a fresh connection graph with repository bindings from a stale index.
-  defp current_graph(ws) do
+  @doc false
+  def current_graph(ws) do
     with %{digest: digest} <- Journeys.get_settings(ws),
          {:ok, root} <- Journeys.root_dir(ws),
          {:ok, %{digest: ^digest} = corpus} <- Store.load_all(root) do
@@ -393,7 +394,8 @@ defmodule FactoryHarnessUi.Journeys.Handoffs do
     end
   end
 
-  defp resolve_repo_path(ws, name) do
+  @doc false
+  def resolve_repo_path(ws, name) do
     aliases =
       for checkout <- WorkspaceFiles.workspace_checkouts(ws.id),
           checkout.repo == name,

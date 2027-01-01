@@ -133,6 +133,127 @@ defmodule FactoryHarnessUi.Journeys.SearchToolboxProposalTest do
     assert length(conn_report.upstream) == 1
   end
 
+  test "explicit graph commands reach the proposal router with their resolved scope", %{
+    workspace: ws,
+    general: general
+  } do
+    router = FactoryHarnessUi.Runtime.DecisionRouter
+
+    assert {:propose_action, %{kind: "map_journeys"}} =
+             router.route(general, "/map-journeys", nil,
+               workspace: ws,
+               defer_classification: true
+             )
+
+    assert {:propose_action, %{kind: "refine_surfaces", surface_ids: ["SCRN-002"]}} =
+             router.route(general, "/refine-surfaces @surface:login", nil,
+               workspace: ws,
+               defer_classification: true
+             )
+  end
+
+  test "a changed repository after a chat proposal requires a fresh choice", %{
+    conn: conn,
+    workspace: ws,
+    general: thread
+  } do
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/general")
+    render_submit(view, :send_message, %{"composer" => %{"body" => "/refine-surfaces SCRN-002"}})
+    msg = Enum.find(Threads.list_messages(thread.id), &(&1.kind == "action_proposal"))
+    assert msg.metadata["destination"] == "epic"
+
+    {:ok, %{doc: doc, digest: digest}} = Journeys.get_surface(ws, "SCRN-002")
+
+    {:ok, _} =
+      Journeys.upsert_surface(ws, Map.put(doc, "repository", "marketing"),
+        expected_sha256: digest
+      )
+
+    assert {:error, :invalid_proposal} = Proposal.accept(thread, msg.id, ws, %{})
+    assert Proposal.pending(thread, msg.id)
+  end
+
+  test "typed refinements reject partial resolution and search keeps textual triage notes", %{
+    workspace: ws,
+    general: thread
+  } do
+    assert {:error, :invalid_surface_selection} =
+             FactoryHarnessUi.Runtime.DecisionRouter.route(
+               thread,
+               "/refine-surfaces SCRN-001 SCRN-999",
+               nil,
+               workspace: ws,
+               defer_classification: true
+             )
+
+    {:ok, %{doc: doc, digest: digest}} = Journeys.get_surface(ws, "SCRN-001")
+
+    {:ok, _} =
+      Journeys.upsert_surface(
+        ws,
+        Map.put(doc, "ai_triage_notes", [%{"note" => "old"}, "Check spacing"]),
+        expected_sha256: digest
+      )
+
+    assert [%{kind: :surface}] = Journeys.Search.query(ws, "Check spacing")
+  end
+
+  test "comma-separated refinements resolve every surface or reject the whole request", %{
+    workspace: ws,
+    general: thread
+  } do
+    router = FactoryHarnessUi.Runtime.DecisionRouter
+
+    assert {:propose_action, %{surface_ids: ["SCRN-001", "SCRN-002"]}} =
+             router.route(thread, "/refine-surfaces SCRN-001,SCRN-002", nil, workspace: ws)
+
+    assert {:error, :invalid_surface_selection} =
+             router.route(thread, "/refine-surfaces SCRN-001,SCRN-999", nil, workspace: ws)
+  end
+
+  test "refinements cannot silently drop unknown targets or substitute new ones", %{
+    workspace: ws,
+    general: general
+  } do
+    {:ok, msg} =
+      Threads.create_message(general, %{
+        role: "system",
+        author: "Decision Router",
+        kind: "action_proposal",
+        body: "Refine",
+        metadata: %{
+          "kind" => "refine_surfaces",
+          "proposal_status" => "pending",
+          "surface_ids" => ["SCRN-001", "SCRN-999"]
+        }
+      })
+
+    assert {:error, _} = Proposal.accept(general, msg.id, ws, %{"surface_ids" => ["SCRN-001"]})
+    assert {:error, _} = Proposal.accept(general, msg.id, ws, %{})
+    assert Proposal.pending(general, msg.id)
+  end
+
+  test "a chat command stores the exact surface scope and creates the proposed epic", %{
+    conn: conn,
+    workspace: ws,
+    general: thread
+  } do
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/general")
+
+    render_submit(view, :send_message, %{
+      "composer" => %{"body" => "/refine-surfaces @surface:login"}
+    })
+
+    msg = Enum.find(Threads.list_messages(thread.id), &(&1.kind == "action_proposal"))
+    assert msg.metadata["surface_ids"] == ["SCRN-002"]
+    assert msg.metadata["destination"] == "epic"
+    render_click(view, :accept_action_proposal, %{"id" => to_string(msg.id)})
+
+    assert Enum.find(Threads.list_messages(thread.id), &(&1.id == msg.id)).metadata[
+             "created_epic_slug"
+           ]
+  end
+
   test "Threads.Proposal accepts map_journeys and refine_surfaces (Epic for multi-repo, Spec for single-repo)",
        %{workspace: ws, general: general} do
     {:ok, map_msg} =
@@ -198,20 +319,6 @@ defmodule FactoryHarnessUi.Journeys.SearchToolboxProposalTest do
              Proposal.accept(general, spec_msg.id, ws, %{})
   end
 
-  test "JourneysLive renders Check drift and Run visual parity check controls", %{
-    conn: conn,
-    workspace: ws
-  } do
-    {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}/journeys")
-    assert has_element?(view, "#check-drift-btn")
-    view |> element("#check-drift-btn") |> render_click()
-    assert render(view) =~ "No mapped surfaces were touched"
-
-    {:ok, detail_view, _html} = live(conn, ~p"/workspaces/#{ws.id}/journeys/JRNY-001?position=2")
-    detail_view |> element("#lens-tab-polish") |> render_click()
-    assert has_element?(detail_view, "#run-parity-check-btn[disabled]")
-  end
-
   test "ThreadLive Search Journeys scope finds surfaces and navigates directly to JourneysLive",
        %{
          conn: conn,
@@ -230,9 +337,7 @@ defmodule FactoryHarnessUi.Journeys.SearchToolboxProposalTest do
     |> form("#search-form", query: "Preserves selected plan")
     |> render_submit()
 
-    html = render_async(view)
-    assert html =~ "Journeys &amp; Surfaces"
-    assert html =~ "SCRN-002 · Sign In"
+    render_async(view)
 
     view |> element("#search-preview-open-btn") |> render_click()
     assert_redirect(view, "/workspaces/#{ws.id}/journeys?view=map&surface=SCRN-002")

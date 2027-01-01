@@ -105,17 +105,22 @@ defmodule FactoryHarnessUi.Journeys.Search do
   end
 
   defp search_surfaces(workspace_id, raw_query, terms) do
+    notes =
+      with {:ok, root} <- Journeys.root_dir(workspace_id),
+           {:ok, %{surfaces: surfaces}} <- Journeys.Store.load_all(root) do
+        Map.new(surfaces, fn doc ->
+          polish = doc["polish"]
+          raw = doc["ai_triage_notes"] || (is_map(polish) && polish["ai_triage_notes"])
+          {doc["screen_id"], Enum.filter(List.wrap(raw), &is_binary/1)}
+        end)
+      else
+        _ -> %{}
+      end
+
     workspace_id
     |> Journeys.list_surfaces()
     |> Enum.flat_map(fn s ->
-      triage =
-        case Journeys.get_surface(workspace_id, s.screen_id) do
-          {:ok, %{doc: doc}} ->
-            List.wrap(doc["ai_triage_notes"] || get_in(doc, ["polish", "ai_triage_notes"]))
-
-          _ ->
-            []
-        end
+      triage = Map.get(notes, s.screen_id, [])
 
       haystack =
         [
