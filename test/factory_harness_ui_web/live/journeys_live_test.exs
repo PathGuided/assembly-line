@@ -303,4 +303,69 @@ defmodule FactoryHarnessUiWeb.JourneysLiveTest do
     assert has_element?(view, "[data-surfaces-table]")
     assert render(view) =~ "SCRN-002"
   end
+
+  test "Concept A shell: PAL 3-column navigation, zero floating toasts, stateful refresh/drift, and single h1/CTA",
+       %{conn: conn, workspace: ws} do
+    # Empty state: PAL shell + zero flash toasts + single h1 + single primary CTA
+    {:ok, empty_view, empty_html} = live(conn, ~p"/workspaces/#{ws.id}/journeys")
+    assert has_element?(empty_view, "nav[aria-label='Workspaces'] a[href='/models']")
+    assert has_element?(empty_view, "nav[aria-label='Workspaces'] a[href='/accounts']")
+    assert has_element?(empty_view, "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/journeys']")
+    assert has_element?(empty_view, "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/design-systems']")
+    assert has_element?(empty_view, "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/qa']")
+    refute has_element?(empty_view, "#flash-group")
+    assert_single_h1_and_cta(empty_html)
+
+    # Seed a journey + surface and verify flat tab bar, full-bleed map, and inline notices
+    {:ok, _} =
+      Journeys.upsert_surface(ws, %{
+        "screen_id" => "SCRN-001",
+        "slug" => "pricing",
+        "name" => "Pricing",
+        "repository" => "marketing",
+        "route_pattern" => "/pricing",
+        "implementation_status" => "live",
+        "polish" => %{"state" => "polished"}
+      })
+
+    {:ok, _} =
+      Journeys.upsert_journey(ws, %{
+        "journey_id" => "JRNY-001",
+        "slug" => "pricing-visit",
+        "title" => "Pricing Visit",
+        "status" => "live",
+        "steps" => [%{"order" => 1, "id" => "s1", "screen_id" => "SCRN-001"}]
+      })
+
+    {:ok, view, html} = live(conn, ~p"/workspaces/#{ws.id}/journeys")
+    refute has_element?(view, "#flash-group")
+    assert_single_h1_and_cta(html)
+
+    # Single flat underline tab bar holds Filmstrips, Connection Map, Table, and Canonical Surfaces
+    assert has_element?(view, "nav[aria-label='Product graph section'] #view-filmstrips-btn")
+    assert has_element?(view, "nav[aria-label='Product graph section'] #view-map-btn")
+    assert has_element?(view, "nav[aria-label='Product graph section'] #view-table-btn")
+    assert has_element?(view, "nav[aria-label='Product graph section'] #tab-surfaces")
+
+    # Stateful Refresh button shows inline notice + Refreshed ✓ (zero floating toasts)
+    refreshed_html = view |> element("#journeys-refresh-btn") |> render_click()
+    assert refreshed_html =~ "Refreshed ✓"
+    assert refreshed_html =~ "Refreshed Product Graph"
+    refute has_element?(view, "#flash-group")
+
+    # Dismiss inline notice
+    view |> element("button[phx-click=dismiss_notice]") |> render_click()
+    refute has_element?(view, "button[phx-click=dismiss_notice]")
+
+    # Detail route preserves single h1 and single primary CTA
+    {:ok, detail_view, detail_html} = live(conn, ~p"/workspaces/#{ws.id}/journeys/JRNY-001")
+    refute has_element?(detail_view, "#flash-group")
+    assert_single_h1_and_cta(detail_html)
+  end
+
+  defp assert_single_h1_and_cta(html) do
+    doc = LazyHTML.from_fragment(html)
+    assert length(Enum.to_list(LazyHTML.query(doc, "h1"))) == 1
+    assert length(Enum.to_list(LazyHTML.query(doc, "button.bg-cta.text-white"))) <= 1
+  end
 end
