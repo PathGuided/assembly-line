@@ -1918,7 +1918,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       is_nil(result) ->
         {:noreply, socket}
 
-      result.source == :journey and is_binary(result[:url]) ->
+      result.source in [:journey, :skill] and is_binary(result[:url]) ->
         {:noreply, push_navigate(socket, to: result.url)}
 
       result.source in [:repository, :filename, :guide] ->
@@ -5384,8 +5384,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
          |> reset_model_control()
          |> clear_run_param()
          |> assign(:sidebar_mode, :verification_plan)
-         |> assign(:verification_drawer_tab, parse_verification_drawer_tab(params["tab"], :structured))
-         |> assign(:verification_selected_gate_id, params["gate_id"] || first_gate_id(verification))
+         |> assign(
+           :verification_drawer_tab,
+           parse_verification_drawer_tab(params["tab"], :structured)
+         )
+         |> assign(
+           :verification_selected_gate_id,
+           params["gate_id"] || first_gate_id(verification)
+         )
          |> assign(:verification_visual_capture_id, nil)
          |> assign(:verification_coverage_file, nil)}
     end
@@ -8984,7 +8990,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       List.first(threads)
   end
 
-  defp current_user_author(socket), do: current_user_author(socket, socket.assigns.active_workspace)
+  defp current_user_author(socket),
+    do: current_user_author(socket, socket.assigns.active_workspace)
 
   defp current_user_author(
          %{assigns: %{cloud_account: %{"user" => %{"name" => name}}}},

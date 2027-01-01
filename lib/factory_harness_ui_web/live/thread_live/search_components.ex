@@ -45,6 +45,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
          Enum.filter(indexed_results, fn {r, _i} -> result_group(r) == :code end)},
         {"Journeys & Surfaces", :journeys,
          Enum.filter(indexed_results, fn {r, _i} -> result_group(r) == :journeys end)},
+        {"Skills", :skills,
+         Enum.filter(indexed_results, fn {r, _i} -> result_group(r) == :skills end)},
         {"Threads & Specs", :threads,
          Enum.filter(indexed_results, fn {r, _i} -> result_group(r) == :threads end)},
         {"Architecture Guides", :architecture,
@@ -430,6 +432,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
                     "shrink-0 rounded-badge px-1.5 py-0.5 text-[10.5px] font-semibold",
                     group_key == :code && "bg-pine-bg text-pine-fg",
                     group_key == :journeys && "bg-pine-bg text-pine-fg",
+                    group_key == :skills && "bg-pine-bg text-pine-fg",
                     group_key == :architecture && "bg-caution-bg text-caution-fg",
                     group_key == :threads && "bg-surface-2 text-ink-2"
                   ]}>
@@ -840,13 +843,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
       case result_group(result) do
         :code -> 0
         :journeys -> 1
-        :threads -> 2
-        :architecture -> 3
+        :skills -> 2
+        :threads -> 3
+        :architecture -> 4
       end
     end)
   end
 
   defp result_group(%{source: :journey}), do: :journeys
+  defp result_group(%{source: :skill}), do: :skills
   defp result_group(%{source: :guide}), do: :architecture
   defp result_group(%{source: :repository, label: "Architecture"}), do: :architecture
   defp result_group(%{source: source}) when source in [:repository, :filename], do: :code
@@ -854,10 +859,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
 
   defp active_rail_class(:code), do: "border-l-pine bg-pine-bg/40"
   defp active_rail_class(:journeys), do: "border-l-pine bg-pine-bg/40"
+  defp active_rail_class(:skills), do: "border-l-pine bg-pine-bg/40"
   defp active_rail_class(:architecture), do: "border-l-waypoint bg-caution-bg/35"
   defp active_rail_class(_), do: "border-l-border-strong bg-canvas"
 
-  defp primary_meta(%{source: :journey} = r), do: r[:badge] || r[:repo]
+  defp primary_meta(%{source: source} = r) when source in [:journey, :skill],
+    do: r[:badge] || r[:repo]
+
   defp primary_meta(%{source: source} = r) when source in [:guide, :filename], do: r.repo
   defp primary_meta(%{source: :repository} = r), do: location(r)
   defp primary_meta(%{source: :file, filename: f}), do: f
@@ -938,6 +946,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
   defp source_label(%{source: :journey, kind: :surface}), do: "Surface"
   defp source_label(%{source: :journey, kind: :seam}), do: "Seam"
   defp source_label(%{source: :journey}), do: "Journey"
+  defp source_label(%{source: :skill}), do: "Skill"
   defp source_label(%{source: :guide}), do: "Guide"
   defp source_label(%{source: :filename}), do: "File"
   defp source_label(%{source: :repository, label: label}), do: label

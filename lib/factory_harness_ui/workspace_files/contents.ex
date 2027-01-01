@@ -6,8 +6,8 @@ defmodule FactoryHarnessUi.WorkspaceFiles.Contents do
   @image_limit 5 * @text_limit
   @raster ~w(image/png image/jpeg image/webp image/gif image/bmp image/avif)
 
-  def read(root, path) do
-    with {:ok, stat} <- Paths.file(root, path) do
+  def read(root, path, mode \\ :checkout) do
+    with {:ok, stat} <- Paths.file(root, path, mode) do
       limit = if MIME.from_path(path) in @raster, do: @image_limit, else: @text_limit
 
       if stat.size > limit do

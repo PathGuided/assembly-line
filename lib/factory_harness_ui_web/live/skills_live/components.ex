@@ -191,6 +191,15 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
   attr :support_name, :string, default: ""
   attr :support_error, :string, default: nil
   attr :uploads, :map, required: true
+  attr :repo_options, :list, default: []
+  attr :assistant_tab, :atom, default: :author
+  attr :ai_prompt, :string, default: ""
+  attr :ai_error, :string, default: nil
+  attr :ai_candidate, :map, default: nil
+  attr :dry_run_prompt, :string, default: ""
+  attr :dry_run_repo, :string, default: ""
+  attr :dry_run_error, :string, default: nil
+  attr :dry_run_result, :map, default: nil
 
   def studio_workbench(assigns) do
     dirty? = assigns.file_content != assigns.file_saved_content
@@ -397,7 +406,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
       </aside>
 
       <%!-- Center Editor / Preview / Diff Workbench --%>
-      <div class="flex min-w-0 flex-col rounded-panel border border-border bg-white lg:col-span-9">
+      <div class="flex min-w-0 flex-col rounded-panel border border-border bg-white lg:col-span-5">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2.5">
           <div class="flex items-center gap-1.5">
             <span class="font-mono text-[13px] font-semibold text-ink">{@selected_file}</span>
@@ -459,11 +468,23 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
           role="alert"
           class="border-b border-error-border bg-error-bg px-4 py-3 text-[12.5px] text-error-fg"
         >
-          <p class="font-semibold">
-            Frontmatter validation failed ({length(@live_problems)} {if length(@live_problems) == 1,
-              do: "issue",
-              else: "issues"})
-          </p>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <p class="font-semibold">
+              Frontmatter validation failed ({length(@live_problems)} {if length(@live_problems) == 1,
+                do: "issue",
+                else: "issues"})
+            </p>
+            <button
+              :if={@skill.editable?}
+              id="fix-with-ai-btn"
+              type="button"
+              phx-click="fix_with_ai"
+              phx-disable-with="Fixing…"
+              class="inline-flex h-7 items-center rounded-control border border-error-border bg-white px-2.5 text-[11.5px] font-semibold text-error-fg hover:bg-canvas"
+            >
+              Fix with AI
+            </button>
+          </div>
           <ul class="mt-1.5 space-y-1 font-mono text-[12px]">
             <li :for={p <- @live_problems}>
               Line {p.line || 1} [{p.code}]: {p.message}
@@ -530,6 +551,228 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
           <% end %>
         </div>
       </div>
+
+      <%!-- Right Drawer: AI Authoring Assistant & Read-Only Dry-Run Sandbox --%>
+      <aside
+        id="skill-assistant-drawer"
+        class="flex min-w-0 flex-col rounded-panel border border-border bg-white lg:col-span-4"
+      >
+        <div class="flex items-center justify-between gap-2 border-b border-border px-4 py-2.5">
+          <div class="inline-flex rounded-control border border-border bg-canvas p-0.5 text-[12px]">
+            <button
+              id="assistant-tab-author"
+              type="button"
+              phx-click="select_assistant_tab"
+              phx-value-tab="author"
+              aria-pressed={to_string(@assistant_tab == :author)}
+              class={[
+                "h-7 rounded-control px-2.5 font-semibold transition-colors",
+                @assistant_tab == :author && "bg-white text-ink shadow-2xs",
+                @assistant_tab != :author && "text-muted hover:text-ink"
+              ]}
+            >
+              Refine with AI
+            </button>
+            <button
+              id="assistant-tab-dryrun"
+              type="button"
+              phx-click="select_assistant_tab"
+              phx-value-tab="dry_run"
+              aria-pressed={to_string(@assistant_tab == :dry_run)}
+              class={[
+                "h-7 rounded-control px-2.5 font-semibold transition-colors",
+                @assistant_tab == :dry_run && "bg-white text-ink shadow-2xs",
+                @assistant_tab != :dry_run && "text-muted hover:text-ink"
+              ]}
+            >
+              Dry-Run
+            </button>
+          </div>
+          <span class="rounded-pill bg-canvas px-2 py-0.5 font-mono text-[10.5px] text-muted">
+            {if @assistant_tab == :dry_run, do: "Read-only sandbox", else: "Validated diff"}
+          </span>
+        </div>
+
+        <div class="flex flex-1 flex-col space-y-4 p-4 text-[13px]">
+          <%= if @assistant_tab == :author do %>
+            <form
+              id="ai-author-form"
+              phx-change="ai_prompt_change"
+              phx-submit="run_ai_revise"
+              class="space-y-2.5"
+            >
+              <label for="ai-author-prompt" class="block text-[12px] font-semibold text-ink">
+                Describe how to improve /{@skill.slug}
+              </label>
+              <textarea
+                id="ai-author-prompt"
+                name="prompt"
+                rows="4"
+                disabled={not (@skill.editable? and @selected_file == "SKILL.md")}
+                placeholder="Add a pre-flight verification checklist, declare STRIPE_KEY, and tighten output formatting…"
+                class="w-full resize-y rounded-control border border-border-strong bg-white p-2.5 text-[12.5px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15 disabled:bg-canvas disabled:opacity-60"
+              >{@ai_prompt}</textarea>
+              <button
+                id="ai-author-submit-btn"
+                type="submit"
+                disabled={not (@skill.editable? and @selected_file == "SKILL.md")}
+                phx-disable-with="Generating…"
+                class="inline-flex h-8 w-full items-center justify-center rounded-control bg-cta px-3 text-[12.5px] font-semibold text-white hover:bg-cta-hover disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Generate validated draft
+              </button>
+            </form>
+
+            <p
+              :if={@ai_error}
+              id="ai-author-error"
+              role="alert"
+              class="rounded-control border border-error-border bg-error-bg px-3 py-2 text-[12px] text-error-fg"
+            >
+              {@ai_error}
+            </p>
+
+            <div
+              :if={@ai_candidate != nil}
+              id="ai-candidate-diff"
+              class="space-y-2.5 border-t border-border pt-3"
+            >
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="font-mono text-[11px] font-semibold uppercase text-pine-fg">
+                  Validated candidate ({@ai_candidate.model})
+                </span>
+                <div class="flex items-center gap-1.5">
+                  <button
+                    id="discard-ai-candidate-btn"
+                    type="button"
+                    phx-click="discard_ai_candidate"
+                    class="inline-flex h-7 items-center rounded-control border border-border-strong bg-white px-2.5 text-[11.5px] font-semibold text-ink hover:bg-surface"
+                  >
+                    Discard
+                  </button>
+                  <button
+                    id="apply-ai-candidate-btn"
+                    type="button"
+                    phx-click="apply_ai_candidate"
+                    class="inline-flex h-7 items-center rounded-control bg-cta px-2.5 text-[11.5px] font-semibold text-white hover:bg-cta-hover"
+                  >
+                    Apply to draft
+                  </button>
+                </div>
+              </div>
+
+              <div class="max-h-72 overflow-auto rounded-control border border-border bg-canvas font-mono text-[11.5px] leading-5">
+                <div
+                  :for={entry <- @ai_candidate.diff}
+                  class={[
+                    "whitespace-pre px-2.5",
+                    entry.kind == :add && "bg-pine-bg text-pine-fg",
+                    entry.kind == :del && "bg-error-bg text-error-fg",
+                    entry.kind == :eq && "text-ink-2"
+                  ]}
+                >
+                  <span>{case entry.kind do
+                    :add -> "+ "
+                    :del -> "- "
+                    :eq -> "  "
+                  end}{entry.line}</span>
+                </div>
+              </div>
+            </div>
+          <% else %>
+            <form
+              id="dry-run-form"
+              phx-change="dry_run_form_change"
+              phx-submit="run_dry_run"
+              class="space-y-2.5"
+            >
+              <label for="dry-run-prompt" class="block text-[12px] font-semibold text-ink">
+                Sample task prompt
+              </label>
+              <textarea
+                id="dry-run-prompt"
+                name="prompt"
+                rows="3"
+                placeholder="Draft release notes for v1.4.0 focusing on breaking changes…"
+                class="w-full resize-y rounded-control border border-border-strong bg-white p-2.5 text-[12.5px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
+              >{@dry_run_prompt}</textarea>
+
+              <div :if={@repo_options != []}>
+                <label for="dry-run-repo" class="block text-[11.5px] font-semibold text-muted">
+                  Focus repository (optional)
+                </label>
+                <select
+                  id="dry-run-repo"
+                  name="repo"
+                  class="mt-1 h-8 w-full rounded-control border border-border-strong bg-white px-2.5 text-[12px] text-ink"
+                >
+                  <option value="">All workspace repositories</option>
+                  <option
+                    :for={repo <- @repo_options}
+                    value={repo}
+                    selected={@dry_run_repo == repo}
+                  >
+                    {repo}
+                  </option>
+                </select>
+              </div>
+
+              <button
+                id="run-dry-run-btn"
+                type="submit"
+                phx-disable-with="Running dry-run…"
+                class="inline-flex h-8 w-full items-center justify-center rounded-control bg-cta px-3 text-[12.5px] font-semibold text-white hover:bg-cta-hover"
+              >
+                Run read-only dry-run
+              </button>
+              <p class="text-[11px] text-muted">
+                Executes with read-only tools only. No files are edited and no secret values are exposed.
+              </p>
+            </form>
+
+            <p
+              :if={@dry_run_error}
+              id="dry-run-error"
+              role="alert"
+              class="rounded-control border border-error-border bg-error-bg px-3 py-2 text-[12px] text-error-fg"
+            >
+              {@dry_run_error}
+            </p>
+
+            <div
+              :if={@dry_run_result != nil}
+              id="dry-run-result"
+              class="space-y-3 border-t border-border pt-3"
+            >
+              <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span class="rounded-pill border border-pine-border bg-pine-bg px-2 py-0.5 font-mono font-semibold text-pine-fg">
+                  {@dry_run_result.model}
+                </span>
+                <span class="rounded-pill bg-canvas px-2 py-0.5 font-mono text-muted">
+                  ~{@dry_run_result.estimated_tokens} tokens
+                </span>
+                <span
+                  :for={tool <- @dry_run_result.tools_used}
+                  class="rounded-pill border border-border bg-white px-2 py-0.5 font-mono text-ink-2"
+                >
+                  tool: {tool}
+                </span>
+              </div>
+
+              <div
+                :if={@dry_run_result.secret_readiness.missing != []}
+                class="rounded-control border border-caution-border bg-caution-bg px-2.5 py-1.5 text-[11.5px] text-caution-fg"
+              >
+                Missing declared secrets: {Enum.join(@dry_run_result.secret_readiness.missing, ", ")}
+              </div>
+
+              <div class="max-h-80 overflow-y-auto rounded-control border border-border bg-canvas/50 p-3 text-[12.5px]">
+                <Markdown.markdown content={@dry_run_result.output} />
+              </div>
+            </div>
+          <% end %>
+        </div>
+      </aside>
     </section>
     """
   end

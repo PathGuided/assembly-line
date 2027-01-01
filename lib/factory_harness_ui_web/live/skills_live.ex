@@ -52,7 +52,16 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
           secret_error: nil,
           support_dir: "templates",
           support_name: "",
-          support_error: nil
+          support_error: nil,
+          # AI Authoring & Dry-Run drawer state
+          assistant_tab: :author,
+          ai_prompt: "",
+          ai_error: nil,
+          ai_candidate: nil,
+          dry_run_prompt: "",
+          dry_run_repo: "",
+          dry_run_error: nil,
+          dry_run_result: nil
         )
         |> attach_hook(:studio_actions, :handle_event, &check_studio_action/3)
         |> allow_upload(:support_file,
@@ -286,7 +295,9 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
                file_text?: file.text?,
                editor_tab: :edit,
                secret_error: nil,
-               support_error: nil
+               support_error: nil,
+               ai_candidate: nil,
+               ai_error: nil
              )
              |> recompute_live_validation()}
 
@@ -302,7 +313,10 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
         %{assigns: %{skill: %{editable?: true}}} = socket
       )
       when is_binary(content) do
-    {:noreply, socket |> assign(:file_content, content) |> recompute_live_validation()}
+    {:noreply,
+     socket
+     |> assign(file_content: content, ai_candidate: nil, ai_error: nil)
+     |> recompute_live_validation()}
   end
 
   def handle_event("draft_changed", _params, socket), do: {:noreply, socket}
@@ -310,7 +324,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
   def handle_event("revert_draft", _params, socket) do
     {:noreply,
      socket
-     |> assign(file_content: socket.assigns.file_saved_content)
+     |> assign(file_content: socket.assigns.file_saved_content, ai_candidate: nil, ai_error: nil)
      |> recompute_live_validation()}
   end
 
@@ -411,7 +425,12 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
           {:ok, updated_content} ->
             {:noreply,
              socket
-             |> assign(file_content: updated_content, secret_input: "", secret_error: nil)
+             |> assign(
+               file_content: updated_content,
+               secret_input: "",
+               secret_error: nil,
+               ai_candidate: nil
+             )
              |> recompute_live_validation()}
 
           {:error, {:validation, [first | _]}} ->
@@ -437,7 +456,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
       {:ok, updated_content} ->
         {:noreply,
          socket
-         |> assign(file_content: updated_content, secret_error: nil)
+         |> assign(file_content: updated_content, secret_error: nil, ai_candidate: nil)
          |> recompute_live_validation()}
 
       {:error, {:validation, [first | _]}} ->
@@ -477,6 +496,8 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
                |> assign(
                  skill: updated_skill,
                  selected_file: fresh.rel,
+                 ai_candidate: nil,
+                 ai_error: nil,
                  file_content: fresh.content,
                  file_saved_content: fresh.content,
                  file_sha256: fresh.sha256,
@@ -569,6 +590,8 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
                 |> assign(
                   skill: updated_skill,
                   selected_file: "SKILL.md",
+                  ai_candidate: nil,
+                  ai_error: nil,
                   file_content: md.content,
                   file_saved_content: md.content,
                   file_sha256: md.sha256,
@@ -664,7 +687,216 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
     end
   end
 
+  # --- AI Authoring & Read-Only Dry-Run Drawer Events ---------------------
+
+  def handle_event("select_assistant_tab", %{"tab" => raw_tab}, socket) do
+    tab = if raw_tab == "dry_run", do: :dry_run, else: :author
+    {:noreply, assign(socket, :assistant_tab, tab)}
+  end
+
+  def handle_event("ai_prompt_change", %{"prompt" => prompt}, socket) when is_binary(prompt) do
+    {:noreply, assign(socket, ai_prompt: prompt, ai_error: nil)}
+  end
+
+  def handle_event(
+        "run_ai_revise",
+        %{"prompt" => prompt},
+        %{assigns: %{skill: %{} = skill, selected_file: "SKILL.md"} = a} = socket
+      )
+      when is_binary(prompt) do
+    ws = Workspaces.get_workspace(a.workspace.id) || a.workspace
+
+    cond do
+      not (skill.editable? and DocBridge.writable?(ws)) ->
+        {:noreply, assign(socket, ai_error: "This skill is read-only.", ai_candidate: nil)}
+
+      String.trim(prompt) == "" ->
+        {:noreply, assign(socket, ai_error: "Describe how you want to refine this skill.")}
+
+      true ->
+        case Skills.revise_draft(ws, skill.slug, a.file_content, prompt) do
+          {:ok, %{content: content, diff: diff, model: model}} ->
+            {:noreply,
+             assign(socket,
+               ai_prompt: prompt,
+               ai_error: nil,
+               ai_candidate: %{
+                 slug: skill.slug,
+                 scope_key: skill.scope_key,
+                 content: content,
+                 diff: diff,
+                 model: model
+               }
+             )}
+
+          {:error, :secret_assignment} ->
+            {:noreply, reject_secret_assignment(socket)}
+
+          {:error, {:invalid_candidate, [first | _], _raw}} ->
+            {:noreply,
+             assign(socket,
+               ai_candidate: nil,
+               ai_error:
+                 "AI candidate failed frontmatter validation (#{first.code}: #{first.message}) and was not applied."
+             )}
+
+          {:error, reason} ->
+            {:noreply,
+             assign(socket,
+               ai_candidate: nil,
+               ai_error: "Could not generate skill revision (#{inspect(reason)})."
+             )}
+        end
+    end
+  end
+
+  def handle_event("run_ai_revise", _params, socket) do
+    {:noreply, assign(socket, ai_error: "Switch to SKILL.md to refine with AI.")}
+  end
+
+  def handle_event(
+        "fix_with_ai",
+        _params,
+        %{assigns: %{skill: %{} = skill, selected_file: "SKILL.md"} = a} = socket
+      ) do
+    ws = Workspaces.get_workspace(a.workspace.id) || a.workspace
+
+    if skill.editable? and DocBridge.writable?(ws) do
+      case Skills.fix_validation_errors(ws, skill.slug, a.file_content) do
+        {:ok, %{content: content, diff: diff, model: model}} ->
+          {:noreply,
+           assign(socket,
+             assistant_tab: :author,
+             ai_error: nil,
+             ai_candidate: %{
+               slug: skill.slug,
+               scope_key: skill.scope_key,
+               content: content,
+               diff: diff,
+               model: model
+             }
+           )}
+
+        {:error, :secret_assignment} ->
+          {:noreply, reject_secret_assignment(socket)}
+
+        {:error, {:invalid_candidate, [first | _], _raw}} ->
+          {:noreply,
+           assign(socket,
+             assistant_tab: :author,
+             ai_candidate: nil,
+             ai_error:
+               "AI repair candidate still failed validation (#{first.code}: #{first.message})."
+           )}
+
+        {:error, reason} ->
+          {:noreply,
+           assign(socket,
+             assistant_tab: :author,
+             ai_candidate: nil,
+             ai_error: "Could not repair frontmatter (#{inspect(reason)})."
+           )}
+      end
+    else
+      {:noreply, assign(socket, ai_error: "This skill is read-only.")}
+    end
+  end
+
+  def handle_event(
+        "apply_ai_candidate",
+        _params,
+        %{
+          assigns: %{
+            skill: %{} = skill,
+            selected_file: "SKILL.md",
+            ai_candidate: %{slug: c_slug, scope_key: c_scope, content: content}
+          }
+        } = socket
+      )
+      when c_slug == skill.slug and c_scope == skill.scope_key do
+    ws = Workspaces.get_workspace(socket.assigns.workspace.id) || socket.assigns.workspace
+
+    if skill.editable? and DocBridge.writable?(ws) do
+      {:noreply,
+       socket
+       |> assign(file_content: content, ai_candidate: nil, ai_error: nil)
+       |> recompute_live_validation()
+       |> put_flash(:info, "Applied AI candidate to draft. Review and click Save to persist.")}
+    else
+      {:noreply, assign(socket, ai_candidate: nil, ai_error: "This skill is read-only.")}
+    end
+  end
+
+  def handle_event("apply_ai_candidate", _params, socket) do
+    {:noreply, assign(socket, ai_candidate: nil)}
+  end
+
+  def handle_event("discard_ai_candidate", _params, socket) do
+    {:noreply, assign(socket, ai_candidate: nil, ai_error: nil)}
+  end
+
+  def handle_event("dry_run_form_change", params, socket) do
+    {:noreply,
+     assign(socket,
+       dry_run_prompt: params["prompt"] || socket.assigns.dry_run_prompt,
+       dry_run_repo: params["repo"] || socket.assigns.dry_run_repo,
+       dry_run_error: nil
+     )}
+  end
+
+  def handle_event(
+        "run_dry_run",
+        params,
+        %{assigns: %{skill: %{} = skill} = a} = socket
+      ) do
+    prompt = params["prompt"] || a.dry_run_prompt
+    repo = params["repo"] || a.dry_run_repo
+    ws = Workspaces.get_workspace(a.workspace.id) || a.workspace
+
+    skill_content =
+      if a.selected_file == "SKILL.md",
+        do: a.file_content,
+        else: skill.content
+
+    case Skills.dry_run(ws, skill.slug, skill_content, prompt, repo: repo) do
+      {:ok, result} ->
+        {:noreply,
+         assign(socket,
+           dry_run_prompt: prompt,
+           dry_run_repo: repo,
+           dry_run_error: nil,
+           dry_run_result: result
+         )}
+
+      {:error, :invalid_prompt} ->
+        {:noreply,
+         assign(socket, dry_run_error: "Enter a sample task prompt to test this skill.")}
+
+      {:error, {:validation, [first | _]}} ->
+        {:noreply,
+         assign(socket,
+           dry_run_result: nil,
+           dry_run_error: "Fix SKILL.md validation first (#{first.code}: #{first.message})."
+         )}
+
+      {:error, reason} ->
+        {:noreply,
+         assign(socket,
+           dry_run_result: nil,
+           dry_run_error: "Dry-run could not complete (#{inspect(reason)})."
+         )}
+    end
+  end
+
   # --- Internal Helpers ---------------------------------------------------
+
+  defp reject_secret_assignment(socket) do
+    assign(socket,
+      assistant_tab: :author,
+      ai_candidate: nil,
+      ai_error: "Remove secret values before using AI. Keep only names in the secrets list."
+    )
+  end
 
   defp reload_catalog(socket) do
     all = Skills.list(socket.assigns.workspace)
@@ -718,6 +950,11 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
         secret_input: "",
         secret_error: nil,
         support_error: nil,
+        ai_prompt: "",
+        ai_error: nil,
+        ai_candidate: nil,
+        dry_run_error: nil,
+        dry_run_result: nil,
         page_title: "/#{detail.slug} · Skills"
       )
       |> recompute_live_validation()
@@ -914,6 +1151,15 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
             support_name={@support_name}
             support_error={@support_error}
             uploads={@uploads}
+            repo_options={@repo_options}
+            assistant_tab={@assistant_tab}
+            ai_prompt={@ai_prompt}
+            ai_error={@ai_error}
+            ai_candidate={@ai_candidate}
+            dry_run_prompt={@dry_run_prompt}
+            dry_run_repo={@dry_run_repo}
+            dry_run_error={@dry_run_error}
+            dry_run_result={@dry_run_result}
           />
         <% else %>
           <SkillComponents.catalog_view
