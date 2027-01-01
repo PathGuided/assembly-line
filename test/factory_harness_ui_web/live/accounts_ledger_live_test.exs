@@ -45,46 +45,84 @@ defmodule FactoryHarnessUiWeb.AccountsLedgerLiveTest do
     %{ws: ws, cred_opts: cred_opts}
   end
 
-  test "renders Concept B connections ledger, filter tabs, blank slates, and switches setup inspector",
-       %{conn: conn, ws: ws} do
-    {:ok, view, _html} = live(conn, ~p"/accounts?workspace_id=#{ws.id}")
-    html = render_async(view)
-
-    assert has_element?(view, "#accounts-view")
-    assert has_element?(view, "#accounts-ledger")
-    assert has_element?(view, "#accounts-inspector")
-    assert has_element?(view, "#accounts-onboarding-banner")
-    assert html =~ "Build &amp; Review (API Keys)"
-    assert html =~ "Plan (Local CLIs)"
-    assert html =~ "Ship &amp; Team Sync"
-
-    # Empty Connected filter renders a welcoming blank slate with 1-click reset
+  test "filtering out the current provider clears editing and removes its actions", %{
+    conn: conn,
+    ws: ws
+  } do
+    {:ok, view, _} = live(conn, ~p"/accounts?workspace_id=#{ws.id}")
+    render_async(view)
+    view |> element("#inspector-edit-cred-btn") |> render_click()
     view |> element("#accounts-filter-connected") |> render_click()
-    assert has_element?(view, "#accounts-ledger-empty", "No connections active yet")
+    refute has_element?(view, "#accounts-inspector [phx-click=edit_credential]")
+    refute has_element?(view, "#credential-form-openrouter")
     view |> element("#accounts-reset-filter-btn") |> render_click()
-    assert has_element?(view, "#credential-row-openrouter")
+    refute has_element?(view, "#credential-form-openrouter")
 
-    # Switch inspector to GitHub CLI (local mode blank slate)
     view
-    |> element("#account-row-github button[phx-click='select_account_connection']")
+    |> element("#credential-row-opencode_go button[phx-click=select_account_connection]")
     |> render_click()
 
-    assert view |> element("#accounts-inspector") |> render() =~ "GitHub CLI is not signed in"
+    view |> element("#inspector-edit-cred-btn") |> render_click()
+    assert has_element?(view, "#credential-form-opencode_go")
+  end
 
-    # Switch inspector to PathGuided Cloud (signed-out blank slate)
-    view
-    |> element("#account-row-cloud button[phx-click='select_account_connection']")
-    |> render_click()
+  test "rescan stays busy until the last account probe completes", %{conn: conn} do
+    {:ok, view, _} = live(conn, ~p"/accounts")
+    render_async(view)
+    parent = self()
 
-    assert view |> element("#accounts-inspector") |> render() =~ "PathGuided Cloud"
+    lookup = fn
+      "gh" ->
+        send(parent, {:probe, self()})
 
-    # Filter ledger to Not connected
-    view |> element("#accounts-filter-needs_setup") |> render_click()
-    assert has_element?(view, "#credential-row-openrouter")
+        receive do
+          :finish -> nil
+        after
+          3000 -> exit(:probe_timeout)
+        end
 
-    # Rescan sets inline rescanned badge
+      _ ->
+        nil
+    end
+
+    Application.put_env(:factory_harness_ui, :local_env_opts,
+      probe_github: true,
+      executable_file?: fn _ -> false end,
+      find_executable: lookup
+    )
+
+    stub_account_catalog()
     view |> element("#accounts-rescan-btn") |> render_click()
-    assert has_element?(view, "#accounts-rescanned-badge", "Rescanned")
+    assert_receive {:probe, pid}, 2000
+    assert has_element?(view, "#accounts-rescan-btn[disabled][aria-busy=true]")
+    refute has_element?(view, "#accounts-rescanned-badge")
+    send(pid, :finish)
+    render_async(view)
+    assert has_element?(view, "#accounts-rescanned-badge")
+    refute has_element?(view, "#accounts-rescan-btn[disabled]")
+  end
+
+  test "Cloud return selects sign-in, and switching rows preserves the runner component until sign-out",
+       %{conn: conn} do
+    {:ok, view, _} = live(conn, ~p"/accounts?connection=cloud")
+    render_async(view)
+    assert has_element?(view, "#accounts-inspector form[action='/auth/pathguided']")
+
+    account = %{
+      "user" => %{"id" => "fixture", "name" => "Sample"},
+      "orgs" => [%{"id" => "one", "name" => "Org", "runner_images_enabled" => true}],
+      "workspaces" => []
+    }
+
+    send(view.pid, {:pathguided_account, account})
+    view |> element("#account-row-runners button") |> render_click()
+    assert has_element?(view, "#pathguided-runner-images")
+    view |> element("#account-row-github button") |> render_click()
+    assert has_element?(view, "[hidden] #pathguided-runner-images")
+    view |> element("#account-row-runners button") |> render_click()
+    refute has_element?(view, "[hidden] #pathguided-runner-images")
+    send(view.pid, {:pathguided_account, nil})
+    refute has_element?(view, "#pathguided-runner-images")
   end
 
   test "saves and removes provider API key directly from the right-hand setup inspector", %{
@@ -111,12 +149,14 @@ defmodule FactoryHarnessUiWeb.AccountsLedgerLiveTest do
     after_save = render_async(view)
     assert after_save =~ "…9988"
     refute after_save =~ secret
-    refute has_element?(view, "#accounts-onboarding-banner")
+    view |> element("#accounts-filter-needs_setup") |> render_click()
+    refute has_element?(view, "#inspector-delete-cred-btn")
+    view |> element("#accounts-filter-connected") |> render_click()
     assert {:ok, ^secret, :local_file} = Credentials.get_key(:openrouter, cred_opts)
 
     view |> element("#inspector-delete-cred-btn") |> render_click()
     render_async(view)
     assert :error = Credentials.get_key(:openrouter, cred_opts)
-    assert has_element?(view, "#accounts-onboarding-banner")
+    refute has_element?(view, "#inspector-delete-cred-btn")
   end
 end

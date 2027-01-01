@@ -17,11 +17,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
   attr :model_catalog, :map, default: %{}
   attr :cloud_account, :map, default: nil
   attr :cloud_workspaces, :list, default: []
-  attr :cloud_busy, :boolean, default: false
+  attr :cloud_busy, :atom, default: false
   attr :selected_id, :string, default: "key:openrouter"
   attr :filter, :string, default: "all"
   attr :has_workspace, :boolean, default: false
-  attr :last_rescanned_at, :any, default: nil
+  attr :scan, :any, default: :idle
 
   def accounts_view(assigns) do
     catalog = Map.get(assigns, :model_catalog) || %{}
@@ -83,9 +83,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
     visible_flat = Enum.flat_map(filtered_groups, & &1.items)
 
     selected_entry =
-      Enum.find(flat_entries, &(&1.id == assigns.selected_id)) ||
-        List.first(visible_flat) ||
-        List.first(flat_entries)
+      Enum.find(visible_flat, &(&1.id == assigns.selected_id)) || List.first(visible_flat)
 
     assigns =
       assigns
@@ -101,16 +99,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
     <section
       id="accounts-view"
       aria-label="Accounts and credentials"
-      class="flex min-h-0 flex-1 flex-col overflow-hidden bg-white"
+      class="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white"
     >
       <header class="shrink-0 border-b border-border bg-white">
-        <div class="flex h-[52px] items-center justify-between gap-4 px-5 sm:px-6">
+        <div class="flex min-h-[52px] flex-wrap items-center justify-between gap-2 px-5 py-2 sm:px-6">
           <div class="flex min-w-0 items-center gap-2.5">
             <h1 class="truncate font-display text-[17px] font-semibold leading-tight tracking-[-0.015em] text-ink">
               Accounts &amp; credentials
             </h1>
             <span
-              :if={@last_rescanned_at != nil}
+              :if={@scan == :done}
               id="accounts-rescanned-badge"
               class="hidden rounded-pill bg-pine-bg px-2 py-0.5 text-[11px] font-medium text-pine-fg sm:inline"
             >
@@ -123,11 +121,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
               id="accounts-rescan-btn"
               type="button"
               phx-click="rescan_accounts"
-              phx-disable-with="Scanning…"
+              disabled={is_list(@scan)}
+              aria-busy={to_string(is_list(@scan))}
               class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border border-border bg-white px-3 text-[12px] font-semibold text-ink transition-colors hover:bg-surface-2 disabled:opacity-60"
             >
               <.rescan_icon />
-              <span>Rescan CLIs</span>
+              <span>{if is_list(@scan), do: "Scanning…", else: "Rescan CLIs"}</span>
             </button>
             <.link
               :if={@has_workspace}
@@ -149,7 +148,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
 
         <nav
           aria-label="Filter connections"
-          class="flex h-[40px] items-center justify-between gap-4 border-t border-border/80 bg-canvas/55 px-5 text-[12.5px] sm:px-6"
+          class="flex h-[40px] items-center justify-between gap-4 overflow-x-auto border-t border-border/80 bg-canvas/55 px-5 text-[12.5px] sm:px-6"
         >
           <div class="flex h-full shrink-0 items-stretch gap-5">
             <button
@@ -195,15 +194,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
       >
         <span class="font-semibold text-pine-fg">Getting started:</span>
         <span>
-          Connect <strong class="font-semibold">OpenRouter</strong> for workhorse builders and reviewers, or install a local planning CLI (<code class="font-mono text-[11.5px]">claude</code>, <code class="font-mono text-[11.5px]">codex</code>, <code class="font-mono text-[11.5px]">agy</code>) and click <strong class="font-semibold">Rescan CLIs</strong>.
+          Connect <strong class="font-semibold">OpenRouter</strong>
+          for workhorse builders and reviewers, or install a local planning CLI (<code class="font-mono text-[11.5px]">claude</code>, <code class="font-mono text-[11.5px]">codex</code>, <code class="font-mono text-[11.5px]">agy</code>) and click <strong class="font-semibold">Rescan CLIs</strong>.
         </span>
       </div>
 
-      <div class="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
+      <div class="flex min-h-0 flex-1 flex-col overflow-hidden @min-[770px]:flex-row">
         <%!-- Left Connections Ledger --%>
         <div
           id="accounts-ledger"
-          class="flex max-h-[45%] min-h-0 w-full shrink-0 flex-col overflow-y-auto border-b border-border bg-white md:max-h-none md:w-[380px] md:border-r md:border-b-0 lg:w-[410px]"
+          class="flex max-h-[45%] min-h-0 w-full shrink-0 flex-col overflow-y-auto border-b border-border bg-white @min-[770px]:max-h-none @min-[770px]:w-[370px] @min-[770px]:border-r @min-[770px]:border-b-0 @min-[920px]:w-[410px]"
         >
           <div :if={@filtered_groups == []} id="accounts-ledger-empty" class="p-6">
             <div class="border-l-[3px] border-l-pine bg-canvas/70 px-4 py-3.5">
@@ -245,9 +245,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
                   "border-l-[3px] transition-colors",
                   @selected_entry && @selected_entry.id == item.id &&
                     "border-l-pine bg-pine-bg/55",
-                  (@selected_entry == nil or @selected_entry.id != item.id) and item.warn? &&
+                  ((@selected_entry == nil or @selected_entry.id != item.id) and item.warn?) &&
                     "border-l-waypoint hover:bg-canvas/75",
-                  (@selected_entry == nil or @selected_entry.id != item.id) and not item.warn? &&
+                  ((@selected_entry == nil or @selected_entry.id != item.id) and not item.warn?) &&
                     "border-l-transparent hover:bg-canvas/75"
                 ]}
               >
@@ -257,7 +257,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
                     phx-click="select_account_connection"
                     phx-value-id={item.id}
                     aria-current={to_string(@selected_entry != nil and @selected_entry.id == item.id)}
-                    class="min-w-0 flex-1 cursor-pointer text-left focus:outline-none"
+                    class="min-w-0 flex-1 cursor-pointer text-left rounded-control focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pine"
                   >
                     <div class="flex flex-wrap items-center gap-1.5">
                       <span class="truncate text-[13px] font-semibold text-ink">
@@ -300,6 +300,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
                           :if={item.raw.stored_in_app}
                           type="button"
                           phx-click="delete_credential"
+                          data-confirm={"Remove the saved #{item.raw.name} key from this device?"}
                           phx-value-provider={item.raw.provider}
                           class="inline-flex h-6 cursor-pointer items-center rounded-control px-1.5 text-[11px] font-medium text-error-fg transition-colors hover:bg-error-bg"
                         >
@@ -320,8 +321,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
                       class={[
                         "h-2 w-2 shrink-0 rounded-full",
                         item.connected? && "bg-pine",
-                        not item.connected? and item.warn? && "bg-waypoint",
-                        not item.connected? and not item.warn? && "bg-border-strong"
+                        (not item.connected? and item.warn?) && "bg-waypoint",
+                        (not item.connected? and not item.warn?) && "bg-border-strong"
                       ]}
                       title={if item.connected?, do: "Connected", else: "Not connected"}
                     />
@@ -336,7 +337,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
         <section
           id="accounts-inspector"
           aria-label="Connection setup and details"
-          class="min-h-0 min-w-0 flex-1 overflow-y-auto bg-white"
+          class="min-h-0 min-w-0 flex-1 overflow-y-auto bg-white [overflow-wrap:anywhere]"
         >
           <%= if @selected_entry do %>
             <.inspector
@@ -350,11 +351,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
               cloud_workspaces={@cloud_workspaces}
               cloud_busy={@cloud_busy}
             />
-          <% else %>
-            <div class="p-8 text-[13px] text-muted">
-              Select a connection on the left to inspect provenance or configure credentials.
-            </div>
           <% end %>
+          <div
+            :if={@runner_images_enabled?}
+            hidden={is_nil(@selected_entry) or @selected_entry.kind != :runners}
+            class="max-w-[640px] p-6"
+          >
+            <.live_component
+              module={RunnerImagesComponent}
+              id="pathguided-runner-images"
+              account={@cloud_account}
+              workspaces={@cloud_workspaces}
+            />
+          </div>
         </section>
       </div>
     </section>
@@ -369,7 +378,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
   attr :github_user, :map, required: true
   attr :cloud_account, :map, default: nil
   attr :cloud_workspaces, :list, default: []
-  attr :cloud_busy, :boolean, default: false
+  attr :cloud_busy, :atom, default: false
 
   defp inspector(%{entry: %{kind: :key}} = assigns) do
     cred = assigns.entry.raw
@@ -440,8 +449,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
           </p>
         <% else %>
           <p class="mt-1 text-[13px] text-ink">
-            No key detected in {@storage_description},
-            <code class="font-mono text-[12px]">~/.pi/agent/</code>, or environment variables.
+            No key detected in {@storage_description}, <code class="font-mono text-[12px]">~/.pi/agent/</code>, or environment variables.
           </p>
         <% end %>
       </div>
@@ -529,6 +537,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
               id="inspector-delete-cred-btn"
               type="button"
               phx-click="delete_credential"
+              data-confirm={"Remove the saved #{@cred.name} key from this device?"}
               phx-value-provider={@cred.provider}
               class="inline-flex h-8 cursor-pointer items-center rounded-control px-3 text-[12.5px] font-medium text-error-fg hover:bg-error-bg"
             >
@@ -584,8 +593,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
       </div>
 
       <p class="text-[12.5px] text-muted">
-        Install or update <code class="font-mono text-ink">{@cli.command}</code> on your machine, then use
-        <strong class="font-semibold text-ink-2">Rescan CLIs</strong> in the header to refresh detection and available models.
+        Install or update <code class="font-mono text-ink">{@cli.command}</code>
+        on your machine, then use <strong class="font-semibold text-ink-2">Rescan CLIs</strong>
+        in the header to refresh detection and available models.
       </p>
     </div>
     """
@@ -600,12 +610,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
         </h2>
         <span class={[
           "inline-flex items-center gap-1.5 text-[12px] font-semibold",
-          @github_user.authenticated and @github_user.login != nil && "text-pine-fg",
+          (@github_user.authenticated and @github_user.login != nil) && "text-pine-fg",
           not (@github_user.authenticated and @github_user.login != nil) && "text-caution-fg"
         ]}>
           <span class={[
             "h-1.5 w-1.5 rounded-full",
-            @github_user.authenticated and @github_user.login != nil && "bg-pine",
+            (@github_user.authenticated and @github_user.login != nil) && "bg-pine",
             not (@github_user.authenticated and @github_user.login != nil) && "bg-waypoint"
           ]} />
           {if @github_user.authenticated and @github_user.login,
@@ -639,7 +649,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
             <code class="rounded-badge bg-white px-1.5 py-0.5 font-mono text-[12px] text-ink">
               gh auth login
             </code>
-            in your terminal, then click <strong class="font-semibold text-ink">Rescan CLIs</strong> to enable one-click pull requests.
+            in your terminal, then click <strong class="font-semibold text-ink">Rescan CLIs</strong>
+            to enable one-click pull requests.
           </p>
         </div>
       <% end %>
@@ -687,16 +698,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
       <p class="mt-1 text-[13px] text-ink-2">
         Build local checkout Containerfiles with Podman and publish them to your PathGuided organization.
       </p>
-    </div>
-
-    <div class="max-w-[640px] p-6">
-      <.live_component
-        :if={@cloud_account != nil}
-        module={RunnerImagesComponent}
-        id="pathguided-runner-images"
-        account={@cloud_account}
-        workspaces={@cloud_workspaces}
-      />
     </div>
     """
   end
@@ -761,7 +762,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
           title: "GitHub CLI",
           badge: nil,
           badge_tone: :neutral,
-          meta: if(gh_connected?, do: "@#{github_user.login} · local gh", else: "Local mode · Not signed in"),
+          meta:
+            if(gh_connected?,
+              do: "@#{github_user.login} · local gh",
+              else: "Local mode · Not signed in"
+            ),
           submeta: nil,
           connected?: gh_connected?,
           warn?: not gh_connected?,
@@ -776,7 +781,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
           badge_tone: :neutral,
           meta:
             if(cloud_account,
-              do: "#{get_in(cloud_account, ["user", "name"]) || "Signed in"} · #{length(cloud_account["orgs"] || [])} orgs",
+              do:
+                "#{get_in(cloud_account, ["user", "name"]) || "Signed in"} · #{length(cloud_account["orgs"] || [])} orgs",
               else: "Signed out · Local only"
             ),
           submeta: nil,
@@ -816,7 +822,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
     %{
       summary:
         "Primary gateway routing workhorse builders, reviewers, vision, and decision models through a single key.",
-      unlocks: "OpenRouter workhorse & frontier catalog, Decision routing, Vision, and Utility roles."
+      unlocks:
+        "OpenRouter workhorse & frontier catalog, Decision routing, Vision, and Utility roles."
     }
   end
 

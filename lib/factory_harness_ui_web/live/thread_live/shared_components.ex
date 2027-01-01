@@ -4,7 +4,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SharedComponents do
 
   attr :account, :map, default: nil
   attr :workspaces, :list, default: []
-  attr :busy, :boolean, default: false
+  attr :busy, :atom, default: false
 
   def account(assigns) do
     linked = MapSet.new(assigns.workspaces, & &1.cloud_workspace_id)
@@ -40,18 +40,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SharedComponents do
           <button
             type="button"
             phx-click="refresh_pathguided"
-            disabled={@busy}
+            disabled={@busy != false}
             class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border bg-white px-3 text-[12px] font-semibold text-ink hover:bg-surface-2 disabled:opacity-60"
           >
-            {if @busy, do: "Refreshing…", else: "Refresh workspaces"}
+            {if @busy == :refresh, do: "Refreshing…", else: "Refresh workspaces"}
           </button>
           <button
             type="button"
             phx-click="sign_out_pathguided"
-            disabled={@busy}
+            disabled={@busy != false}
             class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border bg-white px-3 text-[12px] font-semibold text-ink-2 hover:bg-surface-2 disabled:opacity-60"
           >
-            Sign out
+            {if @busy == :sign_out, do: "Signing out…", else: "Sign out"}
           </button>
         </div>
       </div>
@@ -64,7 +64,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SharedComponents do
           Organizations
         </div>
         <ul class="mt-1.5 space-y-1">
-          <li :for={org <- @account["orgs"]} class="flex flex-wrap items-baseline justify-between gap-2">
+          <li
+            :for={org <- @account["orgs"]}
+            class="flex flex-wrap items-baseline justify-between gap-2"
+          >
             <span class="font-semibold text-ink">{org["name"]}</span>
             <span class="text-[12px] text-muted">
               {if org["subscription_status"] == "active",
