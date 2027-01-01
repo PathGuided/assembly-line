@@ -58,6 +58,10 @@ defmodule FactoryHarnessUiWeb.Router do
     get "/workspaces/:workspace_id/threads/:thread_id/design-assets/*path",
         DesignAssetController,
         :show
+
+    get "/verifications/:id/artifacts/*path",
+        VerificationArtifactController,
+        :show
   end
 
   scope "/", FactoryHarnessUiWeb do
