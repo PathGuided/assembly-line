@@ -1026,7 +1026,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
     ~H"""
     <div id="verification-plan-drawer" class="flex min-h-0 flex-1 flex-col">
-      <div class="flex h-14 shrink-0 items-center justify-between border-b border-border px-4">
+      <header class="flex h-[52px] shrink-0 items-center justify-between border-b border-border px-4">
         <div class="flex min-w-0 items-center gap-2">
           <h2 class="truncate font-mono text-[13.5px] font-semibold text-ink">
             evidence-plan.json
@@ -1040,23 +1040,29 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
               Invalid JSON
             </span>
           <% end %>
+          <span
+            :if={@dirty?}
+            class="shrink-0 rounded-pill bg-caution-bg px-2 py-0.5 text-[11px] font-semibold text-caution-fg"
+          >
+            Unsaved
+          </span>
         </div>
         <button
           type="button"
           phx-click="close_sidebar"
           aria-label="Close verification plan drawer"
-          class="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:bg-surface hover:text-ink"
+          class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-canvas hover:text-ink"
         >
           <.x_icon />
         </button>
-      </div>
+      </header>
 
       <div
         role="tablist"
         aria-label="Plan view mode"
-        class="flex h-11 shrink-0 items-center justify-between border-b border-border bg-canvas px-4"
+        class="flex h-[40px] shrink-0 items-center justify-between border-b border-border bg-canvas/55 px-4 text-[12.5px]"
       >
-        <div class="flex items-center gap-1">
+        <div class="flex h-full items-center gap-4">
           <button
             id="verification-drawer-tab-structured"
             type="button"
@@ -1065,9 +1071,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             phx-value-tab="structured"
             aria-selected={to_string(@tab == :structured)}
             class={[
-              "flex h-8 items-center rounded-control px-2.5 text-[12.5px]",
-              @tab == :structured && "bg-white font-semibold text-ink shadow-xs ring-1 ring-border",
-              @tab != :structured && "font-medium text-muted hover:bg-surface hover:text-ink"
+              "flex h-full cursor-pointer items-center border-b-2 transition-colors",
+              @tab == :structured && "border-pine font-semibold text-pine-fg",
+              @tab != :structured && "border-transparent font-medium text-muted hover:text-ink"
             ]}
           >
             Claims &amp; Gates
@@ -1080,9 +1086,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             phx-value-tab="json"
             aria-selected={to_string(@tab == :json)}
             class={[
-              "flex h-8 items-center rounded-control px-2.5 text-[12.5px]",
-              @tab == :json && "bg-white font-semibold text-ink shadow-xs ring-1 ring-border",
-              @tab != :json && "font-medium text-muted hover:bg-surface hover:text-ink"
+              "flex h-full cursor-pointer items-center border-b-2 transition-colors",
+              @tab == :json && "border-pine font-semibold text-pine-fg",
+              @tab != :json && "border-transparent font-medium text-muted hover:text-ink"
             ]}
           >
             Edit JSON
@@ -1235,17 +1241,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
         </div>
       <% end %>
 
-      <div class="flex shrink-0 items-center justify-between border-t border-border bg-canvas px-4 py-3">
+      <div class="flex shrink-0 items-center justify-between border-t border-border bg-canvas px-4 py-2.5">
         <button
           :if={@verification && @verification.run_id}
           type="button"
           phx-click="plan_verification"
           phx-value-run_id={@verification.run_id}
+          phx-disable-with="Regenerating…"
           disabled={@verification_active?}
-          class="inline-flex h-8 items-center gap-1 rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-surface disabled:opacity-50"
+          class="inline-flex h-8 cursor-pointer items-center gap-1 rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-surface disabled:cursor-wait disabled:opacity-50"
         >
           <.refresh_icon />
-          <span>Regenerate</span>
+          <span>{if @verification_active?, do: "Regenerating…", else: "Regenerate"}</span>
         </button>
         <div class="flex items-center gap-2">
           <button
@@ -1253,7 +1260,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             type="button"
             phx-click="revert_verification_plan"
             disabled={not @dirty?}
-            class="inline-flex h-8 items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-surface disabled:opacity-45"
+            class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-surface disabled:cursor-not-allowed disabled:opacity-45"
           >
             Revert
           </button>
@@ -1261,14 +1268,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             id="save-verification-plan-btn"
             type="button"
             phx-click="save_verification_plan"
+            disabled={not @dirty?}
+            phx-disable-with="Saving…"
             class={[
-              "inline-flex h-8 items-center rounded-control px-3.5 text-[12.5px] font-semibold",
+              "inline-flex h-8 cursor-pointer items-center rounded-control px-3.5 text-[12.5px] font-semibold disabled:cursor-default disabled:opacity-60",
               @primary_cta == :verification_save_plan && "bg-cta text-white hover:bg-cta-hover",
               @primary_cta != :verification_save_plan &&
                 "border border-border-strong bg-white text-ink hover:bg-surface"
             ]}
           >
-            Save plan
+            {if @dirty?, do: "Save plan", else: "Saved"}
           </button>
         </div>
       </div>

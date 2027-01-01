@@ -718,9 +718,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:utility_model_label, utility_model_label(assigns.active_workspace))
 
     ~H"""
-    <Components.flash_notices flash={@flash} />
-
     <%= if @workspaces == [] do %>
+      <Components.flash_notices flash={@flash} />
       <%= if @view_mode == :accounts do %>
         <div class="flex h-screen w-screen flex-col overflow-hidden bg-white">
           <Components.accounts_view
@@ -819,6 +818,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         />
 
         <main class="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
+          <Components.flash_notices flash={@flash} />
           <%= cond do %>
             <% @view_mode == :activity -> %>
               <Components.activity_view
@@ -4706,31 +4706,36 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
     json_text = Map.get(params, "plan_json", socket.assigns.verification_plan_json)
 
-    if is_nil(verification) do
-      {:noreply, put_flash(socket, :error, "Verification plan not found.")}
-    else
-      case call_runtime(:save_verification_plan, [verification, json_text]) do
-        {:ok, updated} ->
-          pretty =
-            case call_runtime(:read_verification_plan, [updated]) do
-              {:ok, text} when is_binary(text) -> text
-              _ -> encode_plan_fallback(updated.plan_json)
-            end
+    cond do
+      is_nil(verification) ->
+        {:noreply, put_flash(socket, :error, "Verification plan not found.")}
 
-          {:noreply,
-           socket
-           |> load_thread_details(updated.thread_id)
-           |> assign(:verification_plan_json, pretty)
-           |> assign(:verification_plan_saved_json, pretty)
-           |> assign(:verification_plan_error, nil)
-           |> put_flash(:info, "Saved verification plan")}
+      json_text == socket.assigns.verification_plan_saved_json ->
+        {:noreply, socket}
 
-        {:error, reason} ->
-          {:noreply,
-           socket
-           |> assign(:verification_plan_json, json_text)
-           |> assign(:verification_plan_error, format_runtime_error(reason))}
-      end
+      true ->
+        case call_runtime(:save_verification_plan, [verification, json_text]) do
+          {:ok, updated} ->
+            pretty =
+              case call_runtime(:read_verification_plan, [updated]) do
+                {:ok, text} when is_binary(text) -> text
+                _ -> encode_plan_fallback(updated.plan_json)
+              end
+
+            {:noreply,
+             socket
+             |> load_thread_details(updated.thread_id)
+             |> assign(:verification_plan_json, pretty)
+             |> assign(:verification_plan_saved_json, pretty)
+             |> assign(:verification_plan_error, nil)
+             |> put_flash(:info, "Saved verification plan")}
+
+          {:error, reason} ->
+            {:noreply,
+             socket
+             |> assign(:verification_plan_json, json_text)
+             |> assign(:verification_plan_error, format_runtime_error(reason))}
+        end
     end
   end
 

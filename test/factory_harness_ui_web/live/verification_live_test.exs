@@ -273,6 +273,26 @@ defmodule FactoryHarnessUiWeb.VerificationLiveTest do
     refute_received {:run_verification, _, _}
   end
 
+  # mix test --only unchanged_plan test/factory_harness_ui_web/live/verification_live_test.exs
+  @tag :unchanged_plan
+  test "saving an unchanged plan skips the write that invalidates the verdict",
+       %{conn: conn, ws: ws, thread: thread, run: run} do
+    {verification, _} =
+      create_verification_with_message!(thread, run, %{
+        status: "safe",
+        plan_json: sample_plan(),
+        verdict_json: %{"verdict" => "SAFE", "signed" => true}
+      })
+
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
+    render_click(view, "open_verification_plan", %{"verification_id" => to_string(verification.id)})
+    render_click(view, "save_verification_plan")
+    {:ok, original} = StubVerificationRuntime.read_verification_plan(verification)
+    render_submit(view, "save_verification_plan", %{"plan_json" => original})
+
+    refute_received {:save_verification_plan, _, _}
+  end
+
   test "planned card, Inspect plan drawer (Claims & Gates + Edit JSON + validation + save), and Run verification",
        %{conn: conn, ws: ws, thread: thread, run: run} do
     {v, _msg} =

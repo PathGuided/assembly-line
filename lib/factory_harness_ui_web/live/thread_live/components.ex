@@ -505,46 +505,26 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
 
   def flash_notices(assigns) do
     ~H"""
+    <div id="fh-status-announcer" aria-live="polite" class="sr-only">
+      <p :if={info = Phoenix.Flash.get(@flash, :info)} role="status">{info}</p>
+    </div>
     <div
-      id="fh-flash-group"
-      aria-live="polite"
-      class="pointer-events-none fixed right-4 top-4 z-50 flex flex-col gap-2"
+      :if={err = Phoenix.Flash.get(@flash, :error)}
+      id="inline-error-banner"
+      role="alert"
+      class="flex shrink-0 items-center justify-between gap-3 border-b border-error-border border-l-[3px] border-l-error-fg bg-error-bg px-5 py-2 text-[13px] text-error-fg"
     >
-      <div
-        :if={info = Phoenix.Flash.get(@flash, :info)}
-        id="flash-info"
-        role="status"
-        class="pointer-events-auto flex max-w-sm items-start gap-2.5 rounded-panel border border-pine-border bg-white px-3.5 py-2.5 text-[13.5px] text-ink shadow-sm"
+      <p class="min-w-0 flex-1 font-medium">{err}</p>
+      <button
+        type="button"
+        phx-click="lv:clear-flash"
+        phx-value-key="error"
+        aria-label="Dismiss error"
+        class="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-badge px-2 text-[12px] font-semibold text-error-fg hover:bg-white/60"
       >
-        <span class="mt-0.5 text-pine"><.check_icon /></span>
-        <p class="min-w-0 flex-1 text-ink-2">{info}</p>
-        <button
-          type="button"
-          phx-click="lv:clear-flash"
-          phx-value-key="info"
-          aria-label="Dismiss notice"
-          class="flex h-6 w-6 shrink-0 items-center justify-center rounded-badge text-muted hover:bg-surface"
-        >
-          <.close_icon />
-        </button>
-      </div>
-      <div
-        :if={err = Phoenix.Flash.get(@flash, :error)}
-        id="flash-error"
-        role="alert"
-        class="pointer-events-auto flex max-w-sm items-start gap-2.5 rounded-panel border border-error-border bg-error-bg px-3.5 py-2.5 text-[13.5px] text-error-fg shadow-sm"
-      >
-        <p class="min-w-0 flex-1 font-medium">{err}</p>
-        <button
-          type="button"
-          phx-click="lv:clear-flash"
-          phx-value-key="error"
-          aria-label="Dismiss error"
-          class="flex h-6 w-6 shrink-0 items-center justify-center rounded-badge text-error-fg hover:bg-white/60"
-        >
-          <.close_icon />
-        </button>
-      </div>
+        <span>Dismiss</span>
+        <.close_icon />
+      </button>
     </div>
     """
   end
@@ -691,7 +671,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             <div class="flex items-center gap-3 pt-1">
               <button
                 type="submit"
-                class="inline-flex h-10 items-center justify-center rounded-control bg-cta px-5 text-[14.5px] font-semibold text-white hover:bg-cta-hover"
+                phx-disable-with="Creating…"
+                class="inline-flex h-10 cursor-pointer items-center justify-center rounded-control bg-cta px-5 text-[14.5px] font-semibold text-white hover:bg-cta-hover disabled:cursor-wait disabled:opacity-60"
               >
                 Create workspace
               </button>
@@ -4379,7 +4360,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               <div class="flex items-center gap-2">
                 <button
                   type="submit"
-                  class="inline-flex h-8 items-center rounded-control bg-cta px-3 text-[13px] font-semibold text-white hover:bg-cta-hover"
+                  phx-disable-with="Saving…"
+                  class="inline-flex h-8 cursor-pointer items-center rounded-control bg-cta px-3 text-[13px] font-semibold text-white hover:bg-cta-hover disabled:cursor-wait disabled:opacity-60"
                 >
                   Save edit
                 </button>
@@ -4967,8 +4949,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 />
                 <button
                   type="submit"
+                  phx-disable-with="Sending…"
                   class={[
-                    "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-control px-3.5 text-[13px] font-semibold",
+                    "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-control px-3.5 text-[13px] font-semibold disabled:cursor-wait disabled:opacity-60",
                     @primary_cta == :decision_answer && "bg-cta text-white hover:bg-cta-hover",
                     @primary_cta != :decision_answer &&
                       "border border-border-strong bg-white text-ink hover:bg-surface"
@@ -5296,8 +5279,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           <div class="flex flex-wrap items-center gap-2 pt-1">
             <button
               type="submit"
+              phx-disable-with="Creating PR…"
               class={[
-                "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control px-3.5 text-[13px] font-semibold",
+                "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control px-3.5 text-[13px] font-semibold disabled:cursor-wait disabled:opacity-60",
                 @primary_cta == :confirm_open_pr && "bg-cta text-white hover:bg-cta-hover",
                 @primary_cta != :confirm_open_pr &&
                   "border border-border-strong bg-white text-ink hover:bg-surface"
@@ -5872,8 +5856,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           <button
             type="submit"
             form="thread-composer-form"
+            phx-disable-with="Sending…"
             class={[
-              "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-control px-3 text-[12.5px] font-semibold transition-colors",
+              "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-control px-3 text-[12.5px] font-semibold transition-colors disabled:cursor-wait disabled:opacity-60",
               @primary_cta == :composer_send && "bg-cta text-white hover:bg-cta-hover",
               @primary_cta != :composer_send &&
                 "border border-border-strong bg-white text-ink hover:bg-canvas"
@@ -6213,7 +6198,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             </label>
             <button
               type="submit"
-              class="inline-flex h-7 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-canvas"
+              phx-disable-with="Posting…"
+              class="inline-flex h-7 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-canvas disabled:cursor-wait disabled:opacity-60"
             >
               Reply
             </button>
@@ -6284,53 +6270,23 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
 
     ~H"""
     <div class="flex min-h-0 flex-1 flex-col">
-      <div class="flex min-h-14 shrink-0 items-center justify-between gap-2 border-b border-border py-2 pl-6 pr-3">
-        <div class="min-w-0">
-          <h2 class="truncate font-mono text-[15px] font-semibold text-ink">{@filename}</h2>
-          <p class={[
-            "text-[12.5px] font-medium",
-            @dirty? && "text-caution-fg",
-            !@dirty? && "text-muted"
-          ]}>
+      <!-- Row 1: Seam-aligned 52px header matching main thread header & sidebar -->
+      <header class="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-border px-4">
+        <div class="flex min-w-0 items-center gap-2">
+          <span class="shrink-0 text-pine-fg"><.file_icon /></span>
+          <h2 class="truncate font-mono text-[14px] font-semibold text-ink">{@filename}</h2>
+          <span
+            id="sidebar-file-save-state"
+            class={[
+              "shrink-0 rounded-pill px-2 py-0.5 text-[11px] font-semibold",
+              @dirty? && "bg-caution-bg text-caution-fg",
+              !@dirty? && "bg-pine-bg/70 text-pine-fg"
+            ]}
+          >
             {if @dirty?, do: "Unsaved changes", else: "Saved"}
-          </p>
+          </span>
         </div>
-        <div class="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
-          <button
-            :if={@dirty?}
-            type="button"
-            phx-click="discard_file_edits"
-            class="inline-flex h-9 items-center whitespace-nowrap rounded-control border border-border-strong bg-white px-3 text-[13.5px] font-semibold text-ink hover:bg-surface"
-          >
-            Discard
-          </button>
-          <button
-            :if={@dirty? and @mode == :file_view}
-            type="button"
-            phx-click="save_file"
-            data-markdown-save="true"
-            class={[
-              "inline-flex h-9 items-center whitespace-nowrap rounded-control px-3.5 text-[13.5px] font-semibold",
-              @primary_cta == :sidebar_save_file && "bg-cta text-white hover:bg-cta-hover",
-              @primary_cta != :sidebar_save_file &&
-                "border border-border-strong bg-white text-ink hover:bg-surface"
-            ]}
-          >
-            Save changes
-          </button>
-          <button
-            :if={@dirty? and @mode == :file_edit}
-            type="submit"
-            form="spec-file-editor-form"
-            class={[
-              "inline-flex h-9 items-center whitespace-nowrap rounded-control px-3.5 text-[13.5px] font-semibold",
-              @primary_cta == :sidebar_save_file && "bg-cta text-white hover:bg-cta-hover",
-              @primary_cta != :sidebar_save_file &&
-                "border border-border-strong bg-white text-ink hover:bg-surface"
-            ]}
-          >
-            Save changes
-          </button>
+        <div class="flex shrink-0 items-center gap-1.5">
           <button
             :if={
               @mode == :file_view and @filename == "spec.md" and @spec_ready? and
@@ -6338,8 +6294,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             }
             type="button"
             phx-click="run_spec"
+            phx-disable-with="Starting…"
             class={[
-              "inline-flex h-9 items-center whitespace-nowrap rounded-control px-3.5 text-[13.5px] font-semibold",
+              "inline-flex h-8 cursor-pointer items-center whitespace-nowrap rounded-control px-3 text-[12.5px] font-semibold disabled:cursor-wait disabled:opacity-60",
               @primary_cta == :sidebar_run_spec && "bg-cta text-white hover:bg-cta-hover",
               @primary_cta != :sidebar_run_spec &&
                 "border border-border-strong bg-white text-ink hover:bg-surface"
@@ -6351,24 +6308,25 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             type="button"
             phx-click="close_sidebar"
             aria-label={if @mode == :file_view, do: "Close sidebar", else: "Close editor"}
-            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-muted hover:bg-surface"
+            class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-canvas hover:text-ink"
           >
             <.close_icon />
           </button>
         </div>
-      </div>
+      </header>
 
-      <div class="flex h-10 shrink-0 items-center justify-between border-b border-border bg-canvas px-6 text-[13px]">
-        <div role="tablist" aria-label="File view mode" class="flex items-center gap-4">
+      <!-- Row 2: Seam-aligned 40px sub-bar matching main channel bookmarks bar -->
+      <div class="flex h-[40px] shrink-0 items-center justify-between border-b border-border bg-canvas/55 px-4 text-[12.5px]">
+        <div role="tablist" aria-label="File view mode" class="flex h-full items-center gap-4">
           <button
             type="button"
             role="tab"
             aria-selected={to_string(@mode == :file_view)}
             phx-click="switch_to_preview"
             class={[
-              "py-2",
-              @mode == :file_view && "border-b-2 border-pine font-semibold text-pine",
-              @mode != :file_view && "font-medium text-muted hover:text-ink"
+              "flex h-full cursor-pointer items-center border-b-2 transition-colors",
+              @mode == :file_view && "border-pine font-semibold text-pine-fg",
+              @mode != :file_view && "border-transparent font-medium text-muted hover:text-ink"
             ]}
           >
             Document
@@ -6380,40 +6338,43 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             aria-selected={to_string(@mode == :file_edit)}
             phx-click="switch_to_edit"
             class={[
-              "py-2",
-              @mode == :file_edit && "border-b-2 border-pine font-semibold text-pine",
-              @mode != :file_edit && "font-medium text-muted hover:text-ink"
+              "flex h-full cursor-pointer items-center border-b-2 transition-colors",
+              @mode == :file_edit && "border-pine font-semibold text-pine-fg",
+              @mode != :file_edit && "border-transparent font-medium text-muted hover:text-ink"
             ]}
           >
             Edit Markdown
           </button>
         </div>
-        <span class="font-mono text-[12px] text-muted">{@lines} {if @lines == 1,
+        <span class="font-mono text-[11.5px] text-muted">{@lines} {if @lines == 1,
           do: "line",
           else: "lines"}</span>
       </div>
 
+      <!-- Square left-accent disk conflict alert (single border -> no rounded-*) -->
       <div
         :if={@writable? and @conflict}
         id="file-conflict-banner"
         role="alert"
-        class="shrink-0 space-y-2 border-b border-caution-border bg-caution-bg px-6 py-3 text-[13px] text-caution-fg"
+        class="shrink-0 space-y-2 border-b border-border border-l-[3px] border-l-waypoint bg-caution-bg/70 px-4 py-2.5 text-[12.5px] text-caution-fg"
       >
-        <p class="font-medium">{@conflict_message}</p>
+        <p class="font-semibold">{@conflict_message}</p>
         <div class="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            phx-click="overwrite_file"
-            class="inline-flex h-8 items-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-semibold text-ink hover:bg-surface"
+            phx-click="load_disk_file"
+            phx-disable-with="Loading…"
+            class="inline-flex h-7 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-canvas disabled:cursor-wait disabled:opacity-60"
           >
-            Overwrite file
+            Load disk version
           </button>
           <button
             type="button"
-            phx-click="load_disk_file"
-            class="inline-flex h-8 items-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-semibold text-ink hover:bg-surface"
+            phx-click="overwrite_file"
+            phx-disable-with="Overwriting…"
+            class="inline-flex h-7 cursor-pointer items-center rounded-control border border-caution-border bg-white/80 px-2.5 text-[12px] font-semibold text-caution-fg hover:bg-white disabled:cursor-wait disabled:opacity-60"
           >
-            Load disk version
+            Overwrite file
           </button>
         </div>
       </div>
@@ -6431,7 +6392,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             data-content={Jason.encode!(@content)}
             data-filename={@filename}
             data-placeholder={@placeholder}
-            class="markdown-document min-h-full px-6 pb-8 pt-5 text-[14.5px] leading-[1.55] text-ink-2"
+            class="markdown-document min-h-full px-5 pb-8 pt-4 text-[14px] leading-[1.55] text-ink-2"
           >
             <div id="markdown-document-fallback">
               <p class="text-[13.5px] font-medium text-caution-fg">
@@ -6454,7 +6415,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           <div class="flex min-h-0 flex-1 overflow-y-auto">
             <div
               aria-hidden="true"
-              class="w-10 shrink-0 select-none border-r border-border bg-canvas py-3 pr-2.5 text-right font-mono text-[12.5px] leading-[1.55] text-sublabel"
+              class="w-9 shrink-0 select-none border-r border-border bg-canvas py-3 pr-2 text-right font-mono text-[12px] leading-[1.55] text-sublabel"
             >
               <div :for={n <- 1..max(@lines, 1)}>{n}</div>
             </div>
@@ -6462,15 +6423,60 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               id="spec-file-editor-textarea"
               name="file[content]"
               spellcheck="false"
-              class="min-h-full w-full flex-1 resize-none bg-white px-4 py-3 font-mono text-[13px] leading-[1.55] text-ink outline-none"
+              class="min-h-full w-full flex-1 resize-none bg-white px-3.5 py-3 font-mono text-[12.5px] leading-[1.55] text-ink outline-none"
             >{Phoenix.HTML.Form.normalize_value("textarea", @content)}</textarea>
           </div>
-          <p class="shrink-0 border-t border-border bg-canvas px-6 py-2.5 text-[12.5px] text-muted">
-            Saving writes directly to <code class="font-mono text-[12px] text-ink">{@filename}</code>
-            on disk.
-          </p>
         </form>
       <% end %>
+
+      <!-- Sticky bottom Save footer appears only when dirty — keeps 52px header uncluttered -->
+      <footer
+        :if={@dirty?}
+        id="sidebar-file-save-footer"
+        class="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-canvas px-4 py-2.5"
+      >
+        <span class="truncate text-[12px] text-muted">
+          Saves directly to <code class="font-mono text-ink">{@filename}</code>
+        </span>
+        <div class="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            phx-click="discard_file_edits"
+            class="inline-flex h-8 cursor-pointer items-center whitespace-nowrap rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-medium text-ink-2 hover:bg-canvas"
+          >
+            Discard
+          </button>
+          <button
+            :if={@mode == :file_view}
+            type="button"
+            phx-click="save_file"
+            phx-disable-with="Saving…"
+            data-markdown-save="true"
+            class={[
+              "inline-flex h-8 cursor-pointer items-center whitespace-nowrap rounded-control px-3.5 text-[12.5px] font-semibold disabled:cursor-wait disabled:opacity-60",
+              @primary_cta == :sidebar_save_file && "bg-cta text-white hover:bg-cta-hover",
+              @primary_cta != :sidebar_save_file &&
+                "border border-border-strong bg-white text-ink hover:bg-surface"
+            ]}
+          >
+            Save changes
+          </button>
+          <button
+            :if={@mode == :file_edit}
+            type="submit"
+            form="spec-file-editor-form"
+            phx-disable-with="Saving…"
+            class={[
+              "inline-flex h-8 cursor-pointer items-center whitespace-nowrap rounded-control px-3.5 text-[12.5px] font-semibold disabled:cursor-wait disabled:opacity-60",
+              @primary_cta == :sidebar_save_file && "bg-cta text-white hover:bg-cta-hover",
+              @primary_cta != :sidebar_save_file &&
+                "border border-border-strong bg-white text-ink hover:bg-surface"
+            ]}
+          >
+            Save changes
+          </button>
+        </div>
+      </footer>
     </div>
     """
   end
@@ -6511,36 +6517,36 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       |> assign(:total_del, total_del)
 
     ~H"""
-    <div class="flex min-h-14 shrink-0 items-center justify-between gap-2 border-b border-border py-2 pl-6 pr-3">
-      <div class="min-w-0">
-        <h2 class="truncate text-[15px] font-semibold text-ink">Changes</h2>
-        <p :if={@diff_data} class="font-mono text-[12px] text-muted">
+    <header class="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-border px-4">
+      <div class="flex min-w-0 items-center gap-2">
+        <h2 class="truncate font-display text-[15px] font-semibold text-ink">Changes</h2>
+        <span :if={@diff_data} class="shrink-0 font-mono text-[11.5px] text-muted">
           {length(@diff_data.files)} {if length(@diff_data.files) == 1, do: "file", else: "files"} ·
           <span class="text-pine-fg">+{@total_add}</span>
           <span class="ml-1 text-error-fg">−{@total_del}</span>
-        </p>
+        </span>
       </div>
       <button
         type="button"
         phx-click="close_sidebar"
         aria-label="Close sidebar"
-        class="flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-muted hover:bg-surface"
+        class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-canvas hover:text-ink"
       >
         <.close_icon />
       </button>
-    </div>
+    </header>
 
     <div
       :if={@diff_data && length(@diff_data.files) > 1}
-      class="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-canvas px-4 py-2 text-[12px]"
+      class="flex h-[40px] shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-canvas/55 px-4 text-[12px]"
     >
       <button
         type="button"
         phx-click="select_diff_file"
         phx-value-path=""
         class={[
-          "shrink-0 rounded-control px-2 py-1 font-mono font-medium",
-          is_nil(@selected_diff_path) && "bg-pine-bg text-pine-fg",
+          "h-7 shrink-0 cursor-pointer rounded-control px-2.5 font-mono font-medium transition-colors",
+          is_nil(@selected_diff_path) && "bg-pine-bg font-semibold text-pine-fg",
           not is_nil(@selected_diff_path) && "text-ink-2 hover:bg-surface"
         ]}
       >
@@ -6552,8 +6558,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         phx-click="select_diff_file"
         phx-value-path={f.path}
         class={[
-          "shrink-0 rounded-control px-2 py-1 font-mono font-medium",
-          @selected_diff_path == f.path && "bg-pine-bg text-pine-fg",
+          "h-7 shrink-0 cursor-pointer rounded-control px-2.5 font-mono font-medium transition-colors",
+          @selected_diff_path == f.path && "bg-pine-bg font-semibold text-pine-fg",
           @selected_diff_path != f.path && "text-ink-2 hover:bg-surface"
         ]}
       >
@@ -6632,18 +6638,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       role="dialog"
       aria-modal="true"
       aria-labelledby="create-workspace-modal-title"
-      class="fixed inset-0 z-40 flex items-center justify-center bg-dark/50 px-4"
+      class="fixed inset-0 z-40 flex items-center justify-center bg-ink/35 px-4 backdrop-blur-[2px]"
     >
-      <div class="w-full max-w-[500px] overflow-hidden rounded-panel border border-border-strong bg-white shadow-lg">
-        <div class="flex items-center justify-between border-b border-border px-5 py-3.5">
-          <h2 id="create-workspace-modal-title" class="text-[16.5px] font-semibold text-ink">
+      <div class="w-full max-w-[480px] overflow-hidden rounded-[14px] border border-border-strong bg-white shadow-[0_20px_50px_rgba(19,32,48,0.18)]">
+        <div class="flex h-[52px] items-center justify-between border-b border-border px-5">
+          <h2 id="create-workspace-modal-title" class="font-display text-[16px] font-semibold text-ink">
             Create workspace
           </h2>
           <button
             type="button"
             phx-click="close_workspace_modal"
             aria-label="Close modal"
-            class="flex h-8 w-8 items-center justify-center rounded-control text-muted hover:bg-surface"
+            class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-canvas hover:text-ink"
           >
             <.close_icon />
           </button>
@@ -6653,13 +6659,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           <div
             :if={@workspace_error}
             role="alert"
-            class="rounded-control border border-error-border bg-error-bg px-3 py-2 text-[13.5px] font-medium text-error-fg"
+            class="border-l-[3px] border-error-fg bg-error-bg px-3.5 py-2 text-[13px] font-medium text-error-fg"
           >
             {@workspace_error}
           </div>
 
           <div>
-            <label for="modal-ws-name" class="block text-[13.5px] font-semibold text-ink">
+            <label for="modal-ws-name" class="block text-[13px] font-semibold text-ink">
               Workspace name
             </label>
             <input
@@ -6669,12 +6675,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               required
               value={@workspace_form["name"]}
               placeholder="e.g. Harbor Billing"
-              class="mt-1.5 h-10 w-full rounded-control border border-input-border bg-white px-3 text-[14.5px] text-ink placeholder:text-sublabel focus:border-pine focus:outline-none"
+              class="mt-1.5 h-9 w-full rounded-control border border-input-border bg-white px-3 text-[13.5px] text-ink placeholder:text-sublabel transition-shadow focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
             />
           </div>
 
           <div>
-            <label for="modal-ws-repo" class="block text-[13.5px] font-semibold text-ink">
+            <label for="modal-ws-repo" class="block text-[13px] font-semibold text-ink">
               Local Git repository path
             </label>
             <input
@@ -6684,25 +6690,26 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               required
               value={@workspace_form["repo_path"]}
               placeholder="~/code/your-repository"
-              class="mt-1.5 h-10 w-full rounded-control border border-input-border bg-white px-3 font-mono text-[13.5px] text-ink placeholder:text-sublabel focus:border-pine focus:outline-none"
+              class="mt-1.5 h-9 w-full rounded-control border border-input-border bg-white px-3 font-mono text-[13px] text-ink placeholder:text-sublabel transition-shadow focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
             />
-            <p class="mt-1 text-[12.5px] text-muted">
+            <p class="mt-1 text-[12px] text-muted">
               Separate multiple repository paths with commas.
             </p>
           </div>
 
-          <div class="flex items-center justify-end gap-2 pt-2">
+          <div class="flex items-center justify-end gap-2 border-t border-border pt-4">
             <button
               type="button"
               phx-click="close_workspace_modal"
-              class="inline-flex h-10 items-center rounded-control border border-border-strong bg-white px-4 text-[14px] font-semibold text-ink hover:bg-surface"
+              class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3.5 text-[13px] font-medium text-ink-2 hover:bg-canvas"
             >
               Cancel
             </button>
             <button
               type="submit"
+              phx-disable-with="Creating…"
               class={[
-                "inline-flex h-10 items-center rounded-control px-4 text-[14px] font-semibold",
+                "inline-flex h-8 cursor-pointer items-center rounded-control px-4 text-[13px] font-semibold disabled:cursor-wait disabled:opacity-60",
                 @primary_cta == :modal_create_workspace && "bg-cta text-white hover:bg-cta-hover",
                 @primary_cta != :modal_create_workspace &&
                   "border border-border-strong bg-white text-ink hover:bg-surface"
@@ -6727,30 +6734,34 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       aria-modal="true"
       aria-labelledby="discard-confirmation-title"
       phx-hook="DiscardDialog"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-dark/50 px-4"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-ink/35 px-4 backdrop-blur-[2px]"
     >
-      <div class="w-full max-w-[440px] overflow-hidden rounded-panel border border-border-strong bg-white shadow-lg">
-        <div class="px-5 py-4">
-          <h2 id="discard-confirmation-title" class="text-[16.5px] font-semibold text-ink">
+      <div class="w-full max-w-[420px] overflow-hidden rounded-[14px] border border-border-strong bg-white shadow-[0_20px_50px_rgba(19,32,48,0.18)]">
+        <div class="px-5 pt-5 pb-4">
+          <h2 id="discard-confirmation-title" class="font-display text-[16px] font-semibold text-ink">
             Discard unsaved changes to {@filename}?
           </h2>
+          <p class="mt-1.5 text-[13.5px] leading-[1.5] text-ink-2">
+            Your local edits have not been written to disk yet and cannot be undone once discarded.
+          </p>
         </div>
-        <div class="flex flex-wrap items-center justify-end gap-2 border-t border-border px-5 py-3.5">
-          <button
-            id="discard-confirm"
-            type="button"
-            phx-click="confirm_discard"
-            class="inline-flex h-10 items-center whitespace-nowrap rounded-control border border-border-strong bg-white px-4 text-[14px] font-semibold text-ink hover:bg-surface"
-          >
-            Discard changes
-          </button>
+        <div class="flex flex-wrap items-center justify-end gap-2 border-t border-border bg-canvas/60 px-5 py-3">
           <button
             id="discard-cancel"
             type="button"
             phx-click="cancel_discard"
-            class="inline-flex h-10 items-center whitespace-nowrap rounded-control border border-border-strong bg-white px-4 text-[14px] font-semibold text-ink hover:bg-surface"
+            class="inline-flex h-8 cursor-pointer items-center whitespace-nowrap rounded-control border border-border-strong bg-white px-3.5 text-[13px] font-semibold text-ink hover:bg-canvas"
           >
             Keep editing
+          </button>
+          <button
+            id="discard-confirm"
+            type="button"
+            phx-click="confirm_discard"
+            phx-disable-with="Discarding…"
+            class="inline-flex h-8 cursor-pointer items-center whitespace-nowrap rounded-control border border-error-border bg-error-bg px-3.5 text-[13px] font-semibold text-error-fg transition-colors hover:bg-error-fg hover:text-white disabled:cursor-wait disabled:opacity-60"
+          >
+            Discard changes
           </button>
         </div>
       </div>

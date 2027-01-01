@@ -883,7 +883,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
           />
           <button
             type="submit"
-            class="inline-flex h-8 shrink-0 items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-surface"
+            phx-disable-with="Linking…"
+            class="inline-flex h-8 shrink-0 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-surface disabled:cursor-wait disabled:opacity-60"
           >
             Link package
           </button>
@@ -1127,7 +1128,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
           <button
             type="submit"
             form="thread-composer-form"
-            class="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink transition-colors hover:bg-canvas"
+            phx-disable-with="Sending…"
+            class="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink transition-colors hover:bg-canvas disabled:cursor-wait disabled:opacity-60"
           >
             <span>Send</span>
             <svg
@@ -1199,14 +1201,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
 
     ~H"""
     <div id="research-notes-drawer" class="flex min-h-0 flex-1 flex-col">
-      <div class="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
+      <header class="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-border px-4">
         <div class="flex min-w-0 items-center gap-2">
-          <h2 class="truncate text-[15px] font-semibold text-ink">Research notes</h2>
+          <h2 class="truncate font-display text-[15px] font-semibold text-ink">Research notes</h2>
           <span
-            :if={@dirty?}
-            class="shrink-0 rounded-badge bg-caution-bg px-1.5 py-0.5 text-[11px] font-semibold text-caution-fg"
+            :if={@filename != nil}
+            class={[
+              "shrink-0 rounded-pill px-2 py-0.5 text-[11px] font-semibold",
+              @dirty? && "bg-caution-bg text-caution-fg",
+              !@dirty? && "bg-pine-bg/70 text-pine-fg"
+            ]}
           >
-            Unsaved
+            {if @dirty?, do: "Unsaved", else: "Saved"}
           </span>
         </div>
         <div class="flex shrink-0 items-center gap-1.5">
@@ -1215,7 +1221,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
             id="research-new-note-btn"
             type="button"
             phx-click="toggle_new_note_form"
-            class="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-control border border-border-strong bg-white px-2 text-[12px] font-medium text-ink hover:bg-surface"
+            class="inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-control border border-border-strong bg-white px-2 text-[12px] font-medium text-ink hover:bg-canvas"
           >
             <.plus_icon />
             <span>New note</span>
@@ -1224,12 +1230,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
             type="button"
             phx-click="close_sidebar"
             aria-label="Close notes drawer"
-            class="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:bg-surface hover:text-ink"
+            class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-canvas hover:text-ink"
           >
             <.close_icon />
           </button>
         </div>
-      </div>
+      </header>
 
       <form
         :if={@writable? and @new_note_open?}
@@ -1250,7 +1256,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
           />
           <button
             type="submit"
-            class="inline-flex h-8 shrink-0 items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-surface"
+            phx-disable-with="Creating…"
+            class="inline-flex h-8 shrink-0 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-surface disabled:cursor-wait disabled:opacity-60"
           >
             Create
           </button>
@@ -1271,7 +1278,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
         :if={@spec_files != []}
         role="tablist"
         aria-label="Note files"
-        class="flex h-11 shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-canvas px-4"
+        class="flex h-[40px] shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-canvas/55 px-4"
       >
         <button
           :for={file <- @spec_files}
@@ -1348,7 +1355,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
           :if={@writable? and @conflict}
           id="file-conflict-banner"
           role="alert"
-          class="shrink-0 space-y-2 border-b border-caution-border bg-caution-bg px-4 py-2.5 text-[12.5px] text-caution-fg"
+          class="shrink-0 space-y-2 border-b border-border border-l-[3px] border-l-waypoint bg-caution-bg/70 px-4 py-2.5 text-[12.5px] text-caution-fg"
         >
           <p class="font-medium">{@conflict_message}</p>
           <div class="flex flex-wrap items-center gap-2">
@@ -1459,9 +1466,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
               :if={@dirty? and @mode == :file_view}
               type="button"
               phx-click="save_file"
+              phx-disable-with="Saving…"
               data-markdown-save="true"
               class={[
-                "inline-flex h-8 items-center rounded-control px-3.5 text-[12.5px] font-semibold",
+                "inline-flex h-8 cursor-pointer items-center rounded-control px-3.5 text-[12.5px] font-semibold disabled:cursor-wait disabled:opacity-60",
                 @primary_cta == :sidebar_save_file && "bg-cta text-white hover:bg-cta-hover",
                 @primary_cta != :sidebar_save_file &&
                   "border border-border-strong bg-white text-ink hover:bg-surface"
@@ -1473,8 +1481,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
               :if={@dirty? and @mode == :file_edit}
               type="submit"
               form="spec-file-editor-form"
+              phx-disable-with="Saving…"
               class={[
-                "inline-flex h-8 items-center rounded-control px-3.5 text-[12.5px] font-semibold",
+                "inline-flex h-8 cursor-pointer items-center rounded-control px-3.5 text-[12.5px] font-semibold disabled:cursor-wait disabled:opacity-60",
                 @primary_cta == :sidebar_save_file && "bg-cta text-white hover:bg-cta-hover",
                 @primary_cta != :sidebar_save_file &&
                   "border border-border-strong bg-white text-ink hover:bg-surface"
@@ -1573,9 +1582,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
 
     ~H"""
     <div id="design-artifacts-drawer" class="flex min-h-0 flex-1 flex-col">
-      <div class="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
+      <header class="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-border px-4">
         <div class="flex min-w-0 items-center gap-2">
-          <h2 class="truncate text-[15px] font-semibold text-ink">Design artifacts</h2>
+          <h2 class="truncate font-display text-[15px] font-semibold text-ink">Design artifacts</h2>
           <span
             :if={@valid?}
             class="shrink-0 rounded-pill bg-pine-bg px-2 py-0.5 text-[11px] font-semibold text-pine-fg"
@@ -1587,11 +1596,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
           type="button"
           phx-click="close_sidebar"
           aria-label="Close artifacts drawer"
-          class="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:bg-surface hover:text-ink"
+          class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-canvas hover:text-ink"
         >
           <.close_icon />
         </button>
-      </div>
+      </header>
 
       <div class="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
         <%= if not @valid? do %>
@@ -1745,7 +1754,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
 
     ~H"""
     <div id="design-artifact-preview" class="flex min-h-0 flex-1 flex-col">
-      <div class="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
+      <header class="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-border px-4">
         <button
           id="design-back-to-artifacts"
           type="button"
@@ -1762,11 +1771,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
           type="button"
           phx-click="close_sidebar"
           aria-label="Close preview drawer"
-          class="flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-muted hover:bg-surface hover:text-ink"
+          class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-canvas hover:text-ink"
         >
           <.close_icon />
         </button>
-      </div>
+      </header>
 
       <div class="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
         <.live_component
@@ -1917,18 +1926,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
       role="dialog"
       aria-modal="true"
       aria-labelledby="handoff-modal-title"
-      class="fixed inset-0 z-40 flex items-center justify-center bg-dark/55 p-6"
+      class="fixed inset-0 z-40 flex items-center justify-center bg-ink/35 p-6 backdrop-blur-[2px]"
     >
-      <div class="w-full max-w-[620px] overflow-hidden rounded-panel border border-border-strong bg-white shadow-2xl">
-        <div class="flex items-start justify-between gap-3 border-b border-border px-6 py-4">
+      <div class="w-full max-w-[580px] overflow-hidden rounded-[14px] border border-border-strong bg-white shadow-[0_20px_50px_rgba(19,32,48,0.18)]">
+        <div class="flex items-start justify-between gap-3 border-b border-border px-5 py-3.5">
           <div>
-            <div class="mb-1 flex items-center gap-1.5 text-[12px] font-medium text-pine-fg">
+            <div class="mb-0.5 flex items-center gap-1.5 text-[11.5px] font-medium text-pine-fg">
               <.link_icon />
               <span>
                 {@source_type_label}: <b class="font-mono font-semibold">{@source_thread.slug}</b>
               </span>
             </div>
-            <h2 id="handoff-modal-title" class="font-display text-[22px] leading-tight text-ink">
+            <h2 id="handoff-modal-title" class="font-display text-[18px] font-semibold leading-tight text-ink">
               {if @target_design?,
                 do: "Create linked design thread",
                 else: "Create linked spec thread"}
@@ -1938,7 +1947,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
             type="button"
             phx-click="close_handoff_modal"
             aria-label="Close modal"
-            class="flex h-8 w-8 items-center justify-center rounded-control text-muted hover:bg-surface hover:text-ink"
+            class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-canvas hover:text-ink"
           >
             <.close_icon />
           </button>
@@ -1951,19 +1960,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
           phx-change="handoff_form_change"
         >
           <input type="hidden" name="handoff[target_type]" value={@target_type} />
-          <div class="max-h-[65vh] space-y-4 overflow-y-auto px-6 py-4">
+          <div class="max-h-[65vh] space-y-4 overflow-y-auto px-5 py-4">
             <div
               :if={@handoff_error}
               role="alert"
-              class="rounded-control border border-error-border bg-error-bg px-3 py-2 text-[13px] font-medium text-error-fg"
+              class="border-l-[3px] border-error-fg bg-error-bg px-3.5 py-2 text-[13px] font-medium text-error-fg"
             >
               {@handoff_error}
             </div>
 
-            <div class="flex items-start gap-2.5 rounded-control border border-pine-border bg-pine-bg/60 px-3.5 py-2.5 text-[13px] text-pine-fg">
-              <span class="mt-0.5 shrink-0"><.link_icon /></span>
+            <div class="flex items-start gap-2.5 border-l-[3px] border-pine bg-canvas/65 py-2 pl-3.5 pr-3 text-[12.5px] text-ink-2">
+              <span class="mt-0.5 shrink-0 text-pine-fg"><.link_icon /></span>
               <span>
-                <b class="font-semibold">{@source_thread.slug}</b>
+                <b class="font-semibold text-ink">{@source_thread.slug}</b>
                 stays intact. You can spawn additional threads from it later, and both threads stay bidirectionally linked.
               </span>
             </div>
@@ -2159,15 +2168,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
               <button
                 type="button"
                 phx-click="close_handoff_modal"
-                class="inline-flex h-9 items-center rounded-control border border-border-strong bg-white px-3.5 text-[13.5px] font-semibold text-ink hover:bg-surface"
+                class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3.5 text-[13px] font-medium text-ink-2 hover:bg-canvas"
               >
                 Cancel
               </button>
               <button
                 id="handoff-submit-btn"
                 type="submit"
+                phx-disable-with="Creating…"
                 class={[
-                  "inline-flex h-9 items-center gap-1.5 rounded-control px-4 text-[13.5px] font-semibold",
+                  "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control px-4 text-[13px] font-semibold disabled:cursor-wait disabled:opacity-60",
                   @primary_cta == :handoff_modal_submit && "bg-cta text-white hover:bg-cta-hover",
                   @primary_cta != :handoff_modal_submit &&
                     "border border-border-strong bg-white text-ink hover:bg-surface"
