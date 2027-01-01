@@ -564,29 +564,46 @@ defmodule FactoryHarnessUiWeb.DesignTools do
       data-mode={@mode}
       data-selection={@target && Jason.encode!(@target.body_path)}
     >
-      <div class="studio-row">
+      <!-- Floating Bottom Tool Dock (Concept A Signature) -->
+      <div class="dt-dock" role="toolbar" aria-label="Design studio tools">
         <%= if @screen do %>
           <button
-            :for={{mode, label} <- [pick: "Pick elements", sketch: "Sketch", edit: "Visual edit"]}
+            :for={{mode, label, hint} <- [{:pick, "Pick", "Pick elements"}, {:sketch, "Sketch", "Sketch annotations"}, {:edit, "Edit", "Visual edit"}]}
+            type="button"
+            title={hint}
             phx-click="tool_mode"
             phx-target={@myself}
             phx-value-mode={mode}
             aria-pressed={to_string(mode == @mode)}
           >{label}</button>
+          <span class="dt-dock-sep" aria-hidden="true"></span>
         <% end %>
         <button
-          :for={name <- ~w(references components fonts)}
+          :for={name <- ~w(components references fonts)}
+          type="button"
           phx-click="tool_panel"
           phx-value-name={name}
           phx-target={@myself}
           aria-pressed={to_string(name == @panel)}
         >{String.capitalize(name)}</button>
       </div>
-      <p :if={@error && !@panel} class="studio-error" role="alert">{@error}</p>
-      <div :if={@mode == :pick} class="studio-row dt-pick">
-        <span :if={@targets == []}>Select up to eight elements in the preview.</span>
+
+      <p
+        :if={@error && !@panel}
+        class="studio-error absolute left-4 right-4 top-20 z-20 shadow-md"
+        role="alert"
+      >
+        {@error}
+      </p>
+
+      <!-- Floating Pick Elements Bar -->
+      <div :if={@mode == :pick} class="dt-floating-bar dt-pick">
+        <span :if={@targets == []} class="text-[12px] text-muted">
+          Click up to eight elements in the live preview to attach or target a change.
+        </span>
         <button
           :for={{target, i} <- Enum.with_index(@targets)}
+          type="button"
           phx-click="remove_target"
           data-ink={ElementChips.color(i)}
           phx-target={@myself}
@@ -594,167 +611,247 @@ defmodule FactoryHarnessUiWeb.DesignTools do
           title={"Remove " <> target.text_prefix}
         >#{i + 1} {target.tag} ×</button>
         <%= if @targets != [] do %>
-          <button data-tool-action="parent">Select parent</button>
-          <button phx-click="attach_targets" phx-target={@myself}>Attach to thread</button>
+          <button type="button" data-tool-action="parent">Select parent</button>
+          <button type="button" phx-click="attach_targets" phx-target={@myself}>Attach to thread</button>
           <form class="dt-inline" phx-submit="target_prompt" phx-target={@myself}>
-            <label>Change <input name="instruction" required maxlength="1024" /></label>
-            <button>Send request</button>
+            <label class="text-[11.5px] font-medium text-muted">
+              Change <input name="instruction" required maxlength="1024" placeholder="Describe change…" />
+            </label>
+            <button type="submit" class="dt-btn-primary">Send request</button>
           </form>
         <% end %>
       </div>
-      <div :if={@mode == :sketch} class="studio-row">
-        <label>Tool
-        <select data-draw-tool><option :for={tool <- @sketch_tools} value={tool}>
-          {String.capitalize(tool)}
-        </option></select></label>
-        <label>Ink
-        <select data-draw-color><option :for={ink <- @inks} value={ink}>
-          {String.capitalize(ink)}
-        </option></select></label>
-        <label>Note <input data-draw-note maxlength="160" size="12" placeholder="Text for pin" /></label>
-        <button data-tool-action="undo">Undo mark</button>
-        <button data-tool-action="clear">Clear marks</button>
-        <button data-tool-action="attach">Attach sketch</button>
+
+      <!-- Floating Sketch Bar -->
+      <div :if={@mode == :sketch} class="dt-floating-bar">
+        <label class="text-[11.5px] font-medium text-muted">
+          Tool
+          <select data-draw-tool>
+            <option :for={tool <- @sketch_tools} value={tool}>{String.capitalize(tool)}</option>
+          </select>
+        </label>
+        <label class="text-[11.5px] font-medium text-muted">
+          Ink
+          <select data-draw-color>
+            <option :for={ink <- @inks} value={ink}>{String.capitalize(ink)}</option>
+          </select>
+        </label>
+        <label class="text-[11.5px] font-medium text-muted">
+          Note <input data-draw-note maxlength="160" size="14" placeholder="Text for pin" />
+        </label>
+        <button type="button" data-tool-action="undo">Undo mark</button>
+        <button type="button" data-tool-action="clear">Clear marks</button>
+        <button type="button" data-tool-action="attach" class="dt-btn-primary">Attach sketch</button>
       </div>
 
-      <div :if={@mode == :edit} class="dt-editor">
-        <details class="dt-layers">
-          <summary>Layers</summary>
-          <div>
-            <button
-              :for={layer <- @layers}
-              data-layer={Jason.encode!(layer.path)}
-              data-tool-action="select"
-              aria-pressed={to_string(@target != nil && @target.body_path == layer.path)}
-            >
-              {String.duplicate("· ", min(length(layer.path) - 1, 8))}{layer.tag}{if layer.id,
-                do: "##{layer.id}"}{if layer.hidden, do: " (hidden)"}
-            </button>
-          </div>
-        </details>
-        <span :if={!@target}>Select a layer or double-click text in the preview.</span>
-        <%= if @target do %>
-          <div class="dt-inspector">
-            <div class="dt-inline">
-              <strong>{@target.tag}{if @target.dom_id, do: "##{@target.dom_id}"}</strong>
-              <button data-tool-action="parent">Select parent</button>
-              <button phx-click="tool_snippet" phx-target={@myself}>Save component</button>
-              <button
-                :for={
-                  {op, label} <- [
-                    {"visibility", if("hidden" in @target.classes, do: "Show", else: "Hide")},
-                    {"duplicate", "Duplicate"},
-                    {"up", "Move up"},
-                    {"down", "Move down"},
-                    {"delete", "Delete"}
-                  ]
-                }
-                phx-click="tool_structure"
+      <!-- Structured Vertical Right-Edge Visual Edit Inspector -->
+      <aside :if={@mode == :edit} class="dt-editor" aria-label="Visual inspector">
+        <div class="dt-editor-head">
+          <span>Visual Edit</span>
+          <button
+            type="button"
+            phx-click="tool_mode"
+            phx-value-mode="edit"
+            phx-target={@myself}
+          >Done</button>
+        </div>
+
+        <div class="dt-editor-body">
+          <p :if={!@target} class="text-[12px] leading-relaxed text-muted">
+            Click an element in the preview, pick a layer below, or double-click text to edit copy inline.
+          </p>
+
+          <%= if @target do %>
+            <div class="dt-inspector space-y-3.5">
+              <div>
+                <div class="dt-sec-title flex items-center justify-between">
+                  <span>Selected Element</span>
+                  <span class="text-pine-fg">{@target.tag}{if @target.dom_id, do: "##{@target.dom_id}"}</span>
+                </div>
+                <div class="dt-inline">
+                  <button type="button" data-tool-action="parent">Select parent</button>
+                  <button type="button" phx-click="tool_snippet" phx-target={@myself}>Save component</button>
+                  <button
+                    :for={
+                      {op, label} <- [
+                        {"visibility", if("hidden" in @target.classes, do: "Show", else: "Hide")},
+                        {"duplicate", "Duplicate"},
+                        {"up", "Move up"},
+                        {"down", "Move down"},
+                        {"delete", "Delete"}
+                      ]
+                    }
+                    type="button"
+                    phx-click="tool_structure"
+                    phx-target={@myself}
+                    phx-value-op={op}
+                  >{label}</button>
+                </div>
+              </div>
+
+              <form
+                :if={@copy}
+                class="space-y-2 border-l-[3px] border-l-pine bg-canvas p-2.5"
                 phx-target={@myself}
-                phx-value-op={op}
-              >{label}</button>
+                phx-submit="tool_copy"
+              >
+                <label class="dt-sec-title block" for={"#{@id}-text"}>Edited text</label>
+                <textarea id={"#{@id}-text"} name="text" rows="2" class="w-full">{@copy["text"]}</textarea>
+                <div class="dt-inline">
+                  <button type="submit" class="dt-btn-primary">Save text</button>
+                  <button type="button" phx-target={@myself} phx-click="tool_cancel">Cancel</button>
+                </div>
+              </form>
+
+              <div>
+                <div class="dt-sec-title">Spacing &amp; Radius (drag scrub)</div>
+                <div class="dt-scrub-grid">
+                  <%= for {group, label, values} <- @scrub do %>
+                    <% index = scale_index(group, @target.classes, values) %>
+                    <div class="dt-scrub-tile">
+                      <span>{label}</span>
+                      <button
+                        type="button"
+                        role="slider"
+                        aria-label={label}
+                        aria-valuemin="0"
+                        aria-valuemax={length(values) - 1}
+                        aria-valuenow={index}
+                        data-scrub={Enum.join(values, " ")}
+                        data-group={group}
+                        data-start={index}
+                        title="Drag or use the arrow keys"
+                      >{Enum.at(values, index)}</button>
+                    </div>
+                  <% end %>
+                </div>
+              </div>
+
+              <div :if={@theme && colors(@theme) != []} class="space-y-2">
+                <div class="dt-sec-title">Theme Swatches</div>
+                <div
+                  :for={{kind, label} <- [{"text", "Text"}, {"bg", "Fill"}, {"border", "Border"}]}
+                  class="space-y-1"
+                >
+                  <span class="block text-[11px] font-medium text-muted">{label}</span>
+                  <div class="dt-inline">
+                    <button
+                      :for={{name, color} <- colors(@theme)}
+                      type="button"
+                      title={name}
+                      aria-label={"#{label} #{name}"}
+                      data-ve-swatch={color}
+                      phx-click="tool_class"
+                      phx-value-token={"#{kind}-#{name}"}
+                      phx-target={@myself}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div class="space-y-2">
+                <label class="dt-sec-title block" for={"#{@id}-utility"}>Tailwind Classes</label>
+                <div class="dt-inline">
+                  <button
+                    :if={@siblings != []}
+                    type="button"
+                    phx-click="tool_linked"
+                    phx-target={@myself}
+                    aria-pressed={to_string(@linked)}
+                  >Link {length(@siblings)} siblings</button>
+                  <span :if={@selected != []} class="text-[11px] text-pine-fg">
+                    Previewing on selected screens
+                  </span>
+                  <button
+                    :for={class <- @target.classes}
+                    type="button"
+                    title={"Remove " <> class}
+                    phx-target={@myself}
+                    phx-click="tool_class"
+                    phx-value-token={class}
+                    phx-value-remove="true"
+                  >{class} ×</button>
+                </div>
+                <form class="dt-inline" phx-submit="tool_class" phx-target={@myself}>
+                  <input id={"#{@id}-utility"} name="token" maxlength="64" size="14" required placeholder="Add utility…" class="flex-1" />
+                  <button type="submit">Add class</button>
+                </form>
+              </div>
+
+              <form :if={@fonts != []} class="space-y-1.5" phx-submit="tool_class" phx-target={@myself}>
+                <label class="dt-sec-title block" for={"#{@id}-font"}>Brand Font</label>
+                <div class="dt-inline">
+                  <select id={"#{@id}-font"} name="token" class="flex-1">
+                    <option :for={font <- @fonts} value={font.class}>{font.name}</option>
+                  </select>
+                  <button type="submit">Apply font</button>
+                </div>
+              </form>
+
+              <form class="space-y-1.5" phx-submit="tool_link" phx-target={@myself}>
+                <label class="dt-sec-title block" for={"#{@id}-destination"}>Flow Destination</label>
+                <div class="dt-inline">
+                  <select id={"#{@id}-destination"} name="screen" class="flex-1">
+                    <option value="">Remove link</option>
+                    <option value="__back__">Previous screen</option>
+                    <option :for={s <- @package.screens} :if={s.id != @screen.id} value={s.id}>
+                      {s.title}
+                    </option>
+                  </select>
+                  <button type="submit">Save link</button>
+                </div>
+              </form>
             </div>
-            <form :if={@copy} class="dt-inline" phx-target={@myself} phx-submit="tool_copy">
-              <label>Edited text <textarea name="text">{@copy["text"]}</textarea></label>
-              <button>Save text</button>
-              <button type="button" phx-target={@myself} phx-click="tool_cancel">Cancel</button>
-            </form>
-            <form class="dt-inline" phx-submit="tool_link" phx-target={@myself}>
-              <label>
-                Destination
-                <select name="screen">
-                  <option value="">Remove link</option>
-                  <option value="__back__">Previous screen</option>
-                  <option :for={s <- @package.screens} :if={s.id != @screen.id} value={s.id}>
-                    {s.title}
-                  </option>
-                </select>
-              </label>
-              <button>Save link</button>
-            </form>
-            <div class="dt-inline">
+          <% end %>
+
+          <details class="dt-layers" open>
+            <summary>Layers ({length(@layers)})</summary>
+            <div class="space-y-0.5">
               <button
-                :if={@siblings != []}
-                phx-click="tool_linked"
-                phx-target={@myself}
-                aria-pressed={to_string(@linked)}
-              >Link {length(@siblings)} siblings</button>
-              <span :if={@selected != []}>Preview edits on selected screens</span>
-              <button
-                :for={class <- @target.classes}
-                title={"Remove " <> class}
-                phx-target={@myself}
-                phx-click="tool_class"
-                phx-value-token={class}
-                phx-value-remove="true"
-              >{class} ×</button>
+                :for={layer <- @layers}
+                type="button"
+                data-layer={Jason.encode!(layer.path)}
+                data-tool-action="select"
+                aria-pressed={to_string(@target != nil && @target.body_path == layer.path)}
+              >
+                {String.duplicate("· ", min(length(layer.path) - 1, 8))}{layer.tag}{if layer.id,
+                  do: "##{layer.id}"}{if layer.hidden, do: " (hidden)"}
+              </button>
             </div>
-            <form class="dt-inline" phx-submit="tool_class" phx-target={@myself}>
-              <label>Utility <input name="token" maxlength="64" size="14" required /></label>
-              <button>Add class</button>
-            </form>
-            <div class="dt-inline">
-              <%= for {group, label, values} <- @scrub do %>
-                <% index = scale_index(group, @target.classes, values) %>
-                <span>{label}</span>
-                <button
-                  role="slider"
-                  aria-label={label}
-                  aria-valuemin="0"
-                  aria-valuemax={length(values) - 1}
-                  aria-valuenow={index}
-                  data-scrub={Enum.join(values, " ")}
-                  data-group={group}
-                  data-start={index}
-                  title="Drag or use the arrow keys"
-                >{Enum.at(values, index)}</button>
-              <% end %>
-            </div>
-            <form :if={@fonts != []} class="dt-inline" phx-submit="tool_class" phx-target={@myself}>
-              <label>Brand font
-              <select name="token"><option :for={font <- @fonts} value={font.class}>
-                {font.name}
-              </option></select></label>
-              <button>Apply font</button>
-            </form>
-            <div
-              :for={{kind, label} <- [{"text", "Text"}, {"bg", "Fill"}, {"border", "Border"}]}
-              :if={@theme && colors(@theme) != []}
-              class="dt-inline"
-            >
-              <span>{label}</span>
-              <button
-                :for={{name, color} <- colors(@theme)}
-                title={name}
-                aria-label={"#{label} #{name}"}
-                data-ve-swatch={color}
-                phx-click="tool_class"
-                phx-value-token={"#{kind}-#{name}"}
-                phx-target={@myself}
-              />
-            </div>
-          </div>
-        <% end %>
+          </details>
+        </div>
+      </aside>
+
+      <!-- Static HTML Fallback Bar -->
+      <div :if={@fallback} class="dt-floating-bar">
+        <span class="text-[12px] text-ink-2">Static HTML could not resolve this edit.</span>
+        <button type="button" phx-click="tool_fallback" phx-target={@myself} class="dt-btn-primary">
+          Attach to thread
+        </button>
+        <button type="button" phx-click="tool_cancel" phx-target={@myself}>Cancel</button>
       </div>
-      <div :if={@fallback} class="studio-row">
-        <span>Static HTML could not resolve this edit.</span>
-        <button phx-click="tool_fallback" phx-target={@myself}>Attach to thread</button>
-        <button phx-click="tool_cancel" phx-target={@myself}>Cancel</button>
+
+      <!-- Multi-Screen Batch Confirmation Bar -->
+      <div :if={@batch} class="dt-floating-bar dt-batch">
+        <div class="w-full space-y-1.5">
+          <details :for={change <- @batch}>
+            <summary class="cursor-pointer font-mono text-[11.5px] font-semibold text-ink">
+              {change.screen_rel} · {if change.html, do: change.summary, else: "No match"}
+            </summary>
+            <pre :if={change.html} class="mt-1">{change.excerpt}</pre>
+          </details>
+        </div>
+        <button type="button" phx-click="tool_apply" phx-target={@myself} class="dt-btn-primary">
+          Apply changes
+        </button>
+        <button type="button" phx-click="tool_cancel" phx-target={@myself}>Cancel</button>
       </div>
-      <div :if={@batch} class="studio-row dt-batch">
-        <details :for={change <- @batch}>
-          <summary>
-            {change.screen_rel} {if change.html, do: change.summary, else: "No match"}
-          </summary>
-          <pre :if={change.html}>{change.excerpt}</pre>
-        </details>
-        <button phx-click="tool_apply" phx-target={@myself}>Apply changes</button>
-        <button phx-click="tool_cancel" phx-target={@myself}>Cancel</button>
-      </div>
+
+      <!-- Right-Edge Library Slide-Over (Components / References / Fonts) -->
       <aside :if={@panel} role="dialog" aria-label={String.capitalize(@panel)} class="dt-panel">
         <header class="dt-inline">
           <strong>{String.capitalize(@panel)}</strong>
-          <button phx-click="tool_close" phx-target={@myself}>Close library</button>
+          <button type="button" phx-click="tool_close" phx-target={@myself}>Close library</button>
         </header>
         <p :if={@error} role="alert" class="studio-error">{@error}</p>
         <%= if @panel in ["references","fonts"] do %>
@@ -765,16 +862,18 @@ defmodule FactoryHarnessUiWeb.DesignTools do
             phx-change="tool_validate"
             phx-target={@myself}
           >
-            <label>
+            <label class="text-[12px] text-ink-2">
               {if @panel == "fonts",
                 do: "WOFF2, WOFF, TTF or OTF · up to 16 fonts",
                 else: "PNG, JPEG or WebP · up to 12 references"} · 5 MiB each
               <.live_file_input upload={upload} />
             </label>
-            <p :for={_ <- upload_errors(upload)} role="alert">Choose fewer files.</p>
+            <p :for={_ <- upload_errors(upload)} role="alert" class="studio-error">Choose fewer files.</p>
             <div :for={entry <- upload.entries} class="dt-inline">
               <span>{entry.client_name} · {entry.progress}%</span>
-              <span :for={_ <- upload_errors(upload, entry)} role="alert">Check the file size and format.</span>
+              <span :for={_ <- upload_errors(upload, entry)} role="alert" class="text-error-fg">
+                Check the file size and format.
+              </span>
               <button
                 type="button"
                 phx-click="tool_cancel_upload"
@@ -782,7 +881,12 @@ defmodule FactoryHarnessUiWeb.DesignTools do
                 phx-target={@myself}
               >Remove file</button>
             </div>
-            <button :if={upload.entries != []} phx-disable-with="Uploading…">Upload files</button>
+            <button
+              :if={upload.entries != []}
+              type="submit"
+              phx-disable-with="Uploading…"
+              class="dt-btn-primary"
+            >Upload files</button>
           </form>
         <% end %>
         <%= if @panel == "references" do %>
@@ -799,7 +903,7 @@ defmodule FactoryHarnessUiWeb.DesignTools do
               </button>
               <.delete_file file={ref} myself={@myself} />
             </div>
-            <button :if={@refs != []}>Attach references</button>
+            <button :if={@refs != []} type="submit" class="dt-btn-primary">Attach references</button>
           </form>
           <button
             :if={@lightbox}
@@ -812,8 +916,9 @@ defmodule FactoryHarnessUiWeb.DesignTools do
           ><img src={ref_url(@thread, @lightbox.name)} alt={@lightbox.name} /></button>
         <% end %>
         <%= if @panel == "fonts" do %>
-          <div :for={font <- @fonts} class="dt-inline">
-            {font.name}<.delete_file file={font} myself={@myself} />
+          <div :for={font <- @fonts} class="dt-inline justify-between">
+            <span class="font-mono text-[12px] font-medium text-ink">{font.name}</span>
+            <.delete_file file={font} myself={@myself} />
           </div>
         <% end %>
         <%= if @panel == "components" do %>
@@ -824,22 +929,24 @@ defmodule FactoryHarnessUiWeb.DesignTools do
             <label :if={@system}><input type="checkbox" name="bind" checked /> Bind to {@system.name}</label>
             <pre>{String.slice(@draft.html,0,640)}</pre>
             <div class="dt-inline">
-              <span>{@draft.audit.drift_count} drift findings</span>
+              <span class="font-mono text-[11px] text-muted">{@draft.audit.drift_count} drift findings</span>
               <button
                 :if={@draft.audit.snappable_count > 0}
                 type="button"
                 phx-click="tool_snap"
                 phx-target={@myself}
               >Snap to @theme</button>
-              <button>Save component</button>
+              <button type="submit" class="dt-btn-primary">Save component</button>
             </div>
           </form>
-          <p :if={!@draft}>
+          <p :if={!@draft} class="text-[12px] text-muted">
             In Visual edit, select an element to save it or insert a component after it.
           </p>
-          <article :for={item <- @library}>
-            <strong>@{item.slug}</strong>
-            <span :if={item.reuse}>Reuse {item.reuse}</span>
+          <article :for={item <- @library} class="space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <strong class="font-mono text-[12.5px] text-ink">@{item.slug}</strong>
+              <span :if={item.reuse} class="font-mono text-[11px] text-muted">Reuse {item.reuse}</span>
+            </div>
             <div class="dt-inline">
               <div
                 :for={mode <- ~w(light dark)}
@@ -868,6 +975,7 @@ defmodule FactoryHarnessUiWeb.DesignTools do
                   ]
                 }
                 :if={action != "insert" || @target}
+                type="button"
                 phx-click="tool_component"
                 phx-value-slug={item.slug}
                 phx-value-sha={item.sha256}

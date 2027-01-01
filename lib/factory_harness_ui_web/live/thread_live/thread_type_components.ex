@@ -577,6 +577,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
   attr :system, :map, default: nil
   attr :systems, :list, default: []
   attr :expanded, :boolean, default: false
+  attr :audit, :map, default: nil
+  attr :readiness_open?, :boolean, default: false
   attr :undo, :any, default: nil
 
   def design_header(assigns) do
@@ -791,6 +793,33 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
           >
             <.expand_icon />
             <span>{if @expanded, do: "Collapse stage", else: "Expand stage"}</span>
+          </button>
+
+          <button
+            :if={@linked? && @audit}
+            id="design-readiness-toggle"
+            type="button"
+            phx-click="studio_readiness"
+            aria-pressed={to_string(@readiness_open?)}
+            class={[
+              "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-control px-2 text-[12.5px] transition-colors",
+              @readiness_open? && "bg-pine-bg font-semibold text-pine-fg",
+              !@readiness_open? && "font-medium text-ink-2 hover:bg-surface-2 hover:text-ink"
+            ]}
+          >
+            <span
+              :if={@audit.unavailable > 0 || @audit.drift_count > 0}
+              class="h-1.5 w-1.5 rounded-full bg-caution-fg"
+              aria-hidden="true"
+            ></span>
+            <span>
+              {cond do
+                @audit.unavailable > 0 -> "Readiness · Incomplete"
+                @audit.screens == [] -> "Readiness · No screens"
+                @audit.drift_count > 0 -> "Readiness · #{@audit.drift_count} drift"
+                true -> "Readiness · Clean"
+              end}
+            </span>
           </button>
 
           <button

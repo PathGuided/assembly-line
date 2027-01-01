@@ -114,4 +114,55 @@ defmodule FactoryHarnessUiWeb.DesignStageTest do
              "/workspaces/#{foreign.id}/design-revisions/#{revision.id}/preview?thread=#{c.thread.id}"
            ).status == 404
   end
+
+  test "Concept A workbench: floating dock, focus subbar, vertical inspector, and tabbed right rail",
+       c do
+    {:ok, view, html} = live(c.conn, c.url)
+    assert has_element?(view, "#design-readiness-toggle")
+    assert html =~ "Readiness · 2 drift"
+
+    # Expand into unified split workbench
+    render_click(view, :studio_expand)
+    assert has_element?(view, ".studio-split .studio-topbar")
+    assert has_element?(view, ".studio-right-rail .studio-rail-tabs")
+    assert has_element?(view, ".dt-dock[role=toolbar]")
+    assert has_element?(view, ".dt-dock button[phx-value-name=components]")
+
+    # Switch right rail to Readiness tab and snap screens to @theme
+    view
+    |> element(".studio-rail-tab[phx-click=studio_right_tab][phx-value-tab=readiness]")
+    |> render_click()
+
+    assert has_element?(view, ".studio-right-rail aside.studio-readiness")
+    refute has_element?(view, ".studio-right-rail aside.studio-readiness button", "Close")
+
+    snap_html = render_click(view, :studio_snap)
+    assert snap_html =~ "Readiness · Clean"
+
+    # Switch right rail back to Chat
+    view
+    |> element(".studio-rail-tab[phx-click=studio_right_tab][phx-value-tab=chat]")
+    |> render_click()
+
+    assert has_element?(view, ".studio-right-rail .studio-chat")
+
+    # Focus a screen -> slim subbar + bottom dock gains Pick/Sketch/Visual edit
+    view |> element("button[phx-click=focus][phx-value-id=one]") |> render_click()
+    assert has_element?(view, ".studio-subbar .studio-mode-tabs")
+    assert has_element?(view, ".dt-dock button[phx-value-mode=pick]")
+    assert has_element?(view, ".dt-dock button[phx-value-mode=sketch]")
+    assert has_element?(view, ".dt-dock button[phx-value-mode=edit]")
+
+    # Open Visual Edit -> vertical inspector drawer + studio-has-inspector class
+    view |> element(".dt-dock button[phx-value-mode=edit]") |> render_click()
+    assert has_element?(view, "section.studio-has-inspector")
+    assert has_element?(view, "aside.dt-editor[aria-label='Visual inspector']")
+
+    # Inline design error without floating flash toast
+    err_html = render_change(view, :studio_bind, %{"system" => "999999"})
+    assert err_html =~ "Choose a system from this workspace."
+    assert has_element?(view, "button[phx-click=studio_dismiss_error]")
+    render_click(view, :studio_dismiss_error)
+    refute has_element?(view, "button[phx-click=studio_dismiss_error]")
+  end
 end
