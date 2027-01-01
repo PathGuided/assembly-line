@@ -850,7 +850,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
     end)
   end
 
-  defp result_group(%{source: :journey}), do: :journeys
+  defp result_group(%{source: source}) when source in [:journey, :qa], do: :journeys
   defp result_group(%{source: :skill}), do: :skills
   defp result_group(%{source: :guide}), do: :architecture
   defp result_group(%{source: :repository, label: "Architecture"}), do: :architecture
@@ -866,7 +866,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
   defp primary_meta(%{source: source} = r) when source in [:journey, :skill],
     do: r[:badge] || r[:repo]
 
-  defp primary_meta(%{source: source} = r) when source in [:guide, :filename], do: r.repo
+  defp primary_meta(%{source: source} = r) when source in [:guide, :filename, :qa], do: r.repo
   defp primary_meta(%{source: :repository} = r), do: location(r)
   defp primary_meta(%{source: :file, filename: f}), do: f
   defp primary_meta(_), do: nil
@@ -946,6 +946,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
   defp source_label(%{source: :journey, kind: :surface}), do: "Surface"
   defp source_label(%{source: :journey, kind: :seam}), do: "Seam"
   defp source_label(%{source: :journey}), do: "Journey"
+  defp source_label(%{source: :qa}), do: "QA"
   defp source_label(%{source: :skill}), do: "Skill"
   defp source_label(%{source: :guide}), do: "Guide"
   defp source_label(%{source: :filename}), do: "File"

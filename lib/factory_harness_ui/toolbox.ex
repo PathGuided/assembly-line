@@ -16,6 +16,7 @@ defmodule FactoryHarnessUi.Toolbox do
     ModelCatalog,
     ModelPreferences,
     Models,
+    Qa,
     Search,
     Skills,
     Threads,
@@ -141,6 +142,26 @@ defmodule FactoryHarnessUi.Toolbox do
       label: "Inspect frozen dataset",
       description:
         "Inspect a frozen dataset's manifest metadata, lineage, replay parameters, and usage guides (never raw payload bytes)",
+      tier: :read_only,
+      kind: :tool,
+      requires_vision?: false,
+      source_path: nil
+    },
+    %{
+      id: "list-qa-suites",
+      label: "List QA suites",
+      description:
+        "List workspace QA suites ordered by severity with latest run status, open P1 counts, and mapped journeys/surfaces",
+      tier: :read_only,
+      kind: :tool,
+      requires_vision?: false,
+      source_path: nil
+    },
+    %{
+      id: "inspect-qa-run",
+      label: "Inspect QA run",
+      description:
+        "Inspect a QA run's 4-pillar summary, failure groups, failing scenarios, console/network errors, and affected SCRN-### screens",
       tier: :read_only,
       kind: :tool,
       requires_vision?: false,
@@ -661,6 +682,39 @@ defmodule FactoryHarnessUi.Toolbox do
             "required" => ["dataset_id"]
           }
         }
+      },
+      %{
+        "type" => "function",
+        "function" => %{
+          "name" => "list_qa_suites",
+          "description" =>
+            "List executable QA suites in this workspace ordered by failure severity, including latest run status, open P1 counts, linked JRNY-###/SCRN-### IDs, and whether they run as Q2 verification gates.",
+          "parameters" => %{
+            "type" => "object",
+            "properties" => %{}
+          }
+        }
+      },
+      %{
+        "type" => "function",
+        "function" => %{
+          "name" => "inspect_qa_run",
+          "description" =>
+            "Inspect a QA run's 4-pillar summary, failure groups, failing scenarios, console/network errors, and capture URLs (by run_id or suite_slug). Never exposes site auth cookies.",
+          "parameters" => %{
+            "type" => "object",
+            "properties" => %{
+              "run_id" => %{
+                "type" => "integer",
+                "description" => "Numeric QA run ID"
+              },
+              "suite_slug" => %{
+                "type" => "string",
+                "description" => "Suite slug to inspect its latest run when run_id is omitted"
+              }
+            }
+          }
+        }
       }
     ]
   end
@@ -1010,6 +1064,125 @@ defmodule FactoryHarnessUi.Toolbox do
 
       _ ->
         {:error, :not_found}
+    end
+  end
+
+  def execute_read_tool("list_qa_suites", _args, %{workspace: ws}) do
+    entries = Qa.list_suite_triage_entries(ws.id)
+    latest_runs = entries |> Enum.map(& &1.latest_run) |> Enum.reject(&is_nil/1)
+
+    suites =
+      Enum.map(entries, fn entry ->
+        suite = entry.suite
+        run = entry.latest_run
+
+        %{
+          id: suite.id,
+          slug: suite.slug,
+          title: suite.title,
+          journey_id: suite.journey_id,
+          surface_ids: suite.surface_ids_json || [],
+          include_in_verification: suite.include_in_verification,
+          site_name: suite.site && suite.site.name,
+          site_base_url: suite.site && suite.site.base_url,
+          frozen_dataset_ref:
+            suite.frozen_dataset_ref || (suite.site && suite.site.frozen_dataset_ref),
+          latest_run:
+            if run do
+              %{
+                id: run.id,
+                status: run.status,
+                open_p1_count: run.open_p1_count,
+                trigger: run.trigger,
+                finished_at: run.finished_at
+              }
+            end
+        }
+      end)
+
+    {:ok,
+     %{
+       suites: suites,
+       count: length(suites),
+       open_p1_count: Qa.open_p1_count(latest_runs)
+     }}
+  end
+
+  def execute_read_tool("inspect_qa_run", args, %{workspace: ws}) when is_map(args) do
+    run =
+      cond do
+        is_integer(args["run_id"]) ->
+          Qa.get_run(ws.id, args["run_id"])
+
+        is_binary(args["run_id"]) ->
+          case Integer.parse(args["run_id"]) do
+            {id, ""} -> Qa.get_run(ws.id, id)
+            _ -> nil
+          end
+
+        is_binary(args["suite_slug"]) and args["suite_slug"] != "" ->
+          case Qa.get_suite_by_slug(ws.id, args["suite_slug"]) do
+            %{id: suite_id} ->
+              case Qa.latest_run_for_suite(suite_id) do
+                %{id: run_id} -> Qa.get_run(ws.id, run_id)
+                _ -> nil
+              end
+
+            _ ->
+              nil
+          end
+
+        true ->
+          nil
+      end
+
+    case run do
+      nil ->
+        {:error, :not_found}
+
+      loaded ->
+        results = loaded.scenario_results || []
+        groups = Qa.group_failures(results)
+
+        formatted_scenarios =
+          Enum.map(results, fn res ->
+            graded = Qa.grade_pillars(res.pillars_json)
+
+            %{
+              scenario_id: res.scenario_id,
+              title: res.title,
+              screen_id: res.screen_id,
+              route: res.route,
+              status: res.status,
+              failing_pillars: Enum.map(graded.failing_pillars, &Atom.to_string/1),
+              unassessed_pillars: Enum.map(graded.unassessed_pillars, &Atom.to_string/1),
+              console_errors: Enum.take(res.console_errors_json || [], 10),
+              capture_url:
+                if(is_binary(res.capture_rel_path),
+                  do:
+                    "/workspaces/#{ws.id}/qa-runs/#{loaded.id}/captures/#{Path.basename(res.capture_rel_path)}"
+                ),
+              failure_group_key: res.failure_group_key,
+              duration_ms: res.duration_ms
+            }
+          end)
+
+        {:ok,
+         %{
+           run_id: loaded.id,
+           suite_slug: loaded.suite && loaded.suite.slug,
+           suite_title: loaded.suite && loaded.suite.title,
+           journey_id: loaded.suite && loaded.suite.journey_id,
+           site_base_url: loaded.site && loaded.site.base_url,
+           status: loaded.status,
+           trigger: loaded.trigger,
+           open_p1_count: loaded.open_p1_count,
+           pillars_summary: loaded.pillars_summary_json,
+           error_message: loaded.error_message,
+           failure_groups: groups,
+           scenarios: formatted_scenarios,
+           url: "/workspaces/#{ws.id}/qa/runs/#{loaded.id}"
+         }}
     end
   end
 

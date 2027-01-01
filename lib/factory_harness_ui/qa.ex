@@ -344,7 +344,7 @@ defmodule FactoryHarnessUi.Qa do
     from(r in ScenarioResult, order_by: [asc: r.id])
   end
 
-  defp suite_surface_ids(%Suite{surface_ids_json: top, scenarios_json: scenarios}) do
+  def suite_surface_ids(%Suite{surface_ids_json: top, scenarios_json: scenarios}) do
     from_scenarios =
       (scenarios || [])
       |> Enum.map(& &1["screen_id"])

@@ -3,6 +3,7 @@ defmodule FactoryHarnessUi.UnifiedSearch do
   alias FactoryHarnessUi.{FileSearch, Search, Threads, Workspaces}
   alias FactoryHarnessUi.Journeys.Search, as: JourneySearch
   alias FactoryHarnessUi.LocalSearch.{Gateway, Identity, Settings}
+  alias FactoryHarnessUi.Qa.Search, as: QaSearch
   alias FactoryHarnessUi.Skills.Search, as: SkillSearch
 
   def query(ws, text, scope) do
@@ -17,7 +18,7 @@ defmodule FactoryHarnessUi.UnifiedSearch do
 
     journeys =
       if scope in ["all", "journeys"],
-        do: JourneySearch.query(ws.id, text),
+        do: JourneySearch.query(ws.id, text) ++ QaSearch.query(ws, text),
         else: []
 
     skills =
