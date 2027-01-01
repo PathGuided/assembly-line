@@ -30,98 +30,122 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
   attr :inspector_tab, :atom, default: :pillars
   attr :product_context, :map, default: nil
   attr :cross_repo_fix?, :boolean, default: false
+  attr :modal_open?, :boolean, default: false
 
   def suites_triage_view(assigns) do
     ~H"""
-    <section id="qa-suites-triage" class="space-y-5">
-      <%!-- Top KPI Strip --%>
-      <div id="qa-kpi-strip" class="grid grid-cols-1 gap-3 sm:grid-cols-4">
-        <div class="rounded-panel border border-border bg-white p-4">
-          <p class="text-[11.5px] font-semibold uppercase tracking-wide text-muted">Open P1s</p>
-          <p
-            id="qa-kpi-open-p1s"
-            class={[
-              "mt-1 font-display text-[24px] font-semibold",
-              @open_p1s > 0 && "text-error-fg",
-              @open_p1s == 0 && "text-pine-fg"
-            ]}
-          >
-            {@open_p1s}
-          </p>
-          <p class="text-[11.5px] text-muted">Fresh completed runs only</p>
+    <section id="qa-suites-triage" class="flex min-h-0 flex-1 flex-col">
+      <%!-- Inline 42px Health Ribbon (replaces 4 heavy KPI boxes) --%>
+      <div
+        id="qa-kpi-strip"
+        class="flex shrink-0 flex-wrap items-center justify-between gap-4 border-b border-border bg-white px-6 py-2 text-[12px]"
+      >
+        <div class="flex flex-wrap items-center gap-5">
+          <div class="flex items-baseline gap-2">
+            <span class="font-mono text-[10.5px] font-semibold uppercase tracking-wide text-muted">
+              Open P1s
+            </span>
+            <span
+              id="qa-kpi-open-p1s"
+              class={[
+                "font-mono text-[14px] font-bold tabular-nums",
+                @open_p1s > 0 && "text-error-fg",
+                @open_p1s == 0 && "text-pine-fg"
+              ]}
+            >
+              {@open_p1s}
+            </span>
+          </div>
+
+          <div class="flex items-baseline gap-2 border-l border-border pl-5">
+            <span class="font-mono text-[10.5px] font-semibold uppercase tracking-wide text-muted">
+              Suites Passing
+            </span>
+            <span id="qa-kpi-passing" class="font-mono text-[14px] font-bold tabular-nums text-ink">
+              {@passing_suites} / {length(@suite_entries)}
+            </span>
+          </div>
         </div>
 
-        <div class="rounded-panel border border-border bg-white p-4">
-          <p class="text-[11.5px] font-semibold uppercase tracking-wide text-muted">Suites Passing</p>
-          <p id="qa-kpi-passing" class="mt-1 font-display text-[24px] font-semibold text-ink">
-            {@passing_suites} / {length(@suite_entries)}
-          </p>
-          <p class="text-[11.5px] text-muted">Latest run status</p>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="mr-1 font-mono text-[10.5px] font-semibold uppercase tracking-wide text-muted">
+            4-Pillar:
+          </span>
+          <.pillar_kpi
+            :for={pillar <- ~w(functional visual console a11y)}
+            pillar={pillar}
+            summary={(@selected_run && @selected_run.pillars_summary_json) || %{}}
+          />
         </div>
+      </div>
 
-        <div class="rounded-panel border border-border bg-white p-4 sm:col-span-2">
-          <p class="text-[11.5px] font-semibold uppercase tracking-wide text-muted">
-            4-Pillar Health (Selected Run)
-          </p>
-          <div class="mt-2 flex flex-wrap gap-2">
-            <.pillar_kpi
-              :for={pillar <- ~w(functional visual console a11y)}
-              pillar={pillar}
-              summary={(@selected_run && @selected_run.pillars_summary_json) || %{}}
-            />
+      <%!-- Calm Blank Slate when no suites configured --%>
+      <div
+        :if={@suite_entries == []}
+        id="qa-empty-state"
+        class="min-h-0 flex-1 overflow-y-auto px-6 py-10"
+      >
+        <div class="mx-auto max-w-[620px] space-y-5">
+          <div class="space-y-1.5">
+            <p class="font-mono text-[11px] font-semibold uppercase tracking-wide text-pine-fg">
+              Automated Browser QA
+            </p>
+            <h2 class="font-display text-[21px] font-semibold tracking-[-0.02em] text-ink">
+              No QA suites configured yet
+            </h2>
+            <p class="text-[13.5px] leading-[1.6] text-muted">
+              Register a local or staging site first, then add an executable QA suite linked to your Product Graph journeys and screens.
+            </p>
+          </div>
+          <div :if={@writable?} class="flex flex-wrap gap-2.5 border-t border-border pt-4">
+            <button
+              :if={@sites == []}
+              type="button"
+              phx-click="switch_tab"
+              phx-value-tab="sites"
+              class="inline-flex h-9 cursor-pointer items-center rounded-control bg-cta px-4 text-[13px] font-semibold text-white hover:bg-cta-hover"
+            >
+              Register first site →
+            </button>
+            <button
+              :if={@sites != []}
+              type="button"
+              phx-click="open_suite_modal"
+              class={[
+                "inline-flex h-9 cursor-pointer items-center rounded-control px-4 text-[13px] font-semibold",
+                !@modal_open? && "bg-cta text-white hover:bg-cta-hover",
+                @modal_open? && "border border-border-strong bg-white text-ink hover:bg-surface"
+              ]}
+            >
+              Create first QA suite
+            </button>
           </div>
         </div>
       </div>
 
-      <%!-- Empty State when no sites or suites --%>
+      <%!-- Full-Height Split Triage Cockpit --%>
       <div
-        :if={@suite_entries == []}
-        id="qa-empty-state"
-        class="rounded-panel border border-border bg-white p-10 text-center"
+        :if={@suite_entries != []}
+        class="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[380px_minmax(0,1fr)]"
       >
-        <p class="font-display text-[17px] font-semibold text-ink">No QA suites configured yet</p>
-        <p class="mt-1.5 text-[13.5px] text-muted">
-          Register a local or staging site first, then add an executable QA suite linked to your Product Graph journeys and screens.
-        </p>
-        <div :if={@writable?} class="mt-4 flex flex-wrap justify-center gap-2">
-          <button
-            :if={@sites == []}
-            type="button"
-            phx-click="switch_tab"
-            phx-value-tab="sites"
-            class="inline-flex h-8 items-center rounded-control bg-cta px-3.5 text-[12.5px] font-semibold text-white hover:bg-cta-hover"
-          >
-            Register first site →
-          </button>
-          <button
-            :if={@sites != []}
-            type="button"
-            phx-click="open_suite_modal"
-            class="inline-flex h-8 items-center rounded-control bg-cta px-3.5 text-[12.5px] font-semibold text-white hover:bg-cta-hover"
-          >
-            Create first QA suite
-          </button>
-        </div>
-      </div>
-
-      <%!-- Split Triage Layout --%>
-      <div :if={@suite_entries != []} class="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <%!-- Left Column: Suites & Scenarios --%>
-        <div class="space-y-4 lg:col-span-5">
-          <div id="qa-suites-list" class="rounded-panel border border-border bg-white">
-            <div class="border-b border-border px-4 py-2.5">
-              <h2 class="text-[12.5px] font-semibold uppercase tracking-wide text-muted">
+        <%!-- Left Independently Scrollable Triage Rail: Suites -> Failure Groups -> Scenarios --%>
+        <div class="min-h-0 overflow-y-auto border-b border-border bg-white lg:border-b-0 lg:border-r">
+          <div id="qa-suites-list">
+            <div class="flex items-center justify-between border-b border-border bg-canvas px-4 py-2">
+              <h2 class="font-mono text-[10.5px] font-semibold uppercase tracking-wide text-muted">
                 Suites (severity order)
               </h2>
+              <span class="font-mono text-[10.5px] text-muted">{length(@suite_entries)}</span>
             </div>
 
-            <div class="divide-y divide-border">
+            <div class="divide-y divide-border border-b border-border">
               <div
                 :for={entry <- @suite_entries}
                 id={"qa-suite-row-#{entry.id}"}
                 class={[
-                  "p-3.5 transition-colors",
-                  @selected_suite_id == entry.id && "bg-pine-bg/35"
+                  "border-l-[3px] px-3.5 py-2.5 transition-colors hover:bg-canvas/70",
+                  @selected_suite_id == entry.id && "border-l-pine bg-pine-bg/35",
+                  @selected_suite_id != entry.id && "border-l-transparent"
                 ]}
               >
                 <div class="flex items-start justify-between gap-2">
@@ -129,10 +153,10 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
                     type="button"
                     phx-click="select_suite"
                     phx-value-id={entry.id}
-                    class="min-w-0 flex-1 text-left"
+                    class="min-w-0 flex-1 cursor-pointer text-left"
                   >
                     <div class="flex flex-wrap items-center gap-1.5">
-                      <span class="truncate text-[13.5px] font-semibold text-ink">
+                      <span class="truncate text-[13px] font-semibold text-ink">
                         {entry.title}
                       </span>
                       <.run_status_badge status={entry.latest_run && entry.latest_run.status} />
@@ -143,21 +167,21 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
                         Q2 Gate
                       </span>
                     </div>
-                    <div class="mt-1 flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted">
+                    <div class="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[10.5px] text-muted">
                       <span>{entry.slug}</span>
                       <span :if={entry.suite.journey_id}>{entry.suite.journey_id}</span>
                       <span>{length(entry.suite.scenarios_json || [])} scenario(s)</span>
                     </div>
                   </button>
 
-                  <div :if={@writable?} class="flex shrink-0 items-center gap-1.5">
+                  <div :if={@writable?} class="flex shrink-0 items-center gap-1">
                     <button
                       :if={entry.latest_run && entry.latest_run.status in ["queued", "running"]}
                       id={"cancel-qa-run-#{entry.latest_run.id}"}
                       type="button"
                       phx-click="cancel_run"
                       phx-value-id={entry.latest_run.id}
-                      class="inline-flex h-7 items-center rounded-control border border-error-border bg-white px-2.5 text-[11.5px] font-semibold text-error-fg hover:bg-error-bg"
+                      class="inline-flex h-6 cursor-pointer items-center rounded-control border border-error-border bg-white px-2 text-[11px] font-semibold text-error-fg hover:bg-error-bg"
                     >
                       Cancel
                     </button>
@@ -170,7 +194,7 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
                       type="button"
                       phx-click="run_suite"
                       phx-value-id={entry.id}
-                      class="inline-flex h-7 items-center rounded-control border border-border-strong bg-white px-2.5 text-[11.5px] font-semibold text-ink hover:bg-surface"
+                      class="inline-flex h-6 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2 text-[11px] font-semibold text-ink hover:bg-surface"
                     >
                       Run suite
                     </button>
@@ -180,23 +204,23 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
             </div>
           </div>
 
-          <%!-- Failure Groups --%>
+          <%!-- Failure Groups Square-Rail Alert Band --%>
           <div
             :if={@failure_groups != []}
             id="qa-failure-groups"
-            class="rounded-panel border border-error-border bg-error-bg/40 p-3.5"
+            class="border-b border-border border-l-[3px] border-l-error bg-error-bg/55 px-3.5 py-2.5"
           >
-            <h3 class="text-[12px] font-semibold uppercase tracking-wide text-error-fg">
+            <h3 class="font-mono text-[10.5px] font-semibold uppercase tracking-wide text-error-fg">
               Failure Groups ({length(@failure_groups)})
             </h3>
-            <ul class="mt-2 space-y-2">
+            <ul class="mt-2 divide-y divide-error-border/50">
               <li
                 :for={group <- @failure_groups}
-                class="flex items-center justify-between gap-2 rounded-control border border-border bg-white px-3 py-2 text-[12px]"
+                class="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0 text-[12px]"
               >
                 <div class="min-w-0">
                   <p class="truncate font-semibold text-ink">{group.summary}</p>
-                  <p class="font-mono text-[11px] text-muted">
+                  <p class="truncate font-mono text-[10.5px] text-muted">
                     {group.count} scenario(s) · {group.key}
                   </p>
                 </div>
@@ -205,7 +229,7 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
                   type="button"
                   phx-click="spawn_group_fix"
                   phx-value-key={group.key}
-                  class="shrink-0 rounded-control border border-border-strong bg-white px-2 py-1 text-[11.5px] font-semibold text-ink hover:bg-surface"
+                  class="shrink-0 cursor-pointer rounded-control border border-border-strong bg-white px-2 py-1 text-[11px] font-semibold text-ink hover:bg-canvas"
                 >
                   Fix group →
                 </button>
@@ -214,21 +238,17 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
           </div>
 
           <%!-- Scenarios List in Selected Run --%>
-          <div
-            :if={@selected_run}
-            id="qa-scenarios-list"
-            class="rounded-panel border border-border bg-white"
-          >
-            <div class="flex items-center justify-between border-b border-border px-4 py-2.5">
-              <h3 class="text-[12.5px] font-semibold uppercase tracking-wide text-muted">
-                Run #{@selected_run.id} Scenarios
+          <div :if={@selected_run} id="qa-scenarios-list">
+            <div class="flex items-center justify-between border-b border-border bg-canvas px-4 py-2">
+              <h3 class="font-mono text-[10.5px] font-semibold uppercase tracking-wide text-muted">
+                Run #{@selected_run.id} Scenarios ({length(@selected_run.scenario_results || [])})
               </h3>
               <.run_status_badge status={@selected_run.status} />
             </div>
 
             <div
               :if={@selected_run.error_message}
-              class="border-b border-error-border bg-error-bg px-4 py-2 text-[12px] text-error-fg"
+              class="border-b border-border border-l-[3px] border-l-error bg-error-bg px-4 py-2 text-[12px] text-error-fg"
             >
               {@selected_run.error_message}
             </div>
@@ -248,8 +268,10 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
                 phx-click="select_scenario"
                 phx-value-id={res.scenario_id}
                 class={[
-                  "flex w-full items-center justify-between gap-2 px-4 py-3 text-left transition-colors hover:bg-surface",
-                  @selected_scenario_id == res.scenario_id && "bg-pine-bg/35"
+                  "flex w-full cursor-pointer items-center justify-between gap-2 border-l-[3px] px-3.5 py-2.5 text-left transition-colors hover:bg-canvas",
+                  res.status in ["fail", "error"] && "border-l-error",
+                  res.status not in ["fail", "error"] && "border-l-pine",
+                  @selected_scenario_id == res.scenario_id && "bg-canvas"
                 ]}
               >
                 <div class="min-w-0">
@@ -257,12 +279,12 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
                     <span class="truncate text-[13px] font-semibold text-ink">{res.title}</span>
                     <span
                       :if={res.screen_id}
-                      class="rounded-badge bg-surface px-1.5 py-0.5 font-mono text-[10.5px] text-ink-2"
+                      class="rounded-badge bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-2"
                     >
                       {res.screen_id}
                     </span>
                   </div>
-                  <p class="mt-0.5 truncate font-mono text-[11px] text-muted">{res.route || "/"}</p>
+                  <p class="mt-0.5 truncate font-mono text-[10.5px] text-muted">{res.route || "/"}</p>
                 </div>
                 <.pillar_state_badge state={res.status} />
               </button>
@@ -270,12 +292,12 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
           </div>
         </div>
 
-        <%!-- Right Column: Scenario Evidence Inspector --%>
-        <div class="lg:col-span-7">
+        <%!-- Right Full-Height Evidence Theater --%>
+        <div class="min-h-0 overflow-y-auto bg-white">
           <div
             :if={is_nil(@selected_result)}
             id="qa-inspector-empty"
-            class="rounded-panel border border-border bg-white p-10 text-center"
+            class="mx-auto max-w-[460px] px-6 py-16 text-center"
           >
             <p class="font-display text-[16px] font-semibold text-ink">Select or run a QA suite</p>
             <p class="mt-1 text-[13px] text-muted">
@@ -286,12 +308,12 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
           <div
             :if={@selected_result}
             id="qa-evidence-inspector"
-            class="space-y-4 rounded-panel border border-border bg-white p-5"
+            class="flex flex-col"
           >
-            <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="flex flex-wrap items-start justify-between gap-3 border-b border-border px-6 py-4">
               <div class="min-w-0">
                 <div class="flex flex-wrap items-center gap-2">
-                  <h2 class="font-display text-[18px] font-semibold text-ink">
+                  <h2 class="font-display text-[17px] font-semibold text-ink">
                     {@selected_result.title}
                   </h2>
                   <.pillar_state_badge state={@selected_result.status} />
@@ -302,7 +324,7 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
                     {@selected_result.screen_id}
                   </span>
                 </div>
-                <p class="mt-0.5 font-mono text-[12px] text-muted">
+                <p class="mt-0.5 font-mono text-[11.5px] text-muted">
                   {@selected_result.route || "/"}
                   <span :if={@selected_result.duration_ms}> · {@selected_result.duration_ms} ms</span>
                 </p>
@@ -314,7 +336,11 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
                   id="qa-toggle-pins-btn"
                   type="button"
                   phx-click="toggle_pins"
-                  class="inline-flex h-8 items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-surface"
+                  class={[
+                    "inline-flex h-8 cursor-pointer items-center rounded-control border px-2.5 text-[12px] font-semibold",
+                    @show_pins? && "border-pine-border bg-pine-bg text-pine-fg",
+                    !@show_pins? && "border-border-strong bg-white text-ink hover:bg-canvas"
+                  ]}
                 >
                   {if @show_pins?,
                     do: "Hide pins (#{length(@verified_pins)})",
@@ -325,7 +351,11 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
                   id="qa-toggle-baseline-btn"
                   type="button"
                   phx-click="toggle_baseline"
-                  class="inline-flex h-8 items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-surface"
+                  class={[
+                    "inline-flex h-8 cursor-pointer items-center rounded-control border px-2.5 text-[12px] font-semibold",
+                    @compare_baseline? && "border-pine-border bg-pine-bg text-pine-fg",
+                    !@compare_baseline? && "border-border-strong bg-white text-ink hover:bg-canvas"
+                  ]}
                 >
                   {if @compare_baseline?, do: "Single capture", else: "Compare baseline"}
                 </button>
@@ -334,7 +364,11 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
                   id="qa-spawn-fix-btn"
                   type="button"
                   phx-click="spawn_fix"
-                  class="inline-flex h-8 items-center rounded-control bg-cta px-3 text-[12.5px] font-semibold text-white hover:bg-cta-hover"
+                  class={[
+                    "inline-flex h-8 cursor-pointer items-center rounded-control px-3 text-[12.5px] font-semibold",
+                    !@modal_open? && "bg-cta text-white hover:bg-cta-hover",
+                    @modal_open? && "border border-border-strong bg-white text-ink hover:bg-surface"
+                  ]}
                 >
                   {if @cross_repo_fix?,
                     do: "Fix failure → Create Epic",
@@ -342,6 +376,8 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
                 </button>
               </div>
             </div>
+
+            <div class="space-y-5 px-6 py-5">
 
             <%!-- Capture Preview with SVG Verified Pin Overlay --%>
             <div
@@ -472,13 +508,19 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
               <% graded = Triage.grade_pillars(@selected_result.pillars_json) %>
               <div
                 :for={pillar <- [:functional, :visual, :console, :a11y]}
-                class="rounded-control border border-border bg-canvas p-3"
+                class={[
+                  "border-l-[3px] px-3.5 py-2.5",
+                  graded.pillars[pillar].state in [:fail, :error] && "border-l-error bg-error-bg/50",
+                  graded.pillars[pillar].state == :pass && "border-l-pine bg-canvas",
+                  graded.pillars[pillar].state not in [:pass, :fail, :error] &&
+                    "border-l-caution-border bg-canvas"
+                ]}
               >
                 <div class="flex items-center justify-between gap-2">
                   <span class="text-[12.5px] font-semibold capitalize text-ink">{pillar}</span>
                   <.pillar_state_badge state={Atom.to_string(graded.pillars[pillar].state)} />
                 </div>
-                <p class="mt-1.5 text-[12px] text-muted">
+                <p class="mt-1 text-[12px] text-ink-2">
                   {graded.pillars[pillar].reason || "No detail recorded."}
                 </p>
               </div>
@@ -494,7 +536,7 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
               </p>
               <div
                 :for={err <- @selected_result.console_errors_json || []}
-                class="rounded-control border border-error-border bg-error-bg/50 px-3 py-2 font-mono text-[12px] text-error-fg"
+                class="border-l-[3px] border-l-error bg-error-bg/55 px-3 py-2 font-mono text-[12px] text-error-fg"
               >
                 <span class="font-semibold uppercase">[{err["kind"] || "error"}]</span>
                 <span :if={err["status"]} class="ml-1">HTTP {err["status"]}</span>
@@ -518,14 +560,14 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
                   </span>
                 </div>
                 <div>
-                  <p class="text-[12px] font-semibold uppercase tracking-wide text-muted">
+                  <p class="font-mono text-[10.5px] font-semibold uppercase tracking-wide text-muted">
                     Affected Journeys
                   </p>
-                  <div class="mt-1 flex flex-wrap gap-1.5">
+                  <div class="mt-1.5 flex flex-wrap gap-1.5">
                     <.link
                       :for={jid <- @product_context.blast_radius.affected_journeys}
                       navigate={~p"/workspaces/#{@workspace.id}/journeys/#{jid}"}
-                      class="rounded-pill border border-border-strong bg-surface px-2.5 py-0.5 font-mono text-[11.5px] font-semibold text-ink hover:border-pine hover:text-pine-fg"
+                      class="rounded-pill border border-pine-border bg-pine-bg px-2.5 py-0.5 font-mono text-[11px] font-semibold text-pine-fg hover:bg-pine hover:text-white"
                     >
                       {jid} →
                     </.link>
@@ -544,6 +586,7 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
                 </p>
               <% end %>
             </div>
+            </div>
           </div>
         </div>
       </div>
@@ -556,6 +599,7 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
   attr :workspace, :map, required: true
   attr :writable?, :boolean, default: true
   attr :sites, :list, required: true
+  attr :modal_open?, :boolean, default: false
 
   def sites_view(assigns) do
     ~H"""
@@ -563,38 +607,53 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
       <div
         :if={@sites == []}
         id="qa-sites-empty"
-        class="rounded-panel border border-border bg-white p-10 text-center"
+        class="mx-auto max-w-[620px] space-y-5 py-10"
       >
-        <p class="font-display text-[17px] font-semibold text-ink">No target sites registered</p>
-        <p class="mt-1.5 text-[13.5px] text-muted">
-          Add a local loopback server (`http://localhost:4000`) or an `https://` staging environment to run browser QA suites.
-        </p>
-        <button
-          :if={@writable?}
-          type="button"
-          phx-click="open_site_modal"
-          class="mt-4 inline-flex h-8 items-center rounded-control bg-cta px-3.5 text-[12.5px] font-semibold text-white hover:bg-cta-hover"
-        >
-          Register first site
-        </button>
+        <div class="space-y-1.5">
+          <p class="font-mono text-[11px] font-semibold uppercase tracking-wide text-pine-fg">
+            Target Environments
+          </p>
+          <h2 class="font-display text-[21px] font-semibold tracking-[-0.02em] text-ink">
+            No target sites registered
+          </h2>
+          <p class="text-[13.5px] leading-[1.6] text-muted">
+            Add a local loopback server (<span class="font-mono text-ink-2">http://localhost:4000</span>)
+            or an <span class="font-mono text-ink-2">https://</span> staging environment to run browser QA suites.
+          </p>
+        </div>
+        <div :if={@writable?} class="border-t border-border pt-4">
+          <button
+            type="button"
+            phx-click="open_site_modal"
+            class={[
+              "inline-flex h-9 cursor-pointer items-center rounded-control px-4 text-[13px] font-semibold",
+              !@modal_open? && "bg-cta text-white hover:bg-cta-hover",
+              @modal_open? && "border border-border-strong bg-white text-ink hover:bg-surface"
+            ]}
+          >
+            Register first site
+          </button>
+        </div>
       </div>
 
-      <div :if={@sites != []} id="qa-sites-list" class="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div :if={@sites != []} id="qa-sites-list" class="divide-y divide-border border-y border-border">
         <article
           :for={site <- @sites}
           id={"qa-site-card-#{site.id}"}
-          class="flex flex-col justify-between rounded-panel border border-border bg-white p-4"
+          class={[
+            "flex flex-wrap items-center justify-between gap-4 border-l-[3px] py-4 pl-4 pr-2 transition-colors hover:bg-canvas/70",
+            site.auth_profile_status == "valid" && "border-l-pine",
+            site.auth_profile_status in ["expired", "invalid"] && "border-l-caution-fg",
+            site.auth_profile_status not in ["valid", "expired", "invalid"] && "border-l-border-strong"
+          ]}
         >
-          <div>
-            <div class="flex items-start justify-between gap-2">
-              <div>
-                <h2 class="text-[15px] font-semibold text-ink">{site.name}</h2>
-                <p class="font-mono text-[12px] text-muted">{site.base_url}{site.health_path}</p>
-              </div>
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="text-[15px] font-semibold text-ink">{site.name}</h2>
               <.auth_status_badge status={site.auth_profile_status} />
             </div>
-
-            <div class="mt-3 flex flex-wrap gap-1.5 font-mono text-[11px] text-ink-2">
+            <p class="mt-0.5 font-mono text-[12px] text-muted">{site.base_url}{site.health_path}</p>
+            <div class="mt-2 flex flex-wrap gap-1.5 font-mono text-[11px] text-ink-2">
               <span class="rounded-badge bg-surface px-1.5 py-0.5">{site.slug}</span>
               <span :if={site.repository} class="rounded-badge bg-surface px-1.5 py-0.5">
                 repo: {site.repository}
@@ -608,16 +667,13 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
             </div>
           </div>
 
-          <div
-            :if={@writable?}
-            class="mt-4 flex flex-wrap items-center gap-2 border-t border-border pt-3"
-          >
+          <div :if={@writable?} class="flex shrink-0 flex-wrap items-center gap-2">
             <button
               id={"open-auth-modal-#{site.id}"}
               type="button"
               phx-click="open_auth_modal"
               phx-value-site_id={site.id}
-              class="inline-flex h-7 items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-surface"
+              class="inline-flex h-7 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-surface"
             >
               Save auth session
             </button>
@@ -626,7 +682,7 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
               type="button"
               phx-click="check_sign_in"
               phx-value-site_id={site.id}
-              class="inline-flex h-7 items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-surface"
+              class="inline-flex h-7 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-surface"
             >
               Check sign-in
             </button>
@@ -637,7 +693,7 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
               phx-click="delete_auth_profile"
               phx-value-site_id={site.id}
               data-confirm={"Clear the saved sign-in session for #{site.name}? You’ll need to save a new session to run signed-in checks."}
-              class="inline-flex h-7 items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-muted hover:text-error-fg"
+              class="inline-flex h-7 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-muted hover:text-error-fg"
             >
               Clear auth
             </button>
@@ -647,7 +703,7 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
               phx-click="delete_site"
               phx-value-id={site.id}
               data-confirm={"Permanently delete #{site.name} (#{site.slug}), its saved sign-in session and all its QA suites, runs and scenario results?"}
-              class="ml-auto inline-flex h-7 items-center rounded-control border border-error-border bg-white px-2.5 text-[12px] font-semibold text-error-fg hover:bg-error-bg"
+              class="inline-flex h-7 cursor-pointer items-center rounded-control border border-error-border bg-white px-2.5 text-[12px] font-semibold text-error-fg hover:bg-error-bg"
             >
               Delete site
             </button>
