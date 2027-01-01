@@ -26,6 +26,7 @@ defmodule FactoryHarnessUi.Application do
         FactoryHarnessUi.ModelCatalog,
         FactoryHarnessUi.CloudAuth,
         FactoryHarnessUi.Sync.Supervisor,
+        FactoryHarnessUi.FrozenData.Runtime,
         FactoryHarnessUi.Runtime.InferenceLease,
         {DynamicSupervisor,
          strategy: :one_for_one, name: FactoryHarnessUi.Runtime.EgressProxy.Supervisor},

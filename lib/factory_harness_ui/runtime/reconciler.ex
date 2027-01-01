@@ -84,6 +84,7 @@ defmodule FactoryHarnessUi.Runtime.Reconciler do
   @spec reconcile_orphaned_runs(keyword()) :: {:ok, summary()}
   def reconcile_orphaned_runs(opts \\ []) do
     run_stats = reconcile_runs(opts)
+    _ = FactoryHarnessUi.FrozenData.Runtime.reconcile_orphans(opts)
     {threads_reconciled, thread_workspace_ids} = reconcile_threads(run_stats.live_thread_ids)
 
     changed_workspaces =
