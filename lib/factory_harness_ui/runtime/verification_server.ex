@@ -25,7 +25,9 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
 
   alias FactoryHarnessUi.{
     FrozenData,
+    Journeys,
     LocalEnv,
+    Qa,
     SpecFiles,
     Threads,
     UtilityModel,
@@ -714,16 +716,36 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
 
             case run_cli_json_any_exit(cli, verdict_args, Keyword.put(opts, :redact, secrets)) do
               {:ok, verdict_map} ->
-                status = map_verdict_status(verdict_map["verdict"])
+                {qa_gate_rows, qa_runs_meta} =
+                  execute_verification_qa_gates(
+                    thread,
+                    exec_repo,
+                    base_ref,
+                    latest_verification,
+                    opts
+                  )
 
-                signed? = final_rows != [] and Enum.all?(final_rows, & &1["signed"])
+                all_gate_rows = final_rows ++ qa_gate_rows
+                cli_signed? = final_rows != [] and Enum.all?(final_rows, & &1["signed"])
+
+                {effective_verdict, effective_reasons} =
+                  apply_qa_verdict_override(
+                    verdict_map["verdict"],
+                    verdict_map["reasons"] || [],
+                    qa_gate_rows
+                  )
+
+                status = map_verdict_status(effective_verdict)
 
                 merged_verdict =
                   verdict_map
-                  |> Map.put("gates", final_rows)
-                  |> Map.put("signed", signed?)
-                  |> Map.put("algorithm", if(signed?, do: "ed25519"))
+                  |> Map.put("verdict", effective_verdict)
+                  |> Map.put("reasons", effective_reasons)
+                  |> Map.put("gates", all_gate_rows)
+                  |> Map.put("signed", cli_signed?)
+                  |> Map.put("algorithm", if(cli_signed?, do: "ed25519"))
                   |> maybe_put_frozen_ref(fixture_lease)
+                  |> maybe_put_qa_runs(qa_runs_meta)
 
                 refreshed_plan =
                   case read_json_file(verification.plan_path) do
@@ -1554,4 +1576,152 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
 
   defp format_cli_error(prefix, reason) when is_binary(reason), do: "#{prefix}: #{reason}"
   defp format_cli_error(prefix, reason), do: "#{prefix}: #{inspect(reason)}"
+
+  # --- Q2 QA Gate Integration ---------------------------------------------
+
+  defp execute_verification_qa_gates(thread, exec_repo, base_ref, verification, opts) do
+    with %{} = workspace <- Workspaces.get_workspace(thread.workspace_id),
+         touched when touched != [] <-
+           touched_surface_ids_for_exec_repo(workspace, thread, exec_repo, base_ref, opts),
+         suites when suites != [] <- Qa.list_verification_suites(workspace.id, touched) do
+      qa_runner_opts =
+        Keyword.get(opts, :qa_runner_opts, [])
+        |> Keyword.put(:trigger, "verification")
+        |> Keyword.put(:verification_id, verification.id)
+
+      Enum.reduce(suites, {[], []}, fn suite, {gate_acc, run_acc} ->
+        case Qa.run_sync(workspace, suite, qa_runner_opts) do
+          {:ok, qa_run} ->
+            gate_row = build_qa_gate_row(suite, qa_run)
+
+            run_meta = %{
+              "suite_id" => suite.id,
+              "suite_slug" => suite.slug,
+              "qa_run_id" => qa_run.id,
+              "status" => qa_run.status,
+              "open_p1_count" => qa_run.open_p1_count
+            }
+
+            {gate_acc ++ [gate_row], run_acc ++ [run_meta]}
+
+          {:error, reason} ->
+            gate_row = %{
+              "id" => "qa_suite:#{suite.slug}",
+              "title" => "QA Suite: #{suite.title}",
+              "type" => "qa_suite",
+              "phase" => "merge",
+              "required" => true,
+              "status" => "failed",
+              "qa_status" => "error",
+              "proof" => "QA suite could not run: #{inspect(reason)}",
+              "signed" => false,
+              "anomalies" => []
+            }
+
+            {gate_acc ++ [gate_row], run_acc}
+        end
+      end)
+    else
+      _ -> {[], []}
+    end
+  end
+
+  defp touched_surface_ids_for_exec_repo(workspace, thread, exec_repo, base_ref, opts) do
+    changed_files =
+      case Keyword.get(opts, :qa_changed_files) do
+        list when is_list(list) -> list
+        _ -> git_changed_files(exec_repo, base_ref)
+      end
+
+    repo_name = if is_binary(thread.repo_path), do: Path.basename(thread.repo_path), else: nil
+
+    if changed_files == [] do
+      []
+    else
+      workspace.id
+      |> Journeys.list_surfaces()
+      |> Enum.filter(fn surface ->
+        repo_matches? =
+          is_nil(repo_name) or is_nil(surface.repository) or surface.repository == repo_name
+
+        sources = surface.source_files_json || []
+
+        repo_matches? and
+          Enum.any?(changed_files, fn changed ->
+            Enum.any?(sources, fn src ->
+              changed == src or
+                String.starts_with?(changed, String.trim_trailing(src, "/") <> "/")
+            end)
+          end)
+      end)
+      |> Enum.map(& &1.screen_id)
+      |> Enum.uniq()
+    end
+  end
+
+  defp git_changed_files(exec_repo, base_ref) when is_binary(exec_repo) and is_binary(base_ref) do
+    case System.cmd("git", ["diff", "--name-only", base_ref],
+           cd: exec_repo,
+           stderr_to_stdout: true
+         ) do
+      {output, 0} ->
+        output |> String.split("\n", trim: true) |> Enum.map(&String.trim/1)
+
+      _ ->
+        []
+    end
+  rescue
+    _ -> []
+  end
+
+  defp git_changed_files(_, _), do: []
+
+  defp build_qa_gate_row(suite, qa_run) do
+    gate_status =
+      case qa_run.status do
+        "passed" -> "passed"
+        "unassessed" -> "unassessed"
+        _ -> "failed"
+      end
+
+    %{
+      "id" => "qa_suite:#{suite.slug}",
+      "title" => "QA Suite: #{suite.title}",
+      "type" => "qa_suite",
+      "phase" => "merge",
+      "required" => true,
+      "status" => gate_status,
+      "qa_run_id" => qa_run.id,
+      "qa_status" => qa_run.status,
+      "open_p1_count" => qa_run.open_p1_count,
+      "proof" =>
+        "QA run ##{qa_run.id} finished with status #{qa_run.status} (#{qa_run.open_p1_count} open P1s).",
+      "signed" => false,
+      "anomalies" => []
+    }
+  end
+
+  defp apply_qa_verdict_override(verdict, reasons, []), do: {verdict, reasons}
+
+  defp apply_qa_verdict_override(verdict, reasons, qa_gate_rows) do
+    failed = Enum.filter(qa_gate_rows, &(&1["status"] == "failed"))
+    unassessed = Enum.filter(qa_gate_rows, &(&1["status"] == "unassessed"))
+    reasons = List.wrap(reasons)
+
+    cond do
+      failed != [] ->
+        names = Enum.map_join(failed, ", ", & &1["id"])
+        {"UNSAFE", reasons ++ ["Required QA gate(s) failed: #{names}"]}
+
+      unassessed != [] and verdict == "SAFE" ->
+        names = Enum.map_join(unassessed, ", ", & &1["id"])
+        {"INCOMPLETE", reasons ++ ["Required QA gate(s) unassessed: #{names}"]}
+
+      true ->
+        {verdict, reasons}
+    end
+  end
+
+  defp maybe_put_qa_runs(verdict_map, []), do: verdict_map
+  defp maybe_put_qa_runs(verdict_map, runs), do: Map.put(verdict_map, "qa_runs", runs)
 end

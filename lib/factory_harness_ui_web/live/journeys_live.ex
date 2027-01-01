@@ -9,7 +9,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
   """
   use FactoryHarnessUiWeb, :live_view
 
-  alias FactoryHarnessUi.{Journeys, Runtime, Threads, Workspaces}
+  alias FactoryHarnessUi.{Journeys, Qa, Runtime, Threads, Workspaces}
   alias FactoryHarnessUi.Journeys.{Graph, Handoffs, Maintenance, MapLayout, Parity, State}
   alias FactoryHarnessUi.Sync.DocBridge
   alias FactoryHarnessUiWeb.JourneysLive.Components, as: JourneyComponents
@@ -56,6 +56,8 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
           step_neighborhood: nil,
           step_blast_radius: nil,
           step_verifications: [],
+          step_qa_results: [],
+          journey_qa_suites: [],
           step_live_capture?: false,
           step_design_capture?: false,
           flagged_targets: %{count: 0, step_ids: [], surface_ids: []},
@@ -78,6 +80,22 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
       _index ->
         {:noreply, apply_index_params(socket, params)}
     end
+  end
+
+  def handle_info({:qa_updated, workspace_id}, socket)
+      when workspace_id == socket.assigns.workspace.id do
+    socket =
+      if socket.assigns.live_action == :show and socket.assigns.detail_journey do
+        load_detail_journey(
+          socket,
+          socket.assigns.detail_journey.record.journey_id,
+          socket.assigns.detail_params || %{}
+        )
+      else
+        socket
+      end
+
+    {:noreply, socket}
   end
 
   @impl true
@@ -634,6 +652,29 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
     end
   end
 
+  def handle_event("run_journey_qa", %{"suite_id" => raw_id}, socket) do
+    with %{} = fresh_ws <- Workspaces.get_workspace(socket.assigns.workspace.id),
+         true <- DocBridge.writable?(fresh_ws),
+         {suite_id, ""} when suite_id > 0 <- Integer.parse(raw_id),
+         %{} = suite <- Qa.get_suite(fresh_ws.id, suite_id) do
+      runner_opts = Application.get_env(:factory_harness_ui, :qa_runner_opts, [])
+
+      case Qa.start_run(fresh_ws, suite, runner_opts) do
+        {:ok, run} ->
+          {:noreply, push_navigate(socket, to: ~p"/workspaces/#{fresh_ws.id}/qa/runs/#{run.id}")}
+
+        {:error, reason} ->
+          {:noreply, put_flash(socket, :error, "Could not start QA run: #{inspect(reason)}")}
+      end
+    else
+      false ->
+        {:noreply, put_flash(socket, :error, "Workspace is currently read-only.")}
+
+      _ ->
+        {:noreply, put_flash(socket, :error, "QA suite was not found in this workspace.")}
+    end
+  end
+
   def handle_event("map_workspace_journeys", _params, socket) do
     ws = socket.assigns.workspace
 
@@ -872,6 +913,17 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
             do: Handoffs.surface_verifications(socket.assigns.workspace, step_surface),
             else: []
 
+        step_qa_results =
+          if step_surface,
+            do:
+              Qa.recent_results_for_surface(socket.assigns.workspace, step_surface.screen_id,
+                limit: 5
+              ),
+            else: []
+
+        journey_qa_suites =
+          matching_journey_qa_suites(socket.assigns.workspace, detail.record)
+
         step_live_capture? =
           step_surface != nil and
             match?(
@@ -905,6 +957,8 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
           step_neighborhood: step_neighborhood,
           step_blast_radius: step_blast_radius,
           step_verifications: step_verifications,
+          step_qa_results: step_qa_results,
+          journey_qa_suites: journey_qa_suites,
           step_live_capture?: step_live_capture?,
           step_design_capture?: step_design_capture?,
           flagged_targets: flagged_targets,
@@ -1436,6 +1490,8 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
               step_neighborhood={@step_neighborhood}
               step_blast_radius={@step_blast_radius}
               step_verifications={@step_verifications}
+              step_qa_results={@step_qa_results}
+              journey_qa_suites={@journey_qa_suites}
               step_live_capture?={@step_live_capture?}
               step_design_capture?={@step_design_capture?}
               flagged_targets={@flagged_targets}
@@ -1500,5 +1556,16 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
       />
     </main>
     """
+  end
+
+  defp matching_journey_qa_suites(workspace, journey_record) do
+    surface_set = MapSet.new(journey_record.surface_ids_json || [])
+
+    workspace.id
+    |> Qa.list_suites()
+    |> Enum.filter(fn suite ->
+      suite.journey_id == journey_record.journey_id or
+        Enum.any?(suite.surface_ids_json || [], &MapSet.member?(surface_set, &1))
+    end)
   end
 end

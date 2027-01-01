@@ -29,6 +29,8 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
   attr :step_neighborhood, :map, default: nil
   attr :step_blast_radius, :map, default: nil
   attr :step_verifications, :list, default: []
+  attr :step_qa_results, :list, default: []
+  attr :journey_qa_suites, :list, default: []
   attr :step_live_capture?, :boolean, default: false
   attr :step_design_capture?, :boolean, default: false
   attr :flagged_targets, :map, required: true
@@ -134,6 +136,17 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
             class="inline-flex h-8 items-center gap-1 rounded-control border border-caution-border bg-caution-bg px-3 text-[12.5px] font-semibold text-caution-fg hover:border-waypoint"
           >
             Refine flagged ({length(@flagged_targets.surface_ids)})
+          </button>
+
+          <button
+            :if={@writable? and @journey_qa_suites != []}
+            id="journey-run-qa-btn"
+            type="button"
+            phx-click="run_journey_qa"
+            phx-value-suite_id={hd(@journey_qa_suites).id}
+            class="inline-flex h-8 items-center gap-1 rounded-control border border-pine-border bg-pine-bg px-3 text-[12.5px] font-semibold text-pine-fg hover:bg-pine hover:text-white"
+          >
+            Run QA
           </button>
 
           <button
@@ -305,6 +318,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
           neighborhood={@step_neighborhood}
           blast_radius={@step_blast_radius}
           verifications={@step_verifications}
+          qa_results={@step_qa_results}
           live_capture?={@step_live_capture?}
           design_capture?={@step_design_capture?}
         />
@@ -490,6 +504,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
   attr :neighborhood, :map, default: nil
   attr :blast_radius, :map, default: nil
   attr :verifications, :list, default: []
+  attr :qa_results, :list, default: []
   attr :live_capture?, :boolean, default: false
   attr :design_capture?, :boolean, default: false
 
@@ -832,6 +847,52 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
                     </.link>
                     <span class="rounded-badge bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-ink-2 ring-1 ring-border">
                       {v.status}
+                    </span>
+                  </li>
+                </ul>
+              </div>
+
+              <div id="journey-step-qa-results" class="border-t border-border pt-3">
+                <div class="flex items-center justify-between gap-2">
+                  <h4 class="font-mono text-[11px] font-semibold uppercase text-muted">
+                    Recent QA Results
+                  </h4>
+                  <.link
+                    navigate={~p"/workspaces/#{@workspace.id}/qa"}
+                    class="text-[11.5px] font-semibold text-pine-fg hover:underline"
+                  >
+                    QA Workbench →
+                  </.link>
+                </div>
+                <p :if={@qa_results == []} class="mt-1.5 text-[12.5px] text-muted">
+                  No QA scenario results recorded for this screen yet.
+                </p>
+                <ul :if={@qa_results != []} class="mt-2 space-y-1.5 text-[12.5px]">
+                  <li
+                    :for={res <- @qa_results}
+                    class="flex items-center justify-between rounded-control border border-border bg-canvas px-3 py-2"
+                  >
+                    <.link
+                      navigate={
+                        ~p"/workspaces/#{@workspace.id}/qa/runs/#{res.qa_run_id}?scenario=#{res.scenario_id}"
+                      }
+                      class="font-medium text-ink hover:text-pine-fg hover:underline"
+                    >
+                      {res.title}
+                      <span
+                        :if={res.qa_run && res.qa_run.suite}
+                        class="ml-1 font-mono text-[11px] text-muted"
+                      >
+                        ({res.qa_run.suite.title})
+                      </span>
+                    </.link>
+                    <span class={[
+                      "rounded-badge px-2 py-0.5 font-mono text-[11px] font-semibold capitalize",
+                      res.status == "pass" && "bg-pine-bg text-pine-fg",
+                      res.status in ["fail", "error"] && "bg-error-bg text-error-fg",
+                      res.status not in ["pass", "fail", "error"] && "bg-caution-bg text-caution-fg"
+                    ]}>
+                      {res.status}
                     </span>
                   </li>
                 </ul>
