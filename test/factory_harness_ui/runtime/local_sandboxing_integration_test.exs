@@ -268,11 +268,13 @@ defmodule FactoryHarnessUi.Runtime.LocalSandboxingIntegrationTest do
   @tag :workspace_redaction
   test "Environment LiveView edits sandbox policy, validates custom egress domains, and shows Seatbelt/OpenShell previews",
        %{conn: conn, workspace: workspace} do
-    {:ok, view, html} = live(conn, ~p"/workspaces/#{workspace.id}/environment")
-    assert html =~ "Local Sandbox &amp; Egress Policy"
-    assert html =~ "Inference Proxy · Zero raw keys in harness"
-    assert html =~ "Preview compiled macOS Seatbelt (.sb)"
-    assert html =~ "Preview equivalent OpenShell YAML (Linux / Cloud)"
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{workspace.id}/environment")
+    sandbox_html = view |> element("#env-tab-sandbox") |> render_click()
+    assert_patch(view, ~p"/workspaces/#{workspace.id}/environment?tab=sandbox")
+    assert sandbox_html =~ "(version 1)"
+
+    openshell_html = view |> element("#env-preview-openshell-btn") |> render_click()
+    assert openshell_html =~ "network_policy:"
 
     # Update policy via form (unchecking github_readonly and allow_loopback_tests)
     view
@@ -283,7 +285,12 @@ defmodule FactoryHarnessUi.Runtime.LocalSandboxingIntegrationTest do
       "preset_github_readonly" => false,
       "allow_loopback_tests" => false
     })
-    |> render_submit()
+    |> render_change()
+
+    view |> element("#env-tab-secrets") |> render_click()
+    assert_patch(view, ~p"/workspaces/#{workspace.id}/environment?tab=secrets")
+    view |> element("#env-tab-sandbox") |> render_click()
+    view |> form("#workspace-sandbox-policy-form") |> render_submit()
 
     saved = Workspaces.sandbox_policy(Workspaces.get_workspace!(workspace.id))
     assert saved.mode == "seatbelt"
@@ -317,7 +324,9 @@ defmodule FactoryHarnessUi.Runtime.LocalSandboxingIntegrationTest do
 
     assert Workspaces.sandbox_policy(Workspaces.get_workspace!(workspace.id)).allowed_domains == []
 
-    # Encrypted Workspace Secrets panel: save, verify masked-only render, refuse reserved, delete
+    # Switch to Encrypted Workspace Secrets tab: save, verify masked-only render, refuse reserved, delete
+    view |> element("#env-tab-secrets") |> render_click()
+
     view
     |> form("#workspace-secret-form", %{
       "name" => "NPM_TOKEN",

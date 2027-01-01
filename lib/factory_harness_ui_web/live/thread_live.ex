@@ -450,6 +450,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           |> assign(:threads, threads)
           |> assign(:archived_threads, archived_threads)
           |> load_workspace_documents(workspace, thread, view_mode)
+          |> maybe_assign_env_tab(view_mode, params["tab"])
           |> assign(:workspace_secrets, WorkspaceSecrets.list(workspace))
           |> assign(:epics, epics)
           |> assign(:epic_rollups, epic_rollups)
@@ -857,7 +858,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             <% @view_mode == :environment -> %>
               <WorkspaceSurfacesComponents.workspace_environment_view
                 workspace={@active_workspace}
-                containerfile_content={@workspace_containerfile}
+                env_tab={@workspace_env_tab}
+                env_refine_open={@workspace_env_refine_open}
+                env_preview_format={@workspace_env_preview_format}
+                env_status_label={@workspace_env_status_label}
+                sandbox_status_label={@workspace_sandbox_status_label}
+                containerfile_content={@workspace_container_draft || @workspace_containerfile}
+                container_revision={@workspace_container_revision}
+                sandbox_draft={@workspace_sandbox_draft}
+                env_refine_error={@workspace_env_refine_error}
                 container_prompt={@workspace_container_prompt}
                 container_proposal={@workspace_container_proposal}
                 container_undo_available={not is_nil(@workspace_container_undo)}
@@ -3735,20 +3744,83 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply, assign(socket, :workspace_todo_completed_open, open == "true")}
   end
 
+  def handle_event("edit_workspace_containerfile", %{"content" => content} = params, socket) do
+    # LiveView can replay this form against a different saved recipe on reconnect.
+    saved = socket.assigns.workspace_containerfile
+    draft = if content != saved, do: content
+
+    revision =
+      if draft,
+        do: params["revision"] || socket.assigns.workspace_container_revision,
+        else: recipe_revision(saved)
+
+    label =
+      cond do
+        revision != recipe_revision(saved) -> "File changed. Copy your edits before reloading."
+        draft -> "Unsaved changes"
+        true -> nil
+      end
+
+    {:noreply,
+     assign(socket,
+       workspace_container_draft: draft,
+       workspace_container_revision: revision,
+       workspace_env_status_label: label
+     )}
+  end
+
+  def handle_event("edit_workspace_sandbox_policy", params, socket) do
+    policy = sandbox_form_attrs(socket.assigns.active_workspace, params)
+
+    {:noreply,
+     assign(socket,
+       workspace_sandbox_draft: policy,
+       workspace_sandbox_status_label: "Unsaved changes"
+     )}
+  end
+
+  def handle_event("toggle_env_refine_drawer", _params, socket) do
+    {:noreply,
+     assign(socket, :workspace_env_refine_open, not socket.assigns.workspace_env_refine_open)}
+  end
+
+  def handle_event("switch_env_preview_format", %{"format" => format}, socket)
+      when format in ["seatbelt", "openshell"] do
+    {:noreply, assign(socket, :workspace_env_preview_format, format)}
+  end
+
+  def handle_event("dismiss_container_build_log", _params, socket) do
+    if socket.assigns.workspace_container_build_status == :building do
+      {:noreply, socket}
+    else
+      {:noreply,
+       assign(socket,
+         workspace_container_build_log: nil,
+         workspace_container_build_status: :idle
+       )}
+    end
+  end
+
   def handle_event(event, params, socket)
       when event in ~w(toggle_workspace_todo_item save_workspace_todo quick_add_workspace_todo
                       ai_edit_workspace_todo ai_preset_workspace_todo apply_todo_ai_proposal
                       discard_todo_ai_proposal undo_workspace_todo promote_todo_to_spec
                       generate_workspace_containerfile save_workspace_containerfile
-                      refine_workspace_containerfile apply_containerfile_proposal
-                      discard_containerfile_proposal undo_workspace_containerfile
-                      build_workspace_containerfile publish_workspace_containerfile
-                      repair_workspace_containerfile) do
+                      refine_workspace_containerfile refine_preset_workspace_containerfile
+                      apply_containerfile_proposal discard_containerfile_proposal
+                      undo_workspace_containerfile build_workspace_containerfile
+                      publish_workspace_containerfile repair_workspace_containerfile) do
     ws = socket.assigns.active_workspace
 
     cond do
       is_nil(ws) or not WorkspaceDocs.writable?(ws) ->
         {:noreply, read_only_notice(socket)}
+
+      socket.assigns.view_mode == :environment and
+        is_binary(socket.assigns.workspace_container_draft) and
+          event in ~w(generate_workspace_containerfile apply_containerfile_proposal undo_workspace_containerfile) ->
+        {:noreply,
+         put_flash(socket, :error, "Save your Containerfile edits before replacing the file.")}
 
       socket.assigns.view_mode == :environment ->
         {:noreply, container_event(event, params, socket, ws)}
@@ -3768,35 +3840,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         {:noreply, socket}
 
       ws ->
-        existing = Workspaces.sandbox_policy(ws)
-
-        presets =
-          []
-          |> then(fn acc ->
-            if params["preset_package_registries"] == "true",
-              do: ["package_registries" | acc],
-              else: acc
-          end)
-          |> then(fn acc ->
-            if params["preset_github_readonly"] == "true",
-              do: ["github_readonly" | acc],
-              else: acc
-          end)
-          |> Enum.reverse()
-
-        next_attrs = %{
-          "mode" => params["mode"] || existing.mode,
-          "egress_mode" => params["egress_mode"] || existing.egress_mode,
-          "egress_presets" => presets,
-          "allowed_domains" => existing.allowed_domains,
-          "allow_loopback_tests" => params["allow_loopback_tests"] == "true"
-        }
+        next_attrs = sandbox_form_attrs(ws, params)
 
         case Workspaces.update_sandbox_policy(ws, next_attrs) do
           {:ok, updated} ->
             {:noreply,
              socket
              |> assign(:active_workspace, updated)
+             |> assign(
+               workspace_sandbox_status_label: "Saved policy",
+               workspace_sandbox_draft: nil
+             )
              |> put_flash(:info, "Saved local sandbox and egress policy")}
 
           {:error, _} ->
@@ -3962,7 +4016,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         %{kind: :containerfile, proposal: proposal} ->
           socket =
             socket
-            |> set_recipe(proposal.previous)
+            |> stage_recipe_base(proposal.previous)
             |> assign(:workspace_container_proposal, proposal)
             |> load_thread_details(thread.id)
             |> put_flash(:info, "Staged Containerfile update in Environment for review")
@@ -5422,6 +5476,33 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     end
   end
 
+  defp sandbox_form_attrs(ws, params) do
+    existing = Workspaces.sandbox_policy(ws)
+
+    presets =
+      for key <- ~w(package_registries github_readonly),
+          params["preset_#{key}"] == "true",
+          do: key
+
+    %{
+      "mode" => params["mode"] || existing.mode,
+      "egress_mode" => params["egress_mode"] || existing.egress_mode,
+      "egress_presets" => presets,
+      "allowed_domains" => existing.allowed_domains,
+      "allow_loopback_tests" => params["allow_loopback_tests"] == "true"
+    }
+  end
+
+  defp maybe_assign_env_tab(socket, :environment, tab) do
+    assign(
+      socket,
+      :workspace_env_tab,
+      if(tab in ~w(sandbox secrets), do: tab, else: "containerfile")
+    )
+  end
+
+  defp maybe_assign_env_tab(socket, _mode, _tab), do: socket
+
   defp reset_workspace_documents(socket) do
     socket
     |> assign(
@@ -5435,13 +5516,22 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       workspace_todo_ai_proposal: nil,
       workspace_todo_undo: nil,
       workspace_container_prompt: "",
-      workspace_container_undo: nil
+      workspace_container_undo: nil,
+      workspace_env_tab: "containerfile",
+      workspace_env_refine_open: false,
+      workspace_env_preview_format: "seatbelt",
+      workspace_sandbox_status_label: nil,
+      workspace_sandbox_draft: nil
     )
     |> set_recipe(nil)
   end
 
   defp load_workspace_documents(socket, ws, thread, mode) do
     cond do
+      # A tab patch must not rebase a draft onto someone else's newer file.
+      mode == :environment and is_binary(socket.assigns.workspace_container_draft) ->
+        socket
+
       mode == :environment ->
         current =
           case WorkspaceDocs.read_containerfile(ws) do
@@ -5475,9 +5565,21 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     )
   end
 
+  defp recipe_revision(nil), do: nil
+  defp recipe_revision(content), do: :crypto.hash(:sha256, content) |> Base.encode16()
+
+  defp stage_recipe_base(%{assigns: %{workspace_container_draft: nil}} = socket, previous),
+    do: set_recipe(socket, previous)
+
+  defp stage_recipe_base(socket, _previous), do: socket
+
   defp set_recipe(socket, content) do
     assign(socket,
       workspace_containerfile: content,
+      workspace_container_revision: recipe_revision(content),
+      workspace_container_draft: nil,
+      workspace_env_status_label: nil,
+      workspace_env_refine_error: nil,
       workspace_container_undo: nil,
       workspace_container_proposal: nil,
       workspace_container_build_status: :idle,
@@ -5676,6 +5778,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         socket
         |> assign(:active_workspace, Workspaces.get_workspace!(ws.id))
         |> set_recipe(content)
+        |> assign(:workspace_env_status_label, "Generated")
         |> put_flash(:info, "Generated workspace Containerfile")
 
       error ->
@@ -5683,8 +5786,20 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     end
   end
 
-  defp container_event("save_workspace_containerfile", %{"content" => content}, socket, ws) do
-    save_recipe(socket, ws, content, socket.assigns.workspace_containerfile)
+  defp container_event(
+         "save_workspace_containerfile",
+         %{"content" => content} = params,
+         socket,
+         ws
+       ) do
+    saved = socket.assigns.workspace_containerfile
+    revision = params["revision"] || socket.assigns.workspace_container_revision
+
+    if revision == recipe_revision(saved) do
+      save_recipe(socket, ws, content, saved)
+    else
+      document_error(socket, {:error, :stale})
+    end
   end
 
   defp container_event(
@@ -5693,12 +5808,26 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
          socket,
          ws
        ) do
-    with text when text != "" <- String.trim(instruction),
-         {:ok, proposal} <- ContainerGenerator.refine(ws, text) do
-      assign(socket, workspace_container_prompt: "", workspace_container_proposal: proposal)
-    else
-      _ -> socket
-    end
+    refine_containerfile(socket, ws, instruction, :custom)
+  end
+
+  defp container_event("refine_preset_workspace_containerfile", %{"preset" => preset}, socket, ws) do
+    instruction =
+      case preset do
+        "postgres" ->
+          "Add postgresql-client-16 and jq to the apt-get install layer."
+
+        "playwright" ->
+          "Add Playwright Chromium system runtime libraries (libnss3, libatk1.0-0, libgbm1, libasound2)."
+
+        "trim" ->
+          "Combine RUN layers and clean apt lists to keep the final image compact."
+
+        _ ->
+          ""
+      end
+
+    refine_containerfile(socket, ws, instruction, :preset)
   end
 
   defp container_event("apply_containerfile_proposal", _, socket, ws) do
@@ -5709,6 +5838,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             socket
             |> set_recipe(saved)
             |> assign(:workspace_container_undo, %{previous: previous, applied: saved})
+            |> assign(:workspace_env_status_label, "Updated")
             |> put_flash(:info, "Applied AI refinement to Containerfile")
 
           error ->
@@ -5727,6 +5857,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           {:ok, saved} ->
             socket
             |> set_recipe(saved)
+            |> assign(:workspace_env_status_label, "Reverted")
             |> put_flash(:info, "Reverted Containerfile update")
 
           error ->
@@ -5817,10 +5948,36 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
   defp container_event(_, _, socket, _), do: socket
 
+  defp refine_containerfile(socket, ws, instruction, kind) do
+    with text when text != "" <- String.trim(instruction),
+         {:ok, proposal} <- ContainerGenerator.refine(ws, text),
+         false <- kind == :preset and proposal.model == "deterministic" do
+      assign(socket,
+        workspace_container_prompt: "",
+        workspace_env_refine_error: nil,
+        workspace_env_refine_open: false,
+        workspace_container_proposal: proposal
+      )
+    else
+      "" ->
+        socket
+
+      _ ->
+        assign(
+          socket,
+          :workspace_env_refine_error,
+          "Couldn’t create a proposal. Check your model connection and try again."
+        )
+    end
+  end
+
   defp save_recipe(socket, ws, content, expected) do
     case WorkspaceDocs.write_containerfile(ws, content, expected: expected) do
       {:ok, saved} ->
-        socket |> set_recipe(saved) |> put_flash(:info, "Saved workspace Containerfile")
+        socket
+        |> set_recipe(saved)
+        |> assign(:workspace_env_status_label, "Saved")
+        |> put_flash(:info, "Saved workspace Containerfile")
 
       error ->
         document_error(socket, error)
@@ -8111,7 +8268,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         {:noreply, socket}
 
       WorkspaceDocs.read_containerfile(ws) != {:ok, recipe} or not WorkspaceDocs.writable?(ws) ->
-        {:noreply, socket |> set_recipe(recipe) |> document_error({:error, :stale})}
+        {:noreply,
+         socket
+         |> assign(
+           workspace_build_token: nil,
+           workspace_container_build_status: :idle,
+           workspace_container_build_log: nil
+         )
+         |> document_error({:error, :stale})}
 
       true ->
         socket = assign(socket, :workspace_build_token, nil)

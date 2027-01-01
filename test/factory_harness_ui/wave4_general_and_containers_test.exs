@@ -279,22 +279,7 @@ defmodule FactoryHarnessUi.Wave4GeneralAndContainersTest do
         {:ok, 200, %{"choices" => [%{"message" => %{"content" => archived}}]}}
       end
 
-      for {key, fixture} <- [
-            credential_store: {:local_file, Path.join(tmp, "test.json")},
-            utility_http_fun: http
-          ] do
-        previous = Application.fetch_env(:factory_harness_ui, key)
-        Application.put_env(:factory_harness_ui, key, fixture)
-
-        on_exit(fn ->
-          case previous do
-            {:ok, value} -> Application.put_env(:factory_harness_ui, key, value)
-            :error -> Application.delete_env(:factory_harness_ui, key)
-          end
-        end)
-      end
-
-      {:ok, :local_file} = FactoryHarnessUi.Credentials.put_key(:deepseek, "fixture-only")
+      stub_utility(tmp, http)
       {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/general")
       view |> element("#todo-organize-toggle") |> render_click()
       view |> element("[phx-value-preset=archive]") |> render_click()
@@ -326,11 +311,98 @@ defmodule FactoryHarnessUi.Wave4GeneralAndContainersTest do
   end
 
   describe "Per-workspace Containerfile & Podman build" do
-    test "scans multi-repo manifests, generates toolchain-only Containerfile, refines via AI, and builds locally", %{
+    test "tab navigation keeps a recipe draft and its original save precondition", %{
       conn: conn,
-      workspace: workspace,
+      workspace: ws
+    } do
+      {:ok, _} = WorkspaceDocs.write_containerfile(ws, "FROM first")
+      {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/environment?tab=secrets")
+      view |> element("#env-tab-containerfile") |> render_click()
+      assert_patch(view, ~p"/workspaces/#{ws.id}/environment?tab=containerfile")
+      view |> form("#workspace-containerfile-form", content: "FROM draft") |> render_change()
+      view |> element("#env-tab-sandbox") |> render_click()
+      render_patch(view, ~p"/workspaces/#{ws.id}/environment")
+      view |> form("#workspace-containerfile-form") |> render_submit()
+      assert {:ok, "FROM draft"} = WorkspaceDocs.read_containerfile(ws)
+
+      view |> form("#workspace-containerfile-form", content: "FROM draft2") |> render_change()
+      {:ok, _} = WorkspaceDocs.write_containerfile(ws, "FROM newer")
+      view |> element("#env-tab-secrets") |> render_click()
+      render_patch(view, ~p"/workspaces/#{ws.id}/environment?tab=unknown")
+      view |> form("#workspace-containerfile-form") |> render_submit()
+      assert {:ok, "FROM newer"} = WorkspaceDocs.read_containerfile(ws)
+    end
+
+    test "recovering a draft after reconnect cannot replace a newer recipe", %{
+      conn: conn,
+      workspace: ws
+    } do
+      {:ok, _} = WorkspaceDocs.write_containerfile(ws, "FROM newer")
+      {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/environment")
+
+      render_change(view, "edit_workspace_containerfile", %{
+        "content" => "FROM draft",
+        "revision" => "old"
+      })
+
+      view |> form("#workspace-containerfile-form") |> render_submit()
+      assert {:ok, "FROM newer"} = WorkspaceDocs.read_containerfile(ws)
+    end
+
+    test "unavailable presets never offer a comment as a working recipe", %{
+      conn: conn,
+      workspace: ws
+    } do
+      {:ok, _} = WorkspaceDocs.write_containerfile(ws, "FROM first")
+      {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/environment")
+      view |> element("#env-refine-toggle") |> render_click()
+
+      for preset <- ~w(postgres playwright trim) do
+        view |> element("[phx-value-preset=#{preset}]") |> render_click()
+        render_click(view, "apply_containerfile_proposal")
+        assert {:ok, "FROM first"} = WorkspaceDocs.read_containerfile(ws)
+      end
+    end
+
+    test "a preset only changes the recipe on apply and preserves whitespace", %{
+      conn: conn,
+      workspace: ws,
       tmp: tmp
     } do
+      {:ok, ws} =
+        Workspaces.update_workspace(ws, %{default_conversation: "deepseek:deepseek-chat"})
+
+      {:ok, _} = WorkspaceDocs.write_containerfile(ws, "FROM first")
+      revised = "FROM first\n\nRUN echo 'two  spaces' && apt-get install postgresql-client-16\n"
+
+      stub_utility(tmp, fn _, _, payload ->
+        assert List.last(payload["messages"])["content"] =~ "postgresql-client-16"
+        {:ok, 200, %{"choices" => [%{"message" => %{"content" => revised}}]}}
+      end)
+
+      {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/environment")
+
+      for action <- ~w(discard apply) do
+        view |> element("#env-refine-toggle") |> render_click()
+        view |> element("[phx-value-preset=postgres]") |> render_click()
+        assert {:ok, "FROM first"} = WorkspaceDocs.read_containerfile(ws)
+        view |> element("[phx-click=#{action}_containerfile_proposal]") |> render_click()
+
+        if action == "discard",
+          do: assert({:ok, "FROM first"} = WorkspaceDocs.read_containerfile(ws))
+      end
+
+      assert {:ok, ^revised} = WorkspaceDocs.read_containerfile(ws)
+      view |> element("[phx-click=undo_workspace_containerfile]") |> render_click()
+      assert {:ok, "FROM first"} = WorkspaceDocs.read_containerfile(ws)
+    end
+
+    test "scans multi-repo manifests, generates toolchain-only Containerfile, refines via AI, and builds locally",
+         %{
+           conn: conn,
+           workspace: workspace,
+           tmp: tmp
+         } do
       scan = ContainerGenerator.scan_workspace_manifests(workspace)
       stacks = scan |> Enum.flat_map(& &1.stacks) |> Enum.uniq()
       assert "Elixir / Erlang" in stacks
@@ -358,13 +430,17 @@ defmodule FactoryHarnessUi.Wave4GeneralAndContainersTest do
       {:ok, saved} = WorkspaceDocs.read_containerfile(workspace)
       assert saved =~ "ENV MIX_ENV=test"
 
-      # AI refinement proposal -> Apply
+      # Custom instructions retain the offline comment fallback.
+      view |> element("#env-refine-toggle") |> render_click()
+
       view
       |> form("#workspace-container-refine-form", %{"instruction" => "Install jq and ripgrep"})
       |> render_submit()
 
-      assert render(view) =~ "AI proposed Containerfile update"
-      view |> element("#container-ai-proposal-card button", "Apply Containerfile") |> render_click()
+      view
+      |> element("#container-ai-proposal-card button", "Apply Containerfile")
+      |> render_click()
+
       {:ok, refined} = WorkspaceDocs.read_containerfile(workspace)
       assert refined =~ "jq and ripgrep"
 
@@ -384,5 +460,24 @@ defmodule FactoryHarnessUi.Wave4GeneralAndContainersTest do
 
       assert tag == "localhost/pal-workspace-#{workspace.id}:latest"
     end
+  end
+
+  defp stub_utility(tmp, http) do
+    for {key, fixture} <- [
+          credential_store: {:local_file, Path.join(tmp, "test.json")},
+          utility_http_fun: http
+        ] do
+      previous = Application.fetch_env(:factory_harness_ui, key)
+      Application.put_env(:factory_harness_ui, key, fixture)
+
+      on_exit(fn ->
+        case previous do
+          {:ok, value} -> Application.put_env(:factory_harness_ui, key, value)
+          :error -> Application.delete_env(:factory_harness_ui, key)
+        end
+      end)
+    end
+
+    {:ok, :local_file} = FactoryHarnessUi.Credentials.put_key(:deepseek, "fixture-only")
   end
 end
