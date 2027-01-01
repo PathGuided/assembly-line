@@ -94,4 +94,143 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLiveTest do
     assert DesignSystems.resolve(thread).package_path == thread.design_package_path
     assert DesignArtifacts.inspect_package(thread.design_package_path).design_type == :system
   end
+
+  test "renders PAL native shell, zero toasts, calm blank slate, and single primary CTA", %{
+    conn: conn,
+    workspace: ws,
+    catalog: catalog
+  } do
+    {:ok, view, html} = live(conn, catalog)
+
+    # Native PAL 3-column shell links
+    assert has_element?(view, "nav[aria-label='Workspaces'] a[href='/models']")
+    assert has_element?(view, "nav[aria-label='Workspaces'] a[href='/accounts']")
+    assert has_element?(view, "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/general']")
+    assert has_element?(view, "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/epics']")
+    assert has_element?(view, "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/journeys']")
+    assert has_element?(view, "aside[aria-label='Workspace navigation'] a[href='#{catalog}']")
+    assert has_element?(view, "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/environment']")
+
+    # Zero floating toast containers
+    refute has_element?(view, "#flash-group")
+    refute html =~ "toast"
+
+    # Blank slate shown when empty; single h1 and single solid primary CTA
+    assert html =~ "No design systems yet"
+    refute has_element?(view, "section[aria-label='Assignments']")
+    assert_single_h1_and_cta(html)
+
+    # Opening slide-over drawer shifts the sole primary CTA to the drawer submit button
+    drawer_html = view |> element("button[phx-click=add]:not([phx-value-source])") |> render_click()
+    assert has_element?(view, "#ds-editor #ds-form")
+    assert_single_h1_and_cta(drawer_html)
+  end
+
+  test "populated catalog, grouped tokens with export rail, usage tab, and stateful refresh", %{
+    conn: conn,
+    workspace: ws,
+    repo: repo,
+    catalog: catalog,
+    tmp_dir: dir
+  } do
+    pkg = Path.join(dir, "harbor-kit")
+    File.mkdir_p!(pkg)
+
+    File.write!(
+      Path.join(pkg, "theme.css"),
+      """
+      :root {
+        --bg-canvas: #f8f9fa;
+        --accent-pine: #196456;
+        --ink-primary: #1a2421;
+        --font-display: 'Plus Jakarta Sans', sans-serif;
+        --font-mono: 'JetBrains Mono', monospace;
+        --radius-control: 6px;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg-canvas: #121715;
+          --accent-pine: #2e8c79;
+          --ink-primary: #eef2f0;
+        }
+      }
+      """
+    )
+
+    File.mkdir_p!(Path.join(pkg, "screens"))
+    File.write!(Path.join(pkg, "DESIGN.md"), "# Harbor Kit\n\nCalm editorial surfaces.")
+    File.write!(Path.join(pkg, "screens/dashboard.html"), "<main><h1>Overview</h1></main>")
+
+    {:ok, system} =
+      DesignSystems.create(ws, %{
+        name: "Harbor Kit",
+        description: "Editorial workspace surfaces",
+        source_kind: "package",
+        package_path: pkg
+      })
+
+    {:ok, view, html} = live(conn, catalog)
+    assert_single_h1_and_cta(html)
+    assert has_element?(view, "section[aria-label='Assignments']")
+    assert has_element?(view, "section[aria-label='Systems'] [data-swatch]")
+    assert html =~ "Harbor Kit"
+    assert html =~ "Plus Jakarta Sans"
+    assert html =~ "JetBrains Mono"
+    assert html =~ "HTML specimen"
+    refute html =~ "1 HTML specimens"
+    doc = LazyHTML.from_fragment(html)
+    assert length(Enum.to_list(LazyHTML.query(doc, "section[aria-label='Assignments'] form"))) == 2
+
+    # Inline assignment notice without floating toasts
+    assigned_html = render_change(view, :assign, %{"repo" => "", "id" => to_string(system.id)})
+    assert assigned_html =~ "Saved assignment for Workspace default."
+    refute has_element?(view, "#flash-group")
+
+    # Workbench detail view
+    {:ok, wb, wb_html} = live(conn, "#{catalog}/harbor-kit")
+    assert_single_h1_and_cta(wb_html)
+    refute has_element?(wb, "#flash-group")
+
+    # Stateful Refresh button
+    refreshed_html = wb |> element("button[phx-click=refresh]") |> render_click()
+    assert refreshed_html =~ "Refreshed ✓"
+
+    # Tokens & Theme tab: Light/Dark color split + single Value column + tabbed export rail
+    tokens_html =
+      wb |> element("button[phx-click=tab][phx-value-tab=tokens]") |> render_click()
+
+    assert tokens_html =~ "Surfaces &amp; Chrome"
+    assert tokens_html =~ "Brand &amp; Semantic"
+    assert tokens_html =~ "Typography"
+    assert tokens_html =~ "Radii &amp; Spacing"
+    assert tokens_html =~ "Light"
+    assert tokens_html =~ "Dark"
+    assert tokens_html =~ "Value"
+    assert has_element?(wb, "pre#theme-css")
+    assert has_element?(wb, "button[data-copy-from='theme-css']")
+
+    # Switch export rail to DESIGN.md
+    export_html =
+      wb |> element("button[phx-click=export_tab][phx-value-tab=design_md]") |> render_click()
+
+    assert has_element?(wb, "pre#design-md")
+    assert has_element?(wb, "button[data-copy-from='design-md']")
+    assert export_html =~ "Harbor Kit"
+
+    # Documentation tab
+    docs_html = wb |> element("button[phx-click=tab][phx-value-tab=docs]") |> render_click()
+    assert docs_html =~ "DESIGN.md"
+    assert docs_html =~ "Calm editorial surfaces."
+
+    # Repos & Threads (usage) tab
+    usage_html = wb |> element("button[phx-click=tab][phx-value-tab=usage]") |> render_click()
+    assert usage_html =~ Path.basename(repo)
+    assert usage_html =~ "Inherits workspace default"
+  end
+
+  defp assert_single_h1_and_cta(html) do
+    doc = LazyHTML.from_fragment(html)
+    assert length(Enum.to_list(LazyHTML.query(doc, "h1"))) == 1
+    assert length(Enum.to_list(LazyHTML.query(doc, "button.bg-cta.text-white"))) <= 1
+  end
 end
