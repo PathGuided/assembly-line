@@ -91,6 +91,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:unread_workspace_ids, MapSet.new())
       |> assign(:global_activity_items, [])
       |> assign(:global_needs_count, 0)
+      |> assign(:activity_filter, "all")
+      |> assign(:activity_workspace_id, nil)
+      |> assign(:activity_selected_id, nil)
+      |> assign(:activity_previews, %{})
+      |> assign(:activity_quick_reply_sent, nil)
       |> assign(:unread_filter, false)
       |> assign(:thread_filter_menu_open?, false)
       |> assign(:profile_popover_open?, false)
@@ -815,10 +820,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           <% @view_mode == :activity -> %>
             <Components.activity_sidebar
               workspace={@active_workspace}
+              workspaces={@workspaces}
               active_thread={@active_thread}
               activity_items={@global_activity_items}
               unread_thread_ids={@unread_thread_ids}
               live_working_ids={@live_working_ids}
+              filter={@activity_filter}
+              workspace_filter_id={@activity_workspace_id}
             />
           <% true -> %>
             <Components.thread_sidebar
@@ -861,6 +869,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 unread_thread_ids={@unread_thread_ids}
                 live_working_ids={@live_working_ids}
                 active_workspace={@active_workspace}
+                filter={@activity_filter}
+                workspace_filter_id={@activity_workspace_id}
+                selected_id={@activity_selected_id}
+                previews={@activity_previews}
+                quick_reply_sent={@activity_quick_reply_sent}
+                now={@now}
               />
             <% @view_mode == :accounts -> %>
               <Components.accounts_view
@@ -2383,11 +2397,116 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       socket
       |> assign(:thread_filter_menu_open?, false)
       |> assign(:profile_popover_open?, false)
+      |> assign(:activity_quick_reply_sent, nil)
       |> refresh_global_activity()
       |> assign(:view_mode, :activity)
       |> assign(:page_title, "Global Activity")
 
     {:noreply, socket}
+  end
+
+  def handle_event("set_activity_filter", %{"filter" => filter}, socket)
+      when filter in ~w(all needs running unread) do
+    {:noreply,
+     socket
+     |> assign(:activity_filter, filter)
+     |> assign(:activity_quick_reply_sent, nil)}
+  end
+
+  def handle_event("set_activity_workspace", %{"workspace_id" => "all"}, socket) do
+    {:noreply,
+     socket
+     |> assign(:activity_workspace_id, nil)
+     |> assign(:activity_quick_reply_sent, nil)}
+  end
+
+  def handle_event("set_activity_workspace", %{"workspace_id" => id_str}, socket) do
+    {:noreply,
+     socket
+     |> assign(:activity_workspace_id, parse_int(id_str))
+     |> assign(:activity_quick_reply_sent, nil)}
+  end
+
+  def handle_event("reset_activity_filters", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:activity_filter, "all")
+     |> assign(:activity_workspace_id, nil)}
+  end
+
+  def handle_event("select_activity_item", %{"id" => id_str}, socket) do
+    {:noreply,
+     socket
+     |> assign(:activity_selected_id, parse_int(id_str))
+     |> assign(:activity_quick_reply_sent, nil)}
+  end
+
+  def handle_event("mark_activity_read", %{"id" => id_str}, socket) do
+    case parse_int(id_str) do
+      id when is_integer(id) ->
+        _ = Threads.mark_thread_read(id)
+
+        socket =
+          socket
+          |> assign(:unread_thread_ids, MapSet.delete(socket.assigns.unread_thread_ids, id))
+          |> refresh_global_activity()
+
+        {:noreply, socket}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("mark_all_activity_read", _params, socket) do
+    for id <- socket.assigns.unread_thread_ids do
+      _ = Threads.mark_thread_read(id)
+    end
+
+    socket =
+      socket
+      |> assign(:unread_thread_ids, MapSet.new())
+      |> assign(:unread_workspace_ids, MapSet.new())
+      |> refresh_global_activity()
+
+    {:noreply, socket}
+  end
+
+  def handle_event(
+        "send_activity_quick_reply",
+        %{"reply" => %{"thread_id" => tid_str, "body" => raw_body}},
+        socket
+      ) do
+    body = String.trim(raw_body || "")
+
+    with id when is_integer(id) <- parse_int(tid_str),
+         true <- body != "",
+         %Thread{} = thread <- Threads.get_thread(id) do
+      author = get_in(socket.assigns.cloud_account || %{}, ["user", "name"]) || "You"
+
+      case Threads.create_message(thread, %{
+             role: "user",
+             author: author,
+             kind: "chat",
+             body: body
+           }) do
+        {:ok, _msg} ->
+          _ = Threads.mark_thread_read(id)
+
+          socket =
+            socket
+            |> assign(:unread_thread_ids, MapSet.delete(socket.assigns.unread_thread_ids, id))
+            |> assign(:activity_quick_reply_sent, id)
+            |> refresh_global_activity()
+
+          {:noreply, socket}
+
+        _ ->
+          {:noreply, put_flash(socket, :error, "Could not send reply")}
+      end
+    else
+      _ -> {:noreply, socket}
+    end
   end
 
   def handle_event("toggle_finished_threads", _params, socket) do
@@ -7625,13 +7744,45 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       end)
 
     global_needs = Enum.count(all_active, &Helpers.needs_attention?/1)
+    previews = load_activity_previews(items)
 
     socket
     |> assign(:global_activity_items, items)
     |> assign(:global_needs_count, global_needs)
+    |> assign(:activity_previews, previews)
     |> assign(:unread_thread_ids, db_unread_all)
     |> assign(:unread_workspace_ids, unread_ws)
     |> assign(:live_working_ids, live_working)
+  end
+
+  defp load_activity_previews([]), do: %{}
+
+  defp load_activity_previews(items) do
+    import Ecto.Query
+    ids = Enum.map(items, & &1.id)
+
+    FactoryHarnessUi.Repo.all(
+      from m in Message,
+        where: m.thread_id in ^ids and is_nil(m.deleted_at),
+        order_by: [desc: m.inserted_at, desc: m.id],
+        select: %{thread_id: m.thread_id, author: m.author, role: m.role, body: m.body}
+    )
+    |> Enum.reduce(%{}, fn row, acc ->
+      if Map.has_key?(acc, row.thread_id) do
+        acc
+      else
+        body = String.trim(row.body || "")
+
+        if body == "" do
+          acc
+        else
+          Map.put(acc, row.thread_id, %{
+            actor: row.author || String.capitalize(row.role || "Agent"),
+            body: String.slice(body, 0, 800)
+          })
+        end
+      end
+    end)
   end
 
   defp open_workspace_diff(socket, checkout, file) do
