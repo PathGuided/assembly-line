@@ -4,6 +4,8 @@ defmodule FactoryHarnessUi.FrozenData.StoreTest do
   alias FactoryHarnessUi.{FrozenData, Repo, Skills, Toolbox, Workspaces}
 
   @moduletag :tmp_dir
+  @attrs %{id: "fixture", description: "Test fixture"}
+  @guide %{path: "usage.md", role: "recipe", format: "markdown", bytes: "Guide"}
 
   setup %{tmp_dir: root} do
     repo_app = Path.join(root, "app")
@@ -137,10 +139,94 @@ defmodule FactoryHarnessUi.FrozenData.StoreTest do
                [%{path: "usage.md", role: "recipe", format: "markdown", bytes: "# No\n"}]
              )
 
+    # A retained workspace struct must lose write access at the same time.
+    assert {:error, :read_only} =
+             FrozenData.publish_revision(ws, @attrs, [@guide])
+
+    assert {:ok, _} = FrozenData.verify_payload_checksums(ws, rev.id, rev.revision, workspace: ws)
+    refute File.exists?(Path.join(rev.dir, "verification.json"))
+
     # Bundled frozen-data skills pass strict Skills.Frontmatter validation
     for slug <- ~w(frozen-data-create frozen-data-prepare) do
       assert {:ok, detail} = Skills.detail(ws, :builtin, slug)
       assert detail.valid? == true
     end
+  end
+
+  # mix test --only confinement test/factory_harness_ui/frozen_data/store_test.exs
+  @tag :confinement
+  test "a linked workspace directory cannot redirect catalog access or publication", %{
+    workspace: ws,
+    root: root
+  } do
+    outside = Path.join(root, "outside")
+    File.mkdir_p!(outside)
+    workspace_dir = Path.dirname(FrozenData.default_root(ws.id))
+    File.mkdir_p!(Path.dirname(workspace_dir))
+    File.ln_s!(outside, workspace_dir)
+
+    assert {:error, :forbidden} = FrozenData.get_dataset(ws, @attrs.id)
+    assert {:error, :forbidden} = FrozenData.publish_revision(ws, @attrs, [@guide])
+    assert File.ls!(outside) == []
+  end
+
+  # mix test --only publication test/factory_harness_ui/frozen_data/store_test.exs
+  @tag :publication
+  test "rejects receipt collisions and oversized metadata before publishing", %{workspace: ws} do
+    assert {:error, :unsafe_path} =
+             FrozenData.publish_revision(ws, @attrs, [%{@guide | path: "Verification.json"}])
+
+    attrs = Map.put(@attrs, :provenance, %{detail: String.duplicate("x", 4 * 1024 * 1024)})
+    assert {:error, :file_too_large} = FrozenData.publish_revision(ws, attrs, [@guide])
+    refute File.exists?(Path.join(FrozenData.default_root(ws.id), @attrs.id))
+  end
+
+  # mix test --only integrity test/factory_harness_ui/frozen_data/store_test.exs
+  @tag :integrity
+  test "a substituted guide cannot be excerpted or reused by a repeat publish", %{workspace: ws} do
+    assert {:ok, rev} = FrozenData.publish_revision(ws, @attrs, [@guide])
+    File.write!(Path.join(rev.dir, "usage.md"), "Other")
+    assert {:error, :forbidden} = FrozenData.read_usage_doc(ws, rev.id, rev.revision, "usage.md")
+    assert {:error, :revision_conflict} = FrozenData.publish_revision(ws, @attrs, [@guide])
+  end
+
+  # mix test --only ordering test/factory_harness_ui/frozen_data/store_test.exs
+  @tag :ordering
+  test "verifying an older multi-chunk dump preserves the latest revision", %{
+    workspace: ws,
+    root: root
+  } do
+    path = Path.join(root, "dump")
+    File.write!(path, String.duplicate("x", 65_537))
+    file = %{path: "seed.sqlite", role: "data", format: "sqlite", source_path: path}
+    assert {:ok, old} = FrozenData.publish_revision(ws, @attrs, [file])
+    assert {:ok, new} = FrozenData.publish_revision(ws, @attrs, [@guide])
+
+    for {rev, timestamp} <- [{old, 1_700_000_000}, {new, 1_700_000_010}] do
+      File.touch!(Path.join(rev.dir, "manifest.json"), timestamp)
+      File.touch!(rev.dir, timestamp)
+    end
+
+    assert {:ok, %{status: :verified}} =
+             FrozenData.verify_payload_checksums(ws, old.id, old.revision)
+
+    assert {:ok, dataset} = FrozenData.get_dataset(ws, old.id)
+    assert dataset.latest_revision == new.revision
+  end
+
+  # mix test --only repository test/factory_harness_ui/frozen_data/store_test.exs
+  @tag :repository
+  test "verification remains read-only after the store becomes a bound repository", %{
+    workspace: ws
+  } do
+    assert {:ok, rev} = FrozenData.publish_revision(ws, @attrs, [@guide])
+    store = FrozenData.default_root(ws.id)
+    assert {:ok, _} = Workspaces.update_workspace(ws, %{repo_paths: [store]})
+
+    assert {:ok, %{status: :verified}} =
+             FrozenData.verify_payload_checksums(ws, rev.id, rev.revision)
+
+    refute File.exists?(Path.join(rev.dir, "verification.json"))
+    assert {:error, :forbidden} = FrozenData.publish_revision(ws, @attrs, [@guide])
   end
 end

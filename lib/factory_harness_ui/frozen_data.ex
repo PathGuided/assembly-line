@@ -65,13 +65,8 @@ defmodule FactoryHarnessUi.FrozenData do
           {:ok, map()} | {:error, term()}
   def verify_payload_checksums(ws_or_id, dataset_id, revision, opts \\ []) do
     with {:ok, root} <- root_dir(ws_or_id, opts) do
-      opts =
-        case ws_or_id do
-          %Workspace{} = ws -> Keyword.put_new(opts, :workspace, ws)
-          _ -> opts
-        end
-
-      Store.verify_payload_checksums(root, dataset_id, revision, opts)
+      workspace = if is_struct(ws_or_id, Workspace), do: ws_or_id
+      Store.verify_payload_checksums(root, dataset_id, revision, workspace: workspace)
     end
   end
 

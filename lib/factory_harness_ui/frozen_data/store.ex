@@ -16,7 +16,7 @@ defmodule FactoryHarnessUi.FrozenData.Store do
     and publish atomically.
   """
 
-  alias FactoryHarnessUi.{DesignArtifacts, SpecFiles}
+  alias FactoryHarnessUi.{DesignArtifacts, SpecFiles, Workspaces}
   alias FactoryHarnessUi.Design.LibraryFiles
   alias FactoryHarnessUi.FrozenData.Canonical
   alias FactoryHarnessUi.Sync.DocBridge
@@ -34,28 +34,27 @@ defmodule FactoryHarnessUi.FrozenData.Store do
 
   @spec default_root(pos_integer()) :: String.t()
   def default_root(workspace_id) when is_integer(workspace_id) and workspace_id > 0 do
-    Path.join([
-      SpecFiles.state_dir(),
-      "workspaces",
-      Integer.to_string(workspace_id),
-      "frozen_data"
-    ])
+    Path.join([SpecFiles.state_dir() | root_segments(workspace_id)])
   end
+
+  defp root_segments(id), do: ["workspaces", Integer.to_string(id), "frozen_data"]
 
   @spec resolve_root(Workspace.t() | pos_integer(), String.t() | nil) ::
           {:ok, String.t()} | {:error, term()}
   def resolve_root(%Workspace{id: id}, custom), do: resolve_root(id, custom)
 
-  def resolve_root(workspace_id, nil) when is_integer(workspace_id) and workspace_id > 0 do
-    {:ok, default_root(workspace_id)}
+  def resolve_root(id, custom) when is_integer(id) and id > 0 and custom in [nil, ""] do
+    case walk_dir_no_symlinks(SpecFiles.state_dir(), root_segments(id)) do
+      {:error, :not_found} -> {:ok, default_root(id)}
+      result -> result
+    end
   end
 
-  def resolve_root(workspace_id, "") when is_integer(workspace_id) and workspace_id > 0 do
-    {:ok, default_root(workspace_id)}
-  end
-
-  def resolve_root(_workspace_id, custom) when is_binary(custom) do
-    DesignArtifacts.canonical_dir(String.trim(custom))
+  def resolve_root(id, custom) when is_integer(id) and id > 0 and is_binary(custom) do
+    case String.trim(custom) do
+      "" -> resolve_root(id, nil)
+      path -> canonical_existing_dir(path)
+    end
   end
 
   def resolve_root(_, _), do: {:error, :invalid_workspace}
@@ -185,6 +184,9 @@ defmodule FactoryHarnessUi.FrozenData.Store do
          {:ok, %{type: :regular, size: size}} when size <= @max_usage_doc_bytes <-
            File.lstat(full),
          {:ok, bytes} when byte_size(bytes) <= @max_usage_doc_bytes <- File.read(full),
+         true <-
+           byte_size(bytes) == file_meta["bytes"] and
+             LibraryFiles.sha(bytes) == file_meta["sha256"],
          true <- String.valid?(bytes) and not String.contains?(bytes, <<0>>) do
       {:ok, %{path: rel_path, format: file_meta["format"], content: bytes, bytes: size}}
     else
@@ -297,16 +299,16 @@ defmodule FactoryHarnessUi.FrozenData.Store do
           {:ok, map()} | {:error, term()}
   def publish_revision(%Workspace{} = ws, root, manifest_attrs, files)
       when is_binary(root) and is_map(manifest_attrs) and is_list(files) and files != [] do
-    with :ok <- ensure_writable(ws),
+    with {:ok, current} <- writable_workspace(ws),
          id when is_binary(id) <- manifest_attrs["id"] || manifest_attrs[:id],
          true <- Canonical.dataset_id?(id),
-         :ok <- File.mkdir_p(root),
-         {:ok, canonical_root} <- DesignArtifacts.canonical_dir(root),
-         true <- separate_from_repos?(ws, canonical_root),
+         {:ok, canonical_root} <- publication_root(current, root),
+         :ok <- check_separation(current, canonical_root),
          {:ok, staged_entries} <- prepare_staged_files(files),
          file_metas = Enum.map(staged_entries, & &1.meta),
          {:ok, manifest, manifest_json} <-
-           Canonical.build_manifest(Map.put(manifest_attrs, "files", file_metas)) do
+           Canonical.build_manifest(Map.put(manifest_attrs, "files", file_metas)),
+         :ok <- check_manifest_size(manifest_json) do
       revision = manifest["revision"]
 
       LibraryFiles.lock({__MODULE__, canonical_root, id}, fn ->
@@ -318,20 +320,27 @@ defmodule FactoryHarnessUi.FrozenData.Store do
           tmp_dir =
             Path.join(dataset_dir, ".tmp-#{revision}-#{System.unique_integer([:positive])}")
 
-          with :ok <- File.mkdir(tmp_dir),
-               :ok <- write_staged_files(tmp_dir, staged_entries),
-               :ok <- File.write(Path.join(tmp_dir, "manifest.json"), manifest_json, [:exclusive]),
-               :ok <- File.rename(tmp_dir, final_dir) do
-            get_revision(canonical_root, id, revision)
-          else
-            err ->
+          with :ok <- File.mkdir(tmp_dir) do
+            try do
+              with :ok <- write_staged_files(tmp_dir, staged_entries),
+                   :ok <-
+                     File.write(Path.join(tmp_dir, "manifest.json"), manifest_json, [:exclusive]),
+                   {:ok, latest} <- writable_workspace(ws),
+                   :ok <- check_separation(latest, canonical_root),
+                   :ok <- File.rename(tmp_dir, final_dir) do
+                get_revision(canonical_root, id, revision)
+              end
+            after
               File.rm_rf(tmp_dir)
-              err
+            end
           end
         else
           {:ok, %{type: :directory}} ->
-            # Content-addressed revision already exists; return verified entry if intact
-            get_revision(canonical_root, id, revision)
+            case verify_payload_checksums(canonical_root, id, revision) do
+              {:ok, %{status: :verified}} -> get_revision(canonical_root, id, revision)
+              {:ok, _} -> {:error, :revision_conflict}
+              err -> err
+            end
 
           {:ok, _} ->
             {:error, :forbidden}
@@ -415,7 +424,7 @@ defmodule FactoryHarnessUi.FrozenData.Store do
            File.lstat(manifest_path),
          {:ok, json} when byte_size(json) <= @max_manifest_bytes <- File.read(manifest_path),
          {:ok, manifest} <- Canonical.verify_manifest(json, %{id: id, revision: revision}),
-         {:ok, dir_stat} <- File.stat(rev_dir, time: :posix) do
+         {:ok, manifest_stat} <- File.stat(manifest_path, time: :posix) do
       receipt = read_receipt(rev_dir, id, revision)
       files = manifest["files"] || []
 
@@ -439,8 +448,8 @@ defmodule FactoryHarnessUi.FrozenData.Store do
          revision: revision,
          ref: Canonical.format_ref(id, revision),
          dir: rev_dir,
-         mtime: dir_stat.mtime,
-         published_at: DateTime.from_unix!(dir_stat.mtime),
+         mtime: manifest_stat.mtime,
+         published_at: DateTime.from_unix!(manifest_stat.mtime),
          description: manifest["description"],
          tags: manifest["tags"] || [],
          consumer: manifest["consumer"],
@@ -480,30 +489,33 @@ defmodule FactoryHarnessUi.FrozenData.Store do
   defp maybe_persist_receipt(_rev_dir, _receipt, nil), do: :ok
 
   defp maybe_persist_receipt(rev_dir, receipt, %Workspace{} = ws) do
-    if DocBridge.writable?(ws) do
-      path = Path.join(rev_dir, "verification.json")
+    root = rev_dir |> Path.dirname() |> Path.dirname()
+    id = receipt["dataset_id"]
 
-      case File.lstat(path) do
-        {:error, :enoent} -> write_atomic_json(path, receipt)
-        {:ok, %{type: :regular}} -> write_atomic_json(path, receipt)
-        _ -> :ok
+    LibraryFiles.lock({__MODULE__, root, id}, fn ->
+      with {:ok, current} <- writable_workspace(ws),
+           :ok <- check_separation(current, root),
+           {:ok, ^rev_dir} <- walk_dir_no_symlinks(root, [id, receipt["revision"]]) do
+        path = Path.join(rev_dir, "verification.json")
+
+        case File.lstat(path) do
+          {:error, :enoent} -> write_atomic_json(path, receipt)
+          {:ok, %{type: :regular}} -> write_atomic_json(path, receipt)
+          _ -> :ok
+        end
       end
-    else
-      :ok
-    end
+    end)
   end
 
   defp write_atomic_json(path, map) do
     bytes = Jason.encode!(map, pretty: true) <> "\n"
-    tmp = "#{path}.tmp.#{System.unique_integer([:positive])}"
+    tmp = Path.join(Path.dirname(path), ".verification-#{System.unique_integer([:positive])}")
 
-    with :ok <- File.write(tmp, bytes, [:exclusive]),
-         :ok <- File.rename(tmp, path) do
-      :ok
-    else
-      _ ->
-        File.rm(tmp)
-        :ok
+    with :ok <- File.write(tmp, bytes, [:exclusive]) do
+      case File.rename(tmp, path) do
+        :ok -> :ok
+        _ -> File.rm(tmp)
+      end
     end
   end
 
@@ -637,12 +649,12 @@ defmodule FactoryHarnessUi.FrozenData.Store do
   end
 
   defp write_staged_files(tmp_dir, entries) do
-    Enum.reduce_while(entries, :ok, fn %{path: rel, source: source}, :ok ->
+    Enum.reduce_while(entries, :ok, fn %{path: rel, source: source, meta: meta}, :ok ->
       dest = Path.join(tmp_dir, rel)
       parent = Path.dirname(dest)
 
       with :ok <- File.mkdir_p(parent),
-           :ok <- write_source(source, dest) do
+           :ok <- write_source(source, dest, meta) do
         {:cont, :ok}
       else
         err -> {:halt, err}
@@ -650,17 +662,21 @@ defmodule FactoryHarnessUi.FrozenData.Store do
     end)
   end
 
-  defp write_source({:bytes, bytes}, dest), do: File.write(dest, bytes, [:exclusive])
+  defp write_source({:bytes, bytes}, dest, _meta), do: File.write(dest, bytes, [:exclusive])
 
-  defp write_source({:file, src}, dest) do
+  defp write_source({:file, src}, dest, meta) do
     with {:ok, %{type: :regular}} <- File.lstat(src),
-         {:ok, in_io} <- File.open(src, [:read, :binary, :raw]),
-         {:ok, out_io} <- File.open(dest, [:write, :exclusive, :binary, :raw]) do
+         {:ok, input} <- File.open(src, [:read, :binary, :raw]) do
       try do
-        copy_stream(in_io, out_io)
+        with {:ok, output} <- File.open(dest, [:write, :exclusive, :binary, :raw]) do
+          try do
+            copy_stream(input, output, :crypto.hash_init(:sha256), 0, meta)
+          after
+            File.close(output)
+          end
+        end
       after
-        File.close(in_io)
-        File.close(out_io)
+        File.close(input)
       end
     else
       {:ok, _} -> {:error, :forbidden}
@@ -668,20 +684,47 @@ defmodule FactoryHarnessUi.FrozenData.Store do
     end
   end
 
-  defp copy_stream(in_io, out_io) do
-    case :file.read(in_io, @stream_chunk_bytes) do
+  defp copy_stream(input, output, hash, size, meta) do
+    case :file.read(input, @stream_chunk_bytes) do
       {:ok, chunk} ->
-        case :file.write(out_io, chunk) do
-          :ok -> copy_stream(in_io, out_io)
-          err -> err
+        with :ok <- :file.write(output, chunk) do
+          copy_stream(
+            input,
+            output,
+            :crypto.hash_update(hash, chunk),
+            size + byte_size(chunk),
+            meta
+          )
         end
 
       :eof ->
-        :ok
+        digest = hash |> :crypto.hash_final() |> Base.encode16(case: :lower)
+
+        if size == meta["bytes"] and digest == meta["sha256"],
+          do: :ok,
+          else: {:error, :source_changed}
 
       err ->
         err
     end
+  end
+
+  defp check_manifest_size(json) when byte_size(json) <= @max_manifest_bytes, do: :ok
+  defp check_manifest_size(_), do: {:error, :file_too_large}
+
+  defp publication_root(ws, root) do
+    if root == default_root(ws.id) do
+      with {:ok, path} <-
+             LibraryFiles.directory({SpecFiles.state_dir(), root_segments(ws.id)}, true) do
+        canonical_existing_dir(path)
+      end
+    else
+      canonical_existing_dir(root)
+    end
+  end
+
+  defp check_separation(ws, root) do
+    if separate_from_repos?(ws, root), do: :ok, else: {:error, :forbidden}
   end
 
   defp separate_from_repos?(%Workspace{repo_paths: repos}, canonical_root)
@@ -751,7 +794,8 @@ defmodule FactoryHarnessUi.FrozenData.Store do
   defp canonical_existing_dir(root) do
     case File.lstat(root) do
       {:error, :enoent} -> {:error, :not_found}
-      _ -> DesignArtifacts.canonical_dir(root)
+      {:ok, %{type: :directory}} -> DesignArtifacts.canonical_dir(root)
+      _ -> {:error, :forbidden}
     end
   end
 
@@ -796,7 +840,13 @@ defmodule FactoryHarnessUi.FrozenData.Store do
     end)
   end
 
-  defp ensure_writable(ws) do
-    if DocBridge.writable?(ws), do: :ok, else: {:error, :read_only}
+  defp writable_workspace(%Workspace{id: id}) do
+    case Workspaces.get_workspace(id) do
+      %Workspace{} = current ->
+        if DocBridge.writable?(current), do: {:ok, current}, else: {:error, :read_only}
+
+      nil ->
+        {:error, :invalid_workspace}
+    end
   end
 end

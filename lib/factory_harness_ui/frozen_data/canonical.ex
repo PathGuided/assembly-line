@@ -75,7 +75,11 @@ defmodule FactoryHarnessUi.FrozenData.Canonical do
 
   @spec safe_rel_path?(term()) :: boolean()
   def safe_rel_path?(path) when is_binary(path) and path != "" do
-    not String.starts_with?(path, "/") and
+    String.downcase(hd(String.split(path, "/", parts: 2)), :ascii) not in [
+      "manifest.json",
+      "verification.json"
+    ] and
+      not String.starts_with?(path, "/") and
       not String.ends_with?(path, "/") and
       not String.contains?(path, ["\\", <<0>>]) and
       path
@@ -121,12 +125,12 @@ defmodule FactoryHarnessUi.FrozenData.Canonical do
       |> Map.put_new("schema_version", 1)
       |> Map.put_new("tags", [])
       |> Map.put_new("consumer", nil)
-      |> Map.put_new("source", %{})
-      |> Map.put_new("requirements", %{})
+      |> Map.put_new("source", %{"revision" => nil, "files" => []})
+      |> Map.update("requirements", %{"postgres" => nil}, &normalize_requirements/1)
       |> Map.put_new("parameters", %{})
-      |> Map.put_new("generator", %{"kind" => "deterministic"})
+      |> Map.update("generator", generator_defaults(), &normalize_generator/1)
       |> Map.put_new("provenance", %{})
-      |> Map.put_new("validation", %{"passed" => true})
+      |> Map.update("validation", validation_record("unverified"), &normalize_validation/1)
       |> Map.put_new("files", [])
 
     with {:ok, rev} <- revision_of(base),
@@ -139,6 +143,37 @@ defmodule FactoryHarnessUi.FrozenData.Canonical do
   end
 
   def build_manifest(_), do: {:error, :invalid_manifest}
+
+  # Accept shorthand at the builder boundary. Only the producer shape is hashed.
+  defp normalize_requirements(%{"postgres" => %{"major_version" => major} = pg} = req) do
+    normalized = pg |> Map.delete("major_version") |> Map.put("major", major)
+    normalize_requirements(Map.put(req, "postgres", normalized))
+  end
+
+  defp normalize_requirements(%{"postgres" => %{} = pg} = req),
+    do: Map.put(req, "postgres", Map.put_new(pg, "extensions", []))
+
+  defp normalize_requirements(%{} = req), do: Map.put_new(req, "postgres", nil)
+  defp normalize_requirements(other), do: other
+
+  defp generator_defaults,
+    do: %{"kind" => "deterministic", "recipe" => "local", "version" => "1"}
+
+  defp normalize_generator(%{} = gen), do: Map.merge(generator_defaults(), gen)
+  defp normalize_generator(other), do: other
+
+  defp validation_record(status),
+    do: %{
+      "status" => status,
+      "checked_by" => "local",
+      "detail" => "No validation details supplied"
+    }
+
+  defp normalize_validation(%{"passed" => passed} = v)
+       when map_size(v) == 1 and is_boolean(passed),
+       do: validation_record(if(passed, do: "passed", else: "failed"))
+
+  defp normalize_validation(other), do: other
 
   # --- Manifest Verification ----------------------------------------------
 
@@ -172,7 +207,7 @@ defmodule FactoryHarnessUi.FrozenData.Canonical do
          true <- valid_nonempty_string?(value["description"]),
          :ok <- validate_tags(value["tags"]),
          :ok <- validate_consumer(value["consumer"]),
-         true <- is_map(value["source"]),
+         true <- valid_source?(value["source"], value["consumer"]),
          :ok <- validate_requirements(value["requirements"]),
          :ok <- validate_parameters(value["parameters"]),
          :ok <- validate_generator(value["generator"]),
@@ -211,37 +246,68 @@ defmodule FactoryHarnessUi.FrozenData.Canonical do
 
   defp validate_consumer(_), do: {:error, :invalid_manifest}
 
-  defp validate_requirements(%{} = req) do
-    case Map.get(req, "postgres") do
-      nil ->
-        :ok
+  defp valid_source?(%{"revision" => rev, "files" => files} = source, consumer)
+       when map_size(source) == 2 and is_list(files) do
+    (is_nil(rev) or valid_nonempty_string?(rev)) and
+      (consumer != nil or files == []) and Enum.all?(files, &valid_source_file?/1)
+  end
 
-      %{"major_version" => mv} when is_integer(mv) and mv in 10..30 ->
-        :ok
+  defp valid_source?(_, _), do: false
 
-      %{"major" => mv} when is_integer(mv) and mv in 10..30 ->
-        :ok
+  defp valid_source_file?(%{"path" => path, "kind" => kind, "sha256" => sha} = file)
+       when map_size(file) == 3 and kind in ["file", "directory"] and is_binary(path) and
+              is_binary(sha) do
+    Regex.match?(@sha256_re, sha) and not String.contains?(path, ["\\", <<0>>]) and
+      Enum.all?(String.split(path, "/"), &(&1 not in ["", ".", ".."]))
+  end
 
-      _ ->
-        {:error, :invalid_manifest}
-    end
+  defp valid_source_file?(_), do: false
+
+  defp validate_requirements(%{"postgres" => nil} = req) when map_size(req) == 1, do: :ok
+
+  defp validate_requirements(
+         %{"postgres" => %{"major" => major, "extensions" => extensions} = pg} = req
+       )
+       when map_size(req) == 1 and map_size(pg) == 2 and is_integer(major) and major >= 10 and
+              is_list(extensions) do
+    if Enum.all?(extensions, &valid_nonempty_string?/1),
+      do: :ok,
+      else: {:error, :invalid_manifest}
   end
 
   defp validate_requirements(_), do: {:error, :invalid_manifest}
 
-  defp validate_parameters(%{} = params) when map_size(params) <= @max_parameters, do: :ok
+  defp validate_parameters(%{} = params) when map_size(params) <= @max_parameters do
+    if Enum.all?(params, fn {_, v} -> is_binary(v) or is_number(v) or is_boolean(v) end),
+      do: :ok,
+      else: {:error, :invalid_manifest}
+  end
+
   defp validate_parameters(_), do: {:error, :invalid_manifest}
 
-  defp validate_generator(%{"kind" => kind}) when kind in @valid_generators, do: :ok
+  defp validate_generator(%{"kind" => kind, "recipe" => recipe, "version" => version} = gen)
+       when map_size(gen) == 3 and kind in @valid_generators do
+    if valid_nonempty_string?(recipe) and valid_nonempty_string?(version),
+      do: :ok,
+      else: {:error, :invalid_manifest}
+  end
+
   defp validate_generator(_), do: {:error, :invalid_manifest}
 
-  defp validate_validation(%{"passed" => passed}) when is_boolean(passed), do: :ok
+  defp validate_validation(%{"status" => status, "checked_by" => who, "detail" => detail} = v)
+       when map_size(v) == 3 do
+    if Enum.all?([status, who, detail], &valid_nonempty_string?/1),
+      do: :ok,
+      else: {:error, :invalid_manifest}
+  end
+
   defp validate_validation(_), do: {:error, :invalid_manifest}
 
   defp validate_files(files) when is_list(files) and length(files) in 1..@max_files do
     result =
       Enum.reduce_while(files, MapSet.new(), fn entry, seen ->
         with %{} <- entry,
+             true <- map_size(entry) == 5 or (map_size(entry) == 6 and is_map(entry["summary"])),
              path when is_binary(path) <- entry["path"],
              true <- safe_rel_path?(path) || {:error, :unsafe_path},
              false <- MapSet.member?(seen, path),
@@ -269,7 +335,7 @@ defmodule FactoryHarnessUi.FrozenData.Canonical do
   defp validate_postgres_requirement(value) do
     has_pg_file? =
       Enum.any?(value["files"], fn f ->
-        f["role"] == "data" and f["format"] in @postgres_formats
+        f["format"] in @postgres_formats
       end)
 
     if has_pg_file? and not is_map(get_in(value, ["requirements", "postgres"])) do

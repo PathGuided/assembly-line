@@ -59,6 +59,8 @@ defmodule FactoryHarnessUi.FrozenData.CanonicalTest do
 
     assert {:ok, manifest, json} = Canonical.build_manifest(attrs)
     assert Canonical.revision?(manifest["revision"])
+    assert manifest["requirements"]["postgres"] == %{"major" => 16, "extensions" => []}
+    assert manifest["validation"]["status"] == "unverified"
 
     assert {:ok, ^manifest} =
              Canonical.verify_manifest(json, %{
@@ -102,5 +104,19 @@ defmodule FactoryHarnessUi.FrozenData.CanonicalTest do
       ])
 
     assert {:error, :unsafe_path} = Canonical.build_manifest(bad_file)
+  end
+
+  # mix test --only producer test/factory_harness_ui/frozen_data/canonical_test.exs
+  @tag :producer
+  test "accepts a producer manifest and preserves its canonical revision on rebuild" do
+    # Canonical bytes from the producer, before it adds the revision field.
+    input =
+      ~S|{"consumer":null,"description":"Fixture","files":[{"bytes":0,"format":"markdown","path":"usage.md","role":"recipe","sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}],"generator":{"kind":"deterministic","recipe":"seed","version":"1"},"id":"demo","parameters":{},"provenance":{},"requirements":{"postgres":null},"schema_version":1,"source":{"files":[],"revision":null},"tags":[],"validation":{"checked_by":"seed","detail":"OK","status":"passed"}}|
+
+    revision = :crypto.hash(:sha256, input) |> Base.encode16(case: :lower) |> binary_part(0, 16)
+    json = input |> Jason.decode!() |> Map.put("revision", revision) |> Jason.encode!()
+
+    assert {:ok, manifest} = Canonical.verify_manifest(json, %{id: "demo"})
+    assert {:ok, ^manifest, _} = Canonical.build_manifest(Map.delete(manifest, "revision"))
   end
 end

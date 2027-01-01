@@ -12,7 +12,7 @@ Use this skill to generate native test data or capture a validated database stat
 1. Never store raw dumps or working scratch files inside a bound repository checkout.
 2. Always generate or capture data using the application's own migrations, seeders, or export commands.
 3. Include a brief `usage.md` guide (`role: recipe`, `format: markdown`) explaining replay parameters (`service_date`, `timezone`, `replay_clock`), seeded accounts, and expected assertions.
-4. For PostgreSQL datasets (`postgresql-dump` or `postgresql-sql`), declare `requirements.postgres.major_version` in `manifest.json`.
+4. For PostgreSQL datasets (`postgresql-dump` or `postgresql-sql`), declare `requirements.postgres.major` and the `requirements.postgres.extensions` array in `manifest.json`.
 5. Compute canonical JSON (`revision_of/1` over the manifest without `revision`) so the directory name matches the manifest revision digest.
 
 ## Steps
