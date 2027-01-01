@@ -48,6 +48,7 @@ defmodule FactoryHarnessUi.Runtime.Reconciler do
   def handle_continue(:reconcile_on_boot, opts) do
     try do
       _ = FactoryHarnessUi.FrozenData.Runtime.reconcile_orphans(opts)
+      _ = FactoryHarnessUi.Qa.Runner.reconcile_orphans()
       {:ok, summary} = reconcile_orphaned_runs(opts)
 
       if summary.runs_hydrated > 0 or summary.runs_reattached > 0 or summary.runs_skipped_live > 0 or

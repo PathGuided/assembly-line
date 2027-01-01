@@ -10,7 +10,19 @@ defmodule FactoryHarnessUi.Qa do
   import Ecto.Query
 
   alias FactoryHarnessUi.Repo
-  alias FactoryHarnessUi.Qa.{AuthProfile, Run, ScenarioResult, Site, Suite, Triage, Write}
+
+  alias FactoryHarnessUi.Qa.{
+    AuthProfile,
+    Handoffs,
+    Run,
+    Runner,
+    ScenarioResult,
+    Site,
+    Suite,
+    Triage,
+    Write
+  }
+
   alias FactoryHarnessUi.Workspaces.Workspace
 
   # --- Pure Triage & Auth Delegations -------------------------------------
@@ -45,6 +57,15 @@ defmodule FactoryHarnessUi.Qa do
     as: :with_ephemeral_storage_state
 
   defdelegate check_site_sign_in(workspace, site, opts \\ []), to: AuthProfile, as: :check_sign_in
+
+  defdelegate start_run(workspace, suite, opts \\ []), to: Runner
+  defdelegate run_sync(workspace, suite, opts \\ []), to: Runner
+  defdelegate cancel_run(run_or_id), to: Runner
+  defdelegate run_active?(run_id), to: Runner, as: :active?
+  defdelegate reconcile_orphan_runs(), to: Runner, as: :reconcile_orphans
+
+  defdelegate spawn_fix_for_result(workspace, run, result, opts \\ []), to: Handoffs
+  defdelegate spawn_fix_for_group(workspace, run, group_key, opts \\ []), to: Handoffs
 
   # --- Sites --------------------------------------------------------------
 
