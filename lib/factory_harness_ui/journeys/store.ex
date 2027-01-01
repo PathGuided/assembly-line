@@ -207,13 +207,13 @@ defmodule FactoryHarnessUi.Journeys.Store do
 
     case kind do
       :live ->
-        resolve_live_capture(root, surface)
+        resolve_live_capture(root, surface, opts)
 
       :design ->
         resolve_design_capture(root, surface, opts)
 
       _auto ->
-        case resolve_live_capture(root, surface) do
+        case resolve_live_capture(root, surface, opts) do
           {:ok, _, :live} = hit -> hit
           _ -> resolve_design_capture(root, surface, opts)
         end
@@ -449,10 +449,39 @@ defmodule FactoryHarnessUi.Journeys.Store do
     end
   end
 
-  defp resolve_live_capture(root, surface) do
+  defp matches_width?(rel, opts) when is_binary(rel) and rel != "" do
+    case opts[:width] do
+      width when width in [nil, "original"] ->
+        true
+
+      width when width in ["1280", "1440", "390"] ->
+        String.ends_with?(Path.rootname(rel), ["@" <> width, "-" <> width])
+
+      _ ->
+        false
+    end
+  end
+
+  defp matches_width?(_, _), do: false
+
+  defp package_capture(screen, width, _) when width in [nil, "original"],
+    do: screen.capture_1280_rel || screen.capture_1440_rel
+
+  defp package_capture(screen, width, pkg) when width in ["1280", "1440", "390"] do
+    stem = Path.basename(screen.html_rel, ".html")
+
+    Enum.find(
+      ["captures/#{stem}@#{width}.png", "captures/#{stem}-#{width}.png"],
+      &match?({:ok, _}, resolve_image_under(pkg, &1))
+    )
+  end
+
+  defp package_capture(_, _, _), do: nil
+
+  defp resolve_live_capture(root, surface, opts) do
     rel = Map.get(surface, :live_capture_path) || Map.get(surface, "live_capture")
 
-    with true <- is_binary(rel) and rel != "",
+    with true <- matches_width?(rel, opts),
          {:ok, abs_path} <- resolve_image_under(root, rel) do
       {:ok, abs_path, :live}
     else
@@ -466,7 +495,7 @@ defmodule FactoryHarnessUi.Journeys.Store do
     screen_id = Map.get(surface, :design_screen_id) || Map.get(surface, "design_screen_id")
 
     cond do
-      is_binary(rel) and rel != "" ->
+      matches_width?(rel, opts) ->
         case resolve_image_under(root, rel) do
           {:ok, abs_path} -> {:ok, abs_path, :design_fallback}
           _ -> resolve_package_screen_capture(root, pkg_path, screen_id, opts)
@@ -493,7 +522,7 @@ defmodule FactoryHarnessUi.Journeys.Store do
           List.first(screens)
         end
 
-      rel = screen && (screen.capture_1280_rel || screen.capture_1440_rel)
+      rel = screen && package_capture(screen, opts[:width], canonical_pkg)
 
       with true <- is_binary(rel),
            {:ok, abs_path} <- resolve_image_under(canonical_pkg, rel) do

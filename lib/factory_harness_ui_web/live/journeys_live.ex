@@ -10,9 +10,10 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
   use FactoryHarnessUiWeb, :live_view
 
   alias FactoryHarnessUi.{Journeys, Runtime, Threads, Workspaces}
-  alias FactoryHarnessUi.Journeys.{Graph, MapLayout, State}
+  alias FactoryHarnessUi.Journeys.{Graph, Handoffs, MapLayout, State}
   alias FactoryHarnessUi.Sync.DocBridge
   alias FactoryHarnessUiWeb.JourneysLive.Components, as: JourneyComponents
+  alias FactoryHarnessUiWeb.JourneysLive.DetailComponents
 
   @journey_map_skill Path.expand("../../../priv/skills/journey-map/SKILL.md", __DIR__)
   @external_resource @journey_map_skill
@@ -46,7 +47,19 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
           modal_error: nil,
           detail_journey: nil,
           detail_step_selection: nil,
-          detail_connection: nil
+          detail_connection: nil,
+          detail_lens: :visuals,
+          detail_capture_mode: :side_by_side,
+          detail_viewport: "original",
+          step_surface: nil,
+          step_owner_doc: nil,
+          step_neighborhood: nil,
+          step_blast_radius: nil,
+          step_verifications: [],
+          step_live_capture?: false,
+          step_design_capture?: false,
+          flagged_targets: %{count: 0, step_ids: [], surface_ids: []},
+          refine_modal: nil
         )
         |> load_product_graph(:mount)
 
@@ -274,6 +287,250 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
     {:noreply, assign(socket, modal: nil, modal_error: nil)}
   end
 
+  # --- Stage 3: Explorable Journey Detail & Factory Handoff Events --------
+
+  def handle_event("select_detail_lens", %{"lens" => raw_lens}, socket) do
+    lens =
+      case raw_lens do
+        "connections" -> :connections
+        "promises" -> :promises
+        "polish" -> :polish
+        _ -> :visuals
+      end
+
+    {:noreply, assign(socket, :detail_lens, lens)}
+  end
+
+  def handle_event("set_detail_capture_mode", %{"mode" => raw_mode}, socket) do
+    mode =
+      case raw_mode do
+        "live" -> :live
+        "design" -> :design
+        _ -> :side_by_side
+      end
+
+    {:noreply, assign(socket, :detail_capture_mode, mode)}
+  end
+
+  def handle_event("set_detail_viewport", %{"viewport" => vp}, socket)
+      when vp in ["original", "1280", "1440", "390"] do
+    {:noreply, socket |> assign(:detail_viewport, vp) |> reload_active_detail()}
+  end
+
+  def handle_event(
+        "update_surface_polish",
+        %{"surface_id" => sid, "state" => new_state} = params,
+        socket
+      ) do
+    hash = params["digest"]
+
+    result =
+      case socket.assigns.step_surface do
+        %{screen_id: ^sid, digest: ^hash} when is_binary(hash) ->
+          Handoffs.update_surface_polish(socket.assigns.workspace, sid, new_state,
+            expected_sha256: hash
+          )
+
+        _ ->
+          {:error, :conflict}
+      end
+
+    case result do
+      {:ok, _} ->
+        socket =
+          socket
+          |> load_product_graph()
+          |> reload_active_detail()
+          |> put_flash(:info, "Updated #{sid} polish state to #{new_state}.")
+
+        {:noreply, socket}
+
+      {:error, :read_only} ->
+        {:noreply, put_flash(socket, :error, "Workspace is currently read-only.")}
+
+      {:error, :conflict} ->
+        {:noreply, put_flash(socket, :error, "Surface changed on disk. Refresh and try again.")}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Could not update surface polish state.")}
+    end
+  end
+
+  def handle_event("spawn_design_for_surface", %{"surface_id" => sid}, socket) do
+    jid = socket.assigns.detail_journey && socket.assigns.detail_journey.record.journey_id
+
+    case Handoffs.spawn_design_for_surface(socket.assigns.workspace, sid, journey_id: jid) do
+      {:ok, thread} ->
+        {:noreply,
+         push_navigate(socket,
+           to: ~p"/workspaces/#{socket.assigns.workspace.id}/threads/#{thread.id}"
+         )}
+
+      {:error, :stale_graph} ->
+        {:noreply,
+         put_flash(socket, :error, "The Product Graph changed. Refresh before creating work.")}
+
+      {:error, :read_only} ->
+        {:noreply, put_flash(socket, :error, "Workspace is currently read-only.")}
+
+      {:error, :unbound_repository} ->
+        {:noreply,
+         put_flash(socket, :error, "Bind this screen to a unique workspace repository first.")}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Could not create linked Design thread for #{sid}.")}
+    end
+  end
+
+  def handle_event("spawn_spec_for_step", %{"surface_id" => sid}, socket) do
+    jid = socket.assigns.detail_journey && socket.assigns.detail_journey.record.journey_id
+
+    case Handoffs.spawn_spec_for_step(socket.assigns.workspace, jid, sid) do
+      {:ok, thread} ->
+        {:noreply,
+         push_navigate(socket,
+           to: ~p"/workspaces/#{socket.assigns.workspace.id}/threads/#{thread.id}"
+         )}
+
+      {:error, :stale_graph} ->
+        {:noreply,
+         put_flash(socket, :error, "The Product Graph changed. Refresh before creating work.")}
+
+      {:error, :unbound_repository} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Bind this surface's repository in the workspace before creating a Spec thread."
+         )}
+
+      {:error, :read_only} ->
+        {:noreply, put_flash(socket, :error, "Workspace is currently read-only.")}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Could not create Spec thread for #{sid}.")}
+    end
+  end
+
+  def handle_event("spawn_spec_for_seam", %{"edge_key" => edge_key}, socket) do
+    jid = socket.assigns.detail_journey && socket.assigns.detail_journey.record.journey_id
+
+    case Handoffs.spawn_spec_for_seam(socket.assigns.workspace, jid || "", edge_key) do
+      {:ok, %{kind: :spec, thread: thread}} ->
+        {:noreply,
+         push_navigate(socket,
+           to: ~p"/workspaces/#{socket.assigns.workspace.id}/threads/#{thread.id}"
+         )}
+
+      {:ok, %{kind: :epic, epic: epic}} ->
+        {:noreply,
+         push_navigate(socket,
+           to: ~p"/workspaces/#{socket.assigns.workspace.id}/epics/#{epic.slug}"
+         )}
+
+      {:error, :stale_graph} ->
+        {:noreply,
+         put_flash(socket, :error, "The Product Graph changed. Refresh before creating work.")}
+
+      {:error, :unbound_repository} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Bind the touched repository before launching a seam Spec or Epic."
+         )}
+
+      {:error, :read_only} ->
+        {:noreply, put_flash(socket, :error, "Workspace is currently read-only.")}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Could not create handoff for this seam.")}
+    end
+  end
+
+  def handle_event("spawn_epic_for_journey", _params, socket) do
+    jid = socket.assigns.detail_journey && socket.assigns.detail_journey.record.journey_id
+
+    case Handoffs.spawn_epic_for_journey(socket.assigns.workspace, jid || "") do
+      {:ok, %{epic: epic}} ->
+        {:noreply,
+         push_navigate(socket,
+           to: ~p"/workspaces/#{socket.assigns.workspace.id}/epics/#{epic.slug}"
+         )}
+
+      {:error, :stale_graph} ->
+        {:noreply,
+         put_flash(socket, :error, "The Product Graph changed. Refresh before creating work.")}
+
+      {:error, :no_bound_repositories} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Bind each repository used by this journey to a unique checkout before creating an Epic."
+         )}
+
+      {:error, :read_only} ->
+        {:noreply, put_flash(socket, :error, "Workspace is currently read-only.")}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Could not create Epic for this journey.")}
+    end
+  end
+
+  def handle_event("open_refine_batch", _params, socket) do
+    jid = socket.assigns.detail_journey && socket.assigns.detail_journey.record.journey_id
+    ids = socket.assigns.flagged_targets.surface_ids
+    dispatch_refine_batch(socket, jid, ids, [])
+  end
+
+  def handle_event("submit_refine_repo_choice", %{"repository" => repo}, socket) do
+    jid = socket.assigns.detail_journey && socket.assigns.detail_journey.record.journey_id
+
+    with %{mode: :choice, groups: groups} <- socket.assigns.refine_modal,
+         %{surface_ids: ids} <- Enum.find(groups, &(&1.repository == repo)) do
+      dispatch_refine_batch(socket, jid, ids, repository: repo)
+    else
+      _ ->
+        {:noreply,
+         put_flash(socket, :error, "Reopen Refine flagged to choose a current repository.")}
+    end
+  end
+
+  def handle_event("refine_subset_change", params, socket) do
+    case socket.assigns.refine_modal do
+      %{mode: :subset, surface_ids: allowed} = modal ->
+        selected =
+          params
+          |> Map.get("surface_ids", [])
+          |> List.wrap()
+          |> Enum.filter(&(&1 in allowed))
+          |> Enum.uniq()
+
+        {:noreply, assign(socket, :refine_modal, %{modal | selected_ids: selected, error: nil})}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("submit_refine_subset", %{"repository" => repo} = params, socket) do
+    jid = socket.assigns.detail_journey && socket.assigns.detail_journey.record.journey_id
+    selected = params |> Map.get("surface_ids", []) |> List.wrap() |> Enum.uniq()
+
+    with %{mode: :subset, repository: ^repo, surface_ids: allowed} <- socket.assigns.refine_modal,
+         true <- selected != [] and Enum.all?(selected, &(&1 in allowed)) do
+      dispatch_refine_batch(socket, jid, selected, repository: repo)
+    else
+      _ ->
+        {:noreply, put_flash(socket, :error, "Choose screens from the current refinement list.")}
+    end
+  end
+
+  def handle_event("close_refine_modal", _params, socket) do
+    {:noreply, assign(socket, :refine_modal, nil)}
+  end
+
   def handle_event("save_graph_root", %{"graph" => %{"root_path" => raw_path}}, socket) do
     if not socket.assigns.writable? do
       {:noreply, assign(socket, modal_error: "Workspace is currently read-only.")}
@@ -442,6 +699,20 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
     surface_sel = params["surface"]
     edge_sel = params["edge"]
 
+    socket =
+      if view == :map and is_binary(edge_sel) do
+        edge = Enum.find(socket.assigns.graph.edges, &(&1.edge_key == edge_sel))
+
+        assign(socket,
+          map_only_cross_repo?: false,
+          map_only_context_loss?: false,
+          map_show_exits?:
+            socket.assigns.map_show_exits? or match?(%{kind: "branch_or_exit"}, edge)
+        )
+      else
+        socket
+      end
+
     socket
     |> assign(
       tab: tab,
@@ -462,6 +733,11 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
       page_title: "Journeys · #{socket.assigns.workspace.name}"
     )
     |> recompute_views()
+    |> then(fn socket ->
+      if view == :map and is_binary(edge_sel) and is_nil(socket.assigns.selected_edge),
+        do: put_flash(socket, :error, "The linked connection is unavailable in this map."),
+        else: socket
+    end)
   end
 
   defp apply_show_params(socket, %{"journey_id" => jid} = params) do
@@ -510,12 +786,66 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
             })
           end
 
+        selected_step = selection && selection.step
+        step_sid = selected_step && (selected_step["screen_id"] || selected_step["surface_id"])
+        step_surface = step_sid && Map.get(socket.assigns.surfaces_by_id, step_sid)
+
+        step_owner_doc =
+          if step_surface do
+            case Journeys.get_surface(socket.assigns.workspace, step_surface.screen_id) do
+              {:ok, %{doc: doc}} -> doc
+              _ -> nil
+            end
+          end
+
+        step_neighborhood =
+          step_surface && Graph.surface_neighborhood(socket.assigns.graph, step_surface.screen_id)
+
+        step_blast_radius =
+          step_surface && Graph.blast_radius(socket.assigns.graph, [step_surface.screen_id])
+
+        step_verifications =
+          if step_surface,
+            do: Handoffs.surface_verifications(socket.assigns.workspace, step_surface),
+            else: []
+
+        step_live_capture? =
+          step_surface != nil and
+            match?(
+              {:ok, _, :live},
+              Journeys.resolve_capture(socket.assigns.workspace, step_surface.screen_id,
+                kind: :live,
+                width: socket.assigns.detail_viewport
+              )
+            )
+
+        step_design_capture? =
+          step_surface != nil and
+            match?(
+              {:ok, _, :design_fallback},
+              Journeys.resolve_capture(socket.assigns.workspace, step_surface.screen_id,
+                kind: :design,
+                width: socket.assigns.detail_viewport
+              )
+            )
+
+        flagged_targets = State.flagged_step_targets(detail.steps, socket.assigns.all_surfaces)
+
         socket
         |> assign(
           detail_journey: detail,
           detail_params: params,
           detail_step_selection: selection,
           detail_connection: edge,
+          step_surface: step_surface,
+          step_owner_doc: step_owner_doc,
+          step_neighborhood: step_neighborhood,
+          step_blast_radius: step_blast_radius,
+          step_verifications: step_verifications,
+          step_live_capture?: step_live_capture?,
+          step_design_capture?: step_design_capture?,
+          flagged_targets: flagged_targets,
+          refine_modal: nil,
           page_title: "#{detail.record.title} · Journeys"
         )
 
@@ -731,6 +1061,66 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
   end
 
   defp parse_pos_int(_), do: nil
+
+  defp reload_active_detail(socket) do
+    if socket.assigns.live_action == :show and socket.assigns.detail_journey do
+      load_detail_journey(
+        socket,
+        socket.assigns.detail_journey.record.journey_id,
+        socket.assigns.detail_params || %{}
+      )
+    else
+      socket
+    end
+  end
+
+  defp dispatch_refine_batch(socket, jid, surface_ids, opts) do
+    case Handoffs.spawn_refine_batch(socket.assigns.workspace, jid, surface_ids, opts) do
+      {:ok, %{thread: thread}} ->
+        {:noreply,
+         push_navigate(socket,
+           to: ~p"/workspaces/#{socket.assigns.workspace.id}/threads/#{thread.id}"
+         )}
+
+      {:error, :stale_graph} ->
+        {:noreply,
+         put_flash(socket, :error, "The Product Graph changed. Refresh before creating work.")}
+
+      {:error, {:choice_required, %{groups: groups}}} ->
+        {:noreply, assign(socket, :refine_modal, %{mode: :choice, groups: groups, error: nil})}
+
+      {:error, {:subset_required, %{repository: repo, surface_ids: ids}}} ->
+        {:noreply,
+         assign(socket, :refine_modal, %{
+           mode: :subset,
+           repository: repo,
+           surface_ids: ids,
+           selected_ids: [],
+           error: nil
+         })}
+
+      {:error, {:no_targets, _excluded}} ->
+        {:noreply,
+         socket
+         |> assign(:refine_modal, nil)
+         |> put_flash(
+           :error,
+           "No flagged surfaces belong to a bound repository in this workspace."
+         )}
+
+      {:error, :read_only} ->
+        {:noreply,
+         socket
+         |> assign(:refine_modal, nil)
+         |> put_flash(:error, "Workspace is currently read-only.")}
+
+      {:error, _} ->
+        {:noreply,
+         socket
+         |> assign(:refine_modal, nil)
+         |> put_flash(:error, "Could not start batch refinement.")}
+    end
+  end
 
   defp build_discovery_prompt(ws, pg_root) do
     repos = Enum.map_join(ws.repo_paths, "\n", &"- `#{&1}`")
@@ -956,11 +1346,28 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
       <div class="mx-auto flex w-full max-w-[1440px] flex-1 flex-col px-6 py-5">
         <%= cond do %>
           <% @live_action == :show and @detail_journey != nil -> %>
-            <JourneyComponents.journey_detail_preview
+            <DetailComponents.journey_detail_view
               workspace={@workspace}
+              writable?={@writable?}
               detail={@detail_journey}
               selection={@detail_step_selection}
-              connection={@detail_connection}
+              detail_connection={@detail_connection}
+              detail_lens={@detail_lens}
+              detail_capture_mode={@detail_capture_mode}
+              detail_viewport={@detail_viewport}
+              surfaces_by_id={@surfaces_by_id}
+              capture_provenance={@capture_provenance}
+              connections={Map.get(@connections_by_journey, @detail_journey.record.journey_id, [])}
+              graph={@graph}
+              step_surface={@step_surface}
+              step_owner_doc={@step_owner_doc}
+              step_neighborhood={@step_neighborhood}
+              step_blast_radius={@step_blast_radius}
+              step_verifications={@step_verifications}
+              step_live_capture?={@step_live_capture?}
+              step_design_capture?={@step_design_capture?}
+              flagged_targets={@flagged_targets}
+              refine_modal={@refine_modal}
             />
           <% @all_journeys == [] and @all_surfaces == [] -> %>
             <JourneyComponents.empty_onboarding
