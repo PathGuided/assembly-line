@@ -320,8 +320,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
                 class={[
                   "flex flex-wrap items-center justify-between gap-4 border-l-[3px] px-6 py-4 transition-colors hover:bg-canvas/75",
                   r.needs_you_count > 0 && "border-l-waypoint",
-                  r.needs_you_count == 0 and epic_shipped?(r) && "border-l-border-strong bg-canvas/35",
-                  r.needs_you_count == 0 and not epic_shipped?(r) && "border-l-pine bg-white"
+                  (r.needs_you_count == 0 and epic_shipped?(r)) &&
+                    "border-l-border-strong bg-canvas/35",
+                  (r.needs_you_count == 0 and not epic_shipped?(r)) && "border-l-pine bg-white"
                 ]}
               >
                 <div class="min-w-[280px] flex-1">
@@ -448,21 +449,27 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
     ~H"""
     <div id="epic-detail-view" class="flex min-h-0 flex-1 overflow-hidden bg-white">
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header class="shrink-0 border-b border-border bg-white">
+        <header class="@container shrink-0 border-b border-border bg-white">
           <!-- Row 1: Exact 52px header matching sidebar & right inspector -->
           <div class="flex h-[52px] items-center justify-between gap-3 px-6">
             <div class="flex min-w-0 items-center gap-2">
               <.link
                 patch={~p"/workspaces/#{@workspace.id}/epics"}
-                class="shrink-0 text-[13px] font-medium text-muted hover:text-ink"
+                class="hidden shrink-0 text-[13px] font-medium text-muted hover:text-ink @lg:inline"
               >
                 Epics
               </.link>
-              <span class="text-muted" aria-hidden="true">/</span>
-              <h1 class="truncate font-display text-[17px] font-semibold tracking-[-0.015em] text-ink">
+              <span class="hidden text-muted @lg:inline" aria-hidden="true">/</span>
+              <h1
+                title={@epic.title}
+                class="truncate font-display text-[17px] font-semibold tracking-[-0.015em] text-ink"
+              >
                 {@epic.title}
               </h1>
-              <span class="hidden shrink-0 rounded-badge bg-pine-bg px-1.5 py-0.5 font-mono text-[11px] font-medium text-pine-fg sm:inline">
+              <span
+                title={@epic.slug}
+                class="hidden max-w-40 shrink-0 truncate rounded-badge bg-pine-bg px-1.5 py-0.5 font-mono text-[11px] font-medium text-pine-fg @2xl:inline"
+              >
                 {@epic.slug}
               </span>
             </div>
@@ -535,7 +542,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
 
           <!-- Row 2: Exact 40px underline tabs + inline progress rollup -->
           <div class="flex h-[40px] items-center justify-between gap-4 border-t border-border/80 bg-canvas/55 px-6 text-[12.5px]">
-            <div role="tablist" aria-label="Epic view mode" class="flex h-full items-center gap-4">
+            <div
+              role="tablist"
+              aria-label="Epic view mode"
+              class="flex h-full shrink-0 items-center gap-4 whitespace-nowrap"
+            >
               <button
                 id="epic-tab-status"
                 type="button"
@@ -584,13 +595,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
             </div>
 
             <div class="flex min-w-0 items-center gap-3">
-              <div class="hidden w-28 shrink-0 sm:block">
+              <div class={[
+                "hidden w-28 shrink-0",
+                if(@tab == :lineage, do: "@2xl:block", else: "@lg:block")
+              ]}>
                 <.status_progress_bar rollup={@rollup} />
               </div>
-              <span class="whitespace-nowrap font-semibold text-ink">
+              <span class="hidden shrink-0 whitespace-nowrap font-semibold text-ink @sm:inline">
                 {@rollup.specs_merged_count} of {@rollup.specs_total_count} specs merged
               </span>
-              <span class="hidden whitespace-nowrap font-mono text-[11.5px] text-muted lg:inline">
+              <span class={[
+                "hidden truncate font-mono text-[11.5px] text-muted",
+                if(@tab == :lineage, do: "@5xl:inline", else: "@3xl:inline")
+              ]}>
                 · {thread_mix_summary(@rollup)} ·
                 <b class="font-semibold text-ink-2">
                   {Helpers.format_cost(@rollup.total_cost_usd)}
@@ -598,7 +615,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
               </span>
               <div
                 :if={@tab == :lineage}
-                class="hidden items-center gap-3 border-l border-border pl-3 text-[11.5px] text-muted min-[1280px]:flex"
+                class="hidden shrink-0 items-center gap-3 border-l border-border pl-3 text-[11.5px] text-muted @xl:flex"
               >
                 <span class="inline-flex items-center gap-1 whitespace-nowrap">
                   <svg
@@ -1561,7 +1578,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
       aria-labelledby="new-epic-modal-title"
       class="fixed inset-0 z-50 flex items-center justify-center bg-ink/35 p-4 backdrop-blur-[2px]"
     >
-      <div class="w-full max-w-[460px] overflow-hidden rounded-[14px] border border-border-strong bg-white shadow-[0_20px_50px_rgba(19,32,48,0.18)]">
+      <div class="max-h-full w-full max-w-[460px] overflow-y-auto rounded-[14px] border border-border-strong bg-white shadow-[0_20px_50px_rgba(19,32,48,0.18)]">
         <div class="flex h-[52px] items-center justify-between gap-4 border-b border-border px-5">
           <h2 id="new-epic-modal-title" class="font-display text-[16px] font-semibold text-ink">
             New epic
@@ -1705,7 +1722,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
       aria-labelledby="spawn-epic-modal-title"
       class="fixed inset-0 z-50 flex items-center justify-center bg-ink/35 p-4 backdrop-blur-[2px]"
     >
-      <div class="flex max-h-[850px] w-full max-w-[640px] flex-col overflow-hidden rounded-[14px] border border-border-strong bg-white shadow-[0_20px_50px_rgba(19,32,48,0.18)]">
+      <div class="flex max-h-[min(850px,100%)] w-full max-w-[640px] flex-col overflow-hidden rounded-[14px] border border-border-strong bg-white shadow-[0_20px_50px_rgba(19,32,48,0.18)]">
         <div class="flex shrink-0 items-start justify-between gap-4 border-b border-border px-5 py-3.5">
           <div>
             <p class="font-mono text-[11px] font-semibold uppercase tracking-wide text-pine-fg">
@@ -1926,12 +1943,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
           </div>
 
           <div class="flex shrink-0 items-center justify-between gap-3 border-t border-border bg-canvas/60 px-5 py-3">
-            <span class="text-[12px] text-muted">
+            <span class="min-w-0 [overflow-wrap:anywhere] text-[12px] text-muted">
               Spawns {@selected_count} Draft Spec {if @selected_count == 1,
                 do: "thread",
                 else: "threads"} linked to <b class="font-semibold text-ink">{@source_thread.slug}</b>
             </span>
-            <div class="flex items-center gap-2">
+            <div class="flex shrink-0 items-center gap-2">
               <button
                 type="button"
                 phx-click="close_spawn_epic_modal"
