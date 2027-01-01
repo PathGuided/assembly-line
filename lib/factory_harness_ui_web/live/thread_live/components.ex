@@ -631,7 +631,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 class="mt-1 h-10 w-full rounded-control border border-border-strong bg-white px-3 font-mono text-[13px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
               />
               <p class="mt-1 text-[12px] text-muted">
-                Separate multiple paths with commas. Local working trees are never modified during runs, and all data stays locally in SQLite.
+                Separate repository paths with commas. Workspace settings are saved on this device.
               </p>
             </div>
 
@@ -2013,6 +2013,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :model_catalog, :map, default: %{}
   attr :quick_start_type, :string, default: "spec"
   attr :quick_start_prompt, :string, default: ""
+  attr :quick_start_repo, :string, default: nil
   attr :quick_start_error, :string, default: nil
 
   def empty_threads_state(assigns) do
@@ -2035,29 +2036,35 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
 
     <div
       id="empty-workspace-studio"
-      class="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 py-10"
+      class="flex min-h-0 flex-1 justify-center overflow-y-auto px-6 py-10"
     >
-      <div class="w-full max-w-[620px] space-y-5">
+      <div
+        id={"quick-start-workspace-#{@workspace.id}"}
+        class="my-auto w-full max-w-[620px] space-y-5"
+      >
         <div class="text-center">
           <h2 class="font-display text-[26px] font-semibold leading-tight tracking-[-0.02em] text-ink">
-            Start your first spec thread
+            Start your first {@quick_start_type} thread
           </h2>
           <p class="mt-1.5 text-[13.5px] leading-[1.55] text-muted">
-            Describe what you want to work on—choose Spec, Research, or Design right in the composer.
+            Choose Spec, Research, or Design and describe what you want to work on.
           </p>
         </div>
 
         <form
           id="quick-start-thread-form"
+          phx-change="quick_start_change"
           phx-submit="quick_start_thread"
           class="overflow-hidden rounded-panel border border-border-strong bg-white shadow-[0_4px_20px_rgba(19,32,48,0.06)]"
         >
-          <input type="hidden" name="quick[thread_type]" value={@quick_start_type} />
+          <input type="hidden" name="quick[workspace_id]" value={@workspace.id} />
 
           <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-canvas/55 px-3 py-2">
             <div role="group" aria-label="Thread type" class="flex items-center gap-1">
               <button
-                :for={{val, label} <- [{"spec", "Spec"}, {"research", "Research"}, {"design", "Design"}]}
+                :for={
+                  {val, label} <- [{"spec", "Spec"}, {"research", "Research"}, {"design", "Design"}]
+                }
                 id={"quick-start-type-#{val}"}
                 type="button"
                 phx-click="set_quick_start_type"
@@ -2073,18 +2080,31 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               </button>
             </div>
 
-            <%= if length(@workspace.repo_paths) > 1 do %>
+            <% removed? =
+              not is_nil(@quick_start_repo) and @quick_start_repo not in @workspace.repo_paths %>
+            <%= if length(@workspace.repo_paths) > 1 or removed? do %>
               <select
+                required
                 name="quick[repo_path]"
                 aria-label="Target repository"
-                class="h-7 rounded-control border border-border bg-white px-2 font-mono text-[11px] text-ink-2 focus:border-pine focus:outline-none"
+                class="h-7 max-w-full truncate rounded-control border border-border bg-white px-2 font-mono text-[11px] text-ink-2 focus:border-pine focus:outline-none"
               >
-                <option :for={repo <- @workspace.repo_paths} value={repo}>
-                  {Helpers.repo_basename(repo)}
+                <option :if={removed?} value="" selected disabled>Choose a repository</option>
+                <option
+                  :for={repo <- @workspace.repo_paths}
+                  value={repo}
+                  selected={repo == @quick_start_repo}
+                >
+                  {if Enum.count(@workspace.repo_paths, &(Path.basename(&1) == Path.basename(repo))) >
+                        1, do: repo, else: Helpers.repo_basename(repo)}
                 </option>
               </select>
             <% else %>
-              <input type="hidden" name="quick[repo_path]" value={List.first(@workspace.repo_paths) || ""} />
+              <input
+                type="hidden"
+                name="quick[repo_path]"
+                value={List.first(@workspace.repo_paths) || ""}
+              />
             <% end %>
           </div>
 
@@ -2138,12 +2158,21 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         <div class="flex flex-wrap items-center justify-between gap-3 px-1 text-[12px] text-muted">
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span>
-              Builder: <strong class="font-medium text-ink-2">{Helpers.model_display_name(@workspace.default_builder)}</strong>
+              Builder:
+              <strong class="font-medium text-ink-2">{Helpers.model_display_name(
+                @workspace.default_builder
+              )}</strong>
             </span>
             <span>
-              Reviewer: <strong class="font-medium text-ink-2">{Helpers.model_display_name(@workspace.default_reviewer)}</strong>
+              Reviewer:
+              <strong class="font-medium text-ink-2">{Helpers.model_display_name(
+                @workspace.default_reviewer
+              )}</strong>
             </span>
-            <.link patch={~p"/models"} class="font-semibold text-pine-fg hover:underline">
+            <.link
+              patch={~p"/models?workspace_id=#{@workspace.id}"}
+              class="font-semibold text-pine-fg hover:underline"
+            >
               Models →
             </.link>
           </div>

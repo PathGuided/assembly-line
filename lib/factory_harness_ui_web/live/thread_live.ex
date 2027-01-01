@@ -261,9 +261,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:accounts_selected_id, "key:openrouter")
       |> assign(:accounts_filter, "all")
       |> assign(:accounts_scan, :idle)
-      |> assign(:quick_start_type, "spec")
-      |> assign(:quick_start_prompt, "")
-      |> assign(:quick_start_error, nil)
+      |> reset_quick_start()
       |> assign(:models_tab, "roles")
       |> assign(:models_picker_role, nil)
       |> assign(:models_picker_search, "")
@@ -373,7 +371,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
         socket =
           if previous_workspace_id != nil do
-            reset_search_for_workspace_change(socket)
+            socket |> reset_search_for_workspace_change() |> reset_quick_start()
           else
             socket
           end
@@ -385,7 +383,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
         socket =
           if previous_workspace_id != nil and previous_workspace_id != workspace.id do
-            socket |> reset_search_for_workspace_change() |> reset_workspace_documents()
+            socket |> reset_search_for_workspace_change() |> reset_workspace_documents() |> reset_quick_start()
           else
             socket
           end
@@ -393,7 +391,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         if connected?(socket) and workspace.id != previous_workspace_id,
           do: IndexManager.prioritize(workspace.id)
 
-        socket = sync_workspace_subscription(socket, workspace.id)
+        socket =
+          socket
+          |> assign(:quick_start_repo, socket.assigns.quick_start_repo || List.first(workspace.repo_paths))
+          |> sync_workspace_subscription(workspace.id)
 
         general_thread =
           if general_route? do
@@ -985,6 +986,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 model_catalog={@model_catalog}
                 quick_start_type={@quick_start_type}
                 quick_start_prompt={@quick_start_prompt}
+                quick_start_repo={@quick_start_repo}
                 quick_start_error={@quick_start_error}
               />
             <% true -> %>
@@ -2914,54 +2916,82 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     end
   end
 
+  def handle_event("quick_start_change", %{"quick" => params}, socket) do
+    ws = socket.assigns.active_workspace
+
+    if ws && params["workspace_id"] == to_string(ws.id) do
+      {:noreply,
+       assign(socket,
+         quick_start_prompt: params["prompt"] || "",
+         quick_start_repo: params["repo_path"] || "",
+         quick_start_error: nil
+       )}
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_event("set_quick_start_type", %{"type" => type}, socket)
       when type in ~w(spec research design) do
     {:noreply, assign(socket, quick_start_type: type, quick_start_error: nil)}
   end
 
   def handle_event("quick_start_thread", %{"quick" => params}, socket) do
-    ws = socket.assigns.active_workspace
+    active = socket.assigns.active_workspace
     prompt = String.trim(params["prompt"] || "")
-
-    type =
-      if params["thread_type"] in ~w(spec research design),
-        do: params["thread_type"],
-        else: socket.assigns.quick_start_type
+    type = socket.assigns.quick_start_type
+    repo = params["repo_path"] || ""
+    ws = active && Workspaces.get_workspace(active.id)
 
     cond do
-      is_nil(ws) ->
-        {:noreply, socket}
+      is_nil(ws) or params["workspace_id"] != to_string(ws.id) ->
+        {:noreply,
+         put_flash(socket, :error, "The workspace changed. Reopen it before starting a thread.")}
+
+      repo not in ws.repo_paths or not File.dir?(repo) ->
+        {:noreply,
+         assign(socket,
+           active_workspace: ws,
+           quick_start_prompt: prompt,
+           quick_start_repo: repo,
+           quick_start_error: "Choose an available repository in this workspace and try again."
+         )}
 
       prompt == "" ->
         {:noreply,
          assign(socket,
            quick_start_prompt: "",
+           quick_start_repo: repo,
            quick_start_error: "Describe what you want to work on to start a thread."
          )}
 
       true ->
-        ws = Workspaces.get_workspace!(ws.id)
         title = derive_quick_start_title(prompt, type)
-        repo_path = params["repo_path"] || List.first(ws.repo_paths) || ""
-
-        thread_params = %{
-          "title" => title,
-          "thread_type" => type,
-          "repo_path" => repo_path,
-          "planner" => ws.default_planner,
-          "builder" => ws.default_builder,
-          "reviewer" => ws.default_reviewer,
-          "prompt" => prompt
-        }
-
+        thread_params = %{"thread_type" => type, "repo_path" => repo}
         attrs = new_thread_attrs(ws, title, thread_params, ws.default_planner)
 
-        socket =
-          socket
-          |> assign(:quick_start_prompt, "")
-          |> assign(:quick_start_error, nil)
+        creating =
+          assign(socket,
+            customizing_proposal: nil,
+            pending_new_thread_epic_id: nil,
+            new_thread_error: nil
+          )
 
-        create_thread_from_attrs(socket, ws, attrs, prompt, :full, thread_params)
+        {:noreply, result} =
+          create_thread_from_attrs(creating, ws, attrs, prompt, :full, thread_params)
+
+        case result.assigns.new_thread_error do
+          nil ->
+            {:noreply, reset_quick_start(result)}
+
+          error ->
+            {:noreply,
+             assign(socket,
+               quick_start_prompt: prompt,
+               quick_start_repo: repo,
+               quick_start_error: error
+             )}
+        end
     end
   end
 
@@ -9354,6 +9384,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     }
   end
 
+  defp reset_quick_start(socket) do
+    assign(socket,
+      quick_start_type: "spec",
+      quick_start_prompt: "",
+      quick_start_repo: nil,
+      quick_start_error: nil
+    )
+  end
+
   defp derive_quick_start_title(prompt, type) do
     first_line =
       prompt
@@ -9367,7 +9406,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       first_line
       |> String.split(~r/[.!?]\s+/, parts: 2)
       |> List.first("")
-      |> String.trim_trailing(".!?")
+      |> String.replace(~r/[.!?]+$/, "")
       |> String.slice(0, 60)
       |> String.trim()
 
