@@ -4,6 +4,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
   import Phoenix.LiveViewTest
 
   alias FactoryHarnessUi.{FrozenData, Journeys, Repo, Runtime, Threads, Workspaces}
+  alias FactoryHarnessUiWeb.FrozenDataLive
 
   @stub_cli %{exec: "/usr/bin/env", prefix_args: ["verification-plan"]}
 
@@ -95,6 +96,8 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
 
       {:ok, view, html} = live(conn, ~p"/workspaces/#{ws.id}/frozen-data")
       refute html =~ ~r/\sstyle=/i
+      refute html =~ "flash-group"
+      assert has_element?(view, "#frozen-prompt-hero")
       assert html =~ "orders-seed"
       assert html =~ rev.revision
 
@@ -111,16 +114,29 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
 
       assert has_element?(view, "#frozen-card-orders-seed")
 
-      # Navigate into detail view
+      # Navigate into detail view (opens Usage & Accounts first when usage_docs exist)
       {:ok, detail_view, detail_html} =
         live(conn, ~p"/workspaces/#{ws.id}/frozen-data/orders-seed?revision=#{rev.revision}")
 
       refute detail_html =~ ~r/\sstyle=/i
+      refute detail_html =~ "flash-group"
       assert detail_html =~ rev.ref
-      assert has_element?(detail_view, "#frozen-tab-lineage")
+      assert has_element?(detail_view, "#frozen-usage-doc-body")
+      assert has_element?(detail_view, "#frozen-integrity-drawer")
+      assert detail_html =~ "inspect seeded items"
       assert detail_html =~ "2026-05-01"
 
+      # Toggle Integrity & Boot drawer closed and open
+      detail_view |> element("#close-drawer-btn") |> render_click()
+      refute has_element?(detail_view, "#frozen-integrity-drawer")
+      detail_view |> element("#toggle-drawer-btn") |> render_click()
+      assert has_element?(detail_view, "#frozen-integrity-drawer")
+
       # Switch across tabs
+      detail_view |> element("#frozen-tab-btn-lineage") |> render_click()
+      assert has_element?(detail_view, "#frozen-tab-lineage")
+      assert render(detail_view) =~ "2026-05-01"
+
       detail_view |> element("#frozen-tab-btn-revisions") |> render_click()
       assert has_element?(detail_view, "#frozen-tab-revisions")
       assert has_element?(detail_view, "#revision-row-#{rev.revision}")
@@ -183,7 +199,10 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
         ])
 
       socket =
-        Phoenix.Component.assign(%Phoenix.LiveView.Socket{},
+        Phoenix.Component.assign(
+          %Phoenix.LiveView.Socket{
+            assigns: %{__changed__: %{}, flash: %{"info" => "Checksums passed"}}
+          },
           live_action: :show,
           workspace: ws,
           selected_revision: first,
@@ -199,6 +218,79 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
       assert is_nil(changed.assigns.checksum_report)
       assert is_nil(changed.assigns.dry_boot_report)
       assert is_nil(changed.assigns.last_booted_run)
+      assert changed.assigns.flash == %{}
+    end
+
+    # mix test --only frozen_usage test/factory_harness_ui_web/live/frozen_data_live_test.exs
+    @tag :frozen_usage
+    test "the inspector selects the usage recipe ahead of validation evidence", %{ws: ws} do
+      {:ok, rev} =
+        FrozenData.publish_revision(ws, %{"id" => "orders", "description" => "Orders"}, [
+          %{
+            path: "evidence/validation.md",
+            role: "evidence",
+            format: "markdown",
+            bytes: "Passed"
+          },
+          %{path: "recipe/USAGE.md", role: "recipe", format: "markdown", bytes: "Instructions"}
+        ])
+
+      socket =
+        Phoenix.Component.assign(%Phoenix.LiveView.Socket{}, live_action: :show, workspace: ws)
+
+      {:noreply, detail} = FrozenDataLive.handle_params(%{"dataset_id" => rev.id}, "", socket)
+      assert detail.assigns.selected_doc.path == "recipe/USAGE.md"
+    end
+
+    # mix test --only frozen_boot_integrity test/factory_harness_ui_web/live/frozen_data_live_test.exs
+    @tag :frozen_boot_integrity
+    test "refused boots refresh integrity state in the catalog and inspector",
+         %{ws: ws, tmp_root: tmp_root} do
+      rev = publish_sample_sqlite!(ws, tmp_root, "orders")
+      {:ok, %{status: :verified}} = FrozenData.verify_payload_checksums(ws, rev.id, rev.revision)
+
+      socket = %Phoenix.LiveView.Socket{
+        assigns: %{
+          __changed__: %{},
+          flash: %{},
+          live_action: :index,
+          workspace: ws,
+          query: "",
+          selected_revision: nil
+        }
+      }
+
+      {:noreply, catalog} = FrozenDataLive.handle_params(%{}, "", socket)
+      assert [%{verification_status: "verified"}] = catalog.assigns.datasets
+
+      detail = Phoenix.Component.assign(catalog, :live_action, :show)
+      {:noreply, detail} = FrozenDataLive.handle_params(%{"dataset_id" => rev.id}, "", detail)
+
+      detail =
+        Phoenix.Component.assign(detail,
+          checksum_report: %{status: :verified},
+          dry_boot_report: %{boot: :ok}
+        )
+
+      payload = Path.join(rev.dir, "payload/app.sqlite")
+      File.write!(payload, "changed")
+
+      {:noreply, catalog} =
+        FrozenDataLive.handle_event("boot_catalog_db", %{"ref" => rev.ref}, catalog)
+
+      assert [%{verification_status: "tampered"}] = catalog.assigns.datasets
+
+      File.rm!(payload)
+      {:noreply, detail} = FrozenDataLive.handle_event("boot_temp_db", %{}, detail)
+      assert detail.assigns.selected_revision.verification_status == "incomplete"
+      assert is_nil(detail.assigns.checksum_report)
+      assert is_nil(detail.assigns.dry_boot_report)
+      assert Map.has_key?(detail.assigns.flash, "error")
+      assert FrozenData.list_active_runs(ws.id) == []
+
+      returning = Phoenix.Component.assign(detail, :live_action, :index)
+      {:noreply, catalog} = FrozenDataLive.handle_params(%{}, "", returning)
+      assert catalog.assigns.flash == %{}
     end
 
     test "links external custom folder and refuses folder inside repository", %{
@@ -328,6 +420,53 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
       html = view |> element("#boot-temp-db-btn") |> render_click()
       assert html =~ "read-only"
       assert FrozenData.list_active_runs(ws.id) == []
+    end
+
+    test "Prompt-to-Freeze hero forwards custom brief into Research thread and Catalog supports 1-click Boot DB",
+         %{conn: conn, ws: ws, tmp_root: tmp_root} do
+      prev_runtime = Application.get_env(:factory_harness_ui, :runtime_module)
+      prev_pid = Application.get_env(:factory_harness_ui, :frozen_live_test_pid)
+      Application.put_env(:factory_harness_ui, :runtime_module, StubPlannerRuntime)
+      Application.put_env(:factory_harness_ui, :frozen_live_test_pid, self())
+
+      on_exit(fn ->
+        if prev_runtime == nil,
+          do: Application.delete_env(:factory_harness_ui, :runtime_module),
+          else: Application.put_env(:factory_harness_ui, :runtime_module, prev_runtime)
+
+        if prev_pid == nil,
+          do: Application.delete_env(:factory_harness_ui, :frozen_live_test_pid),
+          else: Application.put_env(:factory_harness_ui, :frozen_live_test_pid, prev_pid)
+      end)
+
+      _rev = publish_sample_sqlite!(ws, tmp_root, "checkout-qa")
+      {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}/frozen-data")
+
+      # 1-click Boot DB directly from catalog row
+      view |> element("#boot-catalog-db-checkout-qa") |> render_click()
+      assert has_element?(view, "#frozen-active-runs")
+      [active_run] = FrozenData.list_active_runs(ws.id)
+      view |> element("#stop-frozen-run-#{active_run.id}") |> render_click()
+      assert FrozenData.list_active_runs(ws.id) == []
+
+      # Enter tailored brief in Prompt-to-Freeze hero and submit
+      brief = "Seed 12 accounts with 3 past-due Stripe invoices"
+
+      view
+      |> form("#frozen-hero-form", %{"brief" => brief})
+      |> render_change()
+
+      assert {:error, {:live_redirect, %{to: redirect_to}}} =
+               view |> element("#freeze-new-dataset-btn") |> render_click()
+
+      assert redirect_to =~ ~r|^/workspaces/#{ws.id}/threads/\d+$|
+      [thread] = Threads.list_threads(ws.id)
+      assert thread.title =~ "Seed 12 accounts"
+      [msg | _] = Threads.list_messages(thread.id)
+      assert msg.body =~ brief
+      assert msg.body =~ "/frozen-data-create"
+      assert_received {:run_planner, _tid, prompt, [mode: :research]}
+      assert prompt =~ brief
     end
   end
 
