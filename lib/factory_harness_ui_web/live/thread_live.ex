@@ -208,6 +208,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:search_settings, false)
       |> assign(:search_query, "")
       |> assign(:search_results, [])
+      |> assign(:search_selected_index, 0)
+      |> assign(:search_action_menu_open, false)
+      |> assign(:start_work_modal, nil)
       |> assign(:search_mode, :keyword)
       |> assign(:search_loading, false)
       |> assign(:search_loading_visible, false)
@@ -936,6 +939,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 workspace={@active_workspace}
                 query={@search_query}
                 results={@search_results}
+                selected_index={@search_selected_index}
+                action_menu_open={@search_action_menu_open}
                 mode={@search_mode}
                 loading={@search_loading}
                 loading_visible={@search_loading_visible}
@@ -1524,6 +1529,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           :if={@pending_discard}
           filename={@sidebar_file}
         />
+
+        <SearchComponents.start_work_from_file_modal
+          :if={@start_work_modal != nil and @active_workspace != nil}
+          modal={@start_work_modal}
+          workspace={@active_workspace}
+        />
       </div>
     <% end %>
     """
@@ -1698,6 +1709,152 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   def handle_event("download_model", _params, socket) do
     Search.download_model()
     {:noreply, assign(socket, :search_status, Search.status())}
+  end
+
+  def handle_event("select_search_result", %{"index" => index_param}, socket) do
+    case parse_int(index_param) do
+      index when is_integer(index) and index >= 0 ->
+        {:noreply, assign(socket, search_selected_index: index, search_action_menu_open: false)}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("toggle_search_action_menu", _params, socket) do
+    {:noreply, assign(socket, :search_action_menu_open, not socket.assigns.search_action_menu_open)}
+  end
+
+  def handle_event("edit_search_result", %{"index" => index_param}, socket) do
+    index = parse_int(index_param)
+    result = if is_integer(index), do: Enum.at(socket.assigns.search_results, index)
+
+    cond do
+      is_nil(result) ->
+        {:noreply, socket}
+
+      result.source in [:repository, :filename] ->
+        case FactoryHarnessUi.FileSearch.destination(socket.assigns.active_workspace, result) do
+          {:files, target} ->
+            {:noreply,
+             socket
+             |> assign(:search_action_menu_open, false)
+             |> show_workspace_view(:files, Map.put(target, :edit, true))}
+
+          {:spec, target} ->
+            open_thread_result(socket, target)
+
+          :excerpt ->
+            {:noreply, assign(socket, :search_preview, result)}
+
+          :expired ->
+            handle_event("open_search", %{}, socket)
+
+          _ ->
+            {:noreply, socket}
+        end
+
+      true ->
+        handle_event("open_search_result", %{"index" => index_param}, socket)
+    end
+  end
+
+  def handle_event("open_start_work_from_file", params, socket) do
+    ws = socket.assigns.active_workspace
+
+    if is_nil(ws) do
+      {:noreply, socket}
+    else
+      type = if params["type"] in ~w(spec research design), do: params["type"], else: "spec"
+      repo = String.trim(to_string(params["repo"] || ""))
+      path = String.trim(to_string(params["path"] || ""))
+      lines = String.trim(to_string(params["lines"] || ""))
+      repo_path = resolve_repo_path_for_modal(ws, params["repo_path"], repo)
+      filename = if path == "", do: "workspace file", else: Path.basename(path)
+
+      prefix =
+        case type do
+          "research" -> "Investigate"
+          "design" -> "Design"
+          _ -> "Update"
+        end
+
+      ref =
+        cond do
+          repo != "" and path != "" and lines != "" -> "@#{repo}/#{path}:#{lines}"
+          repo != "" and path != "" -> "@#{repo}/#{path}"
+          path != "" and lines != "" -> "#{path}:#{lines}"
+          path != "" -> path
+          true -> ws.name
+        end
+
+      prompt =
+        case type do
+          "research" -> "Investigate #{ref} — document behavior, risks, and options."
+          "design" -> "Prototype UI improvements grounded in #{ref}."
+          _ -> "Anchored to #{ref} — "
+        end
+
+      modal = %{
+        type: type,
+        repo: repo,
+        repo_path: repo_path,
+        path: path,
+        lines: lines,
+        title: "#{prefix} #{filename}",
+        prompt: prompt,
+        error: nil
+      }
+
+      {:noreply, assign(socket, start_work_modal: modal, search_action_menu_open: false)}
+    end
+  end
+
+  def handle_event("set_start_work_type", %{"type" => type}, socket)
+      when type in ~w(spec research design) do
+    case socket.assigns.start_work_modal do
+      nil ->
+        {:noreply, socket}
+
+      modal ->
+        {:noreply, assign(socket, :start_work_modal, %{modal | type: type, error: nil})}
+    end
+  end
+
+  def handle_event("close_start_work_modal", _params, socket) do
+    {:noreply, assign(socket, :start_work_modal, nil)}
+  end
+
+  def handle_event("create_work_from_file", %{"work" => params}, socket) do
+    ws = socket.assigns.active_workspace
+    modal = socket.assigns.start_work_modal
+
+    cond do
+      is_nil(ws) or is_nil(modal) ->
+        {:noreply, socket}
+
+      String.trim(params["title"] || "") == "" ->
+        {:noreply, assign(socket, :start_work_modal, %{modal | error: "Title is required."})}
+
+      true ->
+        ws = Workspaces.get_workspace!(ws.id)
+        title = String.trim(params["title"] || "")
+        prompt = String.trim(params["prompt"] || "")
+
+        thread_params = %{
+          "title" => title,
+          "thread_type" => params["thread_type"] || modal.type || "spec",
+          "repo_path" => params["repo_path"] || modal.repo_path || List.first(ws.repo_paths) || "",
+          "planner" => ws.default_planner,
+          "builder" => ws.default_builder,
+          "reviewer" => ws.default_reviewer,
+          "prompt" => prompt
+        }
+
+        attrs = new_thread_attrs(ws, title, thread_params, ws.default_planner)
+        socket = assign(socket, :start_work_modal, nil)
+        create_thread_from_attrs(socket, ws, attrs, prompt, :full, thread_params)
+    end
   end
 
   def handle_event("open_search_result", %{"index" => index_param}, socket) do
@@ -6612,9 +6769,34 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     socket = invalidate_search_submission(socket)
 
     if Keyword.get(opts, :clear_results, true) do
-      assign(socket, search_results: [], search_preview: nil, repository_notice: nil)
+      assign(socket,
+        search_results: [],
+        search_selected_index: 0,
+        search_action_menu_open: false,
+        search_preview: nil,
+        repository_notice: nil
+      )
     else
       socket
+    end
+  end
+
+  defp resolve_repo_path_for_modal(ws, explicit_path, repo_name) do
+    paths = ws.repo_paths || []
+    explicit = String.trim(to_string(explicit_path || ""))
+
+    cond do
+      explicit != "" and explicit in paths ->
+        explicit
+
+      explicit != "" and Enum.any?(paths, &(Path.expand(&1) == Path.expand(explicit))) ->
+        Enum.find(paths, &(Path.expand(&1) == Path.expand(explicit)))
+
+      repo_name != "" ->
+        Enum.find(paths, fn p -> Path.basename(p) == repo_name end) || List.first(paths) || ""
+
+      true ->
+        List.first(paths) || ""
     end
   end
 
@@ -8631,6 +8813,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             |> assign(:repository_notice, response[:notice])
             |> assign(:search_mode, mode)
             |> assign(:search_results, results)
+            |> assign(:search_selected_index, 0)
+            |> assign(:search_action_menu_open, false)
             |> assign(:search_loading, false)
             |> assign(:search_loading_visible, false)
             |> assign(:search_error, nil)

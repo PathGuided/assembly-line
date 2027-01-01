@@ -2,59 +2,236 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
   @moduledoc false
   use FactoryHarnessUiWeb, :html
 
+  alias Phoenix.LiveView.JS
   alias FactoryHarnessUiWeb.Markdown
   alias FactoryHarnessUiWeb.ThreadLive.FileReader
 
   def browser(assigns) do
-    assigns = assign(assigns, :busy, assigns.editing || !is_nil(assigns.generating))
+    assigns =
+      assigns
+      |> assign(:busy, assigns.editing || !is_nil(assigns.generating))
+      |> assign(:start_work_menu, Map.get(assigns, :start_work_menu, false))
 
     ~H"""
     <div
       id={@id}
       phx-hook="WorkspaceGuard"
       data-editing={to_string(@editing)}
-      class="workspace-browser flex min-h-0 flex-1 flex-col text-sm text-ink"
+      class="workspace-browser flex min-h-0 flex-1 flex-col bg-white text-sm text-ink"
     >
-      <header class="flex min-h-14 shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2">
-        <button
-          class="wb-btn"
-          title="Toggle explorer"
-          aria-label="Toggle explorer"
-          aria-expanded={to_string(!@collapsed)}
-          phx-click="collapse"
-          phx-target={@myself}
-        ><.icon name="hero-bars-3" class="size-4" /></button>
-        <h1 class="text-base font-semibold">{label(@mode)}</h1>
-        <span class="hidden max-w-44 truncate text-muted lg:inline">/ &nbsp;{@workspace.name}</span>
-        <nav aria-label="Workspace views" class="flex items-center gap-1">
-          <button
-            :for={mode <- [:files, :architecture, :changes] -- [@mode]}
-            type="button"
-            class="wb-btn"
-            phx-click="open_workspace_view"
-            phx-value-view={mode}
-            disabled={@busy}
-          >{label(mode)}</button>
-        </nav>
-        <div class="ml-auto flex items-center gap-1">
-          <button :if={@request.target} phx-click="open_search" class="wb-btn" disabled={@busy}>← Search</button>
-          <button
-            phx-click="reload"
-            phx-target={@myself}
-            disabled={@busy || @loading != nil}
-            class="wb-btn"
-            aria-label="Refresh checkout"
-            title="Refresh checkout"
-          ><.icon name="hero-arrow-path" class="size-4" />
-          <span class="hidden sm:inline">Refresh</span></button>
-          <button
-            phx-click="close_search"
-            class="wb-btn"
-            disabled={@busy}
-            aria-label="Close workspace view"
-            title="Close"
-          ><.icon name="hero-x-mark" class="size-4" /></button>
+      <header class="shrink-0 border-b border-border bg-white">
+        <div class="flex h-[52px] items-center justify-between gap-3 px-4 sm:px-5">
+          <div class="flex min-w-0 flex-1 items-center gap-2">
+            <button
+              type="button"
+              class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-surface-2 hover:text-ink"
+              title="Toggle explorer"
+              aria-label="Toggle explorer"
+              aria-expanded={to_string(!@collapsed)}
+              phx-click="collapse"
+              phx-target={@myself}
+            >
+              <.icon name="hero-bars-3" class="size-4" />
+            </button>
+
+            <button
+              :if={@request.target}
+              id="wb-back-to-search"
+              type="button"
+              phx-click="open_search"
+              disabled={@busy}
+              class="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-control border border-border bg-white px-2.5 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-surface-2 disabled:opacity-50"
+            >
+              <span>← Search</span>
+            </button>
+
+            <%= if @path do %>
+              <h1
+                title={@path}
+                class="min-w-0 truncate font-mono text-[13.5px] font-semibold text-ink"
+              >
+                {@path}
+              </h1>
+            <% else %>
+              <h1 class="truncate font-display text-[17px] font-semibold leading-tight tracking-[-0.015em] text-ink">
+                {label(@mode)}
+              </h1>
+              <span class="hidden max-w-44 truncate text-[12.5px] text-muted lg:inline">
+                / {@workspace.name}
+              </span>
+            <% end %>
+
+            <span
+              :if={@checkout}
+              class="hidden shrink-0 items-center gap-1.5 rounded-pill bg-canvas px-2.5 py-0.5 font-mono text-[11px] font-medium text-muted xl:inline-flex"
+              title={"#{@checkout.name} · #{@checkout.branch}"}
+            >
+              <span class="truncate max-w-[140px]">{@checkout.name}</span>
+              <span aria-hidden="true">·</span>
+              <span class="truncate max-w-[140px]">{@checkout.branch}</span>
+            </span>
+          </div>
+
+          <div class="flex shrink-0 items-center gap-1.5">
+            <%= if @path do %>
+              <%= if @editing do %>
+                <button
+                  type="button"
+                  phx-click="discard"
+                  phx-target={@myself}
+                  data-confirm="Discard your draft and reload from disk?"
+                  class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border bg-white px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-surface-2"
+                >
+                  {if @conflict, do: "Reload disk", else: "Discard"}
+                </button>
+                <button
+                  id="file-save"
+                  type="button"
+                  data-reviewed={@conflict && @conflict.hash}
+                  class="inline-flex h-8 cursor-pointer items-center rounded-control bg-cta px-3 text-[12px] font-semibold text-white hover:bg-cta-hover"
+                >
+                  {if @conflict, do: "Replace disk file", else: "Save"}
+                </button>
+              <% else %>
+                <button
+                  :if={@mode == :files && @file && @file.kind == :text}
+                  id="wb-edit-file-btn"
+                  type="button"
+                  phx-click="edit"
+                  phx-target={@myself}
+                  class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border border-border bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-surface-2"
+                >
+                  <.icon name="hero-pencil-square" class="size-3.5" />
+                  <span>Edit</span>
+                </button>
+
+                <div :if={@checkout} class="relative">
+                  <button
+                    id="wb-start-work-toggle"
+                    type="button"
+                    phx-click="toggle_start_work_menu"
+                    phx-target={@myself}
+                    aria-expanded={to_string(@start_work_menu)}
+                    aria-haspopup="menu"
+                    class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control bg-cta px-3 text-[12px] font-semibold text-white transition-colors hover:bg-cta-hover"
+                  >
+                    <span>Start work</span>
+                    <svg
+                      class="h-3.5 w-3.5 shrink-0"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="m4.5 6.5 3.5 3.5 3.5-3.5" />
+                    </svg>
+                  </button>
+
+                  <div
+                    :if={@start_work_menu}
+                    id="wb-start-work-menu"
+                    role="menu"
+                    class="absolute right-0 top-9 z-30 w-[240px] rounded-panel border border-border-strong bg-white p-1.5 text-[12.5px] shadow-[0_12px_28px_rgba(19,32,48,0.16)]"
+                  >
+                    <button
+                      :for={
+                        {work_type, title, desc} <- [
+                          {"spec", "New Spec from file", "Plan & build changes anchored here"},
+                          {"research", "Start Research thread", "Investigate risks & tradeoffs"},
+                          {"design", "Start Design thread", "Prototype UI grounded in this file"}
+                        ]
+                      }
+                      type="button"
+                      role="menuitem"
+                      phx-click={
+                        JS.push("close_start_work_menu", target: @myself)
+                        |> JS.push("open_start_work_from_file",
+                          value: %{
+                            type: work_type,
+                            repo: @checkout.repo,
+                            repo_path: @checkout.root,
+                            path: @path,
+                            lines: wb_lines(@line, @last)
+                          }
+                        )
+                      }
+                      class="flex w-full cursor-pointer flex-col rounded-control px-2.5 py-1.5 text-left hover:bg-pine-bg"
+                    >
+                      <span class="font-semibold text-ink">{title}</span>
+                      <span class="text-[11px] text-muted">{desc}</span>
+                    </button>
+                  </div>
+                </div>
+              <% end %>
+            <% end %>
+
+            <button
+              type="button"
+              phx-click="close_search"
+              disabled={@busy}
+              aria-label="Close workspace view"
+              title="Close"
+              class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-surface-2 hover:text-ink disabled:opacity-50"
+            >
+              <.icon name="hero-x-mark" class="size-4" />
+            </button>
+          </div>
         </div>
+
+        <nav
+          aria-label="Workspace views"
+          class="flex h-[40px] items-center justify-between gap-3 border-t border-border/80 bg-canvas/55 px-4 text-[12.5px] sm:px-5"
+        >
+          <div class="flex h-full min-w-0 items-stretch gap-5 overflow-x-auto">
+            <button
+              :for={mode <- [:files, :architecture, :changes]}
+              type="button"
+              phx-click={if mode != @mode, do: "open_workspace_view"}
+              phx-value-view={mode}
+              aria-current={@mode == mode && "page"}
+              disabled={@busy && mode != @mode}
+              class={[
+                "relative flex h-full shrink-0 cursor-pointer items-center transition-colors disabled:opacity-50",
+                @mode == mode && "font-semibold text-pine-fg",
+                @mode != mode && "font-medium text-muted hover:text-ink"
+              ]}
+            >
+              <span>{mode_tab_label(mode)}</span>
+              <span
+                :if={@mode == mode}
+                class="absolute inset-x-0 bottom-0 h-[2px] bg-pine"
+              />
+            </button>
+          </div>
+
+          <div class="flex shrink-0 items-center gap-2">
+            <button
+              :if={@path && (@change || @entry)}
+              type="button"
+              phx-click="back"
+              phx-target={@myself}
+              disabled={@busy}
+              class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-control px-2 text-[12px] font-semibold text-pine-fg hover:bg-pine-bg disabled:opacity-50"
+            >
+              ← {if @change, do: "Diff", else: "Guide"}
+            </button>
+            <button
+              type="button"
+              phx-click="reload"
+              phx-target={@myself}
+              disabled={@busy || @loading != nil}
+              aria-label="Refresh checkout"
+              title="Refresh checkout"
+              class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-control px-2 text-[12px] font-medium text-ink-2 hover:bg-surface-2 hover:text-ink disabled:opacity-50"
+            >
+              <.icon name="hero-arrow-path" class="size-3.5" />
+              <span class="hidden sm:inline">Refresh</span>
+            </button>
+          </div>
+        </nav>
       </header>
       <div class="relative flex min-h-0 flex-1">
         <aside
@@ -66,7 +243,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
           aria-label={label(@mode)}
         >
           <div :if={@checkouts != []} class="border-b border-border p-3">
-            <form phx-change="checkout" phx-target={@myself}>
+            <form id="wb-checkout-form" phx-change="checkout" phx-target={@myself}>
               <label
                 for="checkout"
                 class="mb-1 flex items-center gap-2 text-xs font-medium text-muted"
@@ -92,7 +269,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
               </div>
             </form>
           </div>
-          <div :if={@status_error} class="p-3 text-caution-fg">Git status unavailable.</div>
+          <div
+            :if={@status_error}
+            class="border-b border-border border-l-[3px] border-l-waypoint bg-caution-bg/60 px-3 py-2 text-xs text-caution-fg"
+          >
+            Git status unavailable.
+          </div>
           <%= cond do %>
             <% @loading -> %>
               <p role="status" class="p-4 text-muted">Loading repositories…</p>
@@ -106,11 +288,24 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
               {guides(assigns)}
           <% end %>
         </aside>
-        <section class="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Details">
-          <p :if={@error} role="alert" class="bg-error-bg px-4 py-2 text-error-fg">{error(@error)}</p>
-          <p :if={@note} role="status" class="bg-pine-bg px-4 py-2 text-pine-fg">{@note}</p>
-          <details :if={@excerpt} class="max-h-48 overflow-auto bg-canvas px-4 py-2">
-            <summary class="cursor-pointer">Indexed excerpt</summary><pre class="text-xs">{@excerpt}</pre>
+        <section class="flex min-h-0 min-w-0 flex-1 flex-col bg-white" aria-label="Details">
+          <p
+            :if={@error}
+            role="alert"
+            class="border-b border-border border-l-[3px] border-l-error bg-error-bg/70 px-4 py-2 text-[13px] font-medium text-error-fg"
+          >
+            {error(@error)}
+          </p>
+          <p
+            :if={@note}
+            role="status"
+            class="border-b border-border border-l-[3px] border-l-pine bg-pine-bg/70 px-4 py-2 text-[13px] font-medium text-pine-fg"
+          >
+            {@note}
+          </p>
+          <details :if={@excerpt} class="max-h-48 overflow-auto border-b border-border bg-canvas px-4 py-2">
+            <summary class="cursor-pointer text-[12.5px] font-medium text-ink-2">Indexed excerpt</summary>
+            <pre class="mt-1 font-mono text-xs text-ink">{@excerpt}</pre>
           </details>
           <%= cond do %>
             <% @path -> %>
@@ -122,9 +317,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
             <% @loading || @error -> %>
             <% true -> %>
               <div class="m-auto max-w-sm p-5 text-center">
-                <.icon name={mode_icon(@mode)} class="mb-3 size-8 text-muted" />
-                <p class="text-base font-semibold">{prompt(@mode)}</p>
-                <p :if={@checkout} class="mt-1 break-words text-muted">
+                <.icon name={mode_icon(@mode)} class="mx-auto mb-3 size-8 text-muted" />
+                <p class="font-display text-base font-semibold text-ink">{prompt(@mode)}</p>
+                <p :if={@checkout} class="mt-1 break-words font-mono text-xs text-muted">
                   {@checkout.name} · {@checkout.branch}
                 </p>
                 <button :if={@collapsed} phx-click="collapse" phx-target={@myself} class="wb-btn mt-3">Show explorer</button>
@@ -140,7 +335,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
     assigns = assign(assigns, :filtering, String.trim(assigns.filter) != "")
 
     ~H"""
-    <form phx-change="filter" phx-submit="filter" phx-target={@myself} class="px-3 pt-3">
+    <form id="wb-filter-form" phx-change="filter" phx-submit="filter" phx-target={@myself} class="px-3 pt-3">
       <input
         name="term"
         type="search"
@@ -497,38 +692,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
 
   defp reader(assigns) do
     ~H"""
-    <header class="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
-      <button :if={@change || @entry} phx-click="back" phx-target={@myself} class="wb-btn">← {if @change,
-        do: "Diff",
-        else: "Guide"}</button>
-      <div class="min-w-0 flex-1">
-        <span :if={@collapsed || @checkout.run_id} class="block truncate text-xs text-muted">{@checkout.name} · {@checkout.branch}</span>
-        <h2 title={@path} class="truncate font-mono text-[13px] font-semibold">{@path}</h2>
-      </div>
-      <%= if @editing do %>
-        <button
-          phx-click="discard"
-          phx-target={@myself}
-          class="wb-btn"
-          data-confirm="Discard your draft and reload from disk?"
-        >{if @conflict, do: "Reload disk", else: "Discard"}</button>
-        <button
-          id="file-save"
-          type="button"
-          class="wb-primary"
-          data-reviewed={@conflict && @conflict.hash}
-        >{if @conflict, do: "Replace disk file", else: "Save"}</button>
-      <% else %>
-        <button
-          :if={@mode == :files && @file && @file.kind == :text}
-          phx-click="edit"
-          phx-target={@myself}
-          class="wb-btn"
-        ><.icon name="hero-pencil-square" class="size-4" />Edit</button>
-      <% end %>
-    </header>
     <%= if @conflict do %>
-      <div class="max-h-[38%] overflow-auto border-b border-caution-border bg-caution-bg text-caution-fg">
+      <div class="max-h-[38%] overflow-auto border-b border-border border-l-[3px] border-l-waypoint bg-caution-bg/75 text-caution-fg">
         <p role="alert" class="sticky top-0 bg-caution-bg px-4 py-2 font-semibold">
           The file changed on disk. Review the external changes before saving.
         </p>
@@ -576,6 +741,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
   end
 
   defp label(value), do: value |> to_string() |> String.replace("_", " ") |> String.capitalize()
+  defp mode_tab_label(:files), do: "Files"
+  defp mode_tab_label(:architecture), do: "Architecture"
+  defp mode_tab_label(:changes), do: "Git Changes"
+  defp wb_lines(line, last) when is_integer(line) and is_integer(last) and last > line, do: "#{line}-#{last}"
+  defp wb_lines(line, _) when is_integer(line), do: "#{line}"
+  defp wb_lines(_, _), do: ""
   defp mode_icon(:files), do: "hero-folder-open"
   defp mode_icon(:architecture), do: "hero-book-open"
   defp mode_icon(:changes), do: "hero-document-duplicate"
