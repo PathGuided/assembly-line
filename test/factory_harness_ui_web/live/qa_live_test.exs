@@ -394,6 +394,63 @@ defmodule FactoryHarnessUiWeb.QaLiveTest do
 
       blocked_html = view2 |> element("#qa-spawn-fix-btn") |> render_click()
       assert blocked_html =~ "read-only"
+      refute has_element?(view2, "#flash-group")
+      assert has_element?(view2, "button[phx-click=dismiss_notice]")
+      view2 |> element("button[phx-click=dismiss_notice]") |> render_click()
+      refute has_element?(view2, "button[phx-click=dismiss_notice]")
     end
+
+    test "Concept A shell: native PAL 3-column navigation, zero flash toasts, strict CSP, and single h1/CTA",
+         %{conn: conn, ws: ws} do
+      # Empty suites state
+      {:ok, view, html} = live(conn, ~p"/workspaces/#{ws.id}/qa")
+      refute html =~ ~r/\sstyle=/i
+      refute has_element?(view, "#flash-group")
+      assert has_element?(view, "nav[aria-label='Workspaces'] a[href='/models']")
+      assert has_element?(view, "nav[aria-label='Workspaces'] a[href='/accounts']")
+      assert has_element?(view, "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/qa']")
+      assert has_element?(view, "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/journeys']")
+      assert_single_h1_and_cta(html)
+
+      # Empty sites state
+      {:ok, sites_view, sites_html} = live(conn, ~p"/workspaces/#{ws.id}/qa?tab=sites")
+      refute sites_html =~ ~r/\sstyle=/i
+      refute has_element?(sites_view, "#flash-group")
+      assert_single_h1_and_cta(sites_html)
+
+      # Populated failing run -> Fix failure button owns the sole solid primary CTA
+      {:ok, site} =
+        Qa.create_site(ws, %{slug: "app", name: "App", base_url: "http://localhost:4000"})
+
+      {:ok, suite} =
+        Qa.create_suite(ws, %{
+          site_id: site.id,
+          slug: "checkout",
+          title: "Checkout",
+          scenarios_json: [%{"id" => "s1", "name" => "Summary", "route" => "/checkout"}]
+        })
+
+      {:ok, run} = Qa.create_run(ws, suite, %{status: "failed", open_p1_count: 1})
+
+      {:ok, _} =
+        Qa.record_scenario_result(run, %{
+          scenario_id: "s1",
+          title: "Summary",
+          route: "/checkout",
+          status: "fail",
+          pillars_json: %{"functional" => %{"state" => "fail", "reason" => "HTTP 500"}}
+        })
+
+      {:ok, fail_view, fail_html} = live(conn, ~p"/workspaces/#{ws.id}/qa")
+      refute fail_html =~ ~r/\sstyle=/i
+      refute has_element?(fail_view, "#flash-group")
+      assert_single_h1_and_cta(fail_html)
+    end
+  end
+
+  defp assert_single_h1_and_cta(html) do
+    doc = LazyHTML.from_fragment(html)
+    assert length(Enum.to_list(LazyHTML.query(doc, "h1"))) == 1
+    assert length(Enum.to_list(LazyHTML.query(doc, "button.bg-cta.text-white"))) <= 1
   end
 end
