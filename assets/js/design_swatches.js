@@ -12,16 +12,20 @@ export default {
       if (!button) return
 
       const source = document.getElementById(button.dataset.copyFrom)
+      if (!source) return
+      const text = typeof source.value === "string" ? source.value : source.textContent || ""
       try {
-        await navigator.clipboard.writeText(source.value)
-        button.textContent = "Copied"
+        await navigator.clipboard.writeText(text)
+        button.textContent = "Copied ✓"
       } catch {
-        source.select()
+        if (typeof source.select === "function") source.select()
         button.textContent = "Select and copy"
       }
       clearTimeout(this.timer)
       this.timer = setTimeout(() => {
-        this.el.querySelectorAll("[data-copy-from]").forEach(el => el.textContent = "Copy")
+        this.el.querySelectorAll("[data-copy-from]").forEach(el => {
+          el.textContent = "Copy"
+        })
       }, 1800)
     }
     this.el.addEventListener("click", this.copy)
