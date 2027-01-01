@@ -1918,7 +1918,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       is_nil(result) ->
         {:noreply, socket}
 
-      result.source in [:journey, :skill] and is_binary(result[:url]) ->
+      result.source in [:journey, :qa, :skill] and is_binary(result[:url]) ->
         {:noreply, push_navigate(socket, to: result.url)}
 
       result.source in [:repository, :filename, :guide] ->

@@ -656,7 +656,9 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
     with %{} = fresh_ws <- Workspaces.get_workspace(socket.assigns.workspace.id),
          true <- DocBridge.writable?(fresh_ws),
          {suite_id, ""} when suite_id > 0 <- Integer.parse(raw_id),
-         %{} = suite <- Qa.get_suite(fresh_ws.id, suite_id) do
+         %{record: journey} <- socket.assigns.detail_journey,
+         %{} = suite <-
+           Enum.find(matching_journey_qa_suites(fresh_ws, journey), &(&1.id == suite_id)) do
       runner_opts = Application.get_env(:factory_harness_ui, :qa_runner_opts, [])
 
       case Qa.start_run(fresh_ws, suite, runner_opts) do
@@ -1565,7 +1567,9 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
     |> Qa.list_suites()
     |> Enum.filter(fn suite ->
       suite.journey_id == journey_record.journey_id or
-        Enum.any?(suite.surface_ids_json || [], &MapSet.member?(surface_set, &1))
+        (is_nil(suite.journey_id) and
+           Enum.any?(Qa.suite_surface_ids(suite), &MapSet.member?(surface_set, &1)))
     end)
+    |> Enum.sort_by(&is_nil(&1.journey_id))
   end
 end

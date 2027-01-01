@@ -138,16 +138,34 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
             Refine flagged ({length(@flagged_targets.surface_ids)})
           </button>
 
-          <button
+          <form
             :if={@writable? and @journey_qa_suites != []}
-            id="journey-run-qa-btn"
-            type="button"
-            phx-click="run_journey_qa"
-            phx-value-suite_id={hd(@journey_qa_suites).id}
-            class="inline-flex h-8 items-center gap-1 rounded-control border border-pine-border bg-pine-bg px-3 text-[12.5px] font-semibold text-pine-fg hover:bg-pine hover:text-white"
+            id="journey-run-qa"
+            phx-submit="run_journey_qa"
+            class="inline-flex flex-wrap items-center gap-2"
           >
-            Run QA
-          </button>
+            <input
+              :if={length(@journey_qa_suites) == 1}
+              type="hidden"
+              name="suite_id"
+              value={hd(@journey_qa_suites).id}
+            />
+            <select
+              :if={length(@journey_qa_suites) > 1}
+              name="suite_id"
+              aria-label="QA suite"
+              class="h-8 max-w-48 rounded-control border border-border bg-white px-2 text-[12.5px] text-ink"
+            >
+              <option :for={suite <- @journey_qa_suites} value={suite.id}>{suite.title}</option>
+            </select>
+            <button
+              id="journey-run-qa-btn"
+              type="submit"
+              class="inline-flex h-8 items-center gap-1 rounded-control border border-pine-border bg-pine-bg px-3 text-[12.5px] font-semibold text-pine-fg hover:bg-pine hover:text-white"
+            >
+              Run QA
+            </button>
+          </form>
 
           <button
             :if={@writable?}

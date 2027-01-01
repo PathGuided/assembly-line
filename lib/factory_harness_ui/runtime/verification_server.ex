@@ -726,7 +726,7 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
                   )
 
                 all_gate_rows = final_rows ++ qa_gate_rows
-                cli_signed? = final_rows != [] and Enum.all?(final_rows, & &1["signed"])
+                signed? = all_gate_rows != [] and Enum.all?(all_gate_rows, & &1["signed"])
 
                 {effective_verdict, effective_reasons} =
                   apply_qa_verdict_override(
@@ -742,8 +742,8 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
                   |> Map.put("verdict", effective_verdict)
                   |> Map.put("reasons", effective_reasons)
                   |> Map.put("gates", all_gate_rows)
-                  |> Map.put("signed", cli_signed?)
-                  |> Map.put("algorithm", if(cli_signed?, do: "ed25519"))
+                  |> Map.put("signed", signed?)
+                  |> Map.put("algorithm", if(signed?, do: "ed25519"))
                   |> maybe_put_frozen_ref(fixture_lease)
                   |> maybe_put_qa_runs(qa_runs_meta)
 
@@ -1581,11 +1581,12 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
 
   defp execute_verification_qa_gates(thread, exec_repo, base_ref, verification, opts) do
     with %{} = workspace <- Workspaces.get_workspace(thread.workspace_id),
-         touched when touched != [] <-
+         {:ok, touched} when touched != [] <-
            touched_surface_ids_for_exec_repo(workspace, thread, exec_repo, base_ref, opts),
          suites when suites != [] <- Qa.list_verification_suites(workspace.id, touched) do
       qa_runner_opts =
         Keyword.get(opts, :qa_runner_opts, [])
+        |> Keyword.put(:verification_worker, self())
         |> Keyword.put(:trigger, "verification")
         |> Keyword.put(:verification_id, verification.id)
 
@@ -1622,59 +1623,84 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
         end
       end)
     else
-      _ -> {[], []}
+      {:unknown_changes, surface_ids} ->
+        gates =
+          for suite <- Qa.list_verification_suites(thread.workspace_id, surface_ids) do
+            %{
+              "id" => "qa_suite:#{suite.slug}",
+              "title" => "QA Suite: #{suite.title}",
+              "type" => "qa_suite",
+              "phase" => "merge",
+              "required" => true,
+              "status" => "unassessed",
+              "qa_status" => "unassessed",
+              "proof" => "Could not compare the verification snapshot with its base commit.",
+              "signed" => false,
+              "anomalies" => []
+            }
+          end
+
+        {gates, []}
+
+      _ ->
+        {[], []}
     end
   end
 
   defp touched_surface_ids_for_exec_repo(workspace, thread, exec_repo, base_ref, opts) do
-    changed_files =
+    repo_name = if is_binary(thread.repo_path), do: Path.basename(thread.repo_path)
+
+    surfaces =
+      for surface <- Journeys.list_surfaces(workspace.id),
+          is_nil(repo_name) or surface.repository in [nil, repo_name],
+          surface.source_files_json not in [nil, []],
+          do: surface
+
+    changes =
       case Keyword.get(opts, :qa_changed_files) do
-        list when is_list(list) -> list
+        list when is_list(list) -> {:ok, list}
         _ -> git_changed_files(exec_repo, base_ref)
       end
 
-    repo_name = if is_binary(thread.repo_path), do: Path.basename(thread.repo_path), else: nil
+    case changes do
+      {:ok, files} ->
+        touched =
+          for surface <- surfaces,
+              Enum.any?(surface.source_files_json, &source_changed?(&1, files)),
+              do: surface.screen_id
 
-    if changed_files == [] do
-      []
-    else
-      workspace.id
-      |> Journeys.list_surfaces()
-      |> Enum.filter(fn surface ->
-        repo_matches? =
-          is_nil(repo_name) or is_nil(surface.repository) or surface.repository == repo_name
+        {:ok, touched}
 
-        sources = surface.source_files_json || []
-
-        repo_matches? and
-          Enum.any?(changed_files, fn changed ->
-            Enum.any?(sources, fn src ->
-              changed == src or
-                String.starts_with?(changed, String.trim_trailing(src, "/") <> "/")
-            end)
-          end)
-      end)
-      |> Enum.map(& &1.screen_id)
-      |> Enum.uniq()
+      :error ->
+        {:unknown_changes, Enum.map(surfaces, & &1.screen_id)}
     end
   end
 
-  defp git_changed_files(exec_repo, base_ref) when is_binary(exec_repo) and is_binary(base_ref) do
-    case System.cmd("git", ["diff", "--name-only", base_ref],
-           cd: exec_repo,
-           stderr_to_stdout: true
-         ) do
-      {output, 0} ->
-        output |> String.split("\n", trim: true) |> Enum.map(&String.trim/1)
-
-      _ ->
-        []
-    end
-  rescue
-    _ -> []
+  defp source_changed?(src, files) do
+    prefix = String.trim_trailing(src, "/") <> "/"
+    Enum.any?(files, &(&1 == src or String.starts_with?(&1, prefix)))
   end
 
-  defp git_changed_files(_, _), do: []
+  defp git_changed_files(exec_repo, base_ref) when is_binary(base_ref) and base_ref != "" do
+    # Compare committed snapshots and include both paths of a rename.
+    args = [
+      "diff",
+      "--no-renames",
+      "--name-only",
+      "-z",
+      "--end-of-options",
+      base_ref,
+      "HEAD",
+      "--"
+    ]
+
+    case System.cmd("git", args, cd: exec_repo, stderr_to_stdout: false) do
+      {output, 0} -> {:ok, String.split(output, "\0", trim: true)}
+      _ -> :error
+    end
+  end
+
+  defp git_changed_files(_, _), do: :error
 
   defp build_qa_gate_row(suite, qa_run) do
     gate_status =

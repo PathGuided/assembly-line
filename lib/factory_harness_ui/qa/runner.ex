@@ -54,6 +54,7 @@ defmodule FactoryHarnessUi.Qa.Runner do
     :redaction_pattern,
     :artifacts_dir,
     :waiters,
+    :verification_ref,
     cancelled?: false,
     line_buffer: "",
     results: [],
@@ -224,6 +225,7 @@ defmodule FactoryHarnessUi.Qa.Runner do
       site: site,
       run: run,
       opts: opts,
+      verification_ref: if(worker = opts[:verification_worker], do: Process.monitor(worker)),
       waiters: []
     }
 
@@ -248,6 +250,10 @@ defmodule FactoryHarnessUi.Qa.Runner do
   end
 
   def handle_call(:cancel, _from, state) do
+    {:stop, :normal, :ok, cancel(state)}
+  end
+
+  defp cancel(state) do
     kill_active_process(state)
 
     updated_run =
@@ -263,10 +269,15 @@ defmodule FactoryHarnessUi.Qa.Runner do
     next = %{state | run: updated_run, cancelled?: true, port: nil, os_pid: nil}
     cleanup_resources(next)
     reply_waiters(next.waiters, {:ok, updated_run})
-    {:stop, :normal, :ok, %{next | waiters: []}}
+    %{next | waiters: []}
   end
 
   @impl true
+  def handle_info({:DOWN, ref, :process, _, _}, %{verification_ref: ref} = state)
+      when is_reference(ref) do
+    {:stop, :normal, cancel(state)}
+  end
+
   def handle_info({port, {:data, chunk}}, %{port: port} = state) when is_binary(chunk) do
     combined = state.line_buffer <> chunk
     {lines, rest} = split_complete_lines(combined)

@@ -145,8 +145,7 @@ defmodule FactoryHarnessUi.Qa.VerificationAndToolboxTest do
   end
 
   describe "VerificationServer Q2 QA Gate integration" do
-    test "fails closed to UNSAFE on failing QA gate, INCOMPLETE on unassessed QA gate, and SAFE when QA passes",
-         %{ws: ws, root: root, state_dir: state_dir, repo_dir: repo_dir} do
+    setup %{ws: ws, repo_dir: repo_dir} do
       base_sha = init_git_repo!(repo_dir)
 
       {:ok, _} =
@@ -168,7 +167,7 @@ defmodule FactoryHarnessUi.Qa.VerificationAndToolboxTest do
           repository: "app"
         })
 
-      {:ok, _suite} =
+      {:ok, suite} =
         Qa.create_suite(ws, %{
           site_id: site.id,
           slug: "checkout-gate",
@@ -185,6 +184,63 @@ defmodule FactoryHarnessUi.Qa.VerificationAndToolboxTest do
           ]
         })
 
+      %{base_sha: base_sha, suite: suite}
+    end
+
+    # mix test --only qa_gate_lifecycle test/factory_harness_ui/qa/verification_and_toolbox_test.exs
+    @tag :qa_gate_lifecycle
+    test "an unavailable base leaves applicable QA unassessed without starting a run",
+         %{ws: ws, root: root, state_dir: state_dir, repo_dir: repo_dir} do
+      {thread, verification} = setup_verification!(ws, root, state_dir, repo_dir, nil)
+
+      assert {:ok, _} =
+               Runtime.run_verification(thread, verification,
+                 cli: @stub_cli,
+                 cmd_fun: stub_safe_cli()
+               )
+
+      wait_until(fn -> not Runtime.verification_active?(thread.id) end)
+
+      result = Threads.get_verification!(verification.id)
+      assert result.status == "incomplete"
+
+      assert Enum.any?(
+               result.verdict_json["gates"],
+               &(&1["id"] == "qa_suite:checkout-gate" and &1["status"] == "unassessed")
+             )
+
+      assert Qa.list_runs(ws) == []
+    end
+
+    @tag :qa_gate_lifecycle
+    test "renaming a mapped source starts QA and stopping verification cancels its runner",
+         %{ws: ws, root: root, state_dir: state_dir, repo_dir: repo_dir, suite: suite} do
+      {head, 0} = System.cmd("git", ["rev-parse", "HEAD"], cd: repo_dir)
+
+      {thread, verification} =
+        setup_verification!(ws, root, state_dir, repo_dir, String.trim(head))
+
+      checkout = Threads.get_run(verification.run_id).checkout_dir
+      File.rename!(Path.join(checkout, "lib/checkout.ex"), Path.join(checkout, "lib/moved.ex"))
+      script = write_executable!(Path.join(root, "wait.mjs"), "setTimeout(() => {}, 15000);")
+
+      assert {:ok, _} =
+               Runtime.run_verification(thread, verification,
+                 cli: @stub_cli,
+                 cmd_fun: stub_safe_cli(),
+                 qa_runner_opts: [runner_script: script]
+               )
+
+      wait_until(fn -> match?(%{status: "running"}, Qa.latest_run_for_suite(suite.id)) end)
+      run = Qa.latest_run_for_suite(suite.id)
+      assert run.verification_id == verification.id
+      assert :ok = Runtime.stop_verification(thread.id)
+      wait_until(fn -> not Qa.run_active?(run.id) end)
+      assert Qa.get_run(ws, run.id).status == "cancelled"
+    end
+
+    test "fails closed to UNSAFE on failing QA gate, INCOMPLETE on unassessed QA gate, and SAFE when QA passes",
+         %{ws: ws, root: root, state_dir: state_dir, repo_dir: repo_dir, base_sha: base_sha} do
       # 1. Failing QA suite -> overrides SAFE CLI verdict to UNSAFE
       failing_script =
         write_executable!(
@@ -306,6 +362,9 @@ defmodule FactoryHarnessUi.Qa.VerificationAndToolboxTest do
       fin3 = Threads.get_verification!(v3.id)
       assert fin3.status == "safe"
       assert fin3.verdict_json["verdict"] == "SAFE"
+      assert hd(fin3.verdict_json["gates"])["signed"]
+      assert fin3.verdict_json["signed"] == false
+      assert is_nil(fin3.verdict_json["algorithm"])
 
       assert Enum.any?(
                fin3.verdict_json["gates"],
@@ -315,7 +374,7 @@ defmodule FactoryHarnessUi.Qa.VerificationAndToolboxTest do
   end
 
   describe "JourneysLive QA results & Run QA CTA, Toolbox & UnifiedSearch" do
-    test "displays QA status in JourneysLive Promises lens and exposes list_qa_suites/inspect_qa_run + UnifiedSearch",
+    test "scopes QA tools to the workspace and opens the run from search and journey details",
          %{conn: conn, ws: ws, other_ws: other_ws} do
       {:ok, _} =
         Journeys.upsert_surface(ws, %{
@@ -383,16 +442,6 @@ defmodule FactoryHarnessUi.Qa.VerificationAndToolboxTest do
           failure_group_key: "http:500:/api/cart"
         })
 
-      # JourneysLive shows Run QA button and QA results in Promises lens
-      {:ok, view, html} = live(conn, ~p"/workspaces/#{ws.id}/journeys/JRNY-001")
-      assert has_element?(view, "#journey-run-qa-btn")
-      assert html =~ "Run QA"
-
-      view |> element("#lens-tab-promises") |> render_click()
-      assert has_element?(view, "#journey-step-qa-results")
-      assert render(view) =~ "Checkout cart"
-      assert render(view) =~ "/workspaces/#{ws.id}/qa/runs/#{run.id}?scenario=cart"
-
       # Toolbox definitions include list_qa_suites & inspect_qa_run
       names = Enum.map(Toolbox.conversation_tool_definitions(), &get_in(&1, ["function", "name"]))
       assert "list_qa_suites" in names
@@ -424,6 +473,66 @@ defmodule FactoryHarnessUi.Qa.VerificationAndToolboxTest do
       qa_hit = Enum.find(hits, &(&1.source == :qa))
       assert qa_hit != nil
       assert qa_hit.url == "/workspaces/#{ws.id}/qa/runs/#{run.id}"
+
+      {:ok, thread} = Threads.create_thread(ws, %{title: "QA search"})
+      {:ok, search, _} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
+      render_click(search, "open_search")
+      render_click(search, "search_scope", %{"scope" => "journeys"})
+      render_submit(search, "search_submit", %{"query" => suite.slug})
+      render_async(search)
+      search |> element("#search-results button", suite.title) |> render_click()
+      assert_redirect(search, qa_hit.url)
+
+      {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/journeys/JRNY-001")
+      view |> element("#lens-tab-promises") |> render_click()
+      view |> element("#journey-step-qa-results a", "Checkout cart") |> render_click()
+      assert_redirect(view, qa_hit.url <> "?scenario=cart")
+    end
+
+    # mix test --only journey_suite test/factory_harness_ui/qa/verification_and_toolbox_test.exs
+    @tag :journey_suite
+    test "Run QA prefers the linked suite over earlier shared-screen suites",
+         %{conn: conn, ws: ws, root: root} do
+      {:ok, _} =
+        Journeys.upsert_journey(ws, %{
+          "journey_id" => "JRNY-001",
+          "slug" => "checkout",
+          "title" => "Checkout",
+          "status" => "live",
+          "steps" => [%{"order" => 1, "id" => "s1", "screen_id" => "SCRN-001"}]
+        })
+
+      {:ok, site} =
+        Qa.create_site(ws, %{slug: "shop", name: "Shop", base_url: "http://localhost:4000"})
+
+      create = fn slug, journey_id ->
+        {:ok, suite} =
+          Qa.create_suite(ws, %{
+            slug: slug,
+            title: slug,
+            site_id: site.id,
+            journey_id: journey_id,
+            surface_ids_json: ["SCRN-001"],
+            scenarios_json: [%{"id" => "cart", "name" => "Cart", "route" => "/cart"}]
+          })
+
+        suite
+      end
+
+      create.("another", "JRNY-002")
+      create.("common", nil)
+      linked = create.("linked", "JRNY-001")
+      script = write_executable!(Path.join(root, "stub.mjs"), "process.exit(1);")
+      prev = Application.get_env(:factory_harness_ui, :qa_runner_opts)
+      Application.put_env(:factory_harness_ui, :qa_runner_opts, runner_script: script)
+      on_exit(fn -> restore_env(:qa_runner_opts, prev) end)
+
+      {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/journeys/JRNY-001")
+      view |> form("#journey-run-qa") |> render_submit()
+      assert [run] = Qa.list_runs(ws)
+      assert run.suite_id == linked.id
+      assert_redirect(view, ~p"/workspaces/#{ws.id}/qa/runs/#{run.id}")
+      wait_until(fn -> not Qa.run_active?(run.id) end)
     end
   end
 end
