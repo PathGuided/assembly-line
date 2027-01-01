@@ -500,19 +500,24 @@ defmodule FactoryHarnessUi.Journeys.State do
       |> List.wrap()
       |> Enum.filter(&is_map/1)
       |> Enum.reduce([], fn step, acc ->
-        with step_id when is_binary(step_id) and step_id != "" <- step_value(step, "id"),
-             screen_id when is_binary(screen_id) <- step_screen_id(step),
+        with screen_id when is_binary(screen_id) <- step_screen_id(step),
              %{} = row <- Enum.find(rows, &surface_matches?(&1, screen_id)),
              true <- row_polish_state(row) == "needs_polish" do
-          [{step_id, canonical_surface_id(row) || screen_id} | acc]
+          [{step_value(step, "id"), canonical_surface_id(row) || screen_id} | acc]
         else
           _other -> acc
         end
       end)
 
-    step_ids = flagged |> Enum.map(&elem(&1, 0)) |> Enum.uniq() |> Enum.reverse()
+    step_ids =
+      flagged
+      |> Enum.map(&elem(&1, 0))
+      |> Enum.filter(&(is_binary(&1) and &1 != ""))
+      |> Enum.uniq()
+      |> Enum.reverse()
+
     surface_ids = flagged |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.reverse()
-    %{count: length(step_ids), step_ids: step_ids, surface_ids: surface_ids}
+    %{count: length(flagged), step_ids: step_ids, surface_ids: surface_ids}
   end
 
   # --- Filmstrips view model ----------------------------------------------

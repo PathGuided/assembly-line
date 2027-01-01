@@ -18,7 +18,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
   attr :detail_connection, :map, default: nil
   attr :detail_lens, :atom, default: :visuals
   attr :detail_capture_mode, :atom, default: :side_by_side
-  attr :detail_viewport, :string, default: "1280x900"
+  attr :detail_viewport, :string, default: "original"
   attr :surfaces_by_id, :map, default: %{}
   attr :capture_provenance, :map, default: %{}
   attr :connections, :list, default: []
@@ -468,7 +468,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
   attr :position, :integer, default: nil
   attr :lens, :atom, default: :visuals
   attr :capture_mode, :atom, default: :side_by_side
-  attr :viewport, :string, default: "1280x900"
+  attr :viewport, :string, default: "original"
   attr :surface, :map, default: nil
   attr :owner_doc, :map, default: nil
   attr :provenance, :atom, default: nil
@@ -597,7 +597,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
 
                 <div class="inline-flex items-center gap-1 font-mono text-[11px]">
                   <button
-                    :for={vp <- ["1280x900", "1440x900", "390x844"]}
+                    :for={vp <- ["original", "1280", "1440", "390"]}
                     type="button"
                     phx-click="set_detail_viewport"
                     phx-value-viewport={vp}
@@ -607,7 +607,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
                       @viewport != vp && "border-border bg-white text-muted hover:text-ink"
                     ]}
                   >
-                    {vp}
+                    {if vp == "original", do: "Original", else: "#{vp}px"}
                   </button>
                 </div>
               </div>
@@ -626,17 +626,17 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
                   >
                     <figcaption class="flex items-center justify-between border-b border-border bg-surface px-3 py-1.5 text-[11.5px] font-semibold">
                       <span>Live Capture</span>
-                      <span class="font-mono text-muted">{@viewport}</span>
+                      <span :if={@viewport != "original"} class="font-mono text-muted">{@viewport}px</span>
                     </figcaption>
                     <%= if @live_capture? do %>
                       <img
-                        src={"/workspaces/#{@workspace.id}/product-graph/surfaces/#{@surface.screen_id}/capture?kind=live"}
+                        src={"/workspaces/#{@workspace.id}/product-graph/surfaces/#{@surface.screen_id}/capture?kind=live&width=#{@viewport}"}
                         alt={"Live capture of #{@surface.name}"}
                         class="block w-full bg-white object-contain"
                       />
                     <% else %>
                       <div class="p-8 text-center text-[12.5px] text-muted">
-                        No live capture recorded yet.
+                        No live capture available for this selection.
                       </div>
                     <% end %>
                   </figure>
@@ -653,13 +653,13 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
                     </figcaption>
                     <%= if @design_capture? do %>
                       <img
-                        src={"/workspaces/#{@workspace.id}/product-graph/surfaces/#{@surface.screen_id}/capture?kind=design"}
+                        src={"/workspaces/#{@workspace.id}/product-graph/surfaces/#{@surface.screen_id}/capture?kind=design&width=#{@viewport}"}
                         alt={"Design baseline of #{@surface.name}"}
                         class="block w-full bg-white object-contain"
                       />
                     <% else %>
                       <div class="p-8 text-center text-[12.5px] text-muted">
-                        No design baseline linked yet.
+                        No design capture available for this selection.
                       </div>
                     <% end %>
                   </figure>
@@ -738,7 +738,13 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
                       class="flex items-center justify-between gap-2 rounded-control border border-border bg-white px-3 py-2"
                     >
                       <.link
-                        patch={"/workspaces/#{@workspace.id}/journeys/#{@detail.record.journey_id}?edge=#{URI.encode_www_form(edge.edge_key)}"}
+                        patch={
+                          if edge.journey_id,
+                            do:
+                              ~p"/workspaces/#{@workspace.id}/journeys/#{edge.journey_id}?#{[edge: edge.edge_key]}",
+                            else:
+                              ~p"/workspaces/#{@workspace.id}/journeys?#{[view: "map", edge: edge.edge_key]}"
+                        }
                         class="font-mono font-semibold text-ink hover:text-pine-fg hover:underline"
                       >
                         → {edge.to_surface_id || "exit"}
@@ -838,6 +844,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
                     id={"set-polish-#{st}"}
                     type="button"
                     phx-click="update_surface_polish"
+                    phx-value-digest={@surface.digest}
                     phx-value-surface_id={@surface.screen_id}
                     phx-value-state={st}
                     class={[

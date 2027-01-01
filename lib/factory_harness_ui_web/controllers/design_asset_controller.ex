@@ -76,7 +76,8 @@ defmodule FactoryHarnessUiWeb.DesignAssetController do
 
     with {:ok, w} <- positive(ws),
          %{} <- Workspaces.get_workspace(w),
-         {:ok, file, provenance} <- Journeys.resolve_capture(w, selector, kind: kind) do
+         {:ok, file, provenance} <-
+           Journeys.resolve_capture(w, selector, kind: kind, width: conn.query_params["width"]) do
       conn
       |> put_resp_header("x-capture-provenance", Atom.to_string(provenance))
       |> send_asset(file)

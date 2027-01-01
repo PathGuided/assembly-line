@@ -18,10 +18,11 @@ defmodule FactoryHarnessUi.Journeys.Handoffs do
     Repo,
     SpecFiles,
     Threads,
+    WorkspaceFiles,
     Workspaces
   }
 
-  alias FactoryHarnessUi.Journeys.{Graph, State, Surface}
+  alias FactoryHarnessUi.Journeys.{Graph, State, Store, Surface}
   alias FactoryHarnessUi.Sync.DocBridge
   alias FactoryHarnessUi.Threads.{Thread, Verification}
   alias FactoryHarnessUi.Workspaces.Workspace
@@ -32,41 +33,27 @@ defmodule FactoryHarnessUi.Journeys.Handoffs do
           {:ok, %{surface: Surface.t(), digest: String.t()}} | {:error, term()}
   def update_surface_polish(%Workspace{} = ws, surface_id, new_state, opts \\ [])
       when is_binary(surface_id) and is_binary(new_state) do
-    with :ok <- ensure_writable(ws),
+    with {:ok, ws} <- writable_workspace(ws),
          true <- new_state in Surface.polish_states(),
          {:ok, %{record: record, doc: doc, digest: digest}} <-
-           Journeys.get_surface(ws, surface_id) do
-      base_doc =
-        doc ||
-          %{
-            "version" => 1,
-            "screen_id" => record.screen_id,
-            "id" => record.slug,
-            "slug" => record.slug,
-            "name" => record.name,
-            "repository" => record.repository,
-            "route_pattern" => record.route_pattern,
-            "implementation_status" => record.implementation_status,
-            "promises" => record.promises_json || [],
-            "source_files" => record.source_files_json || []
-          }
-
-      polish_map =
-        case Map.get(base_doc, "polish") do
-          %{} = existing -> Map.put(existing, "state", new_state)
-          _ -> %{"state" => new_state}
-        end
+           Journeys.get_surface(ws, surface_id),
+         %{"screen_id" => id} when id == record.screen_id <- doc,
+         slug when slug == record.slug <- doc["slug"] || record.slug,
+         ^digest <- Keyword.get(opts, :expected_sha256, digest) do
+      polish = if is_map(doc["polish"]), do: doc["polish"], else: %{}
 
       updated_doc =
-        base_doc
-        |> Map.put("polish", polish_map)
-        |> Map.put("polish_state", new_state)
+        Map.merge(doc, %{
+          "slug" => record.slug,
+          "polish" => Map.put(polish, "state", new_state),
+          "polish_state" => new_state
+        })
 
-      expected = Keyword.get(opts, :expected_sha256, if(doc, do: digest, else: nil))
-      Journeys.upsert_surface(ws, updated_doc, expected_sha256: expected)
+      Journeys.upsert_surface(ws, updated_doc, expected_sha256: digest)
     else
       false -> {:error, :invalid_polish_state}
-      error -> error
+      {:error, _} = error -> error
+      _ -> {:error, :conflict}
     end
   end
 
@@ -76,10 +63,11 @@ defmodule FactoryHarnessUi.Journeys.Handoffs do
           {:ok, Thread.t()} | {:error, term()}
   def spawn_design_for_surface(%Workspace{} = ws, surface_id, opts \\ [])
       when is_binary(surface_id) do
-    with :ok <- ensure_writable(ws),
+    with {:ok, ws} <- writable_workspace(ws),
+         :ok <- check_member(ws, Keyword.get(opts, :journey_id), surface_id),
          {:ok, %{record: surface, doc: owner_doc}} <- Journeys.get_surface(ws, surface_id),
-         {:ok, graph} <- Journeys.workspace_graph(ws),
-         {:ok, repo_path} <- resolve_repo_path(ws, surface.repository, allow_fallback?: true) do
+         {:ok, graph} <- current_graph(ws),
+         {:ok, repo_path} <- resolve_repo_path(ws, surface.repository) do
       neighborhood = Graph.surface_neighborhood(graph, surface.screen_id)
       radius = Graph.blast_radius(graph, [surface.screen_id])
       journey_id = Keyword.get(opts, :journey_id)
@@ -95,30 +83,31 @@ defmodule FactoryHarnessUi.Journeys.Handoffs do
                design_type: :screens,
                design_system: design_system && design_system.slug,
                brief: brief
-             }),
-           {:ok, thread} <-
-             Threads.create_thread(ws, %{
-               title: "Design: #{surface.name} (#{surface.screen_id})",
-               thread_type: "design",
-               repo_path: repo_path,
-               design_system_id: design_system && design_system.id,
-               design_package_path: pkg_path
              }) do
-        _ =
-          Threads.create_message(thread, %{
-            role: "system",
-            author: "Product Graph",
-            kind: "event",
-            body: brief,
-            metadata: %{
-              "kind" => "journey_handoff",
-              "surface_id" => surface.screen_id,
-              "journey_id" => journey_id,
-              "affected_journeys" => radius.affected_journeys
-            }
-          })
+        attrs = %{
+          title: "Design: #{surface.name} (#{surface.screen_id})",
+          thread_type: "design",
+          repo_path: repo_path,
+          design_system_id: design_system && design_system.id,
+          design_package_path: pkg_path
+        }
 
-        {:ok, thread}
+        meta = %{
+          "kind" => "journey_handoff",
+          "surface_id" => surface.screen_id,
+          "journey_id" => journey_id,
+          "affected_journeys" => radius.affected_journeys
+        }
+
+        case create_one(ws, {attrs, brief, meta}) do
+          {:ok, thread} ->
+            {:ok, thread}
+
+          {:error, _} = error ->
+            # scaffold_package created this fresh directory exclusively for this attempt.
+            File.rm_rf(pkg_path)
+            error
+        end
       end
     end
   end
@@ -129,10 +118,11 @@ defmodule FactoryHarnessUi.Journeys.Handoffs do
           {:ok, Thread.t()} | {:error, term()}
   def spawn_spec_for_step(%Workspace{} = ws, journey_id, surface_id, opts \\ [])
       when is_binary(surface_id) do
-    with :ok <- ensure_writable(ws),
+    with {:ok, ws} <- writable_workspace(ws),
          {:ok, %{record: surface, doc: owner_doc}} <- Journeys.get_surface(ws, surface_id),
-         {:ok, repo_path} <- resolve_repo_path(ws, surface.repository, allow_fallback?: false),
-         {:ok, graph} <- Journeys.workspace_graph(ws) do
+         {:ok, repo_path} <- resolve_repo_path(ws, surface.repository),
+         :ok <- check_member(ws, journey_id, surface_id),
+         {:ok, graph} <- current_graph(ws) do
       neighborhood = Graph.surface_neighborhood(graph, surface.screen_id)
       radius = Graph.blast_radius(graph, [surface.screen_id])
       journey_ctx = journey_id && load_journey_opt(ws, journey_id)
@@ -141,34 +131,15 @@ defmodule FactoryHarnessUi.Journeys.Handoffs do
       body =
         build_step_spec_brief(surface, owner_doc, journey_ctx, neighborhood, radius)
 
-      design_system = resolve_design_system(ws, repo_path)
+      meta = %{
+        "kind" => "journey_handoff",
+        "surface_id" => surface.screen_id,
+        "journey_id" => journey_id,
+        "affected_journeys" => radius.affected_journeys
+      }
 
-      with {:ok, thread} <-
-             Threads.create_thread(ws, %{
-               title: "Spec: #{surface.name} (#{surface.screen_id})",
-               thread_type: "spec",
-               repo_path: repo_path,
-               epic_id: epic_id,
-               design_system_id: design_system && design_system.id
-             }) do
-        _ = SpecFiles.write_file(thread, "journey-context.md", body)
-
-        _ =
-          Threads.create_message(thread, %{
-            role: "system",
-            author: "Product Graph",
-            kind: "event",
-            body: body,
-            metadata: %{
-              "kind" => "journey_handoff",
-              "surface_id" => surface.screen_id,
-              "journey_id" => journey_id,
-              "affected_journeys" => radius.affected_journeys
-            }
-          })
-
-        {:ok, thread}
-      end
+      title = "Spec: #{surface.name} (#{surface.screen_id})"
+      create_one(ws, spec_plan(ws, repo_path, title, body, meta, epic_id))
     end
   end
 
@@ -180,9 +151,10 @@ defmodule FactoryHarnessUi.Journeys.Handoffs do
           | {:error, term()}
   def spawn_spec_for_seam(%Workspace{} = ws, journey_id, edge_key, opts \\ [])
       when is_binary(journey_id) and is_binary(edge_key) do
-    with :ok <- ensure_writable(ws),
-         {:ok, graph} <- Journeys.workspace_graph(ws),
-         %{} = edge <- Enum.find(graph.edges, &(&1.edge_key == edge_key)) do
+    with {:ok, ws} <- writable_workspace(ws),
+         {:ok, graph} <- current_graph(ws),
+         %{} = edge <-
+           Enum.find(graph.edges, &(&1.edge_key == edge_key and &1.journey_id == journey_id)) do
       from_node = Map.get(graph.nodes_by_id, edge.from_surface_id)
       to_node = edge.to_surface_id && Map.get(graph.nodes_by_id, edge.to_surface_id)
 
@@ -194,7 +166,7 @@ defmodule FactoryHarnessUi.Journeys.Handoffs do
       bound_pairs =
         repos
         |> Enum.flat_map(fn alias_name ->
-          case resolve_repo_path(ws, alias_name, allow_fallback?: false) do
+          case resolve_repo_path(ws, alias_name) do
             {:ok, path} -> [{alias_name, path}]
             _ -> []
           end
@@ -202,58 +174,41 @@ defmodule FactoryHarnessUi.Journeys.Handoffs do
 
       chosen_repo = Keyword.get(opts, :repository)
 
-      cond do
-        bound_pairs == [] ->
-          {:error, :unbound_repository}
+      targets =
+        Enum.filter(bound_pairs, fn {name, _} -> is_nil(chosen_repo) or name == chosen_repo end)
 
-        is_binary(chosen_repo) ->
-          case Enum.find(bound_pairs, fn {name, _} -> name == chosen_repo end) do
-            {repo_name, repo_path} ->
-              create_seam_spec(
-                ws,
-                journey_id,
-                edge,
-                from_node,
-                to_node,
-                repo_name,
-                repo_path,
-                nil
-              )
+      missing? =
+        is_nil(from_node) or (not is_nil(edge.to_surface_id) and is_nil(to_node)) or
+          Enum.any?([from_node, to_node], &(&1 && &1.repository in [nil, ""]))
 
-            nil ->
-              {:error, :unbound_repository}
-          end
+      if missing? or targets == [] or length(bound_pairs) != length(repos) do
+        {:error, :unbound_repository}
+      else
+        plans =
+          Enum.map(targets, fn {name, path} ->
+            body = build_seam_brief(journey_id, edge, from_node, to_node, name)
+            title = "Seam (#{name}): #{edge.from_surface_id} → #{edge.to_surface_id || "exit"}"
 
-        length(bound_pairs) == 1 ->
-          [{repo_name, repo_path}] = bound_pairs
-          create_seam_spec(ws, journey_id, edge, from_node, to_node, repo_name, repo_path, nil)
+            meta = %{
+              "kind" => "journey_seam_handoff",
+              "journey_id" => journey_id,
+              "edge_key" => edge.edge_key,
+              "from_surface_id" => edge.from_surface_id,
+              "to_surface_id" => edge.to_surface_id
+            }
 
-        true ->
-          title =
-            "Seam: #{(from_node && from_node.name) || edge.from_surface_id} → #{(to_node && to_node.name) || edge.to_surface_id || "Exit"}"
+            spec_plan(ws, path, title, body, meta)
+          end)
 
-          goal = build_seam_brief(journey_id, edge, from_node, to_node, nil)
+        case plans do
+          [plan] ->
+            with {:ok, thread} <- create_one(ws, plan), do: {:ok, %{kind: :spec, thread: thread}}
 
-          with {:ok, epic} <- Epics.create_epic(ws, %{title: title, goal: goal}) do
-            threads =
-              Enum.flat_map(bound_pairs, fn {repo_name, repo_path} ->
-                case create_seam_spec(
-                       ws,
-                       journey_id,
-                       edge,
-                       from_node,
-                       to_node,
-                       repo_name,
-                       repo_path,
-                       epic.id
-                     ) do
-                  {:ok, %{thread: t}} -> [t]
-                  _ -> []
-                end
-              end)
-
-            {:ok, %{kind: :epic, epic: epic, threads: threads}}
-          end
+          _ ->
+            title = "Seam: #{from_node.name} → #{to_node.name}"
+            goal = build_seam_brief(journey_id, edge, from_node, to_node, nil)
+            create_epic_specs(ws, title, goal, plans)
+        end
       end
     else
       nil -> {:error, :not_found}
@@ -267,9 +222,14 @@ defmodule FactoryHarnessUi.Journeys.Handoffs do
           {:ok, %{thread: Thread.t(), plan: map()}} | {:error, term()}
   def spawn_refine_batch(%Workspace{} = ws, journey_id, surface_ids, opts \\ [])
       when is_list(surface_ids) do
-    with :ok <- ensure_writable(ws),
+    with {:ok, ws} <- writable_workspace(ws),
          surfaces = Journeys.list_surfaces(ws),
-         bound_aliases = Enum.map(ws.repo_paths, &Path.basename/1),
+         :ok <- check_flagged(ws, journey_id, surfaces, surface_ids),
+         bound_aliases =
+           surfaces
+           |> Enum.map(& &1.repository)
+           |> Enum.uniq()
+           |> Enum.filter(&match?({:ok, _}, resolve_repo_path(ws, &1))),
          {:ok, plan} <-
            State.refinement_plan(
              surfaces,
@@ -278,14 +238,13 @@ defmodule FactoryHarnessUi.Journeys.Handoffs do
              journey_id: journey_id,
              repository: Keyword.get(opts, :repository)
            ),
-         {:ok, repo_path} <- resolve_repo_path(ws, plan.repository, allow_fallback?: false),
-         {:ok, graph} <- Journeys.workspace_graph(ws) do
+         {:ok, repo_path} <- resolve_repo_path(ws, plan.repository),
+         {:ok, graph} <- current_graph(ws) do
       selected_surfaces =
         Enum.filter(surfaces, &(&1.screen_id in plan.surface_ids))
 
       radius = Graph.blast_radius(graph, plan.surface_ids)
       body = build_batch_refine_brief(plan, selected_surfaces, radius)
-      design_system = resolve_design_system(ws, repo_path)
 
       title =
         if journey_id do
@@ -294,29 +253,14 @@ defmodule FactoryHarnessUi.Journeys.Handoffs do
           "Refine #{plan.repository} (#{length(plan.surface_ids)} screens)"
         end
 
-      with {:ok, thread} <-
-             Threads.create_thread(ws, %{
-               title: title,
-               thread_type: "spec",
-               repo_path: repo_path,
-               design_system_id: design_system && design_system.id
-             }) do
-        _ = SpecFiles.write_file(thread, "journey-context.md", body)
+      meta = %{
+        "kind" => "journey_refine_batch",
+        "journey_id" => journey_id,
+        "repository" => plan.repository,
+        "surface_ids" => plan.surface_ids
+      }
 
-        _ =
-          Threads.create_message(thread, %{
-            role: "system",
-            author: "Product Graph",
-            kind: "event",
-            body: body,
-            metadata: %{
-              "kind" => "journey_refine_batch",
-              "journey_id" => journey_id,
-              "repository" => plan.repository,
-              "surface_ids" => plan.surface_ids
-            }
-          })
-
+      with {:ok, thread} <- create_one(ws, spec_plan(ws, repo_path, title, body, meta)) do
         {:ok, %{thread: thread, plan: plan}}
       end
     end
@@ -329,9 +273,9 @@ defmodule FactoryHarnessUi.Journeys.Handoffs do
           | {:error, term()}
   def spawn_epic_for_journey(%Workspace{} = ws, journey_id, _opts \\ [])
       when is_binary(journey_id) do
-    with :ok <- ensure_writable(ws),
+    with {:ok, ws} <- writable_workspace(ws),
          {:ok, detail} <- Journeys.get_journey(ws, journey_id),
-         {:ok, graph} <- Journeys.workspace_graph(ws) do
+         {:ok, graph} <- current_graph(ws) do
       surfaces = Journeys.list_surfaces(ws)
       surfaces_by_id = Map.new(surfaces, &{&1.screen_id, &1})
 
@@ -345,7 +289,7 @@ defmodule FactoryHarnessUi.Journeys.Handoffs do
 
       {bound_groups, excluded_repos} =
         Enum.reduce(grouped, {[], []}, fn {repo_name, repo_surfaces}, {bound, excl} ->
-          case resolve_repo_path(ws, repo_name, allow_fallback?: false) do
+          case resolve_repo_path(ws, repo_name) do
             {:ok, repo_path} -> {[{repo_name, repo_path, repo_surfaces} | bound], excl}
             _ -> {bound, [repo_name | excl]}
           end
@@ -353,57 +297,28 @@ defmodule FactoryHarnessUi.Journeys.Handoffs do
 
       bound_groups = Enum.sort_by(bound_groups, &elem(&1, 0))
 
-      if bound_groups == [] do
+      if bound_groups == [] or excluded_repos != [] or
+           length(journey_surfaces) != length(Enum.uniq(detail.record.surface_ids_json || [])) do
         {:error, :no_bound_repositories}
       else
         journey_edges = Enum.filter(graph.edges, &(&1.journey_id == detail.record.journey_id))
         goal = build_journey_epic_goal(detail, journey_edges)
 
-        with {:ok, epic} <-
-               Epics.create_epic(ws, %{
-                 title: "#{detail.record.journey_id}: #{detail.record.title}",
-                 goal: goal
-               }) do
-          threads =
-            Enum.flat_map(bound_groups, fn {repo_name, repo_path, repo_surfaces} ->
-              body =
-                build_journey_repo_spec_brief(detail, repo_name, repo_surfaces, journey_edges)
+        plans =
+          Enum.map(bound_groups, fn {repo_name, repo_path, repo_surfaces} ->
+            body = build_journey_repo_spec_brief(detail, repo_name, repo_surfaces, journey_edges)
 
-              ds = resolve_design_system(ws, repo_path)
+            meta = %{
+              "kind" => "journey_handoff",
+              "journey_id" => detail.record.journey_id,
+              "repository" => repo_name,
+              "surface_ids" => Enum.map(repo_surfaces, & &1.screen_id)
+            }
 
-              case Threads.create_thread(ws, %{
-                     title: "#{detail.record.journey_id} · #{repo_name}",
-                     thread_type: "spec",
-                     repo_path: repo_path,
-                     epic_id: epic.id,
-                     design_system_id: ds && ds.id
-                   }) do
-                {:ok, thread} ->
-                  _ = SpecFiles.write_file(thread, "journey-context.md", body)
+            spec_plan(ws, repo_path, "#{detail.record.journey_id} · #{repo_name}", body, meta)
+          end)
 
-                  _ =
-                    Threads.create_message(thread, %{
-                      role: "system",
-                      author: "Product Graph",
-                      kind: "event",
-                      body: body,
-                      metadata: %{
-                        "kind" => "journey_handoff",
-                        "journey_id" => detail.record.journey_id,
-                        "repository" => repo_name,
-                        "surface_ids" => Enum.map(repo_surfaces, & &1.screen_id)
-                      }
-                    })
-
-                  [thread]
-
-                _ ->
-                  []
-              end
-            end)
-
-          {:ok, %{epic: epic, threads: threads, excluded_repos: Enum.sort(excluded_repos)}}
-        end
+        create_epic_specs(ws, "#{detail.record.journey_id}: #{detail.record.title}", goal, plans)
       end
     end
   end
@@ -418,10 +333,9 @@ defmodule FactoryHarnessUi.Journeys.Handoffs do
     ws = Workspaces.get_workspace(workspace_id)
 
     matching_paths =
-      if ws do
-        Enum.filter(ws.repo_paths, &(Path.basename(&1) == repo or &1 == repo))
-      else
-        []
+      case ws && resolve_repo_path(ws, repo) do
+        {:ok, path} -> [path]
+        _ -> []
       end
 
     if matching_paths == [] do
@@ -443,24 +357,56 @@ defmodule FactoryHarnessUi.Journeys.Handoffs do
 
   # --- Private helpers & Markdown brief compilers -------------------------
 
-  defp ensure_writable(ws) do
-    if DocBridge.writable?(ws), do: :ok, else: {:error, :read_only}
+  defp writable_workspace(ws) do
+    case Workspaces.get_workspace(ws.id) do
+      nil -> {:error, :not_found}
+      current -> if DocBridge.writable?(current), do: {:ok, current}, else: {:error, :read_only}
+    end
   end
 
-  defp resolve_repo_path(%Workspace{repo_paths: paths}, repo_name, opts) do
-    allow_fallback? = Keyword.get(opts, :allow_fallback?, false)
+  # Never combine a fresh connection graph with repository bindings from a stale index.
+  defp current_graph(ws) do
+    with %{digest: digest} <- Journeys.get_settings(ws),
+         {:ok, root} <- Journeys.root_dir(ws),
+         {:ok, %{digest: ^digest} = corpus} <- Store.load_all(root) do
+      {:ok, Graph.build(corpus.surfaces, corpus.journeys)}
+    else
+      _ -> {:error, :stale_graph}
+    end
+  end
 
-    match =
-      if is_binary(repo_name) and repo_name != "" do
-        Enum.find(paths, fn p ->
-          p == repo_name or Path.basename(p) == repo_name
-        end)
-      end
+  defp check_member(_ws, nil, _sid), do: :ok
 
-    cond do
-      is_binary(match) -> {:ok, match}
-      allow_fallback? and paths != [] -> {:ok, hd(paths)}
-      true -> {:error, :unbound_repository}
+  defp check_member(ws, jid, sid) do
+    with {:ok, detail} <- Journeys.get_journey(ws, jid) do
+      if sid in detail.record.surface_ids_json, do: :ok, else: {:error, :not_found}
+    end
+  end
+
+  defp check_flagged(ws, jid, surfaces, ids) do
+    with {:ok, detail} <- Journeys.get_journey(ws, jid) do
+      eligible = State.flagged_step_targets(detail.steps, surfaces).surface_ids
+
+      if ids != [] and Enum.all?(ids, &(&1 in eligible)),
+        do: :ok,
+        else: {:error, :stale_selection}
+    end
+  end
+
+  defp resolve_repo_path(ws, name) do
+    aliases =
+      for checkout <- WorkspaceFiles.workspace_checkouts(ws.id),
+          checkout.repo == name,
+          do: checkout.root
+
+    paths =
+      Enum.filter(ws.repo_paths, fn path ->
+        path == name or Path.basename(path) == name or Path.expand(path) in aliases
+      end)
+
+    case Enum.uniq(paths) do
+      [path] -> if File.dir?(path), do: {:ok, path}, else: {:error, :unbound_repository}
+      _ -> {:error, :unbound_repository}
     end
   end
 
@@ -487,40 +433,78 @@ defmodule FactoryHarnessUi.Journeys.Handoffs do
     "#{clean}-#{System.unique_integer([:positive])}"
   end
 
-  defp create_seam_spec(ws, journey_id, edge, from_node, to_node, repo_name, repo_path, epic_id) do
-    body = build_seam_brief(journey_id, edge, from_node, to_node, repo_name)
-    ds = resolve_design_system(ws, repo_path)
+  defp spec_plan(ws, path, title, body, meta, epic_id \\ nil) do
+    design = resolve_design_system(ws, path)
 
-    title =
-      "Seam (#{repo_name}): #{edge.from_surface_id} → #{edge.to_surface_id || "exit"}"
+    attrs = %{
+      title: title,
+      thread_type: "spec",
+      repo_path: path,
+      epic_id: epic_id,
+      design_system_id: design && design.id
+    }
 
-    with {:ok, thread} <-
-           Threads.create_thread(ws, %{
-             title: title,
-             thread_type: "spec",
-             repo_path: repo_path,
-             epic_id: epic_id,
-             design_system_id: ds && ds.id
-           }) do
-      _ = SpecFiles.write_file(thread, "journey-context.md", body)
+    {attrs, body, meta}
+  end
 
-      _ =
-        Threads.create_message(thread, %{
-          role: "system",
-          author: "Product Graph",
-          kind: "event",
-          body: body,
-          metadata: %{
-            "kind" => "journey_seam_handoff",
-            "journey_id" => journey_id,
-            "edge_key" => edge.edge_key,
-            "from_surface_id" => edge.from_surface_id,
-            "to_surface_id" => edge.to_surface_id
-          }
-        })
+  defp create_one(ws, plan) do
+    Repo.transact(fn ->
+      with {:ok, [thread]} <- create_threads(ws, [plan], nil), do: {:ok, thread}
+    end)
+  end
 
-      {:ok, %{kind: :spec, thread: thread}}
+  defp create_epic_specs(ws, title, goal, plans) do
+    Repo.transact(fn ->
+      with {:ok, epic} <-
+             Epics.create_epic(ws, %{
+               title: String.slice(title, 0, 140),
+               goal: String.slice(goal, 0, 500)
+             }),
+           {:ok, threads} <- create_threads(ws, plans, epic.id) do
+        {:ok, %{kind: :epic, epic: epic, threads: threads, excluded_repos: []}}
+      end
+    end)
+  end
+
+  # SQLite rolls back the rows. Unwind only files created in new thread directories.
+  defp create_threads(_, [], _), do: {:ok, []}
+
+  defp create_threads(ws, [{attrs, body, meta} | rest], epic_id) do
+    attrs = if epic_id, do: Map.put(attrs, :epic_id, epic_id), else: attrs
+
+    with {:ok, thread} <- Threads.create_thread(ws, attrs) do
+      with {:ok, _} <-
+             Threads.create_message(thread, %{
+               role: "system",
+               author: "Product Graph",
+               kind: "chat",
+               body: body,
+               metadata: meta
+             }),
+           :ok <- write_context(thread, body) do
+        case create_threads(ws, rest, epic_id) do
+          {:ok, others} ->
+            {:ok, [thread | others]}
+
+          {:error, _} = error ->
+            if thread.thread_type == "spec",
+              do: SpecFiles.delete_file(thread, "journey-context.md")
+
+            File.rmdir(thread.spec_dir)
+            error
+        end
+      else
+        {:error, _} = error ->
+          File.rmdir(thread.spec_dir)
+          error
+      end
     end
+  end
+
+  defp write_context(%Thread{thread_type: "design"}, _), do: :ok
+
+  defp write_context(thread, body) do
+    with {:ok, _} <- SpecFiles.write_file(thread, "journey-context.md", body, :create), do: :ok
   end
 
   defp build_surface_design_brief(surface, owner_doc, neighborhood, radius, journey_id) do
@@ -655,6 +639,7 @@ defmodule FactoryHarnessUi.Journeys.Handoffs do
 
     - **Journey:** #{detail.record.title}
     - **Actor:** #{detail.record.actor || "unspecified"}
+    - **Outcome:** #{detail.record.outcome || "unspecified"}
     - **Repository:** `#{repo_name}`
 
     ## Surfaces in This Repository

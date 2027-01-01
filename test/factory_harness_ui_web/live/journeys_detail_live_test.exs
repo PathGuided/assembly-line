@@ -142,4 +142,44 @@ defmodule FactoryHarnessUiWeb.JourneysDetailLiveTest do
 
     assert path =~ "/epics/"
   end
+
+  test "a delayed polish action cannot overwrite an updated step", %{conn: conn, workspace: ws} do
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/journeys/JRNY-001")
+    {:ok, %{doc: doc, digest: old}} = Journeys.get_surface(ws, "SCRN-001")
+    {:ok, _} = Journeys.upsert_surface(ws, Map.put(doc, "name", "New pricing"))
+    render(view)
+
+    render_click(view, "update_surface_polish", %{
+      "surface_id" => "SCRN-001",
+      "state" => "polished",
+      "digest" => old
+    })
+
+    assert {:ok, %{record: %{polish_state: "needs_polish", name: "New pricing"}}} =
+             Journeys.get_surface(ws, "SCRN-001")
+  end
+
+  test "a map link opens the exact surface exit even under conflicting overlays", %{
+    conn: conn,
+    workspace: ws
+  } do
+    {:ok, %{doc: doc}} = Journeys.get_surface(ws, "SCRN-001")
+
+    {:ok, _} =
+      Journeys.upsert_surface(
+        ws,
+        Map.put(doc, "outbound_connections", [
+          %{"kind" => "branch_or_exit", "label" => "Leave pricing"}
+        ])
+      )
+
+    {:ok, graph} = Journeys.workspace_graph(ws)
+    exit = Enum.find(graph.edges, &is_nil(&1.journey_id))
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/journeys?view=map")
+    view |> element("#toggle-context-loss-btn") |> render_click()
+    render_patch(view, ~p"/workspaces/#{ws.id}/journeys/JRNY-001")
+    view |> element("#lens-tab-connections") |> render_click()
+    view |> element("a[href*='#{exit.edge_key}']") |> render_click()
+    assert has_element?(view, "#edge-map-inspector", "Leave pricing")
+  end
 end

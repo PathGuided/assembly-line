@@ -50,7 +50,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
           detail_connection: nil,
           detail_lens: :visuals,
           detail_capture_mode: :side_by_side,
-          detail_viewport: "1280x900",
+          detail_viewport: "original",
           step_surface: nil,
           step_owner_doc: nil,
           step_neighborhood: nil,
@@ -313,20 +313,29 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
   end
 
   def handle_event("set_detail_viewport", %{"viewport" => vp}, socket)
-      when vp in ["1280x900", "1440x900", "390x844"] do
-    {:noreply, assign(socket, :detail_viewport, vp)}
+      when vp in ["original", "1280", "1440", "390"] do
+    {:noreply, socket |> assign(:detail_viewport, vp) |> reload_active_detail()}
   end
 
-  def handle_event("update_surface_polish", %{"surface_id" => sid, "state" => new_state}, socket) do
-    expected =
+  def handle_event(
+        "update_surface_polish",
+        %{"surface_id" => sid, "state" => new_state} = params,
+        socket
+      ) do
+    hash = params["digest"]
+
+    result =
       case socket.assigns.step_surface do
-        %{screen_id: ^sid, digest: d} when is_binary(d) -> d
-        _ -> nil
+        %{screen_id: ^sid, digest: ^hash} when is_binary(hash) ->
+          Handoffs.update_surface_polish(socket.assigns.workspace, sid, new_state,
+            expected_sha256: hash
+          )
+
+        _ ->
+          {:error, :conflict}
       end
 
-    case Handoffs.update_surface_polish(socket.assigns.workspace, sid, new_state,
-           expected_sha256: expected
-         ) do
+    case result do
       {:ok, _} ->
         socket =
           socket
@@ -357,8 +366,16 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
            to: ~p"/workspaces/#{socket.assigns.workspace.id}/threads/#{thread.id}"
          )}
 
+      {:error, :stale_graph} ->
+        {:noreply,
+         put_flash(socket, :error, "The Product Graph changed. Refresh before creating work.")}
+
       {:error, :read_only} ->
         {:noreply, put_flash(socket, :error, "Workspace is currently read-only.")}
+
+      {:error, :unbound_repository} ->
+        {:noreply,
+         put_flash(socket, :error, "Bind this screen to a unique workspace repository first.")}
 
       {:error, _} ->
         {:noreply, put_flash(socket, :error, "Could not create linked Design thread for #{sid}.")}
@@ -374,6 +391,10 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
          push_navigate(socket,
            to: ~p"/workspaces/#{socket.assigns.workspace.id}/threads/#{thread.id}"
          )}
+
+      {:error, :stale_graph} ->
+        {:noreply,
+         put_flash(socket, :error, "The Product Graph changed. Refresh before creating work.")}
 
       {:error, :unbound_repository} ->
         {:noreply,
@@ -407,6 +428,10 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
            to: ~p"/workspaces/#{socket.assigns.workspace.id}/epics/#{epic.slug}"
          )}
 
+      {:error, :stale_graph} ->
+        {:noreply,
+         put_flash(socket, :error, "The Product Graph changed. Refresh before creating work.")}
+
       {:error, :unbound_repository} ->
         {:noreply,
          put_flash(
@@ -433,12 +458,16 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
            to: ~p"/workspaces/#{socket.assigns.workspace.id}/epics/#{epic.slug}"
          )}
 
+      {:error, :stale_graph} ->
+        {:noreply,
+         put_flash(socket, :error, "The Product Graph changed. Refresh before creating work.")}
+
       {:error, :no_bound_repositories} ->
         {:noreply,
          put_flash(
            socket,
            :error,
-           "Bind at least one repository used by this journey to create an Epic."
+           "Bind each repository used by this journey to a unique checkout before creating an Epic."
          )}
 
       {:error, :read_only} ->
@@ -457,8 +486,15 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
 
   def handle_event("submit_refine_repo_choice", %{"repository" => repo}, socket) do
     jid = socket.assigns.detail_journey && socket.assigns.detail_journey.record.journey_id
-    ids = socket.assigns.flagged_targets.surface_ids
-    dispatch_refine_batch(socket, jid, ids, repository: repo)
+
+    with %{mode: :choice, groups: groups} <- socket.assigns.refine_modal,
+         %{surface_ids: ids} <- Enum.find(groups, &(&1.repository == repo)) do
+      dispatch_refine_batch(socket, jid, ids, repository: repo)
+    else
+      _ ->
+        {:noreply,
+         put_flash(socket, :error, "Reopen Refine flagged to choose a current repository.")}
+    end
   end
 
   def handle_event("refine_subset_change", params, socket) do
@@ -481,7 +517,14 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
   def handle_event("submit_refine_subset", %{"repository" => repo} = params, socket) do
     jid = socket.assigns.detail_journey && socket.assigns.detail_journey.record.journey_id
     selected = params |> Map.get("surface_ids", []) |> List.wrap() |> Enum.uniq()
-    dispatch_refine_batch(socket, jid, selected, repository: repo)
+
+    with %{mode: :subset, repository: ^repo, surface_ids: allowed} <- socket.assigns.refine_modal,
+         true <- selected != [] and Enum.all?(selected, &(&1 in allowed)) do
+      dispatch_refine_batch(socket, jid, selected, repository: repo)
+    else
+      _ ->
+        {:noreply, put_flash(socket, :error, "Choose screens from the current refinement list.")}
+    end
   end
 
   def handle_event("close_refine_modal", _params, socket) do
@@ -656,6 +699,20 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
     surface_sel = params["surface"]
     edge_sel = params["edge"]
 
+    socket =
+      if view == :map and is_binary(edge_sel) do
+        edge = Enum.find(socket.assigns.graph.edges, &(&1.edge_key == edge_sel))
+
+        assign(socket,
+          map_only_cross_repo?: false,
+          map_only_context_loss?: false,
+          map_show_exits?:
+            socket.assigns.map_show_exits? or match?(%{kind: "branch_or_exit"}, edge)
+        )
+      else
+        socket
+      end
+
     socket
     |> assign(
       tab: tab,
@@ -676,6 +733,11 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
       page_title: "Journeys · #{socket.assigns.workspace.name}"
     )
     |> recompute_views()
+    |> then(fn socket ->
+      if view == :map and is_binary(edge_sel) and is_nil(socket.assigns.selected_edge),
+        do: put_flash(socket, :error, "The linked connection is unavailable in this map."),
+        else: socket
+    end)
   end
 
   defp apply_show_params(socket, %{"journey_id" => jid} = params) do
@@ -752,7 +814,8 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
             match?(
               {:ok, _, :live},
               Journeys.resolve_capture(socket.assigns.workspace, step_surface.screen_id,
-                kind: :live
+                kind: :live,
+                width: socket.assigns.detail_viewport
               )
             )
 
@@ -761,7 +824,8 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
             match?(
               {:ok, _, :design_fallback},
               Journeys.resolve_capture(socket.assigns.workspace, step_surface.screen_id,
-                kind: :design
+                kind: :design,
+                width: socket.assigns.detail_viewport
               )
             )
 
@@ -1017,6 +1081,10 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
          push_navigate(socket,
            to: ~p"/workspaces/#{socket.assigns.workspace.id}/threads/#{thread.id}"
          )}
+
+      {:error, :stale_graph} ->
+        {:noreply,
+         put_flash(socket, :error, "The Product Graph changed. Refresh before creating work.")}
 
       {:error, {:choice_required, %{groups: groups}}} ->
         {:noreply, assign(socket, :refine_modal, %{mode: :choice, groups: groups, error: nil})}
