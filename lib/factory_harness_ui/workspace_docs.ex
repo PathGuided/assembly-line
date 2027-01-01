@@ -60,36 +60,125 @@ defmodule FactoryHarnessUi.WorkspaceDocs do
     save(workspace, todo_path(workspace, opts), :todo, content, opts)
   end
 
-  @doc "Parses GFM task list items from `todo.md` with line numbers and linked `#thread` slugs."
+  @doc "Parses GFM task list items from `todo.md` with line numbers, section headings, and linked `#thread` slugs."
   def parse_todo_items(markdown) when is_binary(markdown) do
-    markdown
-    |> String.split("\n")
-    |> Enum.with_index()
-    |> Enum.flat_map(fn {line, idx} ->
-      case Regex.run(~r/^\s*-\s+\[([ xX])\]\s+(.+)$/, line) do
-        [_, mark, text] ->
-          linked_slug =
-            case Regex.run(~r/#([a-z0-9][a-z0-9-]*)/, text) do
-              [_, slug] -> slug
-              _ -> nil
-            end
+    {items, _section} =
+      markdown
+      |> String.split("\n")
+      |> Enum.with_index()
+      |> Enum.reduce({[], nil}, fn {line, idx}, {acc, section} ->
+        cond do
+          match = Regex.run(~r/^\s*\#{2,3}\s+(.+)$/, line) ->
+            [_, heading] = match
+            {acc, String.trim(heading)}
 
-          [
-            %{
+          match = Regex.run(~r/^\s*-\s+\[([ xX])\]\s+(.+)$/, line) ->
+            [_, mark, text] = match
+
+            linked_slug =
+              case Regex.run(~r/#([a-z0-9][a-z0-9-]*)/, text) do
+                [_, slug] -> slug
+                _ -> nil
+              end
+
+            item = %{
               line_index: idx,
+              section: section,
               checked?: String.downcase(mark) == "x",
               text: String.trim(text),
               linked_slug: linked_slug
             }
-          ]
 
-        _ ->
-          []
-      end
-    end)
+            {[item | acc], section}
+
+          true ->
+            {acc, section}
+        end
+      end)
+
+    Enum.reverse(items)
   end
 
   def parse_todo_items(_), do: []
+
+  @doc """
+  Inserts a new unchecked item under `## Next up` when that heading exists,
+  or appends it cleanly at the end of `todo.md`.
+  """
+  def append_todo_item(markdown, item_text)
+      when is_binary(markdown) and is_binary(item_text) do
+    new_line = "- [ ] " <> String.trim(item_text)
+    lines = String.split(markdown, "\n")
+
+    next_up_idx =
+      Enum.find_index(lines, fn line ->
+        Regex.match?(~r/^\s*##\s+next\s+up\s*$/i, line)
+      end)
+
+    case next_up_idx do
+      nil ->
+        prefix =
+          if markdown == "" or String.ends_with?(markdown, "\n"),
+            do: markdown,
+            else: markdown <> "\n"
+
+        prefix <> new_line <> "\n"
+
+      idx ->
+        rest = Enum.drop(lines, idx + 1)
+
+        offset =
+          Enum.find_index(rest, fn line ->
+            Regex.match?(~r/^\s*##?\s+/, line)
+          end)
+
+        insert_at =
+          case offset do
+            nil ->
+              length(lines)
+
+            rel ->
+              # Insert right before any blank lines preceding the next heading
+              section_end = idx + 1 + rel
+
+              Enum.reduce_while((section_end - 1)..(idx + 1)//-1, section_end, fn pos, acc ->
+                if String.trim(Enum.at(lines, pos, "")) == "", do: {:cont, pos}, else: {:halt, acc}
+              end)
+          end
+
+        updated =
+          lines
+          |> List.insert_at(insert_at, new_line)
+          |> Enum.join("\n")
+
+        if String.ends_with?(updated, "\n"), do: updated, else: updated <> "\n"
+    end
+  end
+
+  @doc "Computes concise added/removed diff rows between previous and proposed `todo.md` contents."
+  def diff_todo_lines(previous, proposed)
+      when is_binary(previous) and is_binary(proposed) do
+    prev_lines = previous |> String.split("\n") |> Enum.map(&String.trim_trailing/1)
+    next_lines = proposed |> String.split("\n") |> Enum.map(&String.trim_trailing/1)
+
+    List.myers_difference(prev_lines, next_lines)
+    |> Enum.flat_map(fn
+      {:ins, lines} ->
+        lines
+        |> Enum.reject(&(String.trim(&1) == ""))
+        |> Enum.map(&%{kind: :add, badge: "+", text: &1})
+
+      {:del, lines} ->
+        lines
+        |> Enum.reject(&(String.trim(&1) == ""))
+        |> Enum.map(&%{kind: :del, badge: "−", text: &1})
+
+      {:eq, _} ->
+        []
+    end)
+  end
+
+  def diff_todo_lines(_, _), do: []
 
   @doc "Toggles a single checklist item by 0-based line index."
   def toggle_todo_item(%Workspace{} = workspace, line_index, opts \\ [])

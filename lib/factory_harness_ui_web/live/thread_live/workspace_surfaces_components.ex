@@ -12,6 +12,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
   attr :workspace, :map, required: true
   attr :todo_content, :string, required: true
   attr :todo_tab, :string, default: "checklist"
+  attr :todo_ai_open, :boolean, default: false
+  attr :todo_completed_open, :boolean, default: false
+  attr :todo_status_label, :string, default: nil
   attr :todo_ai_prompt, :string, default: ""
   attr :todo_ai_proposal, :map, default: nil
   attr :todo_undo_available, :boolean, default: false
@@ -19,222 +22,507 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
 
   def general_todo_panel(assigns) do
     items = WorkspaceDocs.parse_todo_items(assigns.todo_content || "")
-    open_count = Enum.count(items, &(not &1.checked?))
-    done_count = Enum.count(items, & &1.checked?)
+    open_items = Enum.reject(items, & &1.checked?)
+    done_items = Enum.filter(items, & &1.checked?)
+    open_groups = group_todo_sections(open_items)
+    completed_visible? = assigns.todo_completed_open or open_items == []
+
+    proposal_diff =
+      case assigns.todo_ai_proposal do
+        %{previous: previous, proposed: proposed} ->
+          WorkspaceDocs.diff_todo_lines(previous, proposed)
+
+        _ ->
+          []
+      end
 
     assigns =
       assigns
       |> assign(:items, items)
-      |> assign(:open_count, open_count)
-      |> assign(:done_count, done_count)
+      |> assign(:open_items, open_items)
+      |> assign(:done_items, done_items)
+      |> assign(:open_groups, open_groups)
+      |> assign(:open_count, length(open_items))
+      |> assign(:done_count, length(done_items))
+      |> assign(:completed_visible?, completed_visible?)
+      |> assign(:proposal_diff, proposal_diff)
 
     ~H"""
     <aside
       id="workspace-todo-panel"
-      aria-label="Workspace todo list"
-      class="right-sidebar flex shrink-0 flex-col border-l border-border bg-canvas"
+      aria-label="Workspace Todo"
+      class="right-sidebar flex min-h-0 shrink-0 flex-col border-l border-border bg-white"
     >
-      <div class="flex h-14 shrink-0 items-center justify-between border-b border-border bg-white px-4">
-        <div class="min-w-0">
-          <div class="flex items-center gap-2">
-            <h2 class="text-[15px] font-semibold text-ink">Workspace Todo</h2>
-            <span class="rounded-badge bg-surface px-1.5 py-0.5 font-mono text-[11px] text-muted tabular-nums">
+      <header class="shrink-0 border-b border-border bg-white">
+        <div class="flex h-[52px] items-center justify-between gap-2 px-4">
+          <div class="flex min-w-0 items-center gap-2">
+            <h2 class="truncate font-display text-[15.5px] font-semibold tracking-[-0.015em] text-ink">
+              todo.md
+            </h2>
+            <span class="shrink-0 rounded-pill bg-canvas px-2 py-0.5 font-mono text-[11px] font-medium text-muted tabular-nums">
               {@open_count} open · {@done_count} done
             </span>
           </div>
-          <p class="font-mono text-[11.5px] text-muted">todo.md · {@workspace.name}</p>
-        </div>
-        <div class="flex items-center gap-1 rounded-control border border-border bg-surface p-0.5 text-[12px]">
-          <button
-            type="button"
-            phx-click="switch_todo_tab"
-            phx-value-tab="checklist"
-            class={[
-              "rounded px-2 py-1 font-medium",
-              @todo_tab == "checklist" && "bg-white text-ink shadow-xs",
-              @todo_tab != "checklist" && "text-muted hover:text-ink"
-            ]}
-          >
-            Checklist
-          </button>
-          <button
-            type="button"
-            phx-click="switch_todo_tab"
-            phx-value-tab="markdown"
-            class={[
-              "rounded px-2 py-1 font-medium",
-              @todo_tab == "markdown" && "bg-white text-ink shadow-xs",
-              @todo_tab != "markdown" && "text-muted hover:text-ink"
-            ]}
-          >
-            Edit Markdown
-          </button>
-        </div>
-      </div>
-
-      <div class="min-h-0 flex-1 overflow-y-auto p-4 space-y-4">
-        <div
-          :if={@todo_undo_available}
-          id="todo-undo-banner"
-          class="flex items-center justify-between gap-2 rounded-control border border-border-strong bg-white px-3 py-2 text-[12.5px] text-ink-2"
-        >
-          <span>Applied AI update to <code class="font-mono">todo.md</code>.</span>
-          <button
-            type="button"
-            phx-click="undo_workspace_todo"
-            class="font-semibold text-pine hover:underline"
-          >
-            Undo update
-          </button>
+          <span class="truncate font-mono text-[11px] text-muted" title={@workspace.name}>
+            {@workspace.name}
+          </span>
         </div>
 
-        <div
-          :if={@todo_ai_proposal != nil}
-          id="todo-ai-proposal-card"
-          class="rounded-panel border border-pine-border bg-pine-bg/60 p-3 text-[13px]"
-        >
-          <div class="flex items-center justify-between gap-2">
-            <span class="font-semibold text-pine-fg">AI proposed update to todo.md</span>
-            <span class="font-mono text-[11px] text-muted">{@todo_ai_proposal.model}</span>
-          </div>
-          <pre class="mt-2 max-h-48 overflow-auto rounded-control border border-pine-border bg-white p-2.5 font-mono text-[12px] text-ink-2">{@todo_ai_proposal.proposed}</pre>
-          <div class="mt-2.5 flex items-center gap-2">
+        <div class="flex h-[40px] items-center justify-between border-t border-border/80 bg-canvas/55 px-4 text-[12.5px]">
+          <nav class="flex h-full items-stretch gap-4" aria-label="Todo view mode">
             <button
               type="button"
-              phx-click="apply_todo_ai_proposal"
-              class="inline-flex h-8 items-center rounded-control bg-cta px-3 text-[12.5px] font-semibold text-white hover:bg-cta-hover"
+              phx-click="switch_todo_tab"
+              phx-value-tab="checklist"
+              class={[
+                "relative flex h-full cursor-pointer items-center gap-1.5 transition-colors",
+                @todo_tab == "checklist" && "font-semibold text-pine-fg",
+                @todo_tab != "checklist" && "font-medium text-muted hover:text-ink"
+              ]}
             >
-              Apply update
+              <svg
+                class="h-3.5 w-3.5 shrink-0"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="m2.5 5 1.5 1.5L6.5 4M8.5 5.2h5M2.5 10.8 4 12.3l2.5-2.5M8.5 11h5" />
+              </svg>
+              <span>Checklist</span>
+              <span
+                :if={@todo_tab == "checklist"}
+                class="absolute inset-x-0 bottom-0 h-[2px] bg-pine"
+              />
             </button>
             <button
               type="button"
-              phx-click="discard_todo_ai_proposal"
-              class="inline-flex h-8 items-center rounded-control border border-border-strong bg-white px-2.5 text-[12.5px] font-medium text-ink hover:bg-surface"
+              phx-click="switch_todo_tab"
+              phx-value-tab="markdown"
+              class={[
+                "relative flex h-full cursor-pointer items-center gap-1.5 transition-colors",
+                @todo_tab == "markdown" && "font-semibold text-pine-fg",
+                @todo_tab != "markdown" && "font-medium text-muted hover:text-ink"
+              ]}
             >
-              Discard
+              <svg
+                class="h-3.5 w-3.5 shrink-0"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 2.5h5.5L12 5v8.5H4ZM9.5 2.5V5H12M6 8h4M6 10.5h4" />
+              </svg>
+              <span>Edit Markdown</span>
+              <span
+                :if={@todo_tab == "markdown"}
+                class="absolute inset-x-0 bottom-0 h-[2px] bg-pine"
+              />
             </button>
-          </div>
-        </div>
+          </nav>
 
-        <%= if @todo_tab == "markdown" do %>
-          <form id="workspace-todo-form" phx-submit="save_workspace_todo" class="space-y-2.5">
-            <label for="workspace-todo-editor" class="block text-[12.5px] font-medium text-muted">
-              Edit <code class="font-mono">todo.md</code> directly
-            </label>
-            <textarea
-              id="workspace-todo-editor"
-              name="content"
-              rows="14"
-              class="w-full rounded-control border border-input-border bg-white p-3 font-mono text-[13px] leading-relaxed text-ink focus:border-pine focus:outline-none"
-            >{@todo_content}</textarea>
-            <button
-              type="submit"
-              class="inline-flex h-8 items-center rounded-control bg-cta px-3 text-[13px] font-semibold text-white hover:bg-cta-hover"
-            >
-              Save todo.md
-            </button>
-          </form>
-        <% else %>
-          <form
-            id="workspace-todo-quick-add-form"
-            phx-submit="quick_add_workspace_todo"
-            class="flex items-center gap-2"
+          <button
+            id="todo-organize-toggle"
+            type="button"
+            phx-click="toggle_todo_ai_drawer"
+            aria-expanded={to_string(@todo_ai_open)}
+            class={[
+              "inline-flex h-7 cursor-pointer items-center gap-1 rounded-control px-2 text-[12px] font-semibold transition-colors",
+              @todo_ai_open && "bg-pine-bg text-pine-fg",
+              not @todo_ai_open && "text-ink-2 hover:bg-surface-2"
+            ]}
           >
-            <label for="todo-quick-add" class="sr-only">Add todo item</label>
-            <input
-              id="todo-quick-add"
-              type="text"
-              name="text"
-              placeholder="Add a checklist item…"
-              class="h-8 min-w-0 flex-1 rounded-control border border-input-border bg-white px-2.5 text-[13px] text-ink focus:border-pine focus:outline-none"
-            />
-            <button
-              type="submit"
-              class="inline-flex h-8 shrink-0 items-center rounded-control border border-border-strong bg-white px-2.5 text-[12.5px] font-semibold text-ink hover:bg-surface"
+            <svg
+              class="h-3.5 w-3.5 shrink-0"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.55"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
             >
-              Add item
-            </button>
-          </form>
+              <path d="M8 2.2 9.4 6 13.2 7.4 9.4 8.8 8 12.6 6.6 8.8 2.8 7.4 6.6 6Z" />
+              <path d="M12.5 2.5v2M11.5 3.5h2" />
+            </svg>
+            <span>Organize</span>
+          </button>
+        </div>
+      </header>
 
-          <ul id="workspace-todo-checklist" class="divide-y divide-border rounded-panel border border-border bg-white">
-            <li :if={@items == []} class="px-3.5 py-4 text-[13px] text-muted">
-              No checklist items yet. Switch to Edit Markdown or ask the AI below to add tasks.
-            </li>
-            <li
-              :for={item <- @items}
-              id={"todo-item-#{item.line_index}"}
-              class="flex items-start justify-between gap-2 px-3 py-2.5 text-[13.5px]"
-            >
-              <div class="flex min-w-0 flex-1 items-start gap-2.5">
-                <button
-                  type="button"
-                  phx-click="toggle_workspace_todo_item"
-                  phx-value-line={item.line_index}
-                  aria-pressed={to_string(item.checked?)}
-                  class={[
-                    "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[11px]",
-                    item.checked? && "border-pine bg-pine text-white",
-                    not item.checked? && "border-input-border bg-white text-transparent hover:border-pine"
-                  ]}
-                >
-                  ✓
-                </button>
-                <span class={["min-w-0 break-words", item.checked? && "text-muted line-through", not item.checked? && "text-ink"]}>
-                  {todo_display_text(item.text, item.linked_slug, Map.has_key?(@threads_by_slug, item.linked_slug))}
-                </span>
-              </div>
-              <div class="flex shrink-0 items-center gap-1.5">
-                <%= if item.linked_slug && Map.has_key?(@threads_by_slug, item.linked_slug) do %>
-                  <.link
-                    patch={~p"/workspaces/#{@workspace.id}/threads/#{@threads_by_slug[item.linked_slug].id}"}
-                    class="rounded-badge bg-pine-bg px-1.5 py-0.5 font-mono text-[11px] font-medium text-pine-fg hover:underline"
-                  >
-                    #{item.linked_slug}
-                  </.link>
-                <% else %>
-                  <button
-                    :if={not item.checked?}
-                    type="button"
-                    phx-click="promote_todo_to_spec"
-                    phx-value-line={item.line_index}
-                    class="rounded-control border border-border-strong bg-white px-2 py-0.5 text-[11.5px] font-medium text-ink-2 hover:bg-surface"
-                  >
-                    Create spec
-                  </button>
-                <% end %>
-              </div>
-            </li>
-          </ul>
-        <% end %>
-      </div>
-
-      <form
-        id="workspace-todo-ai-form"
-        phx-submit="ai_edit_workspace_todo"
-        class="shrink-0 border-t border-border bg-white p-3"
+      <section
+        :if={@todo_ai_open}
+        id="todo-ai-organizer-drawer"
+        aria-label="AI todo organizer"
+        class="shrink-0 border-b border-border border-l-[3px] border-l-pine bg-canvas px-4 py-3"
       >
-        <label for="todo-ai-prompt" class="block text-[12px] font-medium text-muted">
-          Ask AI to organize, add, or update todo.md
-        </label>
-        <div class="mt-1.5 flex items-center gap-2">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[12px] font-semibold text-ink">AI todo organizer</span>
+          <button
+            type="button"
+            phx-click="toggle_todo_ai_drawer"
+            class="cursor-pointer text-[11.5px] font-medium text-muted hover:text-ink"
+          >
+            Hide
+          </button>
+        </div>
+        <div class="mt-2 flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            phx-click="ai_preset_workspace_todo"
+            phx-value-preset="group"
+            phx-disable-with="Drafting…"
+            class="h-6 cursor-pointer rounded-pill border border-border bg-white px-2.5 text-[11.5px] font-medium text-ink-2 transition-colors hover:border-pine-border hover:text-pine-fg disabled:opacity-60"
+          >
+            Group by priority
+          </button>
+          <button
+            type="button"
+            phx-click="ai_preset_workspace_todo"
+            phx-value-preset="archive"
+            phx-disable-with="Drafting…"
+            class="h-6 cursor-pointer rounded-pill border border-border bg-white px-2.5 text-[11.5px] font-medium text-ink-2 transition-colors hover:border-pine-border hover:text-pine-fg disabled:opacity-60"
+          >
+            Archive done
+          </button>
+          <button
+            type="button"
+            phx-click="ai_preset_workspace_todo"
+            phx-value-preset="tighten"
+            phx-disable-with="Drafting…"
+            class="h-6 cursor-pointer rounded-pill border border-border bg-white px-2.5 text-[11.5px] font-medium text-ink-2 transition-colors hover:border-pine-border hover:text-pine-fg disabled:opacity-60"
+          >
+            Tighten wording
+          </button>
+        </div>
+        <form
+          id="workspace-todo-ai-form"
+          phx-submit="ai_edit_workspace_todo"
+          class="mt-2 flex items-center gap-1.5"
+        >
+          <label for="todo-ai-prompt" class="sr-only">Ask AI to reshape todo.md</label>
           <input
             id="todo-ai-prompt"
             type="text"
             name="instruction"
             value={@todo_ai_prompt}
-            placeholder="e.g. Add OAuth PKCE to Next up and reprioritize…"
-            class="h-8 min-w-0 flex-1 rounded-control border border-input-border bg-white px-2.5 text-[13px] text-ink focus:border-pine focus:outline-none"
+            placeholder="Or tell AI how to reshape todo.md…"
+            class="h-7 min-w-0 flex-1 rounded-control border border-border-strong bg-white px-2.5 text-[12px] text-ink placeholder:text-muted/80 focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
           />
           <button
             type="submit"
-            class="inline-flex h-8 shrink-0 items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-surface"
+            phx-disable-with="Drafting…"
+            class="h-7 shrink-0 cursor-pointer rounded-control bg-cta px-2.5 text-[12px] font-semibold text-white hover:bg-cta-hover disabled:opacity-60"
           >
-            Update with AI
+            Propose
+          </button>
+        </form>
+      </section>
+
+      <section
+        :if={@todo_ai_proposal != nil}
+        id="todo-ai-proposal-card"
+        aria-label="AI proposed update to todo.md"
+        class="shrink-0 border-b border-border border-l-[3px] border-l-pine bg-pine-bg/45 px-4 py-3 text-[12.5px]"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-semibold text-pine-fg">AI proposed update to todo.md</span>
+          <span class="font-mono text-[11px] text-muted">{@todo_ai_proposal.model}</span>
+        </div>
+
+        <%= if @proposal_diff != [] do %>
+          <div class="mt-2 max-h-48 space-y-1 overflow-y-auto font-mono text-[12px] leading-[1.45]">
+            <div
+              :for={line <- @proposal_diff}
+              class={[
+                "flex items-start gap-1.5 px-1.5 py-0.5",
+                line.kind == :add && "bg-pine-bg/85 text-pine-fg",
+                line.kind == :del && "bg-error-bg/85 text-error-fg line-through"
+              ]}
+            >
+              <span class="w-3 shrink-0 select-none font-bold">{line.badge}</span>
+              <span class="min-w-0 flex-1 break-words">{line.text}</span>
+            </div>
+          </div>
+        <% else %>
+          <pre class="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[12px] text-ink-2">{@todo_ai_proposal.proposed}</pre>
+        <% end %>
+
+        <div class="mt-2.5 flex items-center gap-2">
+          <button
+            type="button"
+            phx-click="apply_todo_ai_proposal"
+            phx-disable-with="Applying…"
+            class="inline-flex h-7 cursor-pointer items-center rounded-control bg-cta px-3 text-[12px] font-semibold text-white hover:bg-cta-hover disabled:opacity-60"
+          >
+            Apply update
+          </button>
+          <button
+            type="button"
+            phx-click="discard_todo_ai_proposal"
+            class="inline-flex h-7 cursor-pointer items-center rounded-control border border-border bg-white px-2.5 text-[12px] font-medium text-ink-2 hover:bg-surface-2"
+          >
+            Discard
           </button>
         </div>
-      </form>
+      </section>
+
+      <div
+        :if={@todo_undo_available and is_nil(@todo_ai_proposal)}
+        id="todo-undo-banner"
+        class="flex shrink-0 items-center justify-between gap-2 border-b border-border border-l-[3px] border-l-border-strong bg-canvas px-4 py-2 text-[12.5px] text-ink-2"
+      >
+        <span>Updated <code class="font-mono text-[11.5px]">todo.md</code></span>
+        <button
+          type="button"
+          phx-click="undo_workspace_todo"
+          phx-disable-with="Reverting…"
+          class="inline-flex h-6 cursor-pointer items-center gap-1 rounded-control border border-border bg-white px-2 text-[11.5px] font-semibold text-ink hover:bg-surface-2 disabled:opacity-60"
+        >
+          Undo update
+        </button>
+      </div>
+
+      <%= if @todo_tab == "markdown" do %>
+        <form id="workspace-todo-form" phx-submit="save_workspace_todo" class="flex min-h-0 flex-1 flex-col">
+          <label for="workspace-todo-editor" class="sr-only">Edit todo.md directly</label>
+          <textarea
+            id="workspace-todo-editor"
+            name="content"
+            spellcheck="false"
+            class="min-h-0 flex-1 resize-none border-0 bg-white px-4 py-3.5 font-mono text-[12.5px] leading-[1.6] text-ink focus:outline-none"
+          >{@todo_content}</textarea>
+          <div class="flex shrink-0 items-center justify-between border-t border-border bg-canvas/65 px-4 py-2.5">
+            <span class="font-mono text-[11.5px] text-muted">
+              {@todo_status_label || "Workspace todo.md"}
+            </span>
+            <button
+              type="submit"
+              phx-disable-with="Saving…"
+              class="inline-flex h-7 cursor-pointer items-center rounded-control bg-cta px-3 text-[12px] font-semibold text-white hover:bg-cta-hover disabled:opacity-60"
+            >
+              Save todo.md
+            </button>
+          </div>
+        </form>
+      <% else %>
+        <form
+          id="workspace-todo-quick-add-form"
+          phx-submit="quick_add_workspace_todo"
+          class="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2.5"
+        >
+          <svg
+            class="h-3.5 w-3.5 shrink-0 text-muted"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.75"
+            stroke-linecap="round"
+            aria-hidden="true"
+          >
+            <path d="M8 3.5v9M3.5 8h9" />
+          </svg>
+          <label for="todo-quick-add" class="sr-only">Add todo item</label>
+          <input
+            id="todo-quick-add"
+            type="text"
+            name="text"
+            placeholder="Add a todo and press Enter…"
+            class="min-w-0 flex-1 border-0 bg-transparent text-[13.5px] text-ink placeholder:text-muted/80 focus:outline-none"
+          />
+          <button
+            type="submit"
+            phx-disable-with="Adding…"
+            class="inline-flex h-7 shrink-0 cursor-pointer items-center rounded-control border border-border bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-surface-2 disabled:opacity-60"
+          >
+            Add
+          </button>
+        </form>
+
+        <div id="workspace-todo-checklist" class="min-h-0 flex-1 overflow-y-auto">
+          <div :if={@items == []} class="px-4 py-6 text-[13px] text-muted">
+            No checklist items yet. Add one above, switch to Edit Markdown, or ask in <strong class="font-semibold text-ink-2">#general</strong>.
+          </div>
+
+          <div :for={{section_label, group_items} <- @open_groups}>
+            <div
+              :if={section_label != nil}
+              class="border-b border-border/80 bg-canvas/45 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted"
+            >
+              {section_label} · {length(group_items)}
+            </div>
+            <ul class="divide-y divide-border/75 border-b border-border/75">
+              <.todo_checklist_row
+                :for={item <- group_items}
+                item={item}
+                workspace={@workspace}
+                threads_by_slug={@threads_by_slug}
+              />
+            </ul>
+          </div>
+
+          <div :if={@done_items != []}>
+            <button
+              id="todo-completed-toggle"
+              type="button"
+              phx-click="toggle_todo_completed"
+              aria-expanded={to_string(@completed_visible?)}
+              class="flex w-full cursor-pointer items-center justify-between border-b border-border/75 bg-canvas/35 px-4 py-2 text-[11.5px] font-semibold uppercase tracking-wide text-muted hover:bg-canvas"
+            >
+              <span class="flex items-center gap-1.5">
+                <svg
+                  class={[
+                    "h-3.5 w-3.5 shrink-0 transition-transform",
+                    @completed_visible? && "rotate-90"
+                  ]}
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m6 4 4 4-4 4" />
+                </svg>
+                <span>Completed · {@done_count}</span>
+              </span>
+              <span class="text-[11px] font-normal normal-case">
+                {if @completed_visible?, do: "Hide", else: "Show"}
+              </span>
+            </button>
+            <ul
+              :if={@completed_visible?}
+              id="workspace-todo-completed-list"
+              class="divide-y divide-border/75 border-b border-border/75"
+            >
+              <.todo_checklist_row
+                :for={item <- @done_items}
+                item={item}
+                workspace={@workspace}
+                threads_by_slug={@threads_by_slug}
+              />
+            </ul>
+          </div>
+        </div>
+
+        <div class="flex shrink-0 items-center justify-between border-t border-border bg-canvas/45 px-4 py-2 text-[11.5px] text-muted">
+          <span>
+            Chat in <strong class="font-semibold text-ink-2">#general</strong> to plan or update with AI
+          </span>
+          <span class="font-mono">{@todo_status_label || "todo.md"}</span>
+        </div>
+      <% end %>
     </aside>
     """
+  end
+
+  attr :item, :map, required: true
+  attr :workspace, :map, required: true
+  attr :threads_by_slug, :map, required: true
+
+  defp todo_checklist_row(assigns) do
+    linked? =
+      is_binary(assigns.item.linked_slug) and
+        Map.has_key?(assigns.threads_by_slug, assigns.item.linked_slug)
+
+    assigns = assign(assigns, :linked?, linked?)
+
+    ~H"""
+    <li
+      id={"todo-item-#{@item.line_index}"}
+      class="group flex items-start gap-2.5 px-4 py-2.5 transition-colors hover:bg-canvas/75"
+    >
+      <button
+        type="button"
+        phx-click="toggle_workspace_todo_item"
+        phx-value-line={@item.line_index}
+        aria-pressed={to_string(@item.checked?)}
+        aria-label={if @item.checked?, do: "Mark incomplete", else: "Mark complete"}
+        class={[
+          "mt-0.5 flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-[4px] border transition-colors",
+          @item.checked? && "border-pine bg-pine text-white",
+          not @item.checked? && "border-border-strong bg-white text-transparent hover:border-pine"
+        ]}
+      >
+        <svg
+          class="h-3 w-3 shrink-0"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m3.5 8.5 3 3 6-7" />
+        </svg>
+      </button>
+      <div class="min-w-0 flex-1">
+        <div class="flex items-start justify-between gap-2">
+          <div class={[
+            "min-w-0 flex-1 break-words text-[13.5px] leading-[1.45]",
+            @item.checked? && "text-muted line-through",
+            not @item.checked? && "text-ink"
+          ]}>
+            {todo_display_text(@item.text, @item.linked_slug, @linked?)}
+          </div>
+          <button
+            :if={not @linked? and not @item.checked?}
+            type="button"
+            phx-click="promote_todo_to_spec"
+            phx-value-line={@item.line_index}
+            phx-disable-with="Creating…"
+            class="mt-0.5 inline-flex shrink-0 cursor-pointer items-center gap-1 text-[11.5px] font-semibold text-pine-fg opacity-0 transition-opacity hover:underline focus:opacity-100 focus-visible:opacity-100 group-hover:opacity-100 disabled:opacity-100"
+          >
+            <span>Create spec</span>
+            <svg
+              class="h-3 w-3 shrink-0"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M3.5 8h9M9 4.5 12.5 8 9 11.5" />
+            </svg>
+          </button>
+        </div>
+        <div :if={@linked?} class="mt-1 flex flex-wrap items-center gap-2">
+          <.link
+            patch={~p"/workspaces/#{@workspace.id}/threads/#{@threads_by_slug[@item.linked_slug].id}"}
+            class="inline-flex items-center rounded-pill bg-pine-bg px-2 py-0.5 font-mono text-[11px] font-medium text-pine-fg hover:underline"
+          >
+            #{@item.linked_slug}
+          </.link>
+        </div>
+      </div>
+    </li>
+    """
+  end
+
+  defp group_todo_sections(items) do
+    Enum.reduce(items, [], fn item, acc ->
+      label = item.section
+
+      case acc do
+        [{^label, existing} | rest] ->
+          [{label, existing ++ [item]} | rest]
+
+        _ ->
+          [{label, [item]} | acc]
+      end
+    end)
+    |> Enum.reverse()
   end
 
   attr :workspace, :map, required: true

@@ -171,14 +171,68 @@ defmodule FactoryHarnessUi.Wave4GeneralAndContainersTest do
       assert updated_todo =~ "#benchmark-rust-harness"
       assert Threads.get_thread_by_slug(workspace.id, "benchmark-rust-harness") != nil
 
-      # AI edit proposal flow (offline fallback appends item) -> Apply update
+      # AI edit proposal flow via Concept B collapsible Organize drawer -> Apply update
+      refute has_element?(view, "#todo-ai-organizer-drawer")
+      view |> element("#todo-organize-toggle") |> render_click()
+      assert has_element?(view, "#todo-ai-organizer-drawer")
+
       view
       |> form("#workspace-todo-ai-form", %{"instruction" => "Audit SQLite WAL checkpoints"})
       |> render_submit()
 
+      refute has_element?(view, "#todo-ai-organizer-drawer")
       assert render(view) =~ "AI proposed update to todo.md"
+      assert render(view) =~ "Audit SQLite WAL checkpoints"
       view |> element("#todo-ai-proposal-card button", "Apply update") |> render_click()
       assert WorkspaceDocs.read_todo(workspace) =~ "Audit SQLite WAL checkpoints"
+    end
+
+    test "groups open items by section, collapses completed items, inserts quick-add into Next up, and runs Organize presets",
+         %{conn: conn, workspace: workspace} do
+      initial = """
+      # Workspace Plan & Todo
+
+      ## Next up
+      - [ ] Ship reconnect banner
+
+      ## Backlog
+      - [ ] Export workspace cost CSV
+
+      ## Completed
+      - [x] Eliminate floating toasts
+      """
+
+      {:ok, _} = WorkspaceDocs.write_todo(workspace, initial)
+
+      {:ok, view, html} = live(conn, ~p"/workspaces/#{workspace.id}/general")
+      assert html =~ "2 open · 1 done"
+      assert html =~ "Next up · 1"
+      assert html =~ "Backlog · 1"
+      assert html =~ "Completed · 1"
+
+      # Completed items start collapsed until toggled open
+      refute has_element?(view, "#workspace-todo-completed-list")
+      view |> element("#todo-completed-toggle") |> render_click()
+      assert has_element?(view, "#workspace-todo-completed-list")
+      assert render(view) =~ "Eliminate floating toasts"
+
+      # Quick-add inserts cleanly under Next up
+      view
+      |> form("#workspace-todo-quick-add-form", %{"text" => "Add keyboard shortcut modal"})
+      |> render_submit()
+
+      updated = WorkspaceDocs.read_todo(workspace)
+      items = WorkspaceDocs.parse_todo_items(updated)
+      added = Enum.find(items, &(&1.text == "Add keyboard shortcut modal"))
+      assert added.section == "Next up"
+      assert render(view) =~ "Next up · 2"
+
+      # Single-composer focus: no bottom AI form until Organize is opened, then 1-click preset stages a diff
+      refute has_element?(view, "#workspace-todo-ai-form")
+      view |> element("#todo-organize-toggle") |> render_click()
+      assert has_element?(view, "#workspace-todo-ai-form")
+      view |> element("#todo-ai-organizer-drawer button", "Group by priority") |> render_click()
+      assert has_element?(view, "#todo-ai-proposal-card")
     end
   end
 

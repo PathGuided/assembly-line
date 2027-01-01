@@ -1380,6 +1380,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           workspace={@active_workspace}
           todo_content={@workspace_todo_content}
           todo_tab={@workspace_todo_tab}
+          todo_ai_open={@workspace_todo_ai_open}
+          todo_completed_open={@workspace_todo_completed_open}
+          todo_status_label={@workspace_todo_status_label}
           todo_ai_prompt={@workspace_todo_ai_prompt}
           todo_ai_proposal={@workspace_todo_ai_proposal}
           todo_undo_available={not is_nil(@workspace_todo_undo)}
@@ -3719,10 +3722,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply, assign(socket, :workspace_todo_tab, tab)}
   end
 
+  def handle_event("toggle_todo_ai_drawer", _params, socket) do
+    {:noreply, assign(socket, :workspace_todo_ai_open, not socket.assigns.workspace_todo_ai_open)}
+  end
+
+  def handle_event("toggle_todo_completed", _params, socket) do
+    {:noreply,
+     assign(socket, :workspace_todo_completed_open, not socket.assigns.workspace_todo_completed_open)}
+  end
+
   def handle_event(event, params, socket)
       when event in ~w(toggle_workspace_todo_item save_workspace_todo quick_add_workspace_todo
-                      ai_edit_workspace_todo apply_todo_ai_proposal discard_todo_ai_proposal
-                      undo_workspace_todo promote_todo_to_spec
+                      ai_edit_workspace_todo ai_preset_workspace_todo apply_todo_ai_proposal
+                      discard_todo_ai_proposal undo_workspace_todo promote_todo_to_spec
                       generate_workspace_containerfile save_workspace_containerfile
                       refine_workspace_containerfile apply_containerfile_proposal
                       discard_containerfile_proposal undo_workspace_containerfile
@@ -5411,6 +5423,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     |> assign(
       workspace_todo_content: "",
       workspace_todo_tab: "checklist",
+      workspace_todo_ai_open: false,
+      workspace_todo_completed_open: false,
+      workspace_todo_status_label: nil,
       workspace_todo_ai_prompt: "",
       workspace_todo_ai_proposal: nil,
       workspace_todo_undo: nil,
@@ -5478,14 +5493,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
            WorkspaceDocs.toggle_todo_item(ws, line,
              expected: socket.assigns.workspace_todo_content
            ) do
-      set_todo(socket, updated)
+      socket |> set_todo(updated) |> assign(:workspace_todo_status_label, "Saved")
     else
       error -> document_error(socket, error)
     end
   end
 
   defp todo_event("save_workspace_todo", %{"content" => content}, socket, ws) do
-    save_todo(socket, ws, content, socket.assigns.workspace_todo_content)
+    save_todo(socket, ws, content, socket.assigns.workspace_todo_content, "Saved")
   end
 
   defp todo_event("quick_add_workspace_todo", %{"text" => raw}, socket, ws) do
@@ -5495,19 +5510,41 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
       item_text ->
         current = socket.assigns.workspace_todo_content || ""
-        prefix = if current == "" or String.ends_with?(current, "\n"), do: current, else: current <> "\n"
-        updated = prefix <> "- [ ] " <> item_text <> "\n"
-        save_todo(socket, ws, updated, current)
+        updated = WorkspaceDocs.append_todo_item(current, item_text)
+        save_todo(socket, ws, updated, current, "Added")
     end
   end
 
   defp todo_event("ai_edit_workspace_todo", %{"instruction" => instruction}, socket, ws) do
     with text when text != "" <- String.trim(instruction),
          {:ok, proposal} <- WorkspaceDocs.ai_edit_todo(ws, text) do
-      assign(socket, workspace_todo_ai_prompt: "", workspace_todo_ai_proposal: proposal)
+      assign(socket,
+        workspace_todo_ai_prompt: "",
+        workspace_todo_ai_open: false,
+        workspace_todo_ai_proposal: proposal
+      )
     else
       _ -> socket
     end
+  end
+
+  defp todo_event("ai_preset_workspace_todo", %{"preset" => preset}, socket, ws) do
+    instruction =
+      case preset do
+        "group" ->
+          "Group open tasks cleanly under ## Next up and ## Backlog by priority, keeping all #slug links."
+
+        "archive" ->
+          "Move completed tasks into a ## Completed section without removing any open tasks or #slug links."
+
+        "tighten" ->
+          "Tighten and clarify checklist item wording while preserving every task, section, and #slug link."
+
+        _ ->
+          ""
+      end
+
+    todo_event("ai_edit_workspace_todo", %{"instruction" => instruction}, socket, ws)
   end
 
   defp todo_event("apply_todo_ai_proposal", _, socket, ws) do
@@ -5518,6 +5555,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             socket
             |> set_todo(saved)
             |> assign(:workspace_todo_undo, %{previous: previous, applied: saved})
+            |> assign(:workspace_todo_status_label, "Updated")
             |> put_flash(:info, "Applied AI update to todo.md")
 
           error ->
@@ -5536,6 +5574,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           {:ok, saved} ->
             socket
             |> set_todo(saved)
+            |> assign(:workspace_todo_status_label, "Reverted")
             |> put_flash(:info, "Reverted todo.md update")
 
           error ->
@@ -5565,6 +5604,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
          {:ok, {thread, updated}} <- promote_item(ws, attrs, line, content) do
       socket
       |> set_todo(updated)
+      |> assign(:workspace_todo_status_label, "Spec created")
       |> refresh_workspace_threads()
       |> put_flash(:info, "Created spec ##{thread.slug}")
     else
@@ -5593,10 +5633,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     end)
   end
 
-  defp save_todo(socket, ws, content, expected) do
+  defp save_todo(socket, ws, content, expected, status_label) do
     case WorkspaceDocs.write_todo(ws, content, expected: expected) do
-      {:ok, saved} -> socket |> set_todo(saved) |> put_flash(:info, "Saved workspace todo.md")
-      error -> document_error(socket, error)
+      {:ok, saved} ->
+        socket
+        |> set_todo(saved)
+        |> assign(:workspace_todo_status_label, status_label)
+        |> put_flash(:info, "Saved workspace todo.md")
+
+      error ->
+        document_error(socket, error)
     end
   end
 
