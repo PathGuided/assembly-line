@@ -238,6 +238,98 @@ defmodule FactoryHarnessUi.FrozenData.RuntimeTest do
     assert {:ok, _} = Workspaces.delete_workspace(ws)
   end
 
+  # mix test --only owner_exit_during_launch test/factory_harness_ui/frozen_data/runtime_test.exs
+  @tag :owner_exit_during_launch
+  test "owner exit during delayed external launch keeps cleanup pending until launch finishes and removal is confirmed",
+       %{workspace: ws} do
+    rev = postgres_revision(ws)
+    parent = self()
+    {:ok, state_agent} = Agent.start_link(fn -> %{created: false, removed: false} end)
+
+    delayed_podman = fn
+      "podman", ["run", "-d", "--rm", "--name", name | _], _ ->
+        send(parent, {:launch_in_flight, self(), name})
+
+        receive do
+          :complete_create -> :ok
+        after
+          5_000 -> raise "timed out waiting for test signal"
+        end
+
+        Agent.update(state_agent, &%{&1 | created: true})
+        {"cid_delayed_99\n", 0}
+
+      "podman", ["rm", "-f", "--ignore", target], _ ->
+        created? = Agent.get(state_agent, & &1.created)
+        send(parent, {:rm_called, target, created?})
+
+        if created? do
+          Agent.update(state_agent, &%{&1 | removed: true})
+        end
+
+        {"", 0}
+
+      "podman", ["exec" | _], _ ->
+        {"", 0}
+    end
+
+    owner =
+      spawn(fn ->
+        _ =
+          FrozenData.prepare_run(ws, rev.ref,
+            port: 55434,
+            monitor_owner: true,
+            cmd_fun: delayed_podman
+          )
+      end)
+
+    assert_receive {:launch_in_flight, launcher_pid, _name}, 2_000
+    [in_flight_run] = FrozenData.list_active_runs(ws)
+
+    # Kill owner while external podman run is still in progress
+    Process.exit(owner, :kill)
+
+    # Wait for Runtime to register owner exit -> lease must stay "stopping", NOT "stopped",
+    # and podman rm must NOT have run before creation completed.
+    Enum.reduce_while(1..20, nil, fn _, _ ->
+      case Repo.get(Run, in_flight_run.id) do
+        %Run{status: "stopping"} ->
+          {:halt, :ok}
+
+        _ ->
+          Process.sleep(20)
+          {:cont, nil}
+      end
+    end)
+
+    assert Repo.get!(Run, in_flight_run.id).status == "stopping"
+    refute_received {:rm_called, _, _}
+
+    assert {:error, :cleanup_pending} =
+             FrozenData.release_run(in_flight_run.id, cmd_fun: delayed_podman)
+
+    # Now allow the delayed external podman run to finish creating the container
+    send(launcher_pid, :complete_create)
+
+    # Cleanup runs AFTER container creation, removes the real container id, and only then marks stopped
+    assert_receive {:rm_called, "cid_delayed_99", true}, 2_000
+
+    Enum.reduce_while(1..20, nil, fn _, _ ->
+      case Repo.get(Run, in_flight_run.id) do
+        %Run{status: "stopped"} ->
+          {:halt, :ok}
+
+        _ ->
+          Process.sleep(20)
+          {:cont, nil}
+      end
+    end)
+
+    assert Repo.get!(Run, in_flight_run.id).status == "stopped"
+    assert Agent.get(state_agent, & &1.removed) == true
+    assert FrozenData.list_active_runs(ws) == []
+  end
+
   test "podman engine binds strictly to 127.0.0.1, mounts :ro, redacts password from SQLite, restores SQL, and cleans up on boot reconciliation",
        %{workspace: ws} do
     rev = postgres_revision(ws)

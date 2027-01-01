@@ -80,9 +80,25 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
   def release_run(%Run{id: id}, opts), do: release_run(id, opts)
 
   def release_run(run_id, opts) when is_integer(run_id) and run_id > 0 do
-    LibraryFiles.lock({__MODULE__, run_id}, fn ->
-      do_release(run_id, opts)
-    end)
+    reason = Keyword.get(opts, :reason) || "Lease released."
+
+    case request_launch_cancel(run_id, reason) do
+      :in_flight ->
+        case Repo.get(Run, run_id) do
+          %Run{status: "starting"} = r ->
+            _ = r |> Run.changeset(%{status: "stopping", error_message: reason}) |> Repo.update()
+
+          _ ->
+            :ok
+        end
+
+        {:error, :cleanup_pending}
+
+      :not_launching ->
+        LibraryFiles.lock({__MODULE__, run_id}, fn ->
+          do_release(run_id, opts)
+        end)
+    end
   end
 
   def release_run(_, _), do: {:error, :invalid_id}
@@ -96,9 +112,21 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
         {:ok, run}
 
       %Run{} = run ->
-        cmd_fun = Keyword.get(opts, :cmd_fun, &System.cmd/3)
-        reason = Keyword.get(opts, :reason)
-        finish_run(run, cmd_fun, "stopped", reason)
+        reason = Keyword.get(opts, :reason) || "Lease released."
+
+        case request_launch_cancel(run.id, reason) do
+          :in_flight ->
+            _ =
+              run
+              |> Run.changeset(%{status: "stopping", error_message: reason})
+              |> Repo.update()
+
+            {:error, :cleanup_pending}
+
+          :not_launching ->
+            cmd_fun = Keyword.get(opts, :cmd_fun, &System.cmd/3)
+            finish_run(run, cmd_fun, "stopped", Keyword.get(opts, :reason))
+        end
     end
   end
 
@@ -212,7 +240,7 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
   @impl true
   def init(_opts) do
     Process.send_after(self(), :sweep_expired, @sweep_interval)
-    {:ok, %{monitors: %{}, run_refs: %{}}}
+    {:ok, %{monitors: %{}, run_refs: %{}, launching: %{}, launcher_refs: %{}}}
   end
 
   @impl true
@@ -226,6 +254,71 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
     }
 
     {:reply, :ok, next}
+  end
+
+  def handle_call({:start_monitored_launch, run_id, owner_pid, cmd_fun, fun}, _from, state)
+      when is_pid(owner_pid) and is_function(fun, 0) do
+    if Process.alive?(owner_pid) do
+      owner_ref = Process.monitor(owner_pid)
+      {launcher_pid, launcher_ref} = spawn_monitor(fun)
+
+      launch_entry = %{
+        launcher_pid: launcher_pid,
+        launcher_ref: launcher_ref,
+        cmd_fun: cmd_fun,
+        cancel_reason: nil
+      }
+
+      next = %{
+        state
+        | monitors: Map.put(state.monitors, owner_ref, {run_id, cmd_fun}),
+          run_refs: Map.put(state.run_refs, run_id, owner_ref),
+          launching: Map.put(state.launching, run_id, launch_entry),
+          launcher_refs: Map.put(state.launcher_refs, launcher_ref, run_id)
+      }
+
+      {:reply, {:ok, launcher_pid}, next}
+    else
+      {:reply, {:error, :owner_dead}, state}
+    end
+  end
+
+  def handle_call({:request_launch_cancel, run_id, reason}, _from, state) do
+    case Map.get(state.launching, run_id) do
+      nil ->
+        {:reply, :not_launching, state}
+
+      entry ->
+        next_entry = %{entry | cancel_reason: entry.cancel_reason || reason}
+        {:reply, :in_flight, %{state | launching: Map.put(state.launching, run_id, next_entry)}}
+    end
+  end
+
+  def handle_call({:launch_cancel_reason, run_id}, _from, state) do
+    reason =
+      case Map.get(state.launching, run_id) do
+        %{cancel_reason: r} -> r
+        nil -> nil
+      end
+
+    {:reply, reason, state}
+  end
+
+  def handle_call({:finish_launch, run_id}, _from, state) do
+    {entry, launching} = Map.pop(state.launching, run_id)
+
+    launcher_refs =
+      case entry do
+        %{launcher_ref: ref} ->
+          Process.demonitor(ref, [:flush])
+          Map.delete(state.launcher_refs, ref)
+
+        nil ->
+          state.launcher_refs
+      end
+
+    {:reply, (entry && entry.cancel_reason) || nil,
+     %{state | launching: launching, launcher_refs: launcher_refs}}
   end
 
   def handle_call({:untrack, run_id}, _from, state) do
@@ -244,18 +337,60 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
 
   @impl true
   def handle_info({:DOWN, ref, :process, _pid, _reason}, state) do
-    case Map.pop(state.monitors, ref) do
-      {nil, _} ->
-        {:noreply, state}
+    cond do
+      Map.has_key?(state.launcher_refs, ref) ->
+        {run_id, launcher_refs} = Map.pop(state.launcher_refs, ref)
+        {entry, launching} = Map.pop(state.launching, run_id)
+        next = %{state | launcher_refs: launcher_refs, launching: launching}
 
-      {{run_id, cmd_fun}, monitors} ->
+        if entry && is_binary(entry.cancel_reason) do
+          Task.start(fn ->
+            _ = release_run(run_id, reason: entry.cancel_reason, cmd_fun: entry.cmd_fun)
+          end)
+        end
+
+        {:noreply, next}
+
+      Map.has_key?(state.monitors, ref) ->
+        {{run_id, cmd_fun}, monitors} = Map.pop(state.monitors, ref)
         run_refs = Map.delete(state.run_refs, run_id)
 
-        Task.start(fn ->
-          _ = release_run(run_id, reason: "Owner process exited.", cmd_fun: cmd_fun)
-        end)
+        case Map.get(state.launching, run_id) do
+          nil ->
+            Task.start(fn ->
+              _ = release_run(run_id, reason: "Owner process exited.", cmd_fun: cmd_fun)
+            end)
 
-        {:noreply, %{state | monitors: monitors, run_refs: run_refs}}
+            {:noreply, %{state | monitors: monitors, run_refs: run_refs}}
+
+          entry ->
+            reason = entry.cancel_reason || "Owner process exited."
+            next_entry = %{entry | cancel_reason: reason}
+
+            Task.start(fn ->
+              case Repo.get(Run, run_id) do
+                %Run{status: "starting"} = r ->
+                  _ =
+                    r
+                    |> Run.changeset(%{status: "stopping", error_message: reason})
+                    |> Repo.update()
+
+                _ ->
+                  :ok
+              end
+            end)
+
+            {:noreply,
+             %{
+               state
+               | monitors: monitors,
+                 run_refs: run_refs,
+                 launching: Map.put(state.launching, run_id, next_entry)
+             }}
+        end
+
+      true ->
+        {:noreply, state}
     end
   end
 
@@ -317,22 +452,129 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
                expires_at: expires_at
              })
              |> Repo.insert() do
-        # The row already identifies the resource if startup is interrupted.
-        # Serialize creation with explicit stops, owner exit and the TTL sweep.
-        LibraryFiles.lock({__MODULE__, run.id}, fn ->
-          if match?(%Run{status: "starting"}, Repo.get(Run, run.id)) do
-            if Keyword.get(opts, :monitor_owner, true) do
-              track_run(run.id, Keyword.get(opts, :owner_pid, self()), cmd_fun)
+        if Keyword.get(opts, :monitor_owner, true) and Process.whereis(__MODULE__) do
+          run_monitored_launch(run, entry, data_file, data_path, cmd_fun, opts)
+        else
+          # Unmonitored launches serialize directly under the per-run lock.
+          LibraryFiles.lock({__MODULE__, run.id}, fn ->
+            if match?(%Run{status: "starting"}, Repo.get(Run, run.id)) do
+              start_lease(run, entry, data_file, data_path, cmd_fun, opts)
+            else
+              {:error, :cancelled}
             end
-
-            start_lease(run, entry, data_file, data_path, cmd_fun, opts)
-          else
-            {:error, :cancelled}
-          end
-        end)
+          end)
+        end
       end
     end
   end
+
+  defp run_monitored_launch(run, entry, data_file, data_path, cmd_fun, opts) do
+    caller = self()
+    owner_pid = Keyword.get(opts, :owner_pid, caller)
+
+    launch_fun = fn ->
+      result =
+        LibraryFiles.lock({__MODULE__, run.id}, fn ->
+          if is_binary(launch_cancel_reason(run.id)) or
+               not match?(%Run{status: "starting"}, Repo.get(Run, run.id)) do
+            reason = finish_launch(run.id) || "Lease cancelled."
+            _ = finish_run(run, cmd_fun, "stopped", reason)
+            {:error, :cancelled}
+          else
+            complete_monitored_lease(run, entry, data_file, data_path, cmd_fun, opts)
+          end
+        end)
+
+      send(caller, {:frozen_launch_result, run.id, result})
+    end
+
+    case GenServer.call(
+           __MODULE__,
+           {:start_monitored_launch, run.id, owner_pid, cmd_fun, launch_fun}
+         ) do
+      {:ok, launcher_pid} ->
+        run_id = run.id
+        ref = Process.monitor(launcher_pid)
+
+        receive do
+          {:frozen_launch_result, ^run_id, result} ->
+            Process.demonitor(ref, [:flush])
+            result
+
+          {:DOWN, ^ref, :process, ^launcher_pid, reason} ->
+            exit(reason)
+        end
+
+      {:error, :owner_dead} ->
+        _ = finish_run(run, cmd_fun, "stopped", "Owner process exited.")
+        {:error, :owner_dead}
+    end
+  end
+
+  defp complete_monitored_lease(run, entry, data_file, data_path, cmd_fun, opts) do
+    result =
+      case run.engine do
+        "sqlite_clone" -> boot_sqlite_clone(run, data_path)
+        "podman" -> boot_podman_postgres(run, entry, data_file, data_path, cmd_fun, opts)
+      end
+
+    cancel_reason = finish_launch(run.id)
+
+    cond do
+      is_binary(cancel_reason) ->
+        run_for_cleanup = persist_container_id_if_present(run, result)
+        _ = finish_run(run_for_cleanup, cmd_fun, "stopped", cancel_reason)
+        {:error, :cancelled}
+
+      true ->
+        case result do
+          {:ok, boot} ->
+            with {:ok, ready_run} <- mark_ready(run, boot) do
+              Workspaces.broadcast(run.workspace_id, {:frozen_data_updated, run.workspace_id})
+
+              env =
+                boot.env
+                |> Map.put("FROZEN_DATASET_REF", entry.ref)
+                |> merge_replay_params(entry.parameters)
+
+              {:ok,
+               %{
+                 run: ready_run,
+                 ref: entry.ref,
+                 database_url: boot.database_url,
+                 env: env,
+                 redact: boot.redact,
+                 parameters: entry.parameters
+               }}
+            end
+
+          {:error, reason} ->
+            run_for_cleanup = persist_container_id_if_present(run, result)
+
+            with {:ok, _} <- finish_run(run_for_cleanup, cmd_fun, "failed", inspect(reason)) do
+              {:error, reason}
+            end
+        end
+    end
+  end
+
+  defp persist_container_id_if_present(run, {:ok, %{container_id: cid}})
+       when is_binary(cid) and cid != "" and cid != run.container_id do
+    case run |> Run.changeset(%{container_id: cid}) |> Repo.update() do
+      {:ok, updated} -> updated
+      _ -> %{run | container_id: cid}
+    end
+  end
+
+  defp persist_container_id_if_present(run, {:error, {:cancelled_after_create, cid}})
+       when is_binary(cid) and cid != "" do
+    case run |> Run.changeset(%{container_id: cid}) |> Repo.update() do
+      {:ok, updated} -> updated
+      _ -> %{run | container_id: cid}
+    end
+  end
+
+  defp persist_container_id_if_present(run, _), do: run
 
   defp start_lease(run, entry, data_file, data_path, cmd_fun, opts) do
     result =
@@ -463,6 +705,7 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
 
         with {:ok, out} <- podman(cmd_fun, :run, run_args, env: [{"POSTGRES_PASSWORD", password}]),
              container_id = first_nonempty_line(out) || container_name,
+             :ok <- check_not_cancelled_after_create(run.id, container_id),
              :ok <-
                wait_pg_ready(
                  cmd_fun,
@@ -695,15 +938,37 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
 
   defp first_nonempty_line(_), do: nil
 
-  defp track_run(run_id, owner_pid, cmd_fun) when is_pid(owner_pid) do
-    if Process.whereis(__MODULE__) do
-      GenServer.call(__MODULE__, {:track, run_id, owner_pid, cmd_fun})
+  defp check_not_cancelled_after_create(run_id, container_id) do
+    if is_binary(launch_cancel_reason(run_id)) do
+      {:error, {:cancelled_after_create, container_id}}
     else
       :ok
     end
   end
 
-  defp track_run(_, _, _), do: :ok
+  defp request_launch_cancel(run_id, reason) do
+    if Process.whereis(__MODULE__) do
+      GenServer.call(__MODULE__, {:request_launch_cancel, run_id, reason})
+    else
+      :not_launching
+    end
+  end
+
+  defp launch_cancel_reason(run_id) do
+    if Process.whereis(__MODULE__) do
+      GenServer.call(__MODULE__, {:launch_cancel_reason, run_id})
+    else
+      nil
+    end
+  end
+
+  defp finish_launch(run_id) do
+    if Process.whereis(__MODULE__) do
+      GenServer.call(__MODULE__, {:finish_launch, run_id})
+    else
+      nil
+    end
+  end
 
   defp untrack_run(run_id) do
     if Process.whereis(__MODULE__) do
