@@ -102,31 +102,38 @@ defmodule FactoryHarnessUiWeb.CoreComponents do
     assigns = assign_new(assigns, :id, fn -> "flash-#{assigns.kind}" end)
 
     ~H"""
-    <div
-      :if={msg = render_slot(@inner_block) || Phoenix.Flash.get(@flash, @kind)}
-      id={@id}
-      phx-click={JS.push("lv:clear-flash", value: %{key: @kind}) |> hide("##{@id}")}
-      role="alert"
-      class="toast toast-top toast-end z-50"
-      {@rest}
-    >
-      <div class={[
-        "alert w-80 sm:w-96 max-w-80 sm:max-w-96 text-wrap",
-        @kind == :info && "alert-info",
-        @kind == :error && "alert-error"
-      ]}>
-        <.icon :if={@kind == :info} name="hero-information-circle" class="size-5 shrink-0" />
-        <.icon :if={@kind == :error} name="hero-exclamation-circle" class="size-5 shrink-0" />
-        <div>
-          <p :if={@title} class="font-semibold">{@title}</p>
-          <p>{msg}</p>
+    <%= if msg = render_slot(@inner_block) || Phoenix.Flash.get(@flash, @kind) do %>
+      <%= if @kind == :error do %>
+        <div
+          id={@id}
+          role="alert"
+          class="flex w-full items-center justify-between gap-3 border-b border-error-border border-l-[3px] border-l-error-fg bg-error-bg px-5 py-2 text-[13px] text-error-fg"
+          {@rest}
+        >
+          <div class="flex min-w-0 flex-1 items-center gap-2">
+            <.icon name="hero-exclamation-circle" class="size-4 shrink-0" />
+            <p class="min-w-0 flex-1">
+              <strong :if={@title} class="mr-1.5 font-semibold">{@title}</strong>
+              <span>{msg}</span>
+            </p>
+          </div>
+          <button
+            type="button"
+            phx-click={JS.push("lv:clear-flash", value: %{key: @kind}) |> hide("##{@id}")}
+            class="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-badge px-2 text-[12px] font-semibold text-error-fg hover:bg-white/60"
+            aria-label={gettext("close")}
+          >
+            <span>Dismiss</span>
+            <.icon name="hero-x-mark" class="size-3.5" />
+          </button>
         </div>
-        <div class="flex-1" />
-        <button type="button" class="group self-start cursor-pointer" aria-label={gettext("close")}>
-          <.icon name="hero-x-mark" class="size-5 opacity-40 group-hover:opacity-70" />
-        </button>
-      </div>
-    </div>
+      <% else %>
+        <div id={@id} role="status" aria-live="polite" class="sr-only" {@rest}>
+          <span :if={@title}>{@title}: </span>
+          <span>{msg}</span>
+        </div>
+      <% end %>
+    <% end %>
     """
   end
 
@@ -272,7 +279,7 @@ defmodule FactoryHarnessUiWeb.CoreComponents do
             name={@name}
             value="true"
             checked={@checked}
-            class={@class || "checkbox checkbox-sm"}
+            class={@class || "h-4 w-4 rounded border-input-border accent-pine focus:ring-2 focus:ring-pine/15"}
             {@rest}
           />{@label}
         </span>
@@ -290,7 +297,11 @@ defmodule FactoryHarnessUiWeb.CoreComponents do
         <select
           id={@id}
           name={@name}
-          class={[@class || "w-full select", @errors != [] && (@error_class || "select-error")]}
+          class={[
+            @class ||
+              "h-9 w-full rounded-control border border-input-border bg-white px-3 text-[13.5px] text-ink transition-shadow focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15",
+            @errors != [] && (@error_class || "border-error-fg focus:border-error-fg focus:ring-error-fg/15")
+          ]}
           multiple={@multiple}
           {@rest}
         >
@@ -312,8 +323,9 @@ defmodule FactoryHarnessUiWeb.CoreComponents do
           id={@id}
           name={@name}
           class={[
-            @class || "w-full textarea",
-            @errors != [] && (@error_class || "textarea-error")
+            @class ||
+              "w-full rounded-control border border-input-border bg-white px-3 py-2 text-[13.5px] text-ink transition-shadow focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15",
+            @errors != [] && (@error_class || "border-error-fg focus:border-error-fg focus:ring-error-fg/15")
           ]}
           {@rest}
         >{Phoenix.HTML.Form.normalize_value("textarea", @value)}</textarea>
@@ -335,8 +347,9 @@ defmodule FactoryHarnessUiWeb.CoreComponents do
           id={@id}
           value={Phoenix.HTML.Form.normalize_value(@type, @value)}
           class={[
-            @class || "w-full input",
-            @errors != [] && (@error_class || "input-error")
+            @class ||
+              "h-9 w-full rounded-control border border-input-border bg-white px-3 text-[13.5px] text-ink transition-shadow focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15",
+            @errors != [] && (@error_class || "border-error-fg focus:border-error-fg focus:ring-error-fg/15")
           ]}
           {@rest}
         />

@@ -806,8 +806,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
 
             <button
               type="submit"
+              phx-disable-with="Sending…"
               class={[
-                "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-control px-2.5 text-[12px] font-semibold transition-colors",
+                "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-control px-2.5 text-[12px] font-semibold transition-colors disabled:cursor-wait disabled:opacity-60",
                 @primary_cta == :builder_send && "bg-cta text-white hover:bg-cta-hover",
                 @primary_cta != :builder_send &&
                   "border border-border-strong bg-white text-ink hover:bg-canvas"
@@ -865,8 +866,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
         />
         <button
           type="submit"
+          phx-disable-with="Resuming…"
           class={[
-            "inline-flex h-9 items-center rounded-control px-3.5 text-[13px] font-semibold",
+            "inline-flex h-9 cursor-pointer items-center rounded-control px-3.5 text-[13px] font-semibold disabled:cursor-wait disabled:opacity-60",
             @primary_cta in [:thread_resume_run, :resume_run] &&
               "bg-cta text-white hover:bg-cta-hover",
             @primary_cta not in [:thread_resume_run, :resume_run] &&
@@ -1008,7 +1010,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
           />
           <button
             type="submit"
-            class="inline-flex h-8 shrink-0 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-canvas"
+            phx-disable-with="Starting…"
+            class="inline-flex h-8 shrink-0 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-canvas disabled:cursor-wait disabled:opacity-60"
           >
             Send
           </button>

@@ -718,9 +718,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:utility_model_label, utility_model_label(assigns.active_workspace))
 
     ~H"""
-    <Components.flash_notices flash={@flash} />
-
     <%= if @workspaces == [] do %>
+      <Components.flash_notices flash={@flash} />
       <%= if @view_mode == :accounts do %>
         <div class="flex h-screen w-screen flex-col overflow-hidden bg-white">
           <Components.accounts_view
@@ -819,6 +818,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         />
 
         <main class="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
+          <Components.flash_notices flash={@flash} />
           <%= cond do %>
             <% @view_mode == :activity -> %>
               <Components.activity_view
