@@ -180,9 +180,23 @@ defmodule FactoryHarnessUi.Skills.StoreTest do
     assert {:error, :read_only} = Skills.fork_builtin(readonly_ws, "journey-map", "fork-ro")
   end
 
+  # mix test test/factory_harness_ui/skills/store_test.exs --only skill_remix
+  @tag :skill_remix
+  test "a supporting file that cannot be copied leaves no workspace fork", %{workspace: ws} do
+    original = Skills.starter_template("demo", "Original")
+    {:ok, source} = Skills.create(ws, {:repo, "app"}, "demo", original)
+    File.write!(Path.join(Path.dirname(source.source_path), "README.md"), "Extra file")
+    assert {:error, :invalid_path} = Skills.fork_skill(ws, {:repo, "app"}, "demo", "copy")
+
+    assert {:ok, _} =
+             Skills.create(ws, :workspace, "copy", Skills.starter_template("copy", "Retry"))
+  end
+
   # mix test test/factory_harness_ui/skills/store_test.exs --only skill_save_cap
   @tag :skill_save_cap
-  test "a save over the bundle limit leaves the previous document intact", %{workspace: ws} do
+  test "over-limit saves and forks leave the original intact and no partial copy", %{
+    workspace: ws
+  } do
     content = Skills.starter_template("full", "Full bundle")
     {:ok, skill} = Skills.create(ws, :workspace, "full", content)
     dir = Path.join(Path.dirname(skill.source_path), "references")
@@ -198,6 +212,15 @@ defmodule FactoryHarnessUi.Skills.StoreTest do
     assert {:error, :bundle_too_large} =
              Skills.save_skill(ws, :workspace, "full", content <> "x", skill.sha256)
 
+    revision = String.replace(content, "name: full", "name: copy") <> "x"
+
+    assert {:error, :bundle_too_large} =
+             Skills.fork_skill(ws, :workspace, "full", "copy",
+               content: revision,
+               expected_sha256: skill.sha256
+             )
+
+    refute File.exists?(Path.expand("../../copy", skill.source_path))
     assert File.read!(skill.source_path) == content
     assert {:ok, %{content: ^content}} = Skills.detail(ws, :workspace, "full")
   end

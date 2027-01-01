@@ -15,7 +15,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
   alias FactoryHarnessUi.Sync.DocBridge
   alias FactoryHarnessUiWeb.SkillsLive.Components, as: SkillComponents
 
-  @write_events ~w(create_skill submit_prompt_hero fork_builtin save_file create_support_file
+  @write_events ~w(create_skill submit_prompt_hero run_ai_revise fork_builtin save_file create_support_file
                    upload_support_file delete_support_file confirm_promote confirm_delete_skill)
 
   @slug_stop_words MapSet.new(~w(
@@ -802,7 +802,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
         %{assigns: %{skill: %{} = skill, selected_file: "SKILL.md"} = a} = socket
       )
       when is_binary(prompt) do
-    ws = Workspaces.get_workspace(a.workspace.id) || a.workspace
+    ws = a.workspace
     trimmed = String.trim(prompt)
 
     cond do
@@ -995,7 +995,8 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
     slug = derive_slug_from_prompt(ws, prompt)
 
     with {:ok, %{content: content}} <- Skills.draft_from_brief(ws, slug, prompt),
-         {:ok, created} <- Skills.create(ws, :workspace, slug, content) do
+         {:cont, socket} <- check_workspace_access(socket),
+         {:ok, created} <- Skills.create(socket.assigns.workspace, :workspace, slug, content) do
       {:noreply,
        socket
        |> assign(hero_prompt: "", hero_error: nil)
@@ -1003,6 +1004,9 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
        |> set_notice("Created /#{created.slug} from your prompt — refine or test below.")
        |> push_patch(to: studio_path(ws.id, created.scope_key, created.slug))}
     else
+      {:halt, socket} ->
+        {:noreply, socket}
+
       {:error, {:invalid_candidate, [first | _], _raw}} ->
         {:noreply,
          assign(socket,
@@ -1032,12 +1036,14 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
          {:ok, base_scope} <- Skills.parse_scope(ws, base_scope_key),
          {:ok, base_detail} <- Skills.detail(ws, base_scope, base_slug),
          target_slug = next_available_workspace_slug(ws, base_slug),
-         base_for_target = adapt_content_for_slug(base_detail, target_slug),
          {:ok, %{content: revised_content}} <-
-           Skills.revise_draft(ws, target_slug, base_for_target, prompt),
-         {:ok, forked} <- Skills.fork_skill(ws, base_scope, base_slug, target_slug),
+           Skills.remix_draft(ws, base_detail, target_slug, prompt),
+         {:cont, socket} <- check_workspace_access(socket),
          {:ok, saved} <-
-           Skills.save_skill(ws, :workspace, target_slug, revised_content, forked.sha256) do
+           Skills.fork_skill(socket.assigns.workspace, base_scope, base_slug, target_slug,
+             expected_sha256: base_detail.sha256,
+             content: revised_content
+           ) do
       {:noreply,
        socket
        |> assign(hero_prompt: "", hero_error: nil)
@@ -1045,6 +1051,9 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
        |> set_notice("Remixed /#{base_slug} into workspace as /#{saved.slug}.")
        |> push_patch(to: studio_path(ws.id, saved.scope_key, saved.slug))}
     else
+      {:halt, socket} ->
+        {:noreply, socket}
+
       {:error, :no_base_skill} ->
         {:noreply, assign(socket, hero_error: "Select a skill to remix first.")}
 
@@ -1077,11 +1086,14 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
 
   defp remix_builtin_from_studio(socket, ws, builtin_skill, prompt) do
     target_slug = next_available_workspace_slug(ws, builtin_skill.slug)
-    base_for_target = adapt_content_for_slug(builtin_skill, target_slug)
 
     with {:ok, %{content: revised_content, diff: diff, model: model}} <-
-           Skills.revise_draft(ws, target_slug, base_for_target, prompt),
-         {:ok, forked} <- Skills.fork_skill(ws, :builtin, builtin_skill.slug, target_slug) do
+           Skills.remix_draft(ws, builtin_skill, target_slug, prompt),
+         {:cont, socket} <- check_workspace_access(socket),
+         {:ok, forked} <-
+           Skills.fork_skill(socket.assigns.workspace, :builtin, builtin_skill.slug, target_slug,
+             expected_sha256: builtin_skill.sha256
+           ) do
       candidate = %{
         slug: forked.slug,
         scope_key: forked.scope_key,
@@ -1099,6 +1111,9 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
        )
        |> push_patch(to: studio_path(ws.id, forked.scope_key, forked.slug))}
     else
+      {:halt, socket} ->
+        {:noreply, socket}
+
       {:error, :secret_assignment} ->
         {:noreply, reject_secret_assignment(socket)}
 
@@ -1275,39 +1290,6 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
     next_available_workspace_slug(ws, base)
   end
 
-  defp adapt_content_for_slug(detail, target_slug) do
-    case Skills.validate_document(target_slug, detail.content) do
-      {:ok, _} ->
-        detail.content
-
-      _ ->
-        case detail.document do
-          %{description: desc, body: body} = doc ->
-            base =
-              Skills.starter_template(target_slug, desc,
-                argument_hint: doc.argument_hint,
-                body: body
-              )
-
-            case doc.declared_secrets do
-              [] ->
-                base
-
-              secrets ->
-                case Skills.upsert_declared_secrets(target_slug, base, secrets) do
-                  {:ok, with_secrets} -> with_secrets
-                  _ -> base
-                end
-            end
-
-          _ ->
-            Skills.starter_template(target_slug, detail.description || "Remixed skill",
-              body: detail.content
-            )
-        end
-    end
-  end
-
   defp encode_base_ref(scope_key, slug), do: "#{scope_key}|#{slug}"
 
   defp decode_base_ref(ref) when is_binary(ref) do
@@ -1338,10 +1320,9 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
     if not MapSet.member?(existing, base_slug) do
       base_slug
     else
-      Enum.find_value(2..99, "#{base_slug}-custom", fn n ->
-        candidate = "#{base_slug}-#{n}"
-        if not MapSet.member?(existing, candidate), do: candidate
-      end)
+      Stream.iterate(2, &(&1 + 1))
+      |> Stream.map(&Skills.suffixed_slug(base_slug, &1))
+      |> Enum.find(&(not MapSet.member?(existing, &1)))
     end
   end
 
