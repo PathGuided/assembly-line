@@ -16,6 +16,7 @@ defmodule FactoryHarnessUi.Toolbox do
     ModelPreferences,
     Models,
     Search,
+    Skills,
     Threads,
     Workspaces
   }
@@ -906,41 +907,70 @@ defmodule FactoryHarnessUi.Toolbox do
 
   defp discover_workspace_skills(nil), do: []
 
-  defp discover_workspace_skills(%Workspace{repo_paths: paths}) do
-    paths
-    |> Enum.flat_map(fn repo ->
-      skills_root = Path.join([repo, ".agents", "skills"])
+  defp discover_workspace_skills(%Workspace{} = workspace) do
+    store_items =
+      workspace
+      |> Skills.list(include_builtin: false)
+      |> Enum.map(fn item ->
+        missing_note =
+          case item.secret_readiness.missing do
+            [] -> ""
+            list -> " (missing secrets: #{Enum.join(list, ", ")})"
+          end
 
-      if File.dir?(skills_root) do
-        case File.ls(skills_root) do
-          {:ok, dirs} ->
-            Enum.flat_map(dirs, fn dir ->
-              skill_file = Path.join([skills_root, dir, "SKILL.md"])
+        %{
+          id: item.slug,
+          label: item.slug,
+          description: item.description <> missing_note,
+          argument_hint: item.argument_hint,
+          declared_secrets: item.declared_secrets,
+          secret_readiness: item.secret_readiness,
+          scope: item.scope_key,
+          tier: :heavy_skill,
+          kind: :skill,
+          requires_vision?: false,
+          source_path: item.source_path
+        }
+      end)
 
-              if File.regular?(skill_file) do
-                [
-                  %{
-                    id: dir,
-                    label: dir,
-                    description: "Workspace skill from #{Path.basename(repo)}",
-                    tier: :heavy_skill,
-                    kind: :skill,
-                    requires_vision?: false,
-                    source_path: skill_file
-                  }
-                ]
-              else
-                []
-              end
-            end)
+    legacy_repo_items =
+      (workspace.repo_paths || [])
+      |> Enum.flat_map(fn repo ->
+        skills_root = Path.join([repo, ".agents", "skills"])
 
-          _ ->
-            []
+        if File.dir?(skills_root) do
+          case File.ls(skills_root) do
+            {:ok, dirs} ->
+              Enum.flat_map(dirs, fn dir ->
+                skill_file = Path.join([skills_root, dir, "SKILL.md"])
+
+                if File.regular?(skill_file) do
+                  [
+                    %{
+                      id: dir,
+                      label: dir,
+                      description: "Workspace skill from #{Path.basename(repo)}",
+                      tier: :heavy_skill,
+                      kind: :skill,
+                      requires_vision?: false,
+                      source_path: skill_file
+                    }
+                  ]
+                else
+                  []
+                end
+              end)
+
+            _ ->
+              []
+          end
+        else
+          []
         end
-      else
-        []
-      end
-    end)
+      end)
+
+    (store_items ++ legacy_repo_items)
+    |> Enum.uniq_by(& &1.id)
   end
 
   defp entity_type(%{"entity" => e}), do: e
