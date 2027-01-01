@@ -96,13 +96,7 @@ export const MarkdownEditor = {
       if (target && !this.el.contains(target)) {
         event.preventDefault()
         event.stopPropagation()
-        this.flushPending()
-        if (this.collaboration) return
-        try {
-          this.pushEvent("save_file", {
-            file: {content: this.currentContent, revision: this.revision},
-          })
-        } catch (_error) {}
+        this.saveDocument(target)
         return
       }
       this.flushPending()
@@ -119,13 +113,7 @@ export const MarkdownEditor = {
         event.preventDefault()
         event.stopPropagation()
         this.escapePressed = false
-        this.flushPending()
-        if (this.collaboration) return
-        try {
-          this.pushEvent("save_file", {
-            file: {content: this.currentContent, revision: this.revision},
-          })
-        } catch (_error) {}
+        this.saveDocument()
       }
     }
     document.addEventListener("keydown", this.handleDocumentKeyDown, true)
@@ -805,10 +793,7 @@ export const MarkdownEditor = {
     if (mod && !event.altKey && event.key.toLowerCase() === "s") {
       event.preventDefault()
       this.escapePressed = false
-      this.flushPending()
-      this.pushEvent("save_file", {
-        file: {content: this.currentContent, revision: this.revision},
-      })
+      this.saveDocument()
       return true
     }
 
@@ -1070,6 +1055,16 @@ export const MarkdownEditor = {
         this.flushPending()
       }, 250)
     }
+  },
+
+  saveDocument(button = document.querySelector("[data-markdown-save]")) {
+    this.flushPending()
+    if (this.collaboration || button?.disabled) return
+
+    // Push from the save button so LiveView applies phx-disable-with until the reply.
+    // A shortcut can arrive before the first edit has mounted the footer.
+    const file = {content: this.currentContent, revision: this.revision}
+    this.js().push(button || this.el, "save_file", {value: {file}})
   },
 
   flushPending() {

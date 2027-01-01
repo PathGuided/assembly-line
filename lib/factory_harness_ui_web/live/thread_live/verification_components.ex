@@ -1268,9 +1268,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             id="save-verification-plan-btn"
             type="button"
             phx-click="save_verification_plan"
+            disabled={not @dirty?}
             phx-disable-with="Saving…"
             class={[
-              "inline-flex h-8 cursor-pointer items-center rounded-control px-3.5 text-[12.5px] font-semibold disabled:cursor-wait disabled:opacity-60",
+              "inline-flex h-8 cursor-pointer items-center rounded-control px-3.5 text-[12.5px] font-semibold disabled:cursor-default disabled:opacity-60",
               @primary_cta == :verification_save_plan && "bg-cta text-white hover:bg-cta-hover",
               @primary_cta != :verification_save_plan &&
                 "border border-border-strong bg-white text-ink hover:bg-surface"
