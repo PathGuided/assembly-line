@@ -647,4 +647,47 @@ defmodule FactoryHarnessUiWeb.EpicsLiveTest do
       assert_single_h1_and_single_primary_cta(create_html)
     end
   end
+
+  describe "Wave 3 Concept A open rows, grouped swimlanes, and frosted stateful modals" do
+    test "uses 52px/40px seams, full-width square-rail rows, grouped swimlanes, and frosted stateful new epic modal",
+         %{conn: conn, workspace: ws, repo_dir: repo} do
+      {:ok, epic} =
+        Epics.create_epic(ws, %{
+          title: "Session Reliability",
+          slug: "session-reliability",
+          goal: "Harden PKCE verifier rotation and recovery."
+        })
+
+      {:ok, spec} =
+        Threads.create_thread(ws, %{
+          title: "PKCE rotation",
+          slug: "pkce-rotation",
+          thread_type: "spec",
+          repo_path: repo,
+          epic_id: epic.id
+        })
+
+      {:ok, view, html} = live(conn, ~p"/workspaces/#{ws.id}/epics")
+
+      # Seam-aligned 52px header, zero heavy boxed max-w-[1040px] cards, square 3px left rail
+      assert has_element?(view, "#epics-index-view header div.h-\\[52px\\]")
+      assert has_element?(view, "#epic-card-#{epic.slug}.border-l-\\[3px\\]")
+      refute html =~ ~s(max-w-[1040px])
+      refute html =~ "fh-flash-group"
+
+      # Frosted modal with stateful submit button
+      view |> element("#new-epic-btn") |> render_click()
+      assert has_element?(view, "#new-epic-modal.backdrop-blur-\\[2px\\]")
+      assert has_element?(view, "#create-epic-submit-btn[phx-disable-with='Creating…']")
+
+      # Epic detail uses 52px/40px header seams and full-width square-rail swimlanes (not grid-cols-5)
+      {:ok, detail_view, detail_html} =
+        live(conn, ~p"/workspaces/#{ws.id}/epics/#{epic.slug}")
+
+      assert has_element?(detail_view, "#epic-detail-view header div.h-\\[52px\\]")
+      assert has_element?(detail_view, "#status-card-#{spec.id}.border-l-\\[3px\\]")
+      refute detail_html =~ "grid-cols-5"
+      assert_single_h1_and_single_primary_cta(detail_html)
+    end
+  end
 end
