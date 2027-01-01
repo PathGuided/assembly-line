@@ -79,6 +79,24 @@ export const ChatComposer = {
       }
     }
     this.textarea?.addEventListener("input", this.onInput)
+    this.onTriggerClick = event => {
+      const btn = event.target && event.target.closest ? event.target.closest("[data-composer-trigger]") : null
+      if (!btn) return
+      const token = btn.getAttribute("data-composer-trigger")
+      if (!token) return
+      event.preventDefault()
+      if (this.editor) {
+        this.editor.chain().focus().insertContent(token).run()
+      } else if (this.textarea) {
+        const cur = this.textarea.value || ""
+        const prefix = cur && !/\s$/.test(cur) ? " " : ""
+        this.textarea.value = cur + prefix + token
+        this.textarea.focus()
+        this.textarea.dispatchEvent(new Event("input", {bubbles: true}))
+      }
+    }
+    this.composerRoot = this.el.closest("[data-composer-root]") || this.form?.parentElement
+    this.composerRoot?.addEventListener("click", this.onTriggerClick)
     this.handleEvent("composer:clear", ({thread_id}) => {
       if (String(thread_id) !== this.el.dataset.threadId) return
       this.editor?.commands.clearContent(false)
@@ -96,6 +114,7 @@ export const ChatComposer = {
   destroyed() {
     this.destroyedHook = true
     this.textarea?.removeEventListener("input", this.onInput)
+    this.composerRoot?.removeEventListener("click", this.onTriggerClick)
     this.closeMenu()
     if (this.editor) {
       this.editor.destroy()

@@ -96,8 +96,9 @@ defmodule FactoryHarnessUi.UxPolishTest do
       {:ok, view, html} = live(conn, ~p"/workspaces/#{ws.id}/general")
 
       assert html =~ "Workspace planning"
-      assert html =~ "Routes to"
-      assert html =~ "Conversation"
+      assert has_element?(view, "#composer-roles-trigger")
+      view |> element("#composer-roles-trigger") |> render_click()
+      assert render(view) =~ "Conversation"
       refute html =~ "Create spec.md"
       refute html =~ "Switch to Build"
       assert html =~ spec.slug

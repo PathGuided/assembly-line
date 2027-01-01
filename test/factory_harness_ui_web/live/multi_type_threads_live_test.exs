@@ -353,8 +353,15 @@ defmodule FactoryHarnessUiWeb.MultiTypeThreadsLiveTest do
     refute html =~ "role-model-trigger-builder"
     refute html =~ "role-model-trigger-reviewer"
 
-    # Single model picker + Research header split handoff menu + file:line refs + Pin button
-    assert has_element?(view, "#role-model-trigger-planner", "Model")
+    # Channel Models popover exposes Conversation + Model (zero Builder / Reviewer)
+    assert has_element?(view, "#composer-roles-trigger")
+    view |> element("#composer-roles-trigger") |> render_click()
+    roles_html = render(view)
+    assert has_element?(view, "#role-model-trigger-planner")
+    refute roles_html =~ "role-model-trigger-builder"
+    refute roles_html =~ "role-model-trigger-reviewer"
+    view |> element("#composer-roles-trigger") |> render_click()
+
     assert has_element?(view, "#research-create-spec-btn", "Create spec")
     view |> element("#research-handoff-menu-btn") |> render_click()
     assert has_element?(view, "#research-start-design-btn", "Start design")
@@ -551,16 +558,20 @@ defmodule FactoryHarnessUiWeb.MultiTypeThreadsLiveTest do
     assert {:error, :enoent} = SpecFiles.read_file(spawned, "notes.md")
     refute SpecFiles.spec_ready?(spawned)
 
-    # Spawned Spec thread UI: Lineage popover with provenance backlink, carried file pinned, Write spec / gated Run spec, full 3-model composer
+    # Spawned Spec thread UI: Lineage popover with provenance backlink, carried file pinned, Write spec / gated Run spec, Channel Models popover with all 4 roles
     spec_html = render(view)
     assert has_element?(view, "#thread-lineage-trigger")
     assert spec_html =~ "findings.md"
     assert spec_html =~ "Write spec"
     assert spec_html =~ "Fast spec"
     assert spec_html =~ "Write spec.md before running"
-    assert spec_html =~ "role-model-trigger-planner"
-    assert spec_html =~ "role-model-trigger-builder"
-    assert spec_html =~ "role-model-trigger-reviewer"
+    assert has_element?(view, "#composer-roles-trigger")
+    view |> element("#composer-roles-trigger") |> render_click()
+    roles_html = render(view)
+    assert roles_html =~ "role-model-trigger-planner"
+    assert roles_html =~ "role-model-trigger-builder"
+    assert roles_html =~ "role-model-trigger-reviewer"
+    view |> element("#composer-roles-trigger") |> render_click()
     assert length(Regex.scan(~r/<h1\b/, spec_html)) == 1
     assert length(Regex.scan(~r/bg-cta text-white/, spec_html)) == 1
 

@@ -169,6 +169,9 @@ const MessageScroller = {
         if (document.querySelector("[data-header-popover-panel]")) {
           this.pushEvent("close_header_popover", {})
         }
+        if (document.getElementById("composer-roles-popover") && !document.querySelector("[id^='role-model-popover-']")) {
+          this.pushEvent("close_composer_roles", {})
+        }
       }
     }
     window.addEventListener("keydown", this.onGlobalKeydown)

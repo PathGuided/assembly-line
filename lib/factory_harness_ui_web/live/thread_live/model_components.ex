@@ -1911,6 +1911,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
   attr :workspace, :map, default: nil
   attr :sidebar_open?, :boolean, default: false
   attr :label_override, :string, default: nil
+  attr :in_popover?, :boolean, default: false
 
   def role_model_control(assigns) do
     role = assigns.role
@@ -2020,10 +2021,20 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
         aria-expanded={to_string(@open?)}
         aria-haspopup="dialog"
         aria-controls={if @open?, do: @popover_id, else: nil}
-        class="flex h-8 min-w-0 items-center gap-1 whitespace-nowrap rounded-control px-1.5 text-[12.5px] hover:bg-surface"
+        class={[
+          "flex min-w-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-control transition-colors",
+          @in_popover? &&
+            "h-7 border border-border-strong bg-white px-2 text-[12px] hover:bg-canvas",
+          !@in_popover? && "h-8 px-1.5 text-[12.5px] hover:bg-surface"
+        ]}
       >
-        <span class="text-muted">{@label_override || role_label(@role)}</span>
-        <span class="max-w-[140px] truncate font-semibold text-ink">{@model_label}</span>
+        <span :if={!@in_popover?} class="text-muted">{@label_override || role_label(@role)}</span>
+        <span :if={@in_popover?} class="sr-only">{@label_override || role_label(@role)}</span>
+        <span class={[
+          "truncate font-semibold text-ink",
+          @in_popover? && "max-w-[132px]",
+          !@in_popover? && "max-w-[140px]"
+        ]}>{@model_label}</span>
         <span :if={@level_text != ""} class="font-medium text-ink-2">{@level_text}</span>
         <span class="text-muted" aria-hidden="true">
           <svg
@@ -2052,7 +2063,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
         }
         phx-key="Escape"
         phx-mounted={JS.focus_first()}
-        class="absolute bottom-[calc(100%+10px)] z-40 w-[360px] max-w-[90vw] rounded-panel border border-border-strong bg-white p-3 shadow-lg"
+        class={[
+          "absolute bottom-[calc(100%+10px)] w-[360px] max-w-[90vw] rounded-panel border border-border-strong bg-white p-3 shadow-lg",
+          @in_popover? && "right-0 z-50",
+          !@in_popover? && "z-40"
+        ]}
       >
         <div
           :if={@staging}
