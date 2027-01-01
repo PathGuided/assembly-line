@@ -278,6 +278,10 @@ defmodule FactoryHarnessUi.Skills.Store do
   def save_skill(_, :builtin, _, _, _), do: {:error, :forbidden}
   def save_skill(_, _, _, _, _), do: {:error, :invalid_input}
 
+  @doc """
+  Pass `expected_sha256: :absent` to create a supporting file without replacing
+  an existing one, or the previously read digest to edit it.
+  """
   @spec put_file(Workspace.t(), scope(), String.t(), String.t(), binary(), keyword()) ::
           {:ok, map()} | {:error, term()}
   def put_file(ws, scope, slug, rel_path, bytes, opts \\ [])
@@ -299,7 +303,7 @@ defmodule FactoryHarnessUi.Skills.Store do
              :ok <- check_support_caps(files, total_bytes, existing, byte_size(bytes)),
              :ok <- check_cas(bundle_dir, segments, existing, expected),
              {:ok, dest} <- ensure_support_parent(bundle_dir, segments),
-             :ok <- atomic_replace(dest, bytes) do
+             :ok <- write_support_file(dest, bytes, expected) do
           detail(ws, scope, slug)
         end
       end)
@@ -827,7 +831,17 @@ defmodule FactoryHarnessUi.Skills.Store do
     end
   end
 
-  defp check_cas(_bundle_dir, _segments, nil, nil), do: :ok
+  defp write_support_file(dest, bytes, :absent) do
+    case atomic_write_exclusive(dest, bytes) do
+      {:error, :eexist} -> {:error, :already_exists}
+      result -> result
+    end
+  end
+
+  defp write_support_file(dest, bytes, _expected), do: atomic_replace(dest, bytes)
+
+  defp check_cas(_bundle_dir, _segments, nil, expected) when expected in [nil, :absent], do: :ok
+  defp check_cas(_bundle_dir, _segments, _existing, :absent), do: {:error, :already_exists}
   defp check_cas(_bundle_dir, _segments, nil, _expected), do: {:error, :conflict}
   defp check_cas(_bundle_dir, _segments, %{sha256: sha}, sha), do: :ok
   defp check_cas(_bundle_dir, _segments, _existing, nil), do: :ok
