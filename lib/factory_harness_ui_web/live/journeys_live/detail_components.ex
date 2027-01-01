@@ -9,6 +9,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
   """
   use FactoryHarnessUiWeb, :html
 
+  alias FactoryHarnessUi.FrozenData
   alias FactoryHarnessUi.Journeys.State
 
   attr :workspace, :map, required: true
@@ -46,11 +47,14 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
         []
       end
 
+    frozen_fixture = parse_journey_frozen_fixture(assigns.detail)
+
     assigns =
       assigns
       |> assign(:selected_step, selected_step)
       |> assign(:selected_pos, selected_pos)
       |> assign(:step_exits, step_exits)
+      |> assign(:frozen_fixture, frozen_fixture)
 
     ~H"""
     <section id="explorable-journey-detail" class="space-y-5">
@@ -85,6 +89,17 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
                 do: "step needs",
                 else: "steps need"} polish
             </span>
+            <.link
+              :if={@frozen_fixture}
+              id="journey-frozen-fixture-link"
+              navigate={
+                "/workspaces/#{@workspace.id}/frozen-data/#{@frozen_fixture.dataset_id}?revision=#{@frozen_fixture.revision}"
+              }
+              class="inline-flex items-center gap-1 rounded-pill border border-border-strong bg-surface px-2 py-0.5 font-mono text-[11px] font-semibold text-ink-2 hover:border-pine hover:text-pine-fg"
+            >
+              <span>Fixture:</span>
+              <span>{@frozen_fixture.ref}</span>
+            </.link>
           </div>
 
           <h2 class="mt-1.5 font-display text-[22px] font-semibold text-ink">
@@ -1081,4 +1096,21 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
     do: "Surface appears on multiple steps without a matching position; showing step 1."
 
   defp feedback_copy(_), do: ""
+
+  defp parse_journey_frozen_fixture(%{doc: doc}) when is_map(doc) do
+    raw = doc["frozen_dataset"] || doc["frozen_dataset_ref"]
+
+    with true <- is_binary(raw),
+         {:ok, %{dataset_id: dataset_id, revision: revision}} <- FrozenData.parse_ref(raw) do
+      %{
+        dataset_id: dataset_id,
+        revision: revision,
+        ref: FrozenData.format_ref(dataset_id, revision)
+      }
+    else
+      _ -> nil
+    end
+  end
+
+  defp parse_journey_frozen_fixture(_), do: nil
 end

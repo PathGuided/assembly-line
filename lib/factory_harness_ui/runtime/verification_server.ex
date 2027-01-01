@@ -24,6 +24,7 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
   require Logger
 
   alias FactoryHarnessUi.{
+    FrozenData,
     LocalEnv,
     SpecFiles,
     Threads,
@@ -624,125 +625,136 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
       {:ok, cli} ->
         with {:ok, keys} <- VerificationKeys.ensure_keypair(opts),
              {:ok, plan_map} <- load_plan_for_execution(verification),
-             {:ok, exec_repo} <- prepare_execution_repo(run, verification) do
-          File.rm_rf!(verification.receipts_dir)
-          File.mkdir_p!(verification.receipts_dir)
-          plan_dir = Path.dirname(verification.plan_path)
-          base_ref = resolve_base_ref(run)
-          spec_path = resolve_spec_path_if_ready(thread)
+             {:ok, exec_repo} <- prepare_execution_repo(run, verification),
+             {:ok, fixture_lease} <- maybe_prepare_frozen_fixture(thread, verification, opts) do
+          try do
+            File.rm_rf!(verification.receipts_dir)
+            File.mkdir_p!(verification.receipts_dir)
+            plan_dir = Path.dirname(verification.plan_path)
+            base_ref = resolve_base_ref(run)
+            spec_path = resolve_spec_path_if_ready(thread)
 
-          merge_gates =
-            plan_map
-            |> Map.get("gates", [])
-            |> Enum.filter(&(&1["phase"] == "merge"))
+            secrets = fixture_redact(fixture_lease)
+            gate_opts = attach_fixture_opts(opts, fixture_lease)
 
-          initial_rows = build_initial_gate_rows(plan_map)
+            merge_gates =
+              plan_map
+              |> Map.get("gates", [])
+              |> Enum.filter(&(&1["phase"] == "merge"))
 
-          {final_rows, latest_verification} =
-            Enum.reduce(merge_gates, {initial_rows, verification}, fn gate, {rows, cur_ver} ->
-              running_rows = update_gate_row(rows, gate["id"], %{"status" => "running"})
+            initial_rows = build_initial_gate_rows(plan_map)
 
-              {:ok, cur_ver} =
-                Threads.update_verification(cur_ver, %{
-                  verdict_json: Map.merge(cur_ver.verdict_json || %{}, %{"gates" => running_rows})
-                })
+            {final_rows, latest_verification} =
+              Enum.reduce(merge_gates, {initial_rows, verification}, fn gate, {rows, cur_ver} ->
+                running_rows = update_gate_row(rows, gate["id"], %{"status" => "running"})
 
-              _ = upsert_verification_message(thread, cur_ver)
+                {:ok, cur_ver} =
+                  Threads.update_verification(cur_ver, %{
+                    verdict_json:
+                      Map.merge(cur_ver.verdict_json || %{}, %{"gates" => running_rows})
+                  })
 
-              run_args =
-                [
-                  "run",
-                  verification.plan_path,
-                  "--repo",
-                  exec_repo,
-                  "--gate",
-                  gate["id"],
-                  "--phase",
-                  "merge",
-                  "--receipts-dir",
-                  verification.receipts_dir,
-                  "--sign-key",
-                  keys.private_key,
-                  "--write",
-                  "--json"
-                ]
-                |> maybe_append_flag("--base", base_ref)
+                _ = upsert_verification_message(thread, cur_ver)
 
-              gate_update =
-                execute_gate_command(cli, run_args, gate, plan_dir, opts)
+                run_args =
+                  [
+                    "run",
+                    verification.plan_path,
+                    "--repo",
+                    exec_repo,
+                    "--gate",
+                    gate["id"],
+                    "--phase",
+                    "merge",
+                    "--receipts-dir",
+                    verification.receipts_dir,
+                    "--sign-key",
+                    keys.private_key,
+                    "--write",
+                    "--json"
+                  ]
+                  |> maybe_append_flag("--base", base_ref)
 
-              updated_rows = update_gate_row(running_rows, gate["id"], gate_update)
+                gate_update =
+                  execute_gate_command(cli, run_args, gate, plan_dir, gate_opts)
 
-              {:ok, cur_ver} =
-                Threads.update_verification(cur_ver, %{
-                  verdict_json: Map.merge(cur_ver.verdict_json || %{}, %{"gates" => updated_rows})
-                })
+                updated_rows = update_gate_row(running_rows, gate["id"], gate_update)
 
-              _ = upsert_verification_message(thread, cur_ver)
-              {updated_rows, cur_ver}
-            end)
+                {:ok, cur_ver} =
+                  Threads.update_verification(cur_ver, %{
+                    verdict_json:
+                      Map.merge(cur_ver.verdict_json || %{}, %{"gates" => updated_rows})
+                  })
 
-          verdict_args =
-            [
-              "verdict",
-              verification.plan_path,
-              "--receipts",
-              verification.receipts_dir,
-              "--repo",
-              exec_repo,
-              "--head",
-              "HEAD",
-              "--artifact-dir",
-              plan_dir,
-              "--public-key",
-              keys.public_key,
-              "--require-signature",
-              "--no-falsify-required",
-              "--no-deploy-required",
-              "--json"
-            ]
-            |> maybe_append_flag("--base", base_ref)
-            |> maybe_append_flag("--spec", spec_path)
+                _ = upsert_verification_message(thread, cur_ver)
+                {updated_rows, cur_ver}
+              end)
 
-          case run_cli_json_any_exit(cli, verdict_args, opts) do
-            {:ok, verdict_map} ->
-              status = map_verdict_status(verdict_map["verdict"])
+            verdict_args =
+              [
+                "verdict",
+                verification.plan_path,
+                "--receipts",
+                verification.receipts_dir,
+                "--repo",
+                exec_repo,
+                "--head",
+                "HEAD",
+                "--artifact-dir",
+                plan_dir,
+                "--public-key",
+                keys.public_key,
+                "--require-signature",
+                "--no-falsify-required",
+                "--no-deploy-required",
+                "--json"
+              ]
+              |> maybe_append_flag("--base", base_ref)
+              |> maybe_append_flag("--spec", spec_path)
 
-              signed? = final_rows != [] and Enum.all?(final_rows, & &1["signed"])
+            case run_cli_json_any_exit(cli, verdict_args, Keyword.put(opts, :redact, secrets)) do
+              {:ok, verdict_map} ->
+                status = map_verdict_status(verdict_map["verdict"])
 
-              merged_verdict =
-                verdict_map
-                |> Map.put("gates", final_rows)
-                |> Map.put("signed", signed?)
-                |> Map.put("algorithm", if(signed?, do: "ed25519"))
+                signed? = final_rows != [] and Enum.all?(final_rows, & &1["signed"])
 
-              refreshed_plan =
-                case read_json_file(verification.plan_path) do
-                  {:ok, p} -> p
-                  _ -> plan_map
-                end
+                merged_verdict =
+                  verdict_map
+                  |> Map.put("gates", final_rows)
+                  |> Map.put("signed", signed?)
+                  |> Map.put("algorithm", if(signed?, do: "ed25519"))
+                  |> maybe_put_frozen_ref(fixture_lease)
 
-              summary_md = build_summary_markdown(merged_verdict, refreshed_plan)
+                refreshed_plan =
+                  case read_json_file(verification.plan_path) do
+                    {:ok, p} -> redact_output(p, secrets)
+                    _ -> plan_map
+                  end
 
-              {:ok, finished} =
-                Threads.update_verification(latest_verification, %{
-                  status: status,
-                  plan_json: refreshed_plan,
-                  verdict_json: merged_verdict,
-                  summary_markdown: summary_md,
-                  error_message: nil,
-                  finished_at: utc_now_sec()
-                })
+                summary_md = build_summary_markdown(merged_verdict, refreshed_plan)
 
-              _ = upsert_verification_message(thread, finished)
-              {:ok, finished}
+                {:ok, finished} =
+                  Threads.update_verification(latest_verification, %{
+                    status: status,
+                    plan_json: refreshed_plan,
+                    verdict_json: merged_verdict,
+                    summary_markdown: summary_md,
+                    error_message: nil,
+                    finished_at: utc_now_sec()
+                  })
 
-            {:error, reason} ->
-              finalize_error(
-                thread,
-                latest_verification,
-                format_cli_error("Failed to compute signed verdict", reason)
-              )
+                _ = upsert_verification_message(thread, finished)
+                {:ok, finished}
+
+              {:error, reason} ->
+                finalize_error(
+                  thread,
+                  latest_verification,
+                  format_cli_error("Failed to compute signed verdict", reason)
+                )
+            end
+          after
+            release_frozen_fixture(fixture_lease, opts)
           end
         else
           {:error, reason} ->
@@ -765,7 +777,13 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
           end
 
         ok? = result["ok"] == true
-        output_tail = if ok?, do: nil, else: read_gate_artifact_tail(gate, plan_dir)
+        redact_secrets = Keyword.get(opts, :redact, [])
+
+        output_tail =
+          if ok?,
+            do: nil,
+            else: read_gate_artifact_tail(gate, plan_dir, redact_secrets)
+
         evidence = result["evidence"] || (receipt && receipt["evidence"]) || gate["evidence"]
 
         %{
@@ -804,7 +822,7 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
     end
   end
 
-  defp read_gate_artifact_tail(gate, plan_dir) do
+  defp read_gate_artifact_tail(gate, plan_dir, secrets) do
     artifact_rel =
       case gate["artifact"] do
         [first | _] when is_binary(first) -> first
@@ -823,6 +841,7 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
               [artifact["stderr"], artifact["stdout"]]
               |> Enum.filter(&(is_binary(&1) and String.trim(&1) != ""))
               |> Enum.join("\n")
+              |> redact_text(secrets)
               |> String.trim()
 
             if combined == "", do: nil, else: tail_bytes(combined, @max_failure_excerpt_bytes)
@@ -1135,17 +1154,128 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
 
   defp run_cli_json_any_exit(cli, args, opts) do
     cmd_fun = Keyword.get(opts, :cmd_fun, &default_cmd/3)
+    secrets = Keyword.get(opts, :redact, [])
+    cmd_opts = build_cmd_opts(opts)
+    {output, code} = cmd_fun.(cli.exec, cli.prefix_args ++ args, cmd_opts)
 
-    case cmd_fun.(cli.exec, cli.prefix_args ++ args, stderr_to_stdout: false) do
-      {output, code} when code in [0, 1, 2] ->
-        case parse_json_output(output) do
-          {:ok, decoded} -> {:ok, decoded}
-          {:error, _} -> {:error, {:cli_failed, code, String.trim(output)}}
-        end
-
-      {output, code} ->
-        {:error, {:cli_failed, code, String.trim(output)}}
+    # Scrub decoded fields before streaming gate updates or saving verdicts.
+    # For non-JSON failures, redact before format_cli_error truncates the message.
+    with true <- code in [0, 1, 2],
+         {:ok, decoded} <- parse_json_output(output) do
+      {:ok, redact_output(decoded, secrets)}
+    else
+      _ -> {:error, {:cli_failed, code, output |> redact_text(secrets) |> String.trim()}}
     end
+  end
+
+  defp build_cmd_opts(opts) do
+    base = [stderr_to_stdout: false]
+
+    case Keyword.get(opts, :extra_env) do
+      env when is_map(env) and map_size(env) > 0 ->
+        Keyword.put(base, :env, Enum.map(env, fn {k, v} -> {to_string(k), to_string(v)} end))
+
+      env when is_list(env) and env != [] ->
+        Keyword.put(base, :env, env)
+
+      _ ->
+        base
+    end
+  end
+
+  defp maybe_prepare_frozen_fixture(thread, verification, opts) do
+    ref =
+      case Keyword.get(opts, :frozen_dataset_ref) do
+        r when is_binary(r) and r != "" -> r
+        _ -> default_workspace_dataset_ref(thread.workspace_id)
+      end
+
+    if is_binary(ref) and ref != "" do
+      case Workspaces.get_workspace(thread.workspace_id) do
+        nil ->
+          {:error, {:frozen_fixture_failed, :workspace_not_found}}
+
+        workspace ->
+          prepare_opts =
+            [
+              owner_kind: "verification",
+              owner_id: to_string(verification.id),
+              owner_pid: self(),
+              ttl_seconds: 1_800
+            ]
+            |> maybe_put_opt(:root_path, Keyword.get(opts, :frozen_root_path))
+            |> maybe_put_opt(:cmd_fun, Keyword.get(opts, :frozen_cmd_fun))
+
+          case FrozenData.prepare_run(workspace, ref, prepare_opts) do
+            {:ok, lease} -> {:ok, lease}
+            {:error, reason} -> {:error, {:frozen_fixture_failed, reason}}
+          end
+      end
+    else
+      {:ok, nil}
+    end
+  end
+
+  defp default_workspace_dataset_ref(workspace_id) do
+    case FrozenData.get_settings(workspace_id) do
+      %{default_dataset_ref: ref} when is_binary(ref) and ref != "" -> ref
+      _ -> nil
+    end
+  end
+
+  defp release_frozen_fixture(nil, _opts), do: :ok
+
+  defp release_frozen_fixture(%{run: %{id: run_id}}, opts) do
+    release_opts =
+      [reason: "Verification run completed."]
+      |> maybe_put_opt(:cmd_fun, Keyword.get(opts, :frozen_cmd_fun))
+
+    _ = FrozenData.release_run(run_id, release_opts)
+    :ok
+  end
+
+  defp attach_fixture_opts(opts, nil), do: opts
+
+  defp attach_fixture_opts(opts, %{env: env, redact: redact}) do
+    opts
+    |> Keyword.put(:extra_env, env)
+    |> Keyword.put(:redact, redact || [])
+  end
+
+  defp fixture_redact(%{redact: list}) when is_list(list), do: list
+  defp fixture_redact(_), do: []
+
+  defp maybe_put_frozen_ref(verdict_map, %{ref: ref}) when is_binary(ref) and ref != "" do
+    Map.put(verdict_map, "frozen_dataset_ref", ref)
+  end
+
+  defp maybe_put_frozen_ref(verdict_map, _), do: verdict_map
+
+  defp maybe_put_opt(opts, _key, nil), do: opts
+  defp maybe_put_opt(opts, key, val), do: Keyword.put(opts, key, val)
+
+  defp redact_output(value, []), do: value
+  defp redact_output(value, secrets) when is_binary(value), do: redact_text(value, secrets)
+
+  defp redact_output(map, secrets) when is_map(map) do
+    Map.new(map, fn {key, value} -> {redact_text(key, secrets), redact_output(value, secrets)} end)
+  end
+
+  defp redact_output(list, secrets) when is_list(list),
+    do: Enum.map(list, &redact_output(&1, secrets))
+
+  defp redact_output(value, _secrets), do: value
+
+  defp redact_text(text, []), do: text
+
+  defp redact_text(text, secrets) when is_binary(text) and is_list(secrets) do
+    Enum.reduce(secrets, text, fn
+      secret, acc when is_binary(secret) and byte_size(secret) > 0 ->
+        String.replace(acc, secret, "[REDACTED]")
+
+      _, acc ->
+        acc
+    end)
   end
 
   defp parse_json_output(output) when is_binary(output) do
