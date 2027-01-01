@@ -48,13 +48,13 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
           live_problems: [],
           live_document: nil,
           live_secret_readiness: nil,
-          diff_lines: [],
           secret_input: "",
           secret_error: nil,
           support_dir: "templates",
           support_name: "",
           support_error: nil
         )
+        |> attach_hook(:studio_actions, :handle_event, &check_studio_action/3)
         |> allow_upload(:support_file,
           accept: :any,
           max_entries: 1,
@@ -91,6 +91,49 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
            page_title: "Skills · #{socket.assigns.workspace.name}"
          )
          |> reload_catalog()}
+    end
+  end
+
+  @write_events ~w(create_skill fork_builtin save_file create_support_file upload_support_file
+                   delete_support_file confirm_promote confirm_delete_skill)
+
+  defp check_studio_action(event, params, %{assigns: a} = socket) do
+    replaces_draft? =
+      event in ~w(select_file create_support_file open_promote_modal confirm_promote) or
+        (event == "delete_support_file" and params["rel"] == a.selected_file)
+
+    cond do
+      replaces_draft? and a.file_content != a.file_saved_content ->
+        {:halt,
+         put_flash(socket, :error, "Save or revert your changes to #{a.selected_file} first.")}
+
+      event in @write_events ->
+        check_workspace_access(socket)
+
+      true ->
+        {:cont, socket}
+    end
+  end
+
+  # A linked workspace's role and local repo bindings can change while the editor is open.
+  defp check_workspace_access(socket) do
+    mounted = socket.assigns.workspace
+
+    with %{} = current <- Workspaces.get_workspace(mounted.id),
+         true <- DocBridge.writable?(current),
+         true <- current.repo_paths == mounted.repo_paths,
+         true <- current.sync_mode == mounted.sync_mode,
+         true <- current.cloud_workspace_id == mounted.cloud_workspace_id,
+         true <- current.cloud_user_id == mounted.cloud_user_id do
+      {:cont, assign(socket, :workspace, current)}
+    else
+      _ ->
+        {:halt,
+         put_flash(
+           socket,
+           :error,
+           "Workspace access or repositories changed. Copy any edits before refreshing the page."
+         )}
     end
   end
 
@@ -222,14 +265,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
         _ -> :edit
       end
 
-    diff =
-      if tab == :diff do
-        Skills.diff_lines(socket.assigns.file_saved_content, socket.assigns.file_content)
-      else
-        socket.assigns.diff_lines
-      end
-
-    {:noreply, assign(socket, editor_tab: tab, diff_lines: diff)}
+    {:noreply, assign(socket, editor_tab: tab)}
   end
 
   def handle_event("select_file", %{"rel" => rel}, socket) when is_binary(rel) do
@@ -249,7 +285,6 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
                file_sha256: file.sha256,
                file_text?: file.text?,
                editor_tab: :edit,
-               diff_lines: [],
                secret_error: nil,
                support_error: nil
              )
@@ -267,23 +302,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
         %{assigns: %{skill: %{editable?: true}}} = socket
       )
       when is_binary(content) do
-    socket =
-      socket
-      |> assign(:file_content, content)
-      |> recompute_live_validation()
-
-    socket =
-      if socket.assigns.editor_tab == :diff do
-        assign(
-          socket,
-          :diff_lines,
-          Skills.diff_lines(socket.assigns.file_saved_content, content)
-        )
-      else
-        socket
-      end
-
-    {:noreply, socket}
+    {:noreply, socket |> assign(:file_content, content) |> recompute_live_validation()}
   end
 
   def handle_event("draft_changed", _params, socket), do: {:noreply, socket}
@@ -291,10 +310,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
   def handle_event("revert_draft", _params, socket) do
     {:noreply,
      socket
-     |> assign(
-       file_content: socket.assigns.file_saved_content,
-       diff_lines: []
-     )
+     |> assign(file_content: socket.assigns.file_saved_content)
      |> recompute_live_validation()}
   end
 
@@ -321,8 +337,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
                file_content: fresh_file.content,
                file_saved_content: fresh_file.content,
                file_sha256: fresh_file.sha256,
-               file_text?: fresh_file.text?,
-               diff_lines: []
+               file_text?: fresh_file.text?
              )
              |> recompute_live_validation()
              |> reload_catalog()
@@ -448,54 +463,50 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
       ) do
     rel = "#{String.trim(dir)}/#{String.trim(raw_name)}"
 
-    cond do
-      not skill.editable? ->
-        {:noreply, assign(socket, :support_error, "This skill is read-only.")}
+    if not skill.editable? do
+      {:noreply, assign(socket, :support_error, "This skill is read-only.")}
+    else
+      case Skills.put_file(socket.assigns.workspace, skill.scope, skill.slug, rel, "\n",
+             expected_sha256: :absent
+           ) do
+        {:ok, updated_skill} ->
+          case Skills.read_file(socket.assigns.workspace, skill.scope, skill.slug, rel) do
+            {:ok, fresh} ->
+              {:noreply,
+               socket
+               |> assign(
+                 skill: updated_skill,
+                 selected_file: fresh.rel,
+                 file_content: fresh.content,
+                 file_saved_content: fresh.content,
+                 file_sha256: fresh.sha256,
+                 file_text?: fresh.text?,
+                 support_name: "",
+                 support_error: nil,
+                 editor_tab: :edit
+               )
+               |> recompute_live_validation()
+               |> put_flash(:info, "Added #{fresh.rel}.")}
 
-      Enum.any?(skill.files, &(&1.rel == rel)) ->
-        {:noreply,
-         assign(
-           socket,
-           :support_error,
-           "#{rel} already exists. Select it in the file tree to edit it."
-         )}
+            _ ->
+              {:noreply, load_studio(socket, skill.scope_key, skill.slug)}
+          end
 
-      true ->
-        case Skills.put_file(socket.assigns.workspace, skill.scope, skill.slug, rel, "\n") do
-          {:ok, updated_skill} ->
-            case Skills.read_file(socket.assigns.workspace, skill.scope, skill.slug, rel) do
-              {:ok, fresh} ->
-                {:noreply,
-                 socket
-                 |> assign(
-                   skill: updated_skill,
-                   selected_file: fresh.rel,
-                   file_content: fresh.content,
-                   file_saved_content: fresh.content,
-                   file_sha256: fresh.sha256,
-                   file_text?: fresh.text?,
-                   support_name: "",
-                   support_error: nil,
-                   editor_tab: :edit
-                 )
-                 |> recompute_live_validation()
-                 |> put_flash(:info, "Added #{fresh.rel}.")}
+        {:error, :already_exists} ->
+          {:noreply,
+           assign(socket, :support_error, "#{rel} already exists. Choose another name.")}
 
-              _ ->
-                {:noreply, load_studio(socket, skill.scope_key, skill.slug)}
-            end
+        {:error, :invalid_path} ->
+          {:noreply,
+           assign(
+             socket,
+             :support_error,
+             "Use a valid filename inside templates/, scripts/, or references/."
+           )}
 
-          {:error, :invalid_path} ->
-            {:noreply,
-             assign(
-               socket,
-               :support_error,
-               "Use a valid filename inside templates/, scripts/, or references/."
-             )}
-
-          {:error, reason} ->
-            {:noreply, assign(socket, :support_error, "Could not add file (#{reason}).")}
-        end
+        {:error, reason} ->
+          {:noreply, assign(socket, :support_error, "Could not add file (#{reason}).")}
+      end
     end
   end
 
@@ -512,7 +523,10 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
 
         case File.read(tmp_path) do
           {:ok, bytes} ->
-            {:ok, Skills.put_file(socket.assigns.workspace, skill.scope, skill.slug, rel, bytes)}
+            {:ok,
+             Skills.put_file(socket.assigns.workspace, skill.scope, skill.slug, rel, bytes,
+               expected_sha256: :absent
+             )}
 
           err ->
             {:ok, err}
@@ -526,6 +540,9 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
          |> assign(skill: updated_skill, support_error: nil)
          |> reload_catalog()
          |> put_flash(:info, "Uploaded supporting file.")}
+
+      [{:error, :already_exists}] ->
+        {:noreply, assign(socket, :support_error, "File already exists. Choose another name.")}
 
       [{:error, reason}] ->
         {:noreply, assign(socket, :support_error, "Upload rejected (#{reason}).")}
@@ -696,7 +713,6 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
         file_sha256: detail.sha256,
         file_text?: true,
         editor_tab: :edit,
-        diff_lines: [],
         modal: nil,
         modal_error: nil,
         secret_input: "",
@@ -783,7 +799,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
   end
 
   defp studio_path(ws_id, scope_key, slug) do
-    "/workspaces/#{ws_id}/skills/#{URI.encode_www_form(scope_key)}/#{URI.encode_www_form(slug)}"
+    ~p"/workspaces/#{ws_id}/skills/#{scope_key}/#{slug}"
   end
 
   @impl true
@@ -829,6 +845,9 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
                 id="reload-skill-btn"
                 type="button"
                 phx-click="reload_skill"
+                data-confirm={
+                  @file_content != @file_saved_content && "Discard unsaved changes and reload?"
+                }
                 class="inline-flex h-8 items-center rounded-control border border-border-strong bg-white px-2.5 text-[12.5px] font-semibold text-ink hover:bg-surface"
               >
                 Reload
@@ -889,7 +908,6 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
             live_problems={@live_problems}
             live_document={@live_document}
             live_secret_readiness={@live_secret_readiness}
-            diff_lines={@diff_lines}
             secret_input={@secret_input}
             secret_error={@secret_error}
             support_dir={@support_dir}

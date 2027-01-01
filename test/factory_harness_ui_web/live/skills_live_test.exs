@@ -131,6 +131,102 @@ defmodule FactoryHarnessUiWeb.SkillsLiveTest do
     refute File.exists?(Path.join([repo_app, ".agents", "skills", "release-audit", "SKILL.md"]))
   end
 
+  # mix test test/factory_harness_ui_web/live/skills_live_test.exs --only studio_writes
+  @tag :studio_writes
+  test "add and upload preserve a supporting file created after opening the studio", %{
+    conn: conn,
+    workspace: ws
+  } do
+    slug = "release"
+    {:ok, skill} = Skills.create(ws, :workspace, slug, Skills.starter_template(slug, "Release"))
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/skills/workspace/#{slug}")
+    {:ok, _} = Skills.put_file(ws, :workspace, slug, "templates/notes.md", "other editor")
+    path = Path.join(Path.dirname(skill.source_path), "templates/notes.md")
+
+    view
+    |> form("#create-support-file-form", %{"dir" => "templates", "name" => "notes.md"})
+    |> render_submit()
+
+    assert File.read!(path) == "other editor"
+
+    input =
+      file_input(view, "#upload-support-file-form", :support_file, [
+        %{name: "notes.md", type: "text/markdown", content: "replacement"}
+      ])
+
+    render_upload(input, "notes.md")
+    view |> form("#upload-support-file-form") |> render_submit()
+    assert File.read!(path) == "other editor"
+  end
+
+  @tag :studio_writes
+  test "an open editor cannot save after the workspace becomes read-only", %{
+    conn: conn,
+    workspace: ws
+  } do
+    original = Skills.starter_template("release", "Release")
+    {:ok, skill} = Skills.create(ws, :workspace, "release", original)
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/skills/workspace/release")
+    view |> form("#skill-editor-form", %{"content" => original <> "change"}) |> render_change()
+
+    ws
+    |> Ecto.Changeset.change(
+      sync_mode: "linked",
+      cloud_workspace_id: "cw_ro",
+      cloud_user_id: "someone_else",
+      cloud_role: "viewer"
+    )
+    |> Repo.update!()
+
+    view |> element("#save-skill-btn") |> render_click()
+    assert File.read!(skill.source_path) == original
+  end
+
+  @tag :studio_writes
+  test "file actions and promotion preserve an unsaved draft until saved", %{
+    conn: conn,
+    workspace: ws,
+    repo_app: repo_app
+  } do
+    original = Skills.starter_template("release", "Release")
+    {:ok, skill} = Skills.create(ws, :workspace, "release", original)
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/skills/workspace/release")
+    draft = original <> "draft"
+    view |> form("#skill-editor-form", %{"content" => draft}) |> render_change()
+
+    view |> element("button[phx-click='select_file'][phx-value-rel='SKILL.md']") |> render_click()
+
+    view
+    |> form("#create-support-file-form", %{"dir" => "templates", "name" => "notes.md"})
+    |> render_submit()
+
+    refute File.exists?(Path.join(Path.dirname(skill.source_path), "templates/notes.md"))
+    render_submit(view, "confirm_promote", %{"repo" => "app"})
+    refute File.exists?(Path.join(repo_app, ".agents/skills/release"))
+    view |> element("#save-skill-btn") |> render_click()
+    assert File.read!(skill.source_path) == draft
+  end
+
+  @tag :studio_writes
+  test "promoting to a repository with spaces opens the same repository for edits", %{
+    conn: conn,
+    workspace: ws,
+    tmp_dir: root
+  } do
+    repo = Path.join(root, "My App")
+    File.mkdir_p!(repo)
+    ws = ws |> Ecto.Changeset.change(repo_paths: [repo]) |> Repo.update!()
+    original = Skills.starter_template("release", "Release")
+    {:ok, _} = Skills.create(ws, :workspace, "release", original)
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/skills/workspace/release")
+    view |> element("#open-promote-modal-btn") |> render_click()
+    view |> form("#promote-skill-form", %{"repo" => "My App"}) |> render_submit()
+    assert_patch(view, "/workspaces/#{ws.id}/skills/repo%3AMy%20App/release")
+    view |> form("#skill-editor-form", %{"content" => original <> "edit"}) |> render_change()
+    view |> element("#save-skill-btn") |> render_click()
+    assert File.read!(Path.join(repo, ".agents/skills/release/SKILL.md")) == original <> "edit"
+  end
+
   test "rejects reserved secret names in the New Skill modal", %{conn: conn, workspace: ws} do
     {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}/skills")
     view |> element("#new-skill-btn") |> render_click()

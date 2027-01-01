@@ -6,6 +6,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
   """
   use FactoryHarnessUiWeb, :html
 
+  alias FactoryHarnessUi.Skills
   alias FactoryHarnessUiWeb.Markdown
 
   # --- Catalog View -------------------------------------------------------
@@ -90,7 +91,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
           <div>
             <div class="flex items-start justify-between gap-2">
               <.link
-                patch={"/workspaces/#{@workspace.id}/skills/#{URI.encode_www_form(item.scope_key)}/#{URI.encode_www_form(item.slug)}"}
+                patch={~p"/workspaces/#{@workspace.id}/skills/#{item.scope_key}/#{item.slug}"}
                 class="font-mono text-[14px] font-semibold text-ink hover:text-pine-fg hover:underline"
               >
                 /{item.slug}
@@ -159,7 +160,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                 Fork
               </button>
               <.link
-                patch={"/workspaces/#{@workspace.id}/skills/#{URI.encode_www_form(item.scope_key)}/#{URI.encode_www_form(item.slug)}"}
+                patch={~p"/workspaces/#{@workspace.id}/skills/#{item.scope_key}/#{item.slug}"}
                 class="inline-flex h-7 items-center rounded-control border border-pine-border bg-pine-bg px-2.5 text-[11.5px] font-semibold text-pine-fg hover:bg-pine hover:text-white"
               >
                 {if item.scope == :builtin, do: "Inspect", else: "Open"}
@@ -184,7 +185,6 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
   attr :live_problems, :list, default: []
   attr :live_document, :map, default: nil
   attr :live_secret_readiness, :map, default: nil
-  attr :diff_lines, :list, default: []
   attr :secret_input, :string, default: ""
   attr :secret_error, :string, default: nil
   attr :support_dir, :string, default: "templates"
@@ -236,6 +236,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                 :if={@skill.editable? and f.rel != "SKILL.md"}
                 type="button"
                 phx-click="delete_support_file"
+                data-confirm={"Delete #{f.rel}?"}
                 phx-value-rel={f.rel}
                 phx-value-sha256={f.sha256}
                 aria-label={"Delete #{f.rel}"}
@@ -500,7 +501,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                 class="overflow-x-auto rounded-control border border-border bg-canvas font-mono text-[12px] leading-6"
               >
                 <div
-                  :for={entry <- @diff_lines}
+                  :for={entry <- Skills.diff_lines(@file_saved_content, @file_content)}
                   class={[
                     "whitespace-pre px-3",
                     entry.kind == :add && "bg-pine-bg text-pine-fg",
@@ -523,7 +524,6 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                   name="content"
                   rows="24"
                   readonly={not @skill.editable?}
-                  phx-debounce="150"
                   class="min-h-[520px] w-full flex-1 resize-y rounded-control border border-border-strong bg-canvas/40 p-3.5 font-mono text-[13px] leading-6 text-ink focus:border-pine focus:bg-white focus:outline-none focus:ring-2 focus:ring-pine/15"
                 >{@file_content}</textarea>
               </form>
