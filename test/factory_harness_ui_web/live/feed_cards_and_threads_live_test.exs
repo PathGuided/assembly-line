@@ -212,6 +212,32 @@ defmodule FactoryHarnessUiWeb.FeedCardsAndThreadsLiveTest do
     assert has_element?(view, "ol[aria-label='Messages']", "Confirmed in spec.md!")
   end
 
+  # mix test --only reply_navigation test/factory_harness_ui_web/live/feed_cards_and_threads_live_test.exs
+  @tag :reply_navigation
+  test "switching from a run clears its URL and stale replies cannot target a deleted parent",
+       %{conn: conn, ws: ws, repo_dir: repo_dir} do
+    {:ok, thread} = Threads.create_thread(ws, %{title: "Review", repo_path: repo_dir})
+    {:ok, run} = Threads.create_run(thread, %{status: "finished", builder_model: "builder"})
+
+    {:ok, parent} =
+      Threads.create_message(thread, %{role: "user", author: "You", body: "Question"})
+
+    path = ~p"/workspaces/#{ws.id}/threads/#{thread.id}"
+    {:ok, view, _} = live(conn, path <> "?run=#{run.id}")
+    render_click(view, "open_message_thread", %{"id" => to_string(parent.id)})
+    assert_patch(view, path)
+
+    params = %{"reply" => %{"parent_id" => to_string(parent.id), "body" => "First reply"}}
+    render_submit(view, "send_thread_reply", params)
+    assert [_, reply] = Threads.list_messages(thread.id)
+    assert reply.metadata["reply_to_message_id"] == parent.id
+
+    assert {:ok, _} = Threads.soft_delete_message(parent)
+    render_submit(view, "send_thread_reply", params)
+    assert [%{deleted_at: deleted_at}, ^reply] = Threads.list_messages(thread.id)
+    assert deleted_at
+  end
+
   test "finished Run Thread always exposes quick follow-up composer and decision_card renders TransitOPS choice cards",
        %{conn: conn, ws: ws, repo_dir: repo_dir} do
     {:ok, thread} = Threads.create_thread(ws, %{title: "Model routing", repo_path: repo_dir})

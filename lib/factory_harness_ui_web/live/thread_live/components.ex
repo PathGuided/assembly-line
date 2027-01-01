@@ -4236,6 +4236,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :latest_verification_id, :integer, default: nil
   attr :verification_active?, :boolean, default: false
   attr :shared_reactions, :list, default: []
+  attr :linked?, :boolean, default: false
   attr :shared_user_id, :string, default: nil
   attr :shared_can_write, :boolean, default: true
   attr :reaction_picker_open?, :boolean, default: false
@@ -4751,12 +4752,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           :if={is_nil(@message.deleted_at)}
           message={@message}
           reactions={@reactions}
+          linked?={@linked?}
           user_id={@shared_user_id}
           can_write={@shared_can_write}
           picker_open?={@reaction_picker_open?}
         />
         <button
-          :if={@thread_replies != [] and is_nil(@message.deleted_at)}
+          :if={@thread_replies != []}
           id={"message-thread-bar-#{@message.id}"}
           type="button"
           phx-click="open_message_thread"
@@ -6129,9 +6131,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                   {Helpers.format_time(@parent.inserted_at)}
                 </time>
               </div>
-              <div class="mt-0.5 text-[13.5px] leading-[1.5] text-ink-2">
-                <RunThreadComponents.chat_body message={@parent} />
-              </div>
+              <%= if @parent.deleted_at do %>
+                <p class="mt-1 text-[13px] italic text-muted">Message deleted.</p>
+              <% else %>
+                <div class="mt-0.5 text-[13.5px] leading-[1.5] text-ink-2">
+                  <RunThreadComponents.chat_body message={@parent} />
+                </div>
+              <% end %>
             </div>
           </div>
 
@@ -6169,7 +6175,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             </li>
           </ol>
 
-          <p :if={@replies == []} class="py-3 text-[12.5px] text-muted">
+          <p :if={@replies == [] and is_nil(@parent.deleted_at)} class="py-3 text-[12.5px] text-muted">
             Start a focused thread on this message — teammates and the channel model share full context.
           </p>
         <% else %>
@@ -6178,7 +6184,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       </div>
 
       <form
-        :if={@parent}
+        :if={@parent && is_nil(@parent.deleted_at)}
         id="message-thread-reply-form"
         phx-change="thread_reply_change"
         phx-submit="send_thread_reply"

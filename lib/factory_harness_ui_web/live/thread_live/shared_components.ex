@@ -148,10 +148,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SharedComponents do
   attr :reactions, :list, default: []
   attr :can_write, :boolean, default: true
   attr :user_id, :string, default: nil
+  attr :linked?, :boolean, default: false
   attr :picker_open?, :boolean, default: false
 
   def reactions(assigns) do
     effective_user_id = assigns.user_id || "local"
+    emojis = FactoryHarnessUi.Sync.Events.emojis()
 
     grouped =
       assigns.reactions
@@ -169,7 +171,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SharedComponents do
     assigns =
       assigns
       |> assign(:grouped, grouped)
-      |> assign(:quick_emojis, FactoryHarnessUi.Sync.Events.emojis() ++ ["🚀", "✅"])
+      |> assign(:quick_emojis, if(assigns.linked?, do: emojis, else: emojis ++ ["🚀", "✅"]))
 
     ~H"""
     <div

@@ -1180,13 +1180,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                               verifications_by_id={@verifications_by_id}
                               verifications_by_run_id={@verifications_by_run_id}
                               shared_reactions={Map.get(@shared_reactions, msg.sync_id, [])}
+                              linked?={@active_workspace.sync_mode == "linked"}
                               shared_user_id={
                                 if @active_workspace.sync_mode == "linked" and @cloud_account,
                                   do: @cloud_account["user"]["id"]
                               }
                               shared_can_write={
                                 if @active_workspace.sync_mode == "linked",
-                                  do: @active_workspace.cloud_role in ["admin", "editor"],
+                                  do: not is_nil(@cloud_account) and @active_workspace.cloud_role in ["admin", "editor"],
                                   else: true
                               }
                               reaction_picker_open?={@open_reaction_picker_id == msg.id}
@@ -1892,11 +1893,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   def handle_event("toggle_reaction", %{"message" => id, "emoji" => emoji}, socket) do
-    %{active_thread: thread, active_workspace: workspace, cloud_account: account} = socket.assigns
+    %{active_thread: thread, active_workspace: workspace} = socket.assigns
 
     with %Thread{id: thread_id} <- thread,
          %Message{} = message <- Enum.find(socket.assigns.messages, &(to_string(&1.id) == id)) do
-      if workspace && workspace.sync_mode == "linked" and account do
+      if workspace.sync_mode == "linked" do
         case Events.toggle_reaction(message, emoji) do
           {:ok, ^thread_id} ->
             Events.reaction_updated(thread_id)
@@ -1910,17 +1911,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             {:noreply, put_flash(socket, :error, "Could not update reaction")}
         end
       else
-        actor_id = get_in(account || %{}, ["user", "id"]) || "local"
-        actor_name = get_in(account || %{}, ["user", "name"]) || "You"
         meta = message.metadata || %{}
         local = Map.get(meta, "local_reactions") || %{}
         entries = Map.get(local, emoji, [])
 
         updated_entries =
-          if Enum.any?(entries, &(&1["id"] == actor_id)) do
-            Enum.reject(entries, &(&1["id"] == actor_id))
+          if Enum.any?(entries, &(&1["id"] == "local")) do
+            Enum.reject(entries, &(&1["id"] == "local"))
           else
-            entries ++ [%{"id" => actor_id, "name" => actor_name}]
+            entries ++ [%{"id" => "local", "name" => "You"}]
           end
 
         updated_local =
@@ -1967,6 +1966,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       true ->
         {:noreply,
          socket
+         |> clear_run_param()
+         |> close_run_thread_if_open()
          |> assign(:sidebar_mode, :message_thread)
          |> assign(:sidebar_message_id, parent_id)
          |> assign(:thread_reply_body, "")
@@ -1989,7 +1990,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     with %Thread{} = thread <- socket.assigns.active_thread,
          true <- workspace_writable?(thread),
          true <- body != "" and is_integer(parent_id),
-         %Message{} <- Enum.find(socket.assigns.messages, &(&1.id == parent_id)) do
+         :message_thread <- socket.assigns.sidebar_mode,
+         ^parent_id <- socket.assigns.sidebar_message_id,
+         %Message{deleted_at: nil} <-
+           FactoryHarnessUi.Repo.get_by(Message, id: parent_id, thread_id: thread.id) do
       author = get_in(socket.assigns.cloud_account || %{}, ["user", "name"]) || "You"
 
       meta = %{
@@ -7614,14 +7618,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           end
 
         shared_run_subscription(socket, run)
-
-      socket.assigns.sidebar_mode == :message_thread ->
-        {:noreply,
-         socket
-         |> assign(:sidebar_mode, nil)
-         |> assign(:sidebar_message_id, nil)
-         |> assign(:thread_reply_body, "")
-         |> assign(:thread_reply_broadcast, false)}
 
       socket.assigns.sidebar_mode == :run_thread ->
         close_run_thread_if_open(socket)
