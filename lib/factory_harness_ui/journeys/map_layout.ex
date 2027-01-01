@@ -23,6 +23,7 @@ defmodule FactoryHarnessUi.Journeys.MapLayout do
   @type options :: [
           repository: String.t() | nil,
           journey_id: String.t() | nil,
+          matching_journeys: MapSet.t() | nil,
           show_exits?: boolean(),
           only_cross_repo?: boolean(),
           only_context_loss?: boolean()
@@ -34,6 +35,8 @@ defmodule FactoryHarnessUi.Journeys.MapLayout do
   def build(%{nodes: all_nodes, edges: all_edges} = graph, opts) do
     repo_filter = normalize_filter(Keyword.get(opts, :repository))
     journey_filter = normalize_filter(Keyword.get(opts, :journey_id))
+    matching = Keyword.get(opts, :matching_journeys)
+    journey_ids = if journey_filter, do: MapSet.new([journey_filter]), else: matching
     show_exits? = Keyword.get(opts, :show_exits?, false)
     only_cross_repo? = Keyword.get(opts, :only_cross_repo?, false)
     only_context_loss? = Keyword.get(opts, :only_context_loss?, false)
@@ -41,17 +44,19 @@ defmodule FactoryHarnessUi.Journeys.MapLayout do
     visible_edges =
       all_edges
       |> Enum.filter(fn e ->
-        (is_nil(journey_filter) or e.journey_id == journey_filter) and
+        (is_nil(journey_ids) or MapSet.member?(journey_ids, e.journey_id)) and
           (show_exits? or e.kind != "branch_or_exit") and
           (not only_cross_repo? or e.kind in ["cross_repo_seam", "external_seam"]) and
           (not only_context_loss? or e.context_lost != [])
       end)
 
     journey_node_ids =
-      if is_binary(journey_filter) do
+      if journey_ids do
         from_shared =
           all_nodes
-          |> Enum.filter(&(journey_filter in Map.get(&1, :shared_journeys, [])))
+          |> Enum.filter(fn node ->
+            Enum.any?(node.shared_journeys, &MapSet.member?(journey_ids, &1))
+          end)
           |> Enum.map(& &1.screen_id)
 
         from_edges =
@@ -77,8 +82,8 @@ defmodule FactoryHarnessUi.Journeys.MapLayout do
     drawable_edges =
       Enum.filter(visible_edges, fn e ->
         MapSet.member?(visible_id_set, e.from_surface_id) and
-          is_binary(e.to_surface_id) and
-          MapSet.member?(visible_id_set, e.to_surface_id)
+          ((e.kind == "branch_or_exit" and is_nil(e.to_surface_id)) or
+             MapSet.member?(visible_id_set, e.to_surface_id))
       end)
 
     depths = compute_depths(visible_nodes, drawable_edges)
@@ -240,6 +245,24 @@ defmodule FactoryHarnessUi.Journeys.MapLayout do
       aligned_lanes = Enum.map(lanes, &%{&1 | width: normalized_w})
       {aligned_lanes, nodes, @canvas_pad + normalized_w, final_y}
     end)
+  end
+
+  defp position_edge(%{to_surface_id: nil} = edge, nodes_by_id, _idx) do
+    node = Map.fetch!(nodes_by_id, edge.from_surface_id)
+    x = node.x + node.width
+    y = node.y + node.height - 12
+
+    Map.merge(edge, %{
+      x1: x,
+      y1: y,
+      x2: x + 46,
+      y2: y + 20,
+      path_d: "M #{x} #{y} l 46 20",
+      label_x: x + 46,
+      label_y: y + 32,
+      cross_repo?: false,
+      has_context_loss?: edge.context_lost != []
+    })
   end
 
   defp position_edge(edge, nodes_by_id, idx) do

@@ -46,9 +46,9 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
           modal_error: nil,
           detail_journey: nil,
           detail_step_selection: nil,
-          detail_seam_position: nil
+          detail_connection: nil
         )
-        |> load_product_graph()
+        |> load_product_graph(:mount)
 
       {:ok, socket}
     else
@@ -163,8 +163,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
            view: socket.assigns.view,
            filter: socket.assigns.filter,
            q: socket.assigns.query,
-           repo: repo,
-           journey: socket.assigns.map_journey_filter
+           repo: repo
          })
      )}
   end
@@ -301,13 +300,17 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
     if not socket.assigns.writable? do
       {:noreply, assign(socket, modal_error: "Workspace is currently read-only.")}
     else
-      {:ok, _} = Journeys.configure_root(socket.assigns.workspace, nil)
+      case Journeys.configure_root(socket.assigns.workspace, nil) do
+        {:ok, _} ->
+          {:noreply,
+           socket
+           |> assign(modal: nil, modal_error: nil)
+           |> load_product_graph()
+           |> put_flash(:info, "Reset Product Graph folder to workspace default.")}
 
-      {:noreply,
-       socket
-       |> assign(modal: nil, modal_error: nil)
-       |> load_product_graph()
-       |> put_flash(:info, "Reset Product Graph folder to workspace default.")}
+        {:error, _} ->
+          {:noreply, assign(socket, modal_error: "Could not reset the Product Graph folder.")}
+      end
     end
   end
 
@@ -317,7 +320,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
     if not socket.assigns.writable? do
       {:noreply, put_flash(socket, :error, "Workspace is currently read-only.")}
     else
-      with {:ok, pg_root} <- Journeys.root_dir(ws),
+      with {:ok, pg_root} <- Journeys.prepare_discovery(ws),
            repo <- List.first(ws.repo_paths),
            true <- is_binary(repo),
            {:ok, thread} <-
@@ -329,17 +332,34 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
         prompt = build_discovery_prompt(ws, pg_root)
         runtime = Application.get_env(:factory_harness_ui, :runtime_module, Runtime)
 
-        _ =
-          Threads.create_message(thread, %{
-            role: "user",
-            author: "You",
-            kind: "chat",
-            body: prompt
-          })
-
-        _ = runtime.run_planner(thread, prompt, mode: :research)
-        {:noreply, push_navigate(socket, to: ~p"/workspaces/#{ws.id}/threads/#{thread.id}")}
+        with {:ok, _} <-
+               Threads.create_message(thread, %{
+                 role: "user",
+                 author: "You",
+                 kind: "chat",
+                 body: prompt
+               }),
+             {:ok, _} <-
+               runtime.run_planner(thread, prompt, mode: :research, journey_root: pg_root) do
+          {:noreply, push_navigate(socket, to: ~p"/workspaces/#{ws.id}/threads/#{thread.id}")}
+        else
+          _ ->
+            {:noreply,
+             put_flash(
+               socket,
+               :error,
+               "Journey discovery did not start. Check the research thread and planner settings."
+             )}
+        end
       else
+        {:error, :invalid_graph_output} ->
+          {:noreply,
+           put_flash(
+             socket,
+             :error,
+             "Choose a writable Product Graph folder separate from all workspace repositories."
+           )}
+
         _ ->
           {:noreply,
            put_flash(socket, :error, "Could not start journey discovery. Check workspace repos.")}
@@ -349,7 +369,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
 
   # --- Private state loaders ----------------------------------------------
 
-  defp load_product_graph(socket) do
+  defp load_product_graph(socket, reason \\ :refresh) do
     ws = socket.assigns.workspace
     settings = Journeys.get_settings(ws)
     surfaces = Journeys.list_surfaces(ws)
@@ -357,7 +377,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
 
     # First-visit auto-reindex when disk already holds a corpus not yet in SQLite
     {surfaces, journeys, settings} =
-      if surfaces == [] and journeys == [] do
+      if reason == :mount and connected?(socket) and surfaces == [] and journeys == [] do
         case Journeys.reindex(ws) do
           {:ok, _} ->
             {Journeys.list_surfaces(ws), Journeys.list_journeys(ws), Journeys.get_settings(ws)}
@@ -416,7 +436,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
     tab = if params["tab"] == "surfaces", do: :surfaces, else: :journeys
     view = State.filmstrip_view(params["view"])
     filter = normalize_param(params["filter"], "all")
-    query = params["q"] || socket.assigns.query || ""
+    query = normalize_param(params["q"], "")
     repo = normalize_param(params["repo"], "all")
     journey = normalize_param(params["journey"], "all")
     surface_sel = params["surface"]
@@ -438,7 +458,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
       selected_edge_key: if(is_binary(edge_sel), do: edge_sel, else: nil),
       detail_journey: nil,
       detail_step_selection: nil,
-      detail_seam_position: nil,
+      detail_connection: nil,
       page_title: "Journeys · #{socket.assigns.workspace.name}"
     )
     |> recompute_views()
@@ -451,21 +471,51 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
   defp load_detail_journey(socket, jid, params) do
     case Journeys.get_journey(socket.assigns.workspace, jid) do
       {:ok, detail} ->
-        selection =
-          State.select_step(detail.steps, %{
-            step: params["step"],
-            position: params["position"],
-            surface: params["surface"]
-          })
+        ids = Map.new(socket.assigns.all_surfaces, &{&1.slug, &1.screen_id})
 
-        seam_pos = parse_pos_int(params["seam"])
+        steps =
+          Enum.map(detail.steps, fn step ->
+            selector = step["screen_id"] || step["surface_id"]
+
+            case Map.fetch(ids, selector) do
+              {:ok, id} -> Map.put(step, "screen_id", id)
+              :error -> step
+            end
+          end)
+
+        detail = %{detail | steps: steps}
+        connections = Map.get(socket.assigns.connections_by_journey, detail.record.journey_id, [])
+        seam = parse_pos_int(params["seam"])
+
+        edge =
+          Enum.find(connections, fn edge ->
+            if is_binary(params["edge"]) do
+              edge.edge_key == params["edge"]
+            else
+              not is_nil(seam) and edge.step_position == seam and edge.kind != "branch_or_exit"
+            end
+          end)
+
+        selection =
+          if edge do
+            State.select_step(detail.steps, %{
+              position: edge.step_position,
+              surface: edge.from_surface_id
+            })
+          else
+            State.select_step(detail.steps, %{
+              step: params["step"],
+              position: params["position"],
+              surface: params["surface"]
+            })
+          end
 
         socket
         |> assign(
           detail_journey: detail,
           detail_params: params,
           detail_step_selection: selection,
-          detail_seam_position: seam_pos,
+          detail_connection: edge,
           page_title: "#{detail.record.title} · Journeys"
         )
 
@@ -501,7 +551,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
       end
 
     filmstrip =
-      State.filmstrip(scoped_journeys, scoped_surfaces, %{
+      State.filmstrip(scoped_journeys, all_surfaces, %{
         query: socket.assigns.query,
         filter: socket.assigns.filter
       })
@@ -558,22 +608,25 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
   end
 
   defp recompute_map(socket) do
+    query = String.trim(socket.assigns.query)
+    journeys = State.filter_items(socket.assigns.scoped_journeys, :journeys, %{query: query})
+    ids = MapSet.new(journeys, & &1.journey_id)
+    selected = socket.assigns.map_journey_filter
+    selected = if MapSet.member?(ids, selected), do: selected, else: "all"
+
     layout =
       MapLayout.build(socket.assigns.graph,
+        matching_journeys: if(query != "", do: ids),
         repository:
           if(socket.assigns.repo_filter == "all", do: nil, else: socket.assigns.repo_filter),
-        journey_id:
-          if(socket.assigns.map_journey_filter == "all",
-            do: nil,
-            else: socket.assigns.map_journey_filter
-          ),
+        journey_id: selected,
         show_exits?: socket.assigns.map_show_exits?,
         only_cross_repo?: socket.assigns.map_only_cross_repo?,
         only_context_loss?: socket.assigns.map_only_context_loss?
       )
 
     socket
-    |> assign(:map_layout, layout)
+    |> assign(map_layout: layout, map_journeys: journeys, map_journey_filter: selected)
     |> recompute_map_selection()
   end
 
@@ -591,7 +644,14 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
     {neighborhood, blast_radius, highlighted_nodes, highlighted_edges} =
       cond do
         is_binary(sel_surface) and Map.has_key?(layout.nodes_by_id, sel_surface) ->
-          hood = Graph.surface_neighborhood(graph, sel_surface)
+          visible_graph = %{
+            graph
+            | nodes_by_id: layout.nodes_by_id,
+              inbound_by_surface: Enum.group_by(layout.edges, & &1.to_surface_id),
+              outbound_by_surface: Enum.group_by(layout.edges, & &1.from_surface_id)
+          }
+
+          hood = Graph.surface_neighborhood(visible_graph, sel_surface)
           radius = Graph.blast_radius(graph, [sel_surface])
 
           node_ids =
@@ -620,6 +680,8 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
       end
 
     assign(socket,
+      selected_surface_id: if(neighborhood, do: sel_surface),
+      selected_edge_key: if(selected_edge, do: sel_edge_key),
       selected_edge: selected_edge,
       selected_neighborhood: neighborhood,
       selected_blast_radius: blast_radius,
@@ -682,6 +744,8 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
     #{repos}
 
     #{String.trim(@journey_map_instructions)}
+
+    When finished, remind the user to refresh the Product Graph on the Journeys page.
     """
   end
 
@@ -896,9 +960,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
               workspace={@workspace}
               detail={@detail_journey}
               selection={@detail_step_selection}
-              seam_position={@detail_seam_position}
-              surfaces_by_id={@surfaces_by_id}
-              connections={Map.get(@connections_by_journey, @detail_journey.record.journey_id, [])}
+              connection={@detail_connection}
             />
           <% @all_journeys == [] and @all_surfaces == [] -> %>
             <JourneyComponents.empty_onboarding
@@ -918,7 +980,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
               workspace={@workspace}
               map_layout={@map_layout}
               graph={@graph}
-              journeys={@scoped_journeys}
+              journeys={@map_journeys}
               surfaces_by_id={@surfaces_by_id}
               map_journey_filter={@map_journey_filter}
               show_exits?={@map_show_exits?}

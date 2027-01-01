@@ -27,6 +27,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     Credentials,
     DesignArtifacts,
     DesignSystems,
+    Journeys,
     PlannerSelection,
     Repo,
     SpecFiles,
@@ -90,6 +91,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
          :ok <- FactoryHarnessUi.Sync.Policy.permit_local_execution(thread),
          :ok <- ensure_not_running(thread.id),
          {:ok, mode} <- resolve_mode(thread, opts),
+         :ok <- validate_discovery(thread, mode, opts[:journey_root]),
          {:ok, _path} <- SpecFiles.safe_path(thread, "spec.md"),
          {:ok, _dir} <- SpecFiles.ensure_dir(thread) do
       case DynamicSupervisor.start_child(@supervisor, {__MODULE__, {thread, prompt, mode, opts}}) do
@@ -104,6 +106,20 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
       end
     end
   end
+
+  defp validate_discovery(_, _, nil), do: :ok
+
+  defp validate_discovery(thread, :research, root) when is_binary(root) do
+    with %{} = ws <- Workspaces.get_workspace(thread.workspace_id),
+         true <- thread.repo_path in ws.repo_paths,
+         {:ok, ^root} <- Journeys.prepare_discovery(ws) do
+      :ok
+    else
+      _ -> {:error, :invalid_graph_output}
+    end
+  end
+
+  defp validate_discovery(_, _, _), do: {:error, :invalid_graph_output}
 
   @spec cancel(integer()) :: :ok | {:error, :not_running}
   def cancel(thread_id) do
@@ -223,7 +239,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
         _ -> hd(steps_for_mode(mode))
       end
 
-    build_step_prompt(mode, step.id, thread, user_prompt)
+    run_prompt(mode, step.id, thread, user_prompt, opts)
   end
 
   @doc """
@@ -238,7 +254,13 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
   defp selection_args(selection, thread, full_prompt, reasoning, opts \\ []) do
     model_args = if selection.model, do: ["--model", selection.model], else: []
     level_args = reasoning_args(selection.harness, reasoning)
-    design_dir_args = design_package_dir_args(thread)
+
+    output_dirs =
+      case opts[:journey_root] do
+        nil -> design_package_dir_args(thread)
+        root -> Enum.flat_map(["surfaces", "journeys"], &["--add-dir", Path.join(root, &1)])
+      end
+
     search_args = Keyword.get(opts, :search_args, [])
 
     case selection.harness do
@@ -247,7 +269,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
           model_args ++
           level_args ++
           ["--add-dir", thread.spec_dir] ++
-          design_dir_args ++
+          output_dirs ++
           search_args ++
           ["--permission-mode", "acceptEdits", full_prompt]
 
@@ -263,11 +285,14 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
           level_args ++
           [
             "--cd",
-            if(thread.thread_type == "design", do: thread.spec_dir, else: thread.repo_path),
+            if(opts[:journey_root] || thread.thread_type == "design",
+              do: thread.spec_dir,
+              else: thread.repo_path
+            ),
             "--add-dir",
             thread.spec_dir
           ] ++
-          design_dir_args ++
+          output_dirs ++
           search_args ++
           [
             "--sandbox",
@@ -287,7 +312,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
         # --print consumes its next argument, so pass the prompt last.
         model_args ++
           ["--add-dir", thread.spec_dir] ++
-          design_dir_args ++
+          output_dirs ++
           search_args ++
           [
             "--mode",
@@ -712,7 +737,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
         if state.mode == :design,
           do: Revisions.observe(thread.workspace_id, thread.design_package_path)
 
-        full_prompt = build_step_prompt(state.mode, step.id, thread, state.user_prompt)
+        full_prompt = run_prompt(state.mode, step.id, thread, state.user_prompt, state.opts)
 
         state =
           %{
@@ -754,8 +779,13 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     parent = self()
     selection = captured_selection(state)
     cli = selection.harness
-    args = selection_args(selection, state.thread, full_prompt, state.planner_reasoning)
-    cd = working_dir(state.thread)
+
+    args =
+      selection_args(selection, state.thread, full_prompt, state.planner_reasoning,
+        journey_root: state.opts[:journey_root]
+      )
+
+    cd = run_directory(state)
 
     context = %{
       thread: state.thread,
@@ -844,11 +874,12 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
 
             args =
               selection_args(selection, state.thread, search.prompt, state.planner_reasoning,
+                journey_root: state.opts[:journey_root],
                 search_args: search.args,
                 output_file: codex_output_file
               )
 
-            cd = working_dir(state.thread)
+            cd = run_directory(state)
 
             # Redirect stdin from /dev/null via `exec "$@"` so non-interactive CLIs
             # never block waiting for stdin EOF, while keeping the child OS PID for cancel.
@@ -1806,6 +1837,24 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
   defp mode_label(:design), do: "Design exploration"
   defp mode_label(mode), do: SpecSkills.mode_label(mode)
 
+  defp run_prompt(:research, step, thread, prompt, opts) do
+    if root = opts[:journey_root] do
+      """
+      # Workspace journey discovery
+
+      Inspect the bound repositories read-only. Write JSON only in
+      `#{root}/surfaces` and `#{root}/journeys`. Leave repository files unchanged.
+
+      #{prompt}
+      """
+    else
+      build_step_prompt(:research, step, thread, prompt)
+    end
+  end
+
+  defp run_prompt(mode, step, thread, prompt, _opts),
+    do: build_step_prompt(mode, step, thread, prompt)
+
   defp build_step_prompt(:research, _step_id, %Thread{} = thread, user_prompt) do
     pinned_files = SpecFiles.list_files(thread)
     pinned_list = format_pinned_notes(pinned_files)
@@ -2011,6 +2060,10 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
   end
 
   defp recent_chat_context(_), do: ""
+
+  defp run_directory(state) do
+    if state.opts[:journey_root], do: state.thread.spec_dir, else: working_dir(state.thread)
+  end
 
   defp working_dir(%Thread{thread_type: "design", spec_dir: dir}), do: dir
 

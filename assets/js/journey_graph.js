@@ -32,7 +32,7 @@ export const JourneyGraph = {
     this.viewport = this.el.querySelector("[data-journey-map-viewport]")
     this.zoomLabel = this.el.querySelector("[data-journey-map-zoom]")
 
-    this.applyTransform()
+    this.canvasSize = this.currentCanvasSize()
     this.fit()
 
     this.onClick = event => {
@@ -120,7 +120,14 @@ export const JourneyGraph = {
     this.stage = this.el.querySelector("[data-journey-map-stage]")
     this.viewport = this.el.querySelector("[data-journey-map-viewport]")
     this.zoomLabel = this.el.querySelector("[data-journey-map-zoom]")
-    this.applyTransform()
+    const size = this.currentCanvasSize()
+    if (size !== this.canvasSize) this.fit()
+    else this.applyTransform()
+    this.canvasSize = size
+  },
+
+  currentCanvasSize() {
+    return this.stage ? [this.stage.dataset.canvasWidth, this.stage.dataset.canvasHeight].join("x") : null
   },
 
   destroyed() {

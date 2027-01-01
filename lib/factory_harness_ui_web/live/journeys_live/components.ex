@@ -909,7 +909,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.Components do
 
       <div :if={@edge.journey_id} class="border-t border-border pt-3">
         <.link
-          patch={"/workspaces/#{@workspace.id}/journeys/#{@edge.journey_id}?seam=#{@edge.step_position || 1}"}
+          patch={"/workspaces/#{@workspace.id}/journeys/#{@edge.journey_id}?edge=#{@edge.edge_key}"}
           class="inline-flex h-8 items-center rounded-control border border-border-strong bg-white px-3 text-[12px] font-semibold text-ink hover:bg-surface"
         >
           Inspect in {@edge.journey_id} →
@@ -1140,9 +1140,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.Components do
   attr :workspace, :map, required: true
   attr :detail, :map, required: true
   attr :selection, :map, default: nil
-  attr :seam_position, :integer, default: nil
-  attr :surfaces_by_id, :map, default: %{}
-  attr :connections, :list, default: []
+  attr :connection, :map, default: nil
 
   def journey_detail_preview(assigns) do
     ~H"""
@@ -1170,9 +1168,25 @@ defmodule FactoryHarnessUiWeb.JourneysLive.Components do
         </.link>
       </div>
 
+      <p :if={@selection && @selection.feedback} role="status" class="text-[13px] text-muted">
+        {if @selection.feedback == :surface_ambiguous,
+          do: "This screen appears more than once. Showing the first step.",
+          else: "The linked step could not be identified. Showing the first step."}
+      </p>
+      <div
+        :if={@connection}
+        class="rounded-control border border-pine-border bg-pine-bg p-4 text-[13px]"
+      >
+        <strong>{@connection.from_surface_id} → {@connection.to_surface_id || "Exit"}</strong>
+        <span :if={@connection.trigger_cta}> · {@connection.trigger_cta}</span>
+        <p :if={@connection.context_lost_json != []} class="mt-1 text-error-fg">
+          Context lost: {Enum.join(@connection.context_lost_json, ", ")}
+        </p>
+      </div>
       <ol class="space-y-2.5">
         <li
           :for={{step, pos} <- Enum.with_index(@detail.steps, 1)}
+          aria-current={if @selection && @selection.step == step, do: "step"}
           class={[
             "rounded-control border bg-white p-4",
             @selection && @selection.step == step && "border-pine ring-1 ring-pine-border",
