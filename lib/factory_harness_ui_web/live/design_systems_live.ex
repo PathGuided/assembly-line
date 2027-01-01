@@ -74,6 +74,7 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
               {:ok,
                assign(socket,
                  system: system,
+                 error: Phoenix.Flash.get(socket.assigns.flash, :error),
                  page_title: system.name,
                  package: DesignSystems.inspect_system(system)
                )}
@@ -189,7 +190,8 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
                ),
              {:ok, files} <- WorkspaceFiles.paths(checkout) do
           Enum.filter(files, fn rel ->
-            Path.extname(rel) in [".html", ".htm", ".md", ".css"]
+            String.downcase(Path.extname(rel)) in ~w(.html .md .css) and
+              not Enum.any?(Path.split(rel), &String.starts_with?(&1, "."))
           end)
         else
           _ -> []
@@ -200,18 +202,20 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
   end
 
   def handle_event("choose_file", %{"path" => path}, socket) do
-    current =
-      (socket.assigns.attrs["files"] || "")
-      |> String.split("\n", trim: true)
-      |> Enum.map(&String.trim/1)
+    choices = socket.assigns.choices
 
-    updated =
-      if path in current,
-        do: List.delete(current, path),
-        else: current ++ [path]
+    if is_list(choices) and path in choices do
+      current =
+        (socket.assigns.attrs["files"] || "")
+        |> String.split("\n", trim: true)
+        |> Enum.map(&String.trim/1)
 
-    attrs = Map.put(socket.assigns.attrs, "files", Enum.join(updated, "\n"))
-    {:noreply, assign(socket, attrs: attrs, error: nil)}
+      updated = if path in current, do: List.delete(current, path), else: current ++ [path]
+      attrs = Map.put(socket.assigns.attrs, "files", Enum.join(updated, "\n"))
+      {:noreply, assign(socket, attrs: attrs, error: nil)}
+    else
+      {:noreply, socket}
+    end
   end
 
   def handle_event("save", %{"system" => attrs}, socket) do
@@ -345,6 +349,15 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
       socket = if prompt, do: dispatch(socket, thread, prompt), else: socket
       {:noreply, push_navigate(socket, to: "/workspaces/#{workspace.id}/threads/#{thread.id}")}
     else
+      _ when not is_nil(prompt) ->
+        {:noreply,
+         socket
+         |> put_flash(
+           :error,
+           "Design system saved, but extraction could not start. Choose Iterate in Design thread and send the extraction request there."
+         )
+         |> push_navigate(to: "#{socket.assigns.catalog}/#{system.slug}")}
+
       _ ->
         {:noreply,
          assign(socket,
@@ -387,8 +400,10 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
       socket
     else
       _ ->
-        assign(socket,
-          error: "The designer could not start. Check the planner settings and resend the request."
+        put_flash(
+          socket,
+          :error,
+          "The designer could not start. Check the planner settings and resend the request."
         )
     end
   end

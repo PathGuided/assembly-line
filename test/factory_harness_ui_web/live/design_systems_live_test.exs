@@ -14,6 +14,10 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLiveTest do
     end
   end
 
+  defmodule UnavailablePlanner do
+    def run_planner(_thread, _prompt, mode: :design), do: {:error, :unavailable}
+  end
+
   @moduletag :tmp_dir
   setup %{tmp_dir: dir} do
     on_exit(fn -> File.rm_rf!(dir) end)
@@ -46,20 +50,28 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLiveTest do
        %{conn: conn, workspace: ws, repo: repo, catalog: catalog} do
     {_, 0} = System.cmd("git", ~w(init -q -b main), cd: repo)
     File.write!(Path.join(repo, "button.html"), "<button>Save</button>")
-    File.write!(Path.join(repo, "GUIDE.md"), "Product guidance")
+    File.write!(Path.join(repo, "GUIDE.MD"), "Product guidance")
+    File.write!(Path.join(repo, "legacy.htm"), "Unsupported")
+    File.mkdir!(Path.join(repo, ".github"))
+    File.write!(Path.join(repo, ".github/guide.md"), "Hidden")
     {:ok, view, _} = live(conn, catalog)
     view |> element("button[phx-click=add]:not([phx-value-source])") |> render_click()
     view |> form("#ds-form", system: %{source: "repo_paths"}) |> render_change()
 
     view |> element("button[phx-click=browse]") |> render_click()
     render_async(view)
+    # Late clicks outside this checkout's eligible choices must not change the saved bundle.
+    for path <- ["previous.css", "legacy.htm", ".github/guide.md"] do
+      render_click(view, :choose_file, %{"path" => path})
+    end
+
     view |> element("button[phx-value-path='button.html']") |> render_click()
-    view |> element("button[phx-value-path='GUIDE.md']") |> render_click()
+    view |> element("button[phx-value-path='GUIDE.MD']") |> render_click()
     view |> form("#ds-form", system: %{name: "Controls"}) |> render_submit()
 
     assert_redirect(view, catalog <> "/controls")
     system = DesignSystems.get_by_slug(ws.id, "controls")
-    assert system.artifact_paths == ["button.html", "GUIDE.md"]
+    assert system.artifact_paths == ["button.html", "GUIDE.MD"]
 
     {:ok, view, _} = live(conn, catalog)
     render_change(view, :assign, %{"repo" => "", "id" => to_string(system.id)})
@@ -93,6 +105,24 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLiveTest do
     assert prompt =~ "390×844"
     assert DesignSystems.resolve(thread).package_path == thread.design_package_path
     assert DesignArtifacts.inspect_package(thread.design_package_path).design_type == :system
+  end
+
+  # mix test --only extraction_failure test/factory_harness_ui_web/live/design_systems_live_test.exs
+  @tag :extraction_failure
+  test "carries a failed planner start to the saved design thread", %{
+    conn: conn,
+    workspace: ws,
+    catalog: catalog
+  } do
+    Application.put_env(:factory_harness_ui, :runtime_module, UnavailablePlanner)
+    {:ok, view, _} = live(conn, catalog)
+    view |> element("button[phx-value-source=repository]") |> render_click()
+    view |> form("#ds-form", system: %{name: "Controls"}) |> render_submit()
+
+    [thread] = Threads.list_threads(ws.id)
+    assert thread.design_system_id == DesignSystems.get_by_slug(ws.id, "controls").id
+    flash = assert_redirect(view, "/workspaces/#{ws.id}/threads/#{thread.id}")
+    assert is_binary(flash["error"]) and flash["error"] != ""
   end
 
   test "renders PAL native shell, zero toasts, calm blank slate, and single primary CTA", %{
