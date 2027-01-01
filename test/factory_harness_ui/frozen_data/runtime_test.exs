@@ -330,6 +330,62 @@ defmodule FactoryHarnessUi.FrozenData.RuntimeTest do
     assert FrozenData.list_active_runs(ws) == []
   end
 
+  # mix test --only owner_exit_during_restore test/factory_harness_ui/frozen_data/runtime_test.exs
+  @tag :owner_exit_during_restore
+  test "owner exit removes a created container without waiting for a blocked restore", %{
+    workspace: ws
+  } do
+    rev = postgres_revision(ws)
+    parent = self()
+
+    owner =
+      spawn_link(fn ->
+        receive do
+          :stop -> :ok
+        end
+      end)
+
+    on_exit(fn -> send(owner, :stop) end)
+
+    podman = fn
+      "podman", ["run" | _], _ ->
+        {"cid_restore", 0}
+
+      "podman", ["exec", "cid_restore", "pg_isready" | _], _ ->
+        {"", 0}
+
+      "podman", ["exec", "cid_restore", "psql" | _], _ ->
+        send(parent, {:restoring, self()})
+
+        receive do
+          :resume -> {"", 0}
+        after
+          5_000 -> {"timeout", 1}
+        end
+
+      "podman", ["rm", "-f", "--ignore", target], _ ->
+        send(parent, {:removed, target})
+        {"", 0}
+    end
+
+    launch =
+      Task.async(fn ->
+        FrozenData.prepare_run(ws, rev.ref, owner_pid: owner, port: 55435, cmd_fun: podman)
+      end)
+
+    assert_receive {:restoring, worker}, 2_000
+    [run] = FrozenData.list_active_runs(ws)
+    send(owner, :stop)
+
+    try do
+      assert_receive {:removed, "cid_restore"}, 2_000
+      assert {:error, :cancelled} = Task.await(launch)
+      assert Repo.get!(Run, run.id).status == "stopped"
+    after
+      send(worker, :resume)
+    end
+  end
+
   test "podman engine binds strictly to 127.0.0.1, mounts :ro, redacts password from SQLite, restores SQL, and cleans up on boot reconciliation",
        %{workspace: ws} do
     rev = postgres_revision(ws)

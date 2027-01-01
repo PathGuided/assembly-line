@@ -84,14 +84,7 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
 
     case request_launch_cancel(run_id, reason) do
       :in_flight ->
-        case Repo.get(Run, run_id) do
-          %Run{status: "starting"} = r ->
-            _ = r |> Run.changeset(%{status: "stopping", error_message: reason}) |> Repo.update()
-
-          _ ->
-            :ok
-        end
-
+        mark_stopping(run_id, reason)
         {:error, :cleanup_pending}
 
       :not_launching ->
@@ -116,11 +109,7 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
 
         case request_launch_cancel(run.id, reason) do
           :in_flight ->
-            _ =
-              run
-              |> Run.changeset(%{status: "stopping", error_message: reason})
-              |> Repo.update()
-
+            mark_stopping(run.id, reason)
             {:error, :cleanup_pending}
 
           :not_launching ->
@@ -128,6 +117,18 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
             finish_run(run, cmd_fun, "stopped", Keyword.get(opts, :reason))
         end
     end
+  end
+
+  # Cleanup may have finished by the time the cancellation request reaches SQLite.
+  defp mark_stopping(run_id, reason) do
+    from(r in Run, where: r.id == ^run_id and r.status == "starting")
+    |> Repo.update_all(
+      set: [
+        status: "stopping",
+        error_message: reason,
+        updated_at: DateTime.truncate(DateTime.utc_now(), :second)
+      ]
+    )
   end
 
   defp finish_run(run, cmd_fun, status, reason) do
@@ -289,7 +290,7 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
         {:reply, :not_launching, state}
 
       entry ->
-        next_entry = %{entry | cancel_reason: entry.cancel_reason || reason}
+        next_entry = cancel_launch(entry, run_id, reason)
         {:reply, :in_flight, %{state | launching: Map.put(state.launching, run_id, next_entry)}}
     end
   end
@@ -364,21 +365,8 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
             {:noreply, %{state | monitors: monitors, run_refs: run_refs}}
 
           entry ->
-            reason = entry.cancel_reason || "Owner process exited."
-            next_entry = %{entry | cancel_reason: reason}
-
-            Task.start(fn ->
-              case Repo.get(Run, run_id) do
-                %Run{status: "starting"} = r ->
-                  _ =
-                    r
-                    |> Run.changeset(%{status: "stopping", error_message: reason})
-                    |> Repo.update()
-
-                _ ->
-                  :ok
-              end
-            end)
+            next_entry = cancel_launch(entry, run_id, "Owner process exited.")
+            Task.start(fn -> mark_stopping(run_id, next_entry.cancel_reason) end)
 
             {:noreply,
              %{
@@ -705,14 +693,14 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
 
         with {:ok, out} <- podman(cmd_fun, :run, run_args, env: [{"POSTGRES_PASSWORD", password}]),
              container_id = first_nonempty_line(out) || container_name,
-             :ok <- check_not_cancelled_after_create(run.id, container_id),
              :ok <-
-               wait_pg_ready(
-                 cmd_fun,
-                 container_id,
-                 Keyword.get(opts, :ready_attempts, @pg_ready_attempts)
-               ),
-             :ok <- restore_pg_payload(cmd_fun, container_id, data_file["format"], payload_name) do
+               initialize_postgres(run.id, container_id, opts, fn ->
+                 attempts = Keyword.get(opts, :ready_attempts, @pg_ready_attempts)
+
+                 with :ok <- wait_pg_ready(cmd_fun, container_id, attempts) do
+                   restore_pg_payload(cmd_fun, container_id, data_file["format"], payload_name)
+                 end
+               end) do
           url = "postgres://postgres:#{password}@127.0.0.1:#{port}/app"
           redacted = "postgres://postgres:***@127.0.0.1:#{port}/app"
 
@@ -938,11 +926,39 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
 
   defp first_nonempty_line(_), do: nil
 
-  defp check_not_cancelled_after_create(run_id, container_id) do
-    if is_binary(launch_cancel_reason(run_id)) do
-      {:error, {:cancelled_after_create, container_id}}
-    else
-      :ok
+  defp cancel_launch(%{cancel_reason: nil} = entry, run_id, reason) do
+    send(entry.launcher_pid, {:cancel_launch, run_id})
+    %{entry | cancel_reason: reason}
+  end
+
+  defp cancel_launch(entry, _run_id, _reason), do: entry
+
+  # Keep the launcher alive through podman run. Once creation finishes, the
+  # launcher can interrupt a stalled exec and remove the known container.
+  defp initialize_postgres(run_id, container_id, opts, initialize) do
+    cond do
+      not Keyword.get(opts, :monitor_owner, true) ->
+        initialize.()
+
+      is_binary(launch_cancel_reason(run_id)) ->
+        {:error, {:cancelled_after_create, container_id}}
+
+      true ->
+        task = Task.async(initialize)
+        ref = task.ref
+
+        receive do
+          {^ref, result} ->
+            Process.demonitor(ref, [:flush])
+            result
+
+          {:cancel_launch, ^run_id} ->
+            Task.shutdown(task, :brutal_kill)
+            {:error, {:cancelled_after_create, container_id}}
+
+          {:DOWN, ^ref, :process, _, _reason} ->
+            {:error, :initialization_failed}
+        end
     end
   end
 
