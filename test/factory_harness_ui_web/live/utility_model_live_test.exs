@@ -112,8 +112,14 @@ defmodule FactoryHarnessUiWeb.UtilityModelLiveTest do
     {:ok, view, _} = live(conn, ~p"/models?workspace_id=#{second.id}")
     model = "deepseek/deepseek-v4.1-flash-1214"
 
-    view |> form("#models-default-utility-form", model: model) |> render_change()
-    view |> form("#models-default-utility-form", reasoning: "low") |> render_change()
+    view |> element("#models-system-roles-toggle") |> render_click()
+    view |> element("#models-role-change-utility") |> render_click()
+
+    view
+    |> element("#models-picker-drawer button[phx-click='pick_role_model'][phx-value-model='#{model}']")
+    |> render_click()
+
+    view |> element("#models-role-reasoning-utility-low") |> render_click()
 
     updated = Workspaces.get_workspace!(second.id)
     assert updated.default_utility == model

@@ -17,7 +17,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     Workspaces
   }
 
-  alias FactoryHarnessUiWeb.ThreadLive.{Components, Helpers}
+  alias FactoryHarnessUiWeb.ThreadLive.Helpers
 
   @work_roles [:conversation, :planner, :builder, :reviewer]
   @system_roles [:decision, :vision, :utility]
@@ -1009,6 +1009,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
   attr :credential_statuses, :list, default: []
   attr :search, :string, default: ""
   attr :models_filter, :string, default: "all"
+  attr :models_tab, :string, default: "roles"
+  attr :models_picker_role, :atom, default: nil
+  attr :models_picker_search, :string, default: ""
+  attr :models_saved_role, :atom, default: nil
   attr :system_roles_open?, :boolean, default: false
   attr :primary_cta, :atom, default: :models_none
   attr :planner_other_open?, :boolean, default: false
@@ -1022,6 +1026,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     catalog = assigns.model_catalog || %{}
     prefs = assigns.preferred_models || []
     rows = workspace_models_list(catalog, prefs, assigns.credential_statuses)
+    rows_by_key = Map.new(rows, &{&1.key, &1})
     filtered_rows = filter_rows(rows, assigns.search, assigns.models_filter)
     default_roles = default_role_labels(workspace)
     freshness_alerts = ModelFreshness.analyze(prefs, workspaces, catalog)
@@ -1032,22 +1037,69 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
       level = workspace_level(workspace, role)
       support = Reasoning.support(role, model, catalog)
       tier = Models.tier(model, catalog)
+      key = canonical_key(model) || model
+      row_meta = Map.get(rows_by_key, key)
+
+      display_label =
+        cond do
+          row_meta != nil -> row_meta.label
+          role == :planner -> Helpers.planner_model_label(model, catalog)
+          true -> Models.display_name(model)
+        end
+
+      provider_name =
+        cond do
+          row_meta != nil ->
+            row_meta.harness_name
+
+          role == :planner ->
+            PlannerSelection.harness_name(PlannerSelection.parse!(model).harness)
+
+          true ->
+            {_id, name, _mid} = parse_workhorse_provider(model, catalog)
+            name
+        end
+
+      price_label =
+        cond do
+          row_meta && format_price(Map.get(row_meta, :pricing_per_1m)) ->
+            format_price(Map.get(row_meta, :pricing_per_1m)) <> " / 1M"
+
+          row_meta && row_meta.kind == :cli ->
+            "Local CLI"
+
+          row_meta && row_meta.harness_id == "opencode_go" ->
+            "Flat-rate gateway"
+
+          true ->
+            nil
+        end
+
+      ctx_label = row_meta && format_context(Map.get(row_meta, :context_length))
+
+      readiness =
+        cond do
+          row_meta != nil and row_meta.missing_key? -> :missing_key
+          row_meta != nil and row_meta.not_installed? -> :not_installed
+          row_meta != nil and row_meta.unavailable? and role in [:builder, :reviewer] -> :unavailable
+          true -> :ready
+        end
 
       %{
         role: role,
         label: role_label(role),
         sublabel: role_sublabel(role),
         model: model,
+        display_label: display_label,
+        provider_name: provider_name,
+        price_label: price_label,
+        ctx_label: ctx_label,
+        readiness: readiness,
         tier: tier,
         vision_warning?: role == :vision and not Models.supports_vision?(model, catalog),
         decision_warning?: role == :decision and not Models.decision_model?(model, catalog),
         level: level,
         support: support,
-        model_options:
-          if(role == :planner,
-            do: [],
-            else: default_workhorse_options(role, model, catalog, prefs)
-          ),
         level_options: default_level_options(role, model, level, support, catalog)
       }
     end
@@ -1055,38 +1107,57 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     work_states = Enum.map(@work_roles, build_role_state)
     system_states = Enum.map(@system_roles, build_role_state)
 
-    base_filter_chips = [
+    scope_chips = [
       {"all", "All"},
       {"preferred", "Preferred"},
-      {"premium", "Premium"},
       {"workhorse", "Workhorse"},
+      {"premium", "Premium"},
       {"vision", "Vision"},
-      {"decisions", "Decision"},
-      {"openrouter", "OpenRouter"},
-      {"opencode_go", "OpenCode Go"},
-      {"cli", "Local CLIs"}
+      {"decisions", "Decision"}
     ]
 
-    dynamic_provider_chips =
-      rows
-      |> Enum.filter(
-        &(&1.kind == :workhorse and &1.harness_id not in ["openrouter", "opencode_go"])
-      )
-      |> Enum.group_by(& &1.harness_id)
-      |> Enum.map(fn {prov_id, prov_rows} ->
-        first = hd(prov_rows)
-        {prov_id, "#{first.harness_name} (#{length(prov_rows)})"}
-      end)
-      |> Enum.sort_by(fn {_id, label} -> String.downcase(label) end)
+    provider_chips =
+      [
+        {"openrouter", "OpenRouter"},
+        {"opencode_go", "OpenCode Go"},
+        {"cli", "Local CLIs"}
+      ] ++
+        (rows
+         |> Enum.filter(
+           &(&1.kind == :workhorse and &1.harness_id not in ["openrouter", "opencode_go"])
+         )
+         |> Enum.group_by(& &1.harness_id)
+         |> Enum.map(fn {prov_id, prov_rows} ->
+           first = hd(prov_rows)
+           {prov_id, "#{first.harness_name} (#{length(prov_rows)})"}
+         end)
+         |> Enum.sort_by(fn {_id, label} -> String.downcase(label) end))
 
-    filter_chips = base_filter_chips ++ dynamic_provider_chips
+    picker_options =
+      if assigns.models_picker_role do
+        compatible_picker_options(
+          assigns.models_picker_role,
+          workspace_model(workspace, assigns.models_picker_role),
+          rows,
+          catalog,
+          assigns.models_picker_search
+        )
+      else
+        []
+      end
+
+    picker_preferred = Enum.filter(picker_options, & &1.preferred?)
+    picker_others = Enum.reject(picker_options, & &1.preferred?)
     recommendations = ModelRecommendations.current()
+    presets = workspace_model_presets(catalog)
+    active_preset_id = matching_preset_id(workspace, presets)
 
     assigns =
       assigns
       |> assign(:rows, rows)
       |> assign(:filtered_rows, filtered_rows)
-      |> assign(:filter_chips, filter_chips)
+      |> assign(:scope_chips, scope_chips)
+      |> assign(:provider_chips, provider_chips)
       |> assign(:recommendations_updated_at, recommendations.updated_at)
       |> assign(:default_roles, default_roles)
       |> assign(:work_states, work_states)
@@ -1094,283 +1165,44 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
       |> assign(:freshness_alerts, freshness_alerts)
       |> assign(:missing_openrouter?, missing_openrouter?)
       |> assign(:trimmed_search, String.trim(assigns.search || ""))
+      |> assign(:picker_options, picker_options)
+      |> assign(:picker_preferred, picker_preferred)
+      |> assign(:picker_others, picker_others)
+      |> assign(:presets, presets)
+      |> assign(:active_preset_id, active_preset_id)
 
     ~H"""
-    <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
-      <header class="shrink-0 border-b border-border">
-        <div class="flex h-14 items-center justify-between gap-4 px-6">
-          <div class="flex min-w-0 items-baseline gap-3">
-            <h1 class="text-[17.5px] font-semibold text-ink">Models</h1>
-            <span class="truncate text-[13.5px] text-muted">
-              Registered providers, Preferred list &amp; universal roles · Recommendations {@recommendations_updated_at}
-            </span>
-          </div>
-          <div class="flex shrink-0 items-center gap-2">
-            <button
-              :if={@preferred_models == []}
-              type="button"
-              phx-click="seed_preferred_models"
-              class="inline-flex h-9 shrink-0 items-center rounded-control bg-cta px-3.5 text-[13.5px] font-semibold text-white hover:bg-cta-hover"
-            >
-              Seed starter models
-            </button>
-            <button
-              id="refresh-model-catalog-btn"
-              type="button"
-              phx-click="refresh_model_catalog"
-              class="inline-flex h-9 shrink-0 items-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-semibold text-ink hover:bg-surface"
-            >
-              Refresh catalog
-            </button>
-            <button
-              type="button"
-              phx-click="open_accounts"
-              class="inline-flex h-9 shrink-0 items-center rounded-control border border-border-strong bg-white px-3.5 text-[13.5px] font-semibold text-ink hover:bg-surface"
-            >
-              Accounts &amp; keys
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <div id="models-page-scroll" class="min-h-0 flex-1 overflow-y-auto px-6 py-6">
-        <div class="max-w-[960px]">
-          <section
-            :if={@missing_openrouter?}
-            id="models-openrouter-onboarding"
-            class="mb-5 rounded-panel border border-caution-border bg-caution-bg px-4 py-3.5 text-[13.5px] text-caution-fg"
-          >
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p class="font-semibold text-ink">
-                  Connect an OpenRouter account to unlock the full workflow
-                </p>
-                <p class="mt-0.5 text-ink-2">
-                  Assembly Line routes conversations, decision checks, image analysis, and workhorse builds through OpenRouter (or low-cost flat-rate gateways like OpenCode Go).
-                </p>
-              </div>
+    <div class="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-white">
+      <div class="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
+        <header class="shrink-0 border-b border-border bg-white">
+          <div class="flex h-[52px] items-center justify-between gap-3 px-6">
+            <div class="flex min-w-0 items-center gap-2.5">
+              <h1 class="font-display text-[17px] font-semibold leading-tight tracking-[-0.015em] text-ink">
+                Models
+              </h1>
+              <span class="truncate rounded-pill bg-canvas px-2 py-0.5 font-mono text-[11.5px] font-medium text-muted">
+                {@workspace.name}
+              </span>
+            </div>
+            <div class="flex shrink-0 items-center gap-2">
               <button
+                :if={@preferred_models == []}
                 type="button"
-                phx-click="open_accounts"
-                class="inline-flex h-9 shrink-0 items-center rounded-control bg-cta px-3.5 text-[13.5px] font-semibold text-white hover:bg-cta-hover"
+                phx-click="seed_preferred_models"
+                phx-disable-with="Seeding…"
+                class="inline-flex h-8 shrink-0 cursor-pointer items-center rounded-control bg-cta px-3 text-[12.5px] font-semibold text-white transition-colors hover:bg-cta-hover disabled:opacity-60"
               >
-                Connect OpenRouter key
+                Seed starter models
               </button>
-            </div>
-          </section>
-
-          <section
-            :if={@freshness_alerts != []}
-            id="models-freshness-banner"
-            class="mb-5 rounded-panel border border-caution-border bg-caution-bg px-4 py-3.5 text-[13.5px]"
-          >
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p class="font-semibold text-ink">
-                  {length(@freshness_alerts)} preferred or default {if length(@freshness_alerts) == 1,
-                    do: "model needs",
-                    else: "models need"} attention
-                </p>
-                <p class="mt-0.5 text-ink-2">
-                  Background freshness checks detected outdated or delisted models in your catalog.
-                </p>
-              </div>
               <button
+                id="refresh-model-catalog-btn"
                 type="button"
-                phx-click="upgrade_all_freshness_models"
-                class="inline-flex h-8 shrink-0 items-center rounded-control bg-cta px-3 text-[13px] font-semibold text-white hover:bg-cta-hover"
+                phx-click="refresh_model_catalog"
+                phx-disable-with="Refreshing…"
+                class="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-control border border-border bg-white px-3 text-[12.5px] font-medium text-ink-2 transition-colors hover:bg-surface-2 disabled:opacity-60"
               >
-                Upgrade flagged models
-              </button>
-            </div>
-            <ul class="mt-2.5 divide-y divide-caution-border/60 border-t border-caution-border/60 pt-2">
-              <li
-                :for={alert <- @freshness_alerts}
-                class="flex flex-wrap items-center justify-between gap-2 py-1.5 text-[13px]"
-              >
-                <div class="min-w-0">
-                  <span class="font-mono font-medium text-ink">{alert.model_key}</span>
-                  <span class="ml-1.5 text-caution-fg">· {alert.reason}</span>
-                </div>
-                <button
-                  :if={alert.recommended_key}
-                  type="button"
-                  phx-click="upgrade_freshness_model"
-                  phx-value-old={alert.model_key}
-                  phx-value-new={alert.recommended_key}
-                  class="inline-flex h-7 items-center rounded-control border border-border-strong bg-white px-2.5 text-[12.5px] font-semibold text-ink hover:bg-surface"
-                >
-                  Upgrade to {alert.recommended_label || alert.recommended_key}
-                </button>
-              </li>
-            </ul>
-          </section>
-
-          <section aria-labelledby="defaults-heading" class="mb-5">
-            <div>
-              <h2 id="defaults-heading" class="text-[15px] font-semibold text-ink">
-                Work role defaults
-              </h2>
-              <p class="mt-0.5 text-[13.5px] text-muted">
-                Applies to new threads in {@workspace.name}. Any Preferred or catalog model can be assigned to any role; Premium and Workhorse tiers stay labeled clearly.
-              </p>
-            </div>
-
-            <div class="mt-2.5 divide-y divide-border rounded-panel border border-border-strong bg-white">
-              <form
-                :for={state <- @work_states}
-                id={"models-default-#{state.role}-form"}
-                phx-change="set_role_default"
-                class="grid grid-cols-[204px_minmax(0,1fr)_132px] items-center gap-3 px-4 py-2.5"
-              >
-                <input type="hidden" name="role" value={state.role} />
-                <div>
-                  <div class="flex items-center gap-1.5">
-                    <label
-                      for={"default-#{state.role}"}
-                      class="block text-[14px] font-semibold text-ink"
-                    >
-                      {state.label}
-                    </label>
-                    <span class={[
-                      "rounded-badge px-1.5 py-0.5 font-mono text-[11px] font-medium",
-                      state.tier == :premium && "bg-ink text-white",
-                      state.tier != :premium && "bg-surface-2 text-ink-2"
-                    ]}>
-                      {if state.tier == :premium, do: "Premium", else: "Workhorse"}
-                    </span>
-                  </div>
-                  <span class="block text-[12.5px] text-muted">{state.sublabel}</span>
-                </div>
-
-                <div>
-                  <%= if state.role == :planner do %>
-                    <Components.planner_select
-                      id="default-planner"
-                      name="model"
-                      selected={state.model}
-                      model_catalog={@model_catalog}
-                      other_open?={@planner_other_open? and @planner_other_location == "models"}
-                      other_value={@planner_other_value}
-                      other_error={@planner_other_error}
-                      location="models"
-                      class="h-9 w-full appearance-none rounded-control border border-input-border bg-white pl-3 pr-9 text-[13.5px] font-medium text-ink focus:border-pine focus:outline-none"
-                    />
-                  <% else %>
-                    <div class="relative">
-                      <select
-                        id={"default-#{state.role}"}
-                        name="model"
-                        aria-label={"Default #{state.role} model"}
-                        class="h-9 w-full appearance-none rounded-control border border-input-border bg-white pl-3 pr-9 text-[13.5px] font-medium text-ink focus:border-pine focus:outline-none"
-                      >
-                        <option
-                          :for={option <- state.model_options}
-                          value={option.value}
-                          selected={option.value == state.model}
-                          disabled={not option.available?}
-                        >
-                          {option.label}{if not option.available?, do: " (unavailable)", else: ""}
-                        </option>
-                      </select>
-                      <span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted">
-                        <svg
-                          class="h-3.5 w-3.5 shrink-0"
-                          viewBox="0 0 16 16"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="1.6"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          aria-hidden="true"
-                        >
-                          <path d="M4.5 6.5 8 10l3.5-3.5" />
-                        </svg>
-                      </span>
-                    </div>
-                  <% end %>
-                </div>
-
-                <div>
-                  <%= case state.support do %>
-                    <% {:selectable, _levels} -> %>
-                      <div class="relative">
-                        <select
-                          id={"default-#{state.role}-level"}
-                          name="reasoning"
-                          aria-label={"Default #{state.role} reasoning level"}
-                          class="h-9 w-full appearance-none rounded-control border border-input-border bg-white pl-3 pr-9 text-[13.5px] font-medium text-ink focus:border-pine focus:outline-none"
-                        >
-                          <option
-                            :for={level <- state.level_options}
-                            value={level}
-                            selected={(state.level || "") == level}
-                          >
-                            {if level == "", do: "Model default", else: full_level_label(level)}
-                          </option>
-                        </select>
-                        <span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted">
-                          <svg
-                            class="h-3.5 w-3.5 shrink-0"
-                            viewBox="0 0 16 16"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="1.6"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            aria-hidden="true"
-                          >
-                            <path d="M4.5 6.5 8 10l3.5-3.5" />
-                          </svg>
-                        </span>
-                      </div>
-                    <% {:fixed, fixed} -> %>
-                      <span class="block text-[13px] font-medium text-ink-2">
-                        {if is_binary(fixed),
-                          do: "Fixed · " <> full_level_label(fixed),
-                          else: "Fixed reasoning"}
-                      </span>
-                    <% :unknown -> %>
-                      <%= if state.level do %>
-                        <div class="flex flex-col gap-1">
-                          <span class="text-[12.5px] text-ink-2">
-                            Current: {full_level_label(state.level)}
-                          </span>
-                          <button
-                            type="button"
-                            phx-click="set_role_default"
-                            phx-value-role={state.role}
-                            phx-value-reasoning=""
-                            class="w-fit text-[12.5px] font-semibold text-pine hover:underline"
-                          >
-                            Use model default
-                          </button>
-                        </div>
-                      <% else %>
-                        <span class="block text-[13px] font-medium text-ink-2">
-                          Model default
-                        </span>
-                      <% end %>
-                  <% end %>
-                </div>
-              </form>
-            </div>
-
-            <div id="models-system-roles" class="mt-3 rounded-panel border border-border bg-canvas">
-              <button
-                id="models-system-roles-toggle"
-                type="button"
-                phx-click="toggle_models_system_roles"
-                aria-expanded={to_string(@system_roles_open?)}
-                aria-controls="models-system-roles-panel"
-                class="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left text-[13.5px] font-semibold text-ink hover:text-pine"
-              >
-                <span>System &amp; background roles (Decision, Image analysis, Utility)</span>
                 <svg
-                  class={[
-                    "h-4 w-4 shrink-0 text-muted transition-transform",
-                    @system_roles_open? && "rotate-180"
-                  ]}
+                  class="h-3.5 w-3.5 shrink-0"
                   viewBox="0 0 16 16"
                   fill="none"
                   stroke="currentColor"
@@ -1379,252 +1211,333 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                   stroke-linejoin="round"
                   aria-hidden="true"
                 >
-                  <path d="M4.5 6.5 8 10l3.5-3.5" />
+                  <path d="M13 8a5 5 0 1 1-1.3-3.3M13 2.8v2.7h-2.7" />
                 </svg>
+                <span>Refresh catalog</span>
               </button>
-              <div
-                :if={@system_roles_open?}
-                id="models-system-roles-panel"
-                class="divide-y divide-border border-t border-border bg-white"
+              <button
+                type="button"
+                phx-click="open_accounts"
+                class="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink transition-colors hover:bg-surface-2"
               >
-                <form
-                  :for={state <- @system_states}
-                  id={"models-default-#{state.role}-form"}
-                  phx-change="set_role_default"
-                  class="grid grid-cols-[204px_minmax(0,1fr)_132px] items-center gap-3 px-4 py-2.5"
+                <svg
+                  class="h-3.5 w-3.5 shrink-0"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
                 >
-                  <input type="hidden" name="role" value={state.role} />
-                  <div>
-                    <label
-                      for={"default-#{state.role}"}
-                      class="block text-[14px] font-semibold text-ink"
-                    >
-                      {state.label}
-                    </label>
-                    <span class="block text-[12.5px] text-muted">{state.sublabel}</span>
-                  </div>
-                  <div>
-                    <div class="relative">
-                      <select
-                        id={"default-#{state.role}"}
-                        name="model"
-                        aria-label={"Default #{state.role} model"}
-                        class="h-9 w-full appearance-none rounded-control border border-input-border bg-white pl-3 pr-9 text-[13.5px] font-medium text-ink focus:border-pine focus:outline-none"
-                      >
-                        <option
-                          :for={option <- state.model_options}
-                          value={option.value}
-                          selected={option.value == state.model}
-                          disabled={not option.available?}
-                        >
-                          {option.label}{if not option.available?, do: " (unavailable)", else: ""}
-                        </option>
-                      </select>
-                      <span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted">
-                        <svg
-                          class="h-3.5 w-3.5 shrink-0"
-                          viewBox="0 0 16 16"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="1.6"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          aria-hidden="true"
-                        >
-                          <path d="M4.5 6.5 8 10l3.5-3.5" />
-                        </svg>
-                      </span>
-                    </div>
-                    <p
-                      :if={state.vision_warning?}
-                      class="mt-1 text-[12px] font-medium text-caution-fg"
-                    >
-                      Selected model is not marked Vision-capable — choose a Vision model for screenshot analysis.
-                    </p>
-                    <p
-                      :if={state.decision_warning?}
-                      class="mt-1 text-[12px] font-medium text-caution-fg"
-                    >
-                      Selected model is not a dedicated Decision model — routing will fall back to slower chat JSON.
-                    </p>
-                  </div>
-                  <div>
-                    <%= if state.role == :utility do %>
-                      <%= case state.support do %>
-                        <% {:selectable, _levels} -> %>
-                          <select
-                            id={"default-#{state.role}-level"}
-                            name="reasoning"
-                            aria-label={"Default #{state.role} reasoning level"}
-                            class="h-9 w-full appearance-none rounded-control border border-input-border bg-white pl-3 pr-9 text-[13.5px] font-medium text-ink focus:border-pine focus:outline-none"
-                          >
-                            <option
-                              :for={level <- state.level_options}
-                              value={level}
-                              selected={(state.level || "") == level}
-                            >
-                              {if level == "", do: "Model default", else: full_level_label(level)}
-                            </option>
-                          </select>
-                        <% _ -> %>
-                          <span class="block text-[13px] font-medium text-ink-2">Model default</span>
-                      <% end %>
-                    <% else %>
-                      <span class="block text-[12.5px] font-mono text-muted">
-                        {if state.role == :vision, do: "Vision", else: "Decision API"}
-                      </span>
-                    <% end %>
-                  </div>
-                </form>
-              </div>
+                  <circle cx="5.5" cy="10.5" r="2.7" />
+                  <path d="m7.5 8.5 5.8-5.8M11 5l1.8 1.8" />
+                </svg>
+                <span>Accounts &amp; keys</span>
+              </button>
             </div>
-          </section>
+          </div>
 
-          <section aria-labelledby="catalog-heading">
-            <div class="mb-3 flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2 id="catalog-heading" class="text-[15px] font-semibold text-ink">
-                  Preferred models &amp; local catalog
-                </h2>
-                <p class="mt-0.5 text-[13.5px] text-muted">
-                  Starred models appear first in every thread's model picker. Provider routes are pinned automatically for workhorse runs.
-                </p>
-              </div>
-              <div class="flex items-center gap-2">
-                <span class="rounded-badge bg-pine-bg px-2 py-0.5 font-mono text-[12px] font-medium text-pine-fg">
-                  {length(@preferred_models)} preferred
+          <div class="flex h-[40px] items-center justify-between gap-3 border-t border-border/80 bg-canvas/55 px-6 text-[12.5px]">
+            <nav class="flex h-full items-stretch gap-5" aria-label="Models sections">
+              <button
+                id="models-tab-roles"
+                type="button"
+                phx-click="switch_models_tab"
+                phx-value-tab="roles"
+                class={[
+                  "relative flex h-full cursor-pointer items-center gap-1.5 transition-colors",
+                  @models_tab == "roles" && "font-semibold text-pine-fg",
+                  @models_tab != "roles" && "font-medium text-muted hover:text-ink"
+                ]}
+              >
+                <svg
+                  class="h-3.5 w-3.5 shrink-0"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  aria-hidden="true"
+                >
+                  <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />
+                  <circle cx="5.5" cy="4.5" r="1.4" fill="currentColor" />
+                  <circle cx="10.5" cy="8" r="1.4" fill="currentColor" />
+                  <circle cx="7" cy="11.5" r="1.4" fill="currentColor" />
+                </svg>
+                <span>Workspace Roles</span>
+                <span
+                  :if={@models_tab == "roles"}
+                  class="absolute inset-x-0 bottom-0 h-[2px] bg-pine"
+                />
+              </button>
+
+              <button
+                id="models-tab-catalog"
+                type="button"
+                phx-click="switch_models_tab"
+                phx-value-tab="catalog"
+                class={[
+                  "relative flex h-full cursor-pointer items-center gap-1.5 transition-colors",
+                  @models_tab == "catalog" && "font-semibold text-pine-fg",
+                  @models_tab != "catalog" && "font-medium text-muted hover:text-ink"
+                ]}
+              >
+                <svg
+                  class="h-3.5 w-3.5 shrink-0"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M8 1.8l1.9 3.8 4.2.6-3.05 3 .72 4.2L8 11.4l-3.77 2 .72-4.2L1.9 6.2l4.2-.6L8 1.8Z" />
+                </svg>
+                <span>Catalog &amp; Preferred</span>
+                <span class="rounded-pill bg-surface-2 px-1.5 font-mono text-[10.5px] text-ink-2 tabular-nums">
+                  {length(@preferred_models)} ★
                 </span>
-                <form
-                  id="models-search-form"
-                  phx-change="models_search"
-                  phx-submit="models_search"
-                  class="relative w-[240px]"
-                >
-                  <label for="model-search" class="sr-only">Search local models</label>
-                  <input
-                    id="model-search"
-                    name="query"
-                    type="search"
-                    value={@search}
-                    placeholder="Search models or routes…"
-                    class="h-9 w-full rounded-control border border-input-border bg-white px-3 text-[13.5px] text-ink placeholder:text-muted focus:border-pine focus:outline-none"
-                  />
-                </form>
-              </div>
-            </div>
+                <span
+                  :if={@models_tab == "catalog"}
+                  class="absolute inset-x-0 bottom-0 h-[2px] bg-pine"
+                />
+              </button>
+            </nav>
 
+            <span class="hidden truncate font-mono text-[11px] text-muted @xl:inline">
+              Recommendations {@recommendations_updated_at}
+            </span>
+          </div>
+        </header>
+
+        <section
+          :if={@missing_openrouter?}
+          id="models-openrouter-onboarding"
+          class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border border-l-[3px] border-l-waypoint bg-caution-bg/70 px-6 py-2.5 text-[13px]"
+        >
+          <div class="min-w-0">
+            <span class="font-semibold text-ink">
+              Connect an OpenRouter account to unlock the full workflow.
+            </span>
+            <span class="ml-1 text-ink-2">
+              Routes conversations, decision checks, image analysis, and workhorse builds (or use flat-rate gateways like OpenCode Go).
+            </span>
+          </div>
+          <button
+            type="button"
+            phx-click="open_accounts"
+            class="inline-flex h-7 shrink-0 cursor-pointer items-center rounded-control bg-cta px-3 text-[12px] font-semibold text-white hover:bg-cta-hover"
+          >
+            Connect OpenRouter key
+          </button>
+        </section>
+
+        <section
+          :if={@freshness_alerts != []}
+          id="models-freshness-banner"
+          class="shrink-0 border-b border-border border-l-[3px] border-l-waypoint bg-caution-bg/60 px-6 py-3 text-[13px]"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p class="font-semibold text-ink">
+                {length(@freshness_alerts)} preferred or default {if length(@freshness_alerts) == 1,
+                  do: "model needs",
+                  else: "models need"} attention
+              </p>
+              <p class="mt-0.5 text-[12.5px] text-ink-2">
+                Background freshness checks detected outdated or delisted models in your catalog.
+              </p>
+            </div>
+            <button
+              type="button"
+              phx-click="upgrade_all_freshness_models"
+              phx-disable-with="Upgrading…"
+              class="inline-flex h-7 shrink-0 cursor-pointer items-center rounded-control bg-cta px-3 text-[12px] font-semibold text-white hover:bg-cta-hover disabled:opacity-60"
+            >
+              Upgrade flagged models
+            </button>
+          </div>
+          <ul class="mt-2 divide-y divide-caution-border/60 border-t border-caution-border/60 pt-1.5">
+            <li
+              :for={alert <- @freshness_alerts}
+              class="flex flex-wrap items-center justify-between gap-2 py-1.5 text-[12.5px]"
+            >
+              <div class="min-w-0">
+                <span class="font-mono font-medium text-ink">{alert.model_key}</span>
+                <span class="ml-1.5 text-caution-fg">· {alert.reason}</span>
+              </div>
+              <button
+                :if={alert.recommended_key}
+                type="button"
+                phx-click="upgrade_freshness_model"
+                phx-value-old={alert.model_key}
+                phx-value-new={alert.recommended_key}
+                phx-disable-with="Upgrading…"
+                class="inline-flex h-7 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-surface-2 disabled:opacity-60"
+              >
+                Upgrade to {alert.recommended_label || alert.recommended_key}
+              </button>
+            </li>
+          </ul>
+        </section>
+
+        <%= if @models_tab == "catalog" do %>
+          <div class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-canvas/55 px-6 py-2.5">
             <div
               id="models-filter-bar"
               role="group"
               aria-label="Filter model catalog"
-              class="mb-3 flex flex-wrap items-center gap-1.5"
+              class="flex flex-wrap items-center gap-1.5"
             >
               <button
-                :for={{value, label} <- @filter_chips}
+                :for={{value, label} <- @scope_chips}
                 type="button"
                 phx-click="models_filter"
                 phx-value-filter={value}
                 aria-pressed={to_string(@models_filter == value)}
                 class={[
-                  "inline-flex h-8 items-center rounded-control border px-2.5 text-[12.5px] font-medium transition-colors",
+                  "inline-flex h-7 cursor-pointer items-center rounded-pill px-2.5 text-[12px] transition-colors",
+                  @models_filter == value && "bg-pine-bg font-semibold text-pine-fg",
+                  @models_filter != value && "font-medium text-ink-2 hover:bg-surface-2"
+                ]}
+              >
+                {label}
+              </button>
+              <span class="mx-1 h-4 w-px bg-border" aria-hidden="true" />
+              <button
+                :for={{value, label} <- @provider_chips}
+                type="button"
+                phx-click="models_filter"
+                phx-value-filter={value}
+                aria-pressed={to_string(@models_filter == value)}
+                class={[
+                  "inline-flex h-7 cursor-pointer items-center rounded-control border px-2 text-[12px] transition-colors",
                   @models_filter == value &&
                     "border-pine-border bg-pine-bg font-semibold text-pine-fg",
-                  @models_filter != value && "border-border bg-white text-ink-2 hover:bg-surface"
+                  @models_filter != value && "border-border bg-white font-medium text-ink-2 hover:bg-surface-2"
                 ]}
               >
                 {label}
               </button>
             </div>
 
+            <form
+              id="models-search-form"
+              phx-change="models_search"
+              phx-submit="models_search"
+              class="relative w-[240px]"
+            >
+              <label for="model-search" class="sr-only">Search local models</label>
+              <svg
+                class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                aria-hidden="true"
+              >
+                <circle cx="7.2" cy="7.2" r="4.6" />
+                <path d="m10.7 10.7 3 3" />
+              </svg>
+              <input
+                id="model-search"
+                name="query"
+                type="search"
+                value={@search}
+                placeholder="Search models or providers…"
+                class="h-8 w-full rounded-control border border-border-strong bg-white pl-8 pr-2.5 text-[12.5px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
+              />
+            </form>
+          </div>
+
+          <div id="models-page-scroll" class="min-h-0 flex-1 overflow-y-auto pb-8">
             <div
               :if={@preferred_models == []}
               id="models-empty-preferred"
-              class="mb-3 rounded-panel border border-border-strong bg-canvas px-4 py-3 text-[13.5px] text-ink-2"
+              class="border-b border-border border-l-[3px] border-l-pine bg-canvas px-6 py-3 text-[13px] text-ink-2"
             >
-              <p class="font-semibold text-ink">No preferred models yet</p>
-              <p class="mt-0.5 text-muted">
-                Star any model below to pin it to the top of every thread's model picker.
-              </p>
+              <strong class="font-semibold text-ink">No preferred models yet.</strong>
+              Star any model below to pin it to the top of every thread’s model picker.
             </div>
 
             <div
               :if={@filtered_rows == []}
               id="models-no-match"
-              class="rounded-panel border border-border-strong bg-white px-4 py-6 text-center"
+              class="px-6 py-10 text-center"
             >
               <p class="text-[14px] font-semibold text-ink">
                 No models match "{@trimmed_search}"
               </p>
               <p class="mt-1 text-[13px] text-muted">
-                Try a model name, model ID or harness name.
+                Try a model name, model ID, or provider name.
               </p>
               <button
                 type="button"
                 phx-click="clear_models_search"
-                class="mt-3 inline-flex h-9 items-center rounded-control border border-border-strong bg-white px-3.5 text-[13.5px] font-semibold text-ink hover:bg-surface"
+                class="mt-3 inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-surface-2"
               >
                 Clear search
               </button>
             </div>
 
-            <div
-              :if={@filtered_rows != []}
-              class="overflow-x-auto rounded-panel border border-border-strong bg-white"
-            >
-              <table class="w-full border-collapse text-[13.5px]">
-                <thead class="bg-surface text-left text-[12.5px] text-muted">
+            <div :if={@filtered_rows != []} class="overflow-x-auto">
+              <table class="w-full border-collapse text-[13px]">
+                <thead class="border-b border-border bg-canvas/45 text-left text-[11.5px] font-semibold uppercase tracking-wide text-muted">
                   <tr>
-                    <th scope="col" class="py-2.5 pl-4 pr-3 font-medium">Model</th>
-                    <th scope="col" class="px-3 py-2.5 font-medium">Provider / route</th>
-                    <th scope="col" class="px-3 py-2.5 font-medium">Reasoning</th>
-                    <th scope="col" class="px-3 py-2.5 font-medium">Local readiness</th>
-                    <th scope="col" class="px-3 py-2.5 font-medium">Default role</th>
-                    <th scope="col" class="py-2.5 pl-3 pr-4 text-right font-medium">Preferred</th>
+                    <th scope="col" class="py-2.5 pl-6 pr-3">Model</th>
+                    <th scope="col" class="px-3 py-2.5">Provider</th>
+                    <th scope="col" class="px-3 py-2.5">Status</th>
+                    <th scope="col" class="py-2.5 pl-3 pr-6 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-border">
-                  <tr :for={row <- @filtered_rows} data-model-key={row.key} class="hover:bg-canvas">
-                    <th scope="row" class="max-w-[300px] py-2 pl-4 pr-2.5 text-left font-normal">
-                      <div class="flex flex-wrap items-center gap-1.5">
-                        <span class="max-w-[200px] truncate font-semibold text-ink" title={row.label}>{row.label}</span>
+                  <tr
+                    :for={row <- @filtered_rows}
+                    data-model-key={row.key}
+                    class="transition-colors hover:bg-canvas/65"
+                  >
+                    <th scope="row" class="py-3 pl-6 pr-3 text-left font-normal">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="font-semibold text-ink">{row.label}</span>
                         <span class={[
-                          "shrink-0 rounded-badge px-1.5 py-0.5 font-mono text-[10.5px] font-medium",
+                          "shrink-0 rounded-badge px-1.5 py-0.5 font-mono text-[10px] font-semibold",
                           row.tier == :premium && "bg-ink text-white",
                           row.tier != :premium && "bg-surface-2 text-ink-2"
                         ]}>
                           {if row.tier == :premium, do: "Premium", else: "Workhorse"}
                         </span>
                         <span
-                          :if={is_binary(row.family) and row.family != ""}
-                          class="shrink-0 rounded-badge bg-pine-bg px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-pine-fg"
+                          :if={Map.get(@default_roles, row.key, []) != []}
+                          class="rounded-pill bg-pine-bg px-2 py-0.5 text-[11px] font-semibold text-pine-fg"
                         >
-                          @{row.family}
+                          Role: {Enum.join(Map.get(@default_roles, row.key, []), ", ")}
                         </span>
                       </div>
                       <div class="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[11.5px] text-muted">
-                        <span class="max-w-[220px] truncate" title={row.id}>{row.id}</span>
-                        <span
-                          :if={ctx = format_context(Map.get(row, :context_length))}
-                          class="whitespace-nowrap text-ink-2"
-                        >
+                        <span>{row.id}</span>
+                        <span :if={ctx = format_context(Map.get(row, :context_length))}>
                           · {ctx}
                         </span>
+                        <span>· Reasoning: {reasoning_summary(row)}</span>
                         <span
                           :if={get_in(row, [:capabilities, :vision]) == true}
-                          class="rounded-badge bg-surface px-1.5 py-0.5 text-[10.5px] text-ink-2"
+                          class="text-ink-2"
                         >
-                          Vision
+                          · Vision
                         </span>
                         <span
                           :if={get_in(row, [:capabilities, :decisions]) == true}
-                          class="rounded-badge bg-pine-bg px-1.5 py-0.5 text-[10.5px] font-medium text-pine-fg"
+                          class="text-pine-fg"
                         >
-                          Decision
+                          · Decision
                         </span>
                       </div>
                     </th>
-                    <td class="px-2.5 py-2 font-mono text-[12px] text-ink-2 whitespace-nowrap">
-                      <div>{row.harness_name}</div>
+
+                    <td class="whitespace-nowrap px-3 py-3 font-mono text-[12px]">
+                      <div class="text-ink-2">{row.harness_name}</div>
                       <div
                         :if={price = format_price(Map.get(row, :pricing_per_1m))}
                         class="text-[11px] text-muted tabular-nums"
@@ -1632,115 +1545,719 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                         {price} / 1M
                       </div>
                     </td>
-                    <td class="px-2.5 py-2 text-[13px] text-ink-2 whitespace-nowrap">
-                      {reasoning_summary(row)}
+
+                    <td class="whitespace-nowrap px-3 py-3">
+                      <%= cond do %>
+                        <% row.missing_key? -> %>
+                          <button
+                            type="button"
+                            phx-click="open_accounts"
+                            class="inline-flex cursor-pointer items-center rounded-pill bg-caution-bg px-2.5 py-0.5 text-[11.5px] font-semibold text-caution-fg hover:underline"
+                          >
+                            Needs API key
+                          </button>
+                        <% get_in(row, [:capabilities, :decisions]) == true -> %>
+                          <span class="inline-flex items-center rounded-pill bg-pine-bg px-2.5 py-0.5 text-[11.5px] font-semibold text-pine-fg">
+                            Decision API
+                          </span>
+                        <% row.unavailable? -> %>
+                          <span
+                            title={
+                              if Map.get(row, :utility_supported?, false),
+                                do: "Ready for Chat, Utility & System roles (Builder/Reviewer uses OpenRouter)",
+                                else: "Unavailable for Builder/Reviewer"
+                            }
+                            class="inline-flex items-center rounded-pill bg-surface px-2.5 py-0.5 text-[11.5px] font-medium text-muted"
+                          >
+                            {if row.utility_supported?,
+                              do: "Chat / Utility only",
+                              else: "Unavailable"}
+                          </span>
+                        <% row.not_installed? -> %>
+                          <span class="inline-flex items-center rounded-pill bg-surface px-2.5 py-0.5 text-[11.5px] font-medium text-muted">
+                            Not installed
+                          </span>
+                        <% row.not_in_list? -> %>
+                          <span class="inline-flex items-center rounded-pill bg-caution-bg px-2.5 py-0.5 text-[11.5px] font-semibold text-caution-fg">
+                            Not in current list
+                          </span>
+                        <% true -> %>
+                          <span class="inline-flex items-center rounded-pill bg-pine-bg px-2.5 py-0.5 text-[11.5px] font-semibold text-pine-fg">
+                            Ready
+                          </span>
+                      <% end %>
                     </td>
-                    <td class="px-2.5 py-2">
-                      <div class="flex flex-wrap items-center gap-1.5">
-                        <%= cond do %>
-                          <% row.missing_key? -> %>
-                            <button
-                              type="button"
-                              phx-click="open_accounts"
-                              class="inline-flex items-center whitespace-nowrap rounded-badge bg-caution-bg px-2 py-0.5 text-[12px] font-medium text-caution-fg hover:underline"
-                            >
-                              Needs API key → Accounts
-                            </button>
-                          <% get_in(row, [:capabilities, :decisions]) == true -> %>
-                            <span
-                              title="Dedicated System One Decision model (OpenRouter Decisions API)"
-                              class="inline-flex items-center whitespace-nowrap rounded-badge bg-pine-bg px-2 py-0.5 text-[12px] font-medium text-pine-fg"
-                            >
-                              Decision API
-                            </span>
-                          <% row.unavailable? -> %>
-                            <span
-                              title={
-                                if Map.get(row, :utility_supported?, false),
-                                  do:
-                                    "Ready for Chat, Utility & System roles (Builder/Reviewer uses OpenRouter)",
-                                  else: "Unavailable for Builder/Reviewer"
-                              }
-                              class="inline-flex items-center whitespace-nowrap rounded-badge bg-surface px-2 py-0.5 text-[12px] font-medium text-muted"
-                            >
-                              {if row.utility_supported?,
-                                do: "Chat / Utility only",
-                                else: "Unavailable"}
-                            </span>
-                          <% row.not_installed? -> %>
-                            <span class="inline-flex items-center whitespace-nowrap rounded-badge bg-surface px-2 py-0.5 text-[12px] font-medium text-muted">
-                              Not installed
-                            </span>
-                          <% row.not_in_list? -> %>
-                            <span class="inline-flex items-center whitespace-nowrap rounded-badge bg-caution-bg px-2 py-0.5 text-[12px] font-medium text-caution-fg">
-                              Not in current list
-                            </span>
-                          <% true -> %>
-                            <span class="inline-flex items-center whitespace-nowrap rounded-badge bg-pine-bg px-2 py-0.5 text-[12px] font-medium text-pine-fg">
-                              Ready
-                            </span>
-                        <% end %>
+
+                    <td class="whitespace-nowrap py-3 pl-3 pr-6 text-right">
+                      <div class="inline-flex items-center gap-1.5">
                         <button
-                          :if={row.missing_key? and not row.unavailable? and not row.not_installed?}
+                          :if={primary_role = primary_assignable_role(row, @model_catalog)}
                           type="button"
-                          phx-click="open_accounts"
-                          class="text-[12px] font-medium text-pine hover:underline"
+                          phx-click="open_models_picker"
+                          phx-value-role={primary_role}
+                          class="inline-flex h-7 cursor-pointer items-center rounded-control border border-border bg-white px-2.5 text-[12px] font-medium text-ink-2 transition-colors hover:border-pine-border hover:text-pine-fg"
                         >
-                          Accounts
+                          Assign…
+                        </button>
+                        <button
+                          :if={row.key}
+                          type="button"
+                          phx-click="toggle_preferred_model"
+                          phx-value-value={row.value}
+                          aria-pressed={to_string(row.preferred?)}
+                          aria-label={
+                            if(row.preferred?,
+                              do: "Remove #{row.label} from preferred models",
+                              else: "Add #{row.label} to preferred models"
+                            )
+                          }
+                          class={[
+                            "inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-control transition-colors",
+                            row.preferred? && "bg-pine-bg text-pine hover:bg-pine-border/40",
+                            not row.preferred? && "text-muted hover:bg-surface-2 hover:text-ink"
+                          ]}
+                        >
+                          <svg
+                            class="h-4 w-4 shrink-0"
+                            viewBox="0 0 16 16"
+                            fill={if row.preferred?, do: "currentColor", else: "none"}
+                            stroke="currentColor"
+                            stroke-width="1.4"
+                            aria-hidden="true"
+                          >
+                            <path d="M8 1.75l1.92 3.89 4.3.62-3.11 3.03.73 4.28L8 11.55l-3.84 2.02.73-4.28-3.11-3.03 4.3-.62L8 1.75Z" />
+                          </svg>
                         </button>
                       </div>
-                    </td>
-                    <td class="px-2.5 py-2">
-                      <div class="flex flex-wrap gap-1">
-                        <span
-                          :for={role_label <- Map.get(@default_roles, row.key, [])}
-                          class="inline-flex items-center whitespace-nowrap rounded-badge bg-surface px-2 py-0.5 text-[12px] font-medium text-ink-2"
-                        >
-                          {role_label}
-                        </span>
-                      </div>
-                    </td>
-                    <td class="py-2 pl-2.5 pr-4 text-right">
-                      <button
-                        :if={row.key}
-                        type="button"
-                        phx-click="toggle_preferred_model"
-                        phx-value-value={row.value}
-                        aria-pressed={to_string(row.preferred?)}
-                        aria-label={
-                          if(row.preferred?,
-                            do: "Remove #{row.label} from preferred models",
-                            else: "Add #{row.label} to preferred models"
-                          )
-                        }
-                        class={[
-                          "inline-flex h-8 w-8 items-center justify-center rounded-control",
-                          row.preferred? && "bg-pine-bg text-pine hover:bg-pine-border/40",
-                          not row.preferred? &&
-                            "text-muted hover:bg-surface hover:text-ink"
-                        ]}
-                      >
-                        <svg
-                          class="h-4 w-4 shrink-0"
-                          viewBox="0 0 16 16"
-                          fill={if row.preferred?, do: "currentColor", else: "none"}
-                          stroke="currentColor"
-                          stroke-width="1.4"
-                          aria-hidden="true"
-                        >
-                          <path d="M8 1.75l1.92 3.89 4.3.62-3.11 3.03.73 4.28L8 11.55l-3.84 2.02.73-4.28-3.11-3.03 4.3-.62L8 1.75Z" />
-                        </svg>
-                      </button>
                     </td>
                   </tr>
                 </tbody>
               </table>
             </div>
-          </section>
+          </div>
+        <% else %>
+          <div id="models-page-scroll" class="min-h-0 flex-1 overflow-y-auto pb-8">
+            <div class="border-b border-border bg-canvas/55 px-6 py-3">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div class="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                    Quick workspace profiles
+                  </div>
+                  <p class="mt-0.5 text-[12.5px] text-ink-2">
+                    Applies to new threads in <strong class="font-semibold text-ink">{@workspace.name}</strong>. Pick a starting recipe or click <strong class="font-semibold text-ink">Change</strong> on any role below.
+                  </p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button
+                    :for={preset <- @presets}
+                    id={"models-preset-#{preset.id}"}
+                    type="button"
+                    phx-click="apply_models_preset"
+                    phx-value-preset={preset.id}
+                    phx-disable-with="Applying…"
+                    title={preset.desc}
+                    class={[
+                      "inline-flex h-8 cursor-pointer items-center gap-2 rounded-control border px-3 text-[12.5px] transition-colors disabled:opacity-60",
+                      @active_preset_id == preset.id &&
+                        "border-pine-border bg-pine-bg font-semibold text-pine-fg",
+                      @active_preset_id != preset.id &&
+                        "border-border bg-white font-medium text-ink-2 hover:bg-surface-2"
+                    ]}
+                  >
+                    <span>{preset.name}</span>
+                    <span class="font-mono text-[11px] opacity-75">{preset.cost_tag}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <section aria-labelledby="defaults-heading">
+              <div class="border-b border-border bg-canvas/35 px-6 py-1.5">
+                <h2
+                  id="defaults-heading"
+                  class="text-[11px] font-semibold uppercase tracking-wide text-muted"
+                >
+                  Work role defaults · Core workflow
+                </h2>
+              </div>
+
+              <div class="divide-y divide-border border-b border-border">
+                <.workspace_role_row
+                  :for={state <- @work_states}
+                  state={state}
+                  picking?={@models_picker_role == state.role}
+                  saved?={@models_saved_role == state.role}
+                />
+              </div>
+
+              <div id="models-system-roles">
+                <button
+                  id="models-system-roles-toggle"
+                  type="button"
+                  phx-click="toggle_models_system_roles"
+                  aria-expanded={to_string(@system_roles_open?)}
+                  aria-controls="models-system-roles-panel"
+                  class="flex w-full cursor-pointer items-center justify-between gap-2 border-b border-border bg-canvas/35 px-6 py-2 text-left text-[11.5px] font-semibold uppercase tracking-wide text-muted transition-colors hover:bg-canvas hover:text-ink"
+                >
+                  <span>System &amp; background roles (Decision, Image analysis, Utility)</span>
+                  <span class="inline-flex items-center gap-1 text-[11.5px] font-normal normal-case">
+                    <span>{if @system_roles_open?, do: "Hide", else: "Show (3)"}</span>
+                    <svg
+                      class={[
+                        "h-3.5 w-3.5 shrink-0 transition-transform",
+                        @system_roles_open? && "rotate-180"
+                      ]}
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M4.5 6.5 8 10l3.5-3.5" />
+                    </svg>
+                  </span>
+                </button>
+
+                <div
+                  :if={@system_roles_open?}
+                  id="models-system-roles-panel"
+                  class="divide-y divide-border border-b border-border bg-white"
+                >
+                  <.workspace_role_row
+                    :for={state <- @system_states}
+                    state={state}
+                    picking?={@models_picker_role == state.role}
+                    saved?={@models_saved_role == state.role}
+                  />
+                </div>
+              </div>
+            </section>
+          </div>
+        <% end %>
+      </div>
+
+      <aside
+        :if={@models_picker_role != nil}
+        id="models-picker-drawer"
+        aria-label={"Choose #{role_label(@models_picker_role)} model"}
+        class="flex min-h-0 w-[410px] shrink-0 flex-col border-l border-border bg-white"
+      >
+        <header class="shrink-0 border-b border-border bg-white">
+          <div class="flex h-[52px] items-center justify-between gap-2 px-4">
+            <h2 class="truncate font-display text-[15.5px] font-semibold text-ink">
+              Choose {role_label(@models_picker_role)} model
+            </h2>
+            <button
+              id="models-picker-close"
+              type="button"
+              phx-click="close_models_picker"
+              aria-label="Close model picker"
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-surface-2 hover:text-ink"
+            >
+              <svg
+                class="h-3.5 w-3.5 shrink-0"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="m4.5 4.5 7 7M11.5 4.5l-7 7" />
+              </svg>
+            </button>
+          </div>
+
+          <form
+            id="models-picker-search-form"
+            phx-change="models_picker_search"
+            phx-submit="models_picker_search"
+            class="flex h-[40px] items-center gap-2 border-t border-border/80 bg-canvas/55 px-4"
+          >
+            <svg
+              class="h-3.5 w-3.5 shrink-0 text-muted"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <circle cx="7.2" cy="7.2" r="4.6" />
+              <path d="m10.7 10.7 3 3" />
+            </svg>
+            <label for="models-picker-search-input" class="sr-only">Filter compatible models</label>
+            <input
+              id="models-picker-search-input"
+              type="search"
+              name="query"
+              value={@models_picker_search}
+              placeholder={"Filter #{length(@picker_options)} compatible models…"}
+              class="min-w-0 flex-1 border-0 bg-transparent text-[12.5px] text-ink placeholder:text-muted/80 focus:outline-none"
+            />
+          </form>
+        </header>
+
+        <div class="min-h-0 flex-1 overflow-y-auto">
+          <div :if={@picker_options == []} class="px-4 py-8 text-center text-[13px] text-muted">
+            No compatible models match "{String.trim(@models_picker_search)}".
+          </div>
+
+          <div :if={@picker_preferred != []}>
+            <div class="border-b border-border/80 bg-canvas/45 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
+              Preferred · {length(@picker_preferred)}
+            </div>
+            <div class="divide-y divide-border/75 border-b border-border/75">
+              <.picker_option_row
+                :for={opt <- @picker_preferred}
+                opt={opt}
+                role={@models_picker_role}
+              />
+            </div>
+          </div>
+
+          <div :if={@picker_others != []}>
+            <div class="border-b border-border/80 bg-canvas/45 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
+              All compatible · {length(@picker_others)}
+            </div>
+            <div class="divide-y divide-border/75 border-b border-border/75">
+              <.picker_option_row
+                :for={opt <- @picker_others}
+                opt={opt}
+                role={@models_picker_role}
+              />
+            </div>
+          </div>
         </div>
+
+        <form
+          :if={@models_picker_role == :planner}
+          id="models-planner-custom-form"
+          phx-submit="pick_custom_planner_model"
+          class="shrink-0 border-t border-border bg-canvas/65 px-4 py-3"
+        >
+          <label for="models-planner-custom-input" class="block text-[11.5px] font-semibold text-ink-2">
+            Other OpenRouter / Pi model ID
+          </label>
+          <div class="mt-1.5 flex items-center gap-1.5">
+            <input
+              id="models-planner-custom-input"
+              type="text"
+              name="workhorse_model"
+              value={@planner_other_value}
+              placeholder="e.g. moonshotai/kimi-k2.5"
+              class="h-7 min-w-0 flex-1 rounded-control border border-border-strong bg-white px-2.5 font-mono text-[12px] text-ink focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
+            />
+            <button
+              type="submit"
+              phx-disable-with="Saving…"
+              class="inline-flex h-7 shrink-0 cursor-pointer items-center rounded-control bg-cta px-2.5 text-[12px] font-semibold text-white hover:bg-cta-hover disabled:opacity-60"
+            >
+              Use
+            </button>
+          </div>
+          <p :if={@planner_other_error} class="mt-1 text-[11.5px] font-medium text-error-fg">
+            {@planner_other_error}
+          </p>
+        </form>
+
+        <div class="shrink-0 border-t border-border bg-canvas/55 px-4 py-2.5 text-[11.5px] text-muted">
+          Showing models verified compatible with <strong class="font-semibold text-ink-2">{role_label(@models_picker_role)}</strong>.
+        </div>
+      </aside>
+    </div>
+    """
+  end
+
+  attr :state, :map, required: true
+  attr :picking?, :boolean, default: false
+  attr :saved?, :boolean, default: false
+
+  defp workspace_role_row(assigns) do
+    ~H"""
+    <div
+      id={"models-role-row-#{@state.role}"}
+      class={[
+        "grid items-center gap-3 border-l-[3px] px-6 py-3.5 transition-colors @3xl:grid-cols-[224px_minmax(0,1fr)_228px]",
+        @picking? && "border-l-pine bg-pine-bg/35",
+        not @picking? && "border-l-transparent hover:bg-canvas/65"
+      ]}
+    >
+      <div class="min-w-0">
+        <div class="flex items-center gap-2">
+          <span class="font-display text-[14.5px] font-semibold text-ink">{@state.label}</span>
+          <span :if={@saved?} class="text-[11px] font-semibold text-pine-fg">Saved</span>
+        </div>
+        <p class="mt-0.5 text-[12px] leading-[1.35] text-muted">{@state.sublabel}</p>
+      </div>
+
+      <div class="min-w-0">
+        <button
+          id={"models-role-change-#{@state.role}"}
+          type="button"
+          phx-click="open_models_picker"
+          phx-value-role={@state.role}
+          class={[
+            "group flex w-full min-w-0 cursor-pointer items-center justify-between gap-3 rounded-control border px-3 py-2 text-left transition-colors",
+            @picking? && "border-pine-border bg-white ring-2 ring-pine/15",
+            not @picking? && "border-border bg-white hover:border-border-strong"
+          ]}
+        >
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="truncate text-[13.5px] font-semibold text-ink">{@state.display_label}</span>
+              <span class={[
+                "shrink-0 rounded-badge px-1.5 py-0.5 font-mono text-[10px] font-semibold",
+                @state.tier == :premium && "bg-ink text-white",
+                @state.tier != :premium && "bg-surface-2 text-ink-2"
+              ]}>
+                {if @state.tier == :premium, do: "Premium", else: "Workhorse"}
+              </span>
+            </div>
+            <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-muted">
+              <span class="truncate">{@state.model}</span>
+              <span>· {@state.provider_name}</span>
+              <span :if={@state.price_label}>· {@state.price_label}</span>
+              <span :if={@state.ctx_label}>· {@state.ctx_label}</span>
+              <span class={[
+                @state.readiness == :missing_key && "font-semibold text-caution-fg",
+                @state.readiness == :not_installed && "font-semibold text-muted",
+                @state.readiness == :ready && "text-pine-fg"
+              ]}>
+                · {case @state.readiness do
+                  :missing_key -> "Needs API key"
+                  :not_installed -> "Not installed"
+                  :unavailable -> "Unavailable"
+                  :ready -> "Ready"
+                end}
+              </span>
+            </div>
+          </div>
+          <span class="shrink-0 text-[12px] font-semibold text-pine-fg group-hover:underline">
+            Change
+          </span>
+        </button>
+
+        <p :if={@state.vision_warning?} class="mt-1.5 text-[12px] font-medium text-caution-fg">
+          Selected model is not marked Vision-capable — choose a Vision model for screenshot analysis.
+        </p>
+        <p :if={@state.decision_warning?} class="mt-1.5 text-[12px] font-medium text-caution-fg">
+          Selected model is not a dedicated Decision model — routing will fall back to slower chat JSON.
+        </p>
+      </div>
+
+      <div>
+        <%= if @state.role in [:decision, :vision] do %>
+          <span class="font-mono text-[11.5px] text-muted">
+            {if @state.role == :vision, do: "Vision", else: "Decision API"}
+          </span>
+        <% else %>
+          <%= case @state.support do %>
+            <% {:selectable, levels} -> %>
+              <div
+                role="group"
+                aria-label={"Default #{@state.role} reasoning level"}
+                class="flex items-center gap-0.5 rounded-control border border-border bg-canvas p-0.5 text-[11px]"
+              >
+                <button
+                  id={"models-role-reasoning-#{@state.role}-default"}
+                  type="button"
+                  phx-click="set_role_reasoning"
+                  phx-value-role={@state.role}
+                  phx-value-reasoning=""
+                  aria-pressed={to_string(@state.level in [nil, ""])}
+                  class={[
+                    "h-7 flex-1 cursor-pointer whitespace-nowrap rounded-[6px] px-1.5 transition-colors",
+                    @state.level in [nil, ""] && "bg-pine font-semibold text-white",
+                    @state.level not in [nil, ""] && "font-medium text-muted hover:text-ink"
+                  ]}
+                >
+                  Auto
+                </button>
+                <button
+                  :for={lvl <- Enum.take(levels, 4)}
+                  id={"models-role-reasoning-#{@state.role}-#{lvl}"}
+                  type="button"
+                  phx-click="set_role_reasoning"
+                  phx-value-role={@state.role}
+                  phx-value-reasoning={lvl}
+                  aria-pressed={to_string(@state.level == lvl)}
+                  class={[
+                    "h-7 flex-1 cursor-pointer whitespace-nowrap rounded-[6px] px-1.5 transition-colors",
+                    @state.level == lvl && "bg-pine font-semibold text-white",
+                    @state.level != lvl && "font-medium text-muted hover:text-ink"
+                  ]}
+                >
+                  {compact_pill_level(lvl)}
+                </button>
+              </div>
+            <% {:fixed, fixed} -> %>
+              <span class="font-mono text-[11.5px] text-muted">
+                {if is_binary(fixed),
+                  do: "Fixed · " <> full_level_label(fixed),
+                  else: "Fixed reasoning"}
+              </span>
+            <% :unknown -> %>
+              <span class="font-mono text-[11.5px] text-muted">
+                {if @state.level, do: full_level_label(@state.level), else: "Model default"}
+              </span>
+          <% end %>
+        <% end %>
       </div>
     </div>
     """
+  end
+
+  attr :opt, :map, required: true
+  attr :role, :atom, required: true
+
+  defp picker_option_row(assigns) do
+    ~H"""
+    <button
+      id={"models-picker-opt-#{@role}-#{String.replace(@opt.value, ~r/[^a-zA-Z0-9_-]/, "-")}"}
+      type="button"
+      phx-click="pick_role_model"
+      phx-value-role={@role}
+      phx-value-model={@opt.value}
+      disabled={not @opt.available?}
+      class={[
+        "flex w-full cursor-pointer items-start justify-between gap-3 border-l-[3px] px-4 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-55",
+        @opt.selected? && "border-l-pine bg-pine-bg/50",
+        not @opt.selected? && "border-l-transparent hover:bg-canvas"
+      ]}
+    >
+      <div class="min-w-0 flex-1">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-[13.5px] font-semibold text-ink">{@opt.label}</span>
+          <span class={[
+            "shrink-0 rounded-badge px-1.5 py-0.5 font-mono text-[10px] font-semibold",
+            @opt.tier == :premium && "bg-ink text-white",
+            @opt.tier != :premium && "bg-surface-2 text-ink-2"
+          ]}>
+            {if @opt.tier == :premium, do: "Premium", else: "Workhorse"}
+          </span>
+        </div>
+        <div class="mt-0.5 flex flex-wrap items-center gap-x-1.5 font-mono text-[11px] text-muted">
+          <span>{@opt.provider}</span>
+          <span :if={@opt.price}>· {@opt.price}</span>
+          <span :if={@opt.ctx}>· {@opt.ctx}</span>
+        </div>
+      </div>
+
+      <div class="flex shrink-0 items-center gap-1.5 pt-0.5">
+        <span
+          :if={@opt.missing_key?}
+          class="rounded-pill bg-caution-bg px-2 py-0.5 text-[10.5px] font-semibold text-caution-fg"
+        >
+          Needs key
+        </span>
+        <span
+          :if={@opt.not_installed?}
+          class="rounded-pill bg-surface px-2 py-0.5 text-[10.5px] font-medium text-muted"
+        >
+          Not installed
+        </span>
+        <svg
+          :if={@opt.selected?}
+          class="h-4 w-4 shrink-0 text-pine-fg"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m3.5 8.5 3 3 6-7" />
+        </svg>
+      </div>
+    </button>
+    """
+  end
+
+  defp compact_pill_level("xhigh"), do: "XHigh"
+  defp compact_pill_level(lvl), do: level_label(lvl)
+
+  defp primary_assignable_role(row, catalog) do
+    cond do
+      get_in(row, [:capabilities, :decisions]) == true -> :decision
+      row.kind == :cli -> :planner
+      Models.harness_supported?(row.value, catalog) -> :builder
+      UtilityModel.supported_model?(row.value) -> :conversation
+      true -> nil
+    end
+  end
+
+  defp compatible_picker_options(role, current_value, rows, catalog, search) do
+    q = search |> to_string() |> String.trim() |> String.downcase()
+
+    options =
+      rows
+      |> Enum.map(fn row ->
+        value =
+          if role == :planner do
+            offered_value(:planner, row.key) || row.value
+          else
+            row.value
+          end
+
+        avail = availability(role, value, catalog)
+
+        %{
+          key: row.key,
+          value: value,
+          label: row.label,
+          tier: row.tier,
+          provider: row.harness_name,
+          price: format_price(Map.get(row, :pricing_per_1m)),
+          ctx: format_context(Map.get(row, :context_length)),
+          preferred?: row.preferred?,
+          selected?: value == current_value or row.key == canonical_key(current_value),
+          available?: avail.available?,
+          missing_key?: row.missing_key?,
+          not_installed?: avail[:reason] == :not_installed,
+          vision?: get_in(row, [:capabilities, :vision]) == true,
+          decision?: get_in(row, [:capabilities, :decisions]) == true,
+          search_text: row.search_text
+        }
+      end)
+      |> Enum.filter(fn opt ->
+        cond do
+          opt.selected? -> true
+          not opt.available? and not opt.not_installed? -> false
+          role == :decision -> opt.decision? or UtilityModel.supported_model?(opt.value)
+          role == :vision -> opt.vision?
+          true -> true
+        end
+      end)
+      |> Enum.uniq_by(& &1.value)
+
+    options =
+      if is_binary(current_value) and current_value != "" and
+           not Enum.any?(options, & &1.selected?) do
+        fallback = %{
+          key: canonical_key(current_value) || current_value,
+          value: current_value,
+          label:
+            if(role == :planner,
+              do: Helpers.planner_model_label(current_value, catalog),
+              else: Models.display_name(current_value)
+            ),
+          tier: Models.tier(current_value, catalog),
+          provider:
+            if(role == :planner,
+              do: PlannerSelection.harness_name(PlannerSelection.parse!(current_value).harness),
+              else: elem(parse_workhorse_provider(current_value, catalog), 1)
+            ),
+          price: nil,
+          ctx: nil,
+          preferred?: false,
+          selected?: true,
+          available?: true,
+          missing_key?: false,
+          not_installed?: false,
+          vision?: Models.supports_vision?(current_value, catalog),
+          decision?: Models.decision_model?(current_value, catalog),
+          search_text: String.downcase(current_value)
+        }
+
+        [fallback | options]
+      else
+        options
+      end
+
+    options =
+      if role == :decision do
+        Enum.sort_by(options, fn opt -> {if(opt.decision?, do: 0, else: 1), if(opt.preferred?, do: 0, else: 1), opt.label} end)
+      else
+        options
+      end
+
+    if q == "" do
+      options
+    else
+      Enum.filter(options, &String.contains?(&1.search_text, q))
+    end
+  end
+
+  @doc "Curated one-click workspace model presets built from real catalog recommendations."
+  def workspace_model_presets(catalog) do
+    planner_balanced =
+      cond do
+        installed?(catalog, "claude") -> "claude:sonnet"
+        installed?(catalog, "codex") -> "codex:default"
+        true -> "pi:openrouter/meta/muse-ember-1.1"
+      end
+
+    planner_frontier =
+      cond do
+        installed?(catalog, "claude") -> "claude:opus"
+        installed?(catalog, "codex") -> "codex:default"
+        true -> "pi:openrouter/meta/muse-ember-1.1"
+      end
+
+    [
+      %{
+        id: "balanced",
+        name: "Balanced",
+        cost_tag: "~$$",
+        desc: "Frontier planner paired with fast workhorse build & review",
+        assignments: %{
+          conversation: %{model: "tencent/hy4.1-flash", reasoning: "low"},
+          planner: %{model: planner_balanced, reasoning: "high"},
+          builder: %{model: "meta/muse-ember-1.1", reasoning: "medium"},
+          reviewer: %{model: "deepseek/deepseek-v4.1-flash-1214", reasoning: "medium"},
+          decision: %{model: Models.default_decision_model()},
+          vision: %{model: Models.default_vision_model()},
+          utility: %{model: Models.default_utility_model(), reasoning: "low"}
+        }
+      },
+      %{
+        id: "workhorse",
+        name: "Workhorse Saver",
+        cost_tag: "~$",
+        desc: "Lowest-cost fast workhorse models across every workflow role",
+        assignments: %{
+          conversation: %{model: "tencent/hy4.1-flash", reasoning: "none"},
+          planner: %{model: "pi:openrouter/tencent/hy4.1-flash", reasoning: "medium"},
+          builder: %{model: "deepseek/deepseek-v4.1-flash-1214", reasoning: "medium"},
+          reviewer: %{model: "mistralai/mistral-5-nano", reasoning: "low"},
+          decision: %{model: Models.default_decision_model()},
+          vision: %{model: Models.default_vision_model()},
+          utility: %{model: "mistralai/mistral-5-nano", reasoning: "low"}
+        }
+      },
+      %{
+        id: "frontier",
+        name: "Frontier Max",
+        cost_tag: "~$$$",
+        desc: "Maximum reasoning depth on planning, implementation, and review",
+        assignments: %{
+          conversation: %{model: "meta/muse-ember-1.1", reasoning: "medium"},
+          planner: %{model: planner_frontier, reasoning: "high"},
+          builder: %{model: "meta/muse-ember-1.1", reasoning: "high"},
+          reviewer: %{model: "deepseek/deepseek-v4.1-flash-1214", reasoning: "high"},
+          decision: %{model: Models.default_decision_model()},
+          vision: %{model: Models.default_vision_model()},
+          utility: %{model: "deepseek/deepseek-v4.1-flash-1214", reasoning: "low"}
+        }
+      }
+    ]
+  end
+
+  defp matching_preset_id(workspace, presets) do
+    Enum.find_value(presets, fn preset ->
+      matches? =
+        Enum.all?([:conversation, :builder, :reviewer], fn role ->
+          desired = preset.assignments[role]
+          workspace_model(workspace, role) == desired.model
+        end)
+
+      if matches?, do: preset.id, else: nil
+    end)
   end
 
   defp workspace_model(workspace, :conversation),
@@ -1786,97 +2303,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     do: "Fast routing & judgment (reply vs. quiet, proposals, triage)"
 
   defp role_sublabel(:utility), do: "Handoff briefs & PR copy"
-
-  defp default_workhorse_options(:decision, current_value, catalog, preferred_models) do
-    pref_set = MapSet.new(preferred_models)
-    current_opt = option_for_value(:decision, current_value, catalog, pref_set, [], current_value)
-
-    curated_decisions =
-      Models.recommended_decision_models()
-      |> Enum.map(fn key ->
-        opt = option_for_value(:decision, key, catalog, pref_set, [], current_value)
-
-        case ModelCatalog.find_remote_model(key, catalog) do
-          %{display_name: name} when is_binary(name) and name != "" -> %{opt | label: name}
-          _ -> %{opt | label: key}
-        end
-      end)
-
-    catalog_decisions =
-      catalog
-      |> ModelCatalog.all_remote_models()
-      |> Enum.filter(fn m ->
-        get_in(m, [:capabilities, :decisions]) == true and
-          not String.starts_with?(m.key, "~")
-      end)
-      |> Enum.map(fn m ->
-        option_for_value(:decision, m.key, catalog, pref_set, [], current_value)
-        |> Map.put(:label, m.display_name)
-      end)
-
-    starred_fallbacks =
-      preferred_models
-      |> Enum.reject(&ModelPreferences.cli_key?/1)
-      |> Enum.filter(&UtilityModel.supported_model?/1)
-      |> Enum.map(fn key ->
-        option_for_value(:decision, key, catalog, pref_set, [], current_value)
-      end)
-
-    options =
-      Enum.uniq_by(curated_decisions ++ catalog_decisions ++ starred_fallbacks, & &1.value)
-
-    if current_value != nil and not Enum.any?(options, &(&1.value == current_value)) do
-      options ++ [current_opt]
-    else
-      options
-    end
-  end
-
-  defp default_workhorse_options(role, current_value, catalog, preferred_models) do
-    pref_set = MapSet.new(preferred_models)
-    current_opt = option_for_value(role, current_value, catalog, pref_set, [], current_value)
-
-    standard =
-      Models.standard()
-      |> Enum.flat_map(fn entry ->
-        option = option_for_value(role, entry.id, catalog, pref_set, [], current_value)
-        [%{option | label: entry.name}]
-      end)
-      |> Enum.uniq_by(& &1.value)
-
-    starred =
-      preferred_models
-      |> Enum.reject(&ModelPreferences.cli_key?/1)
-      |> Enum.reject(&Models.decision_model?(&1, catalog))
-      |> Enum.reject(fn key ->
-        role in [:utility, :vision, :judgement] and not UtilityModel.supported_model?(key)
-      end)
-      |> Enum.reject(fn key -> Enum.any?(standard, &(&1.value == key)) end)
-      |> Enum.map(fn key ->
-        option_for_value(role, key, catalog, pref_set, [], current_value)
-      end)
-
-    role_curated =
-      if role == :vision do
-        vision_default = Models.default_vision_model()
-
-        if Enum.any?(standard ++ starred, &(&1.value == vision_default)) do
-          []
-        else
-          [option_for_value(role, vision_default, catalog, pref_set, [], current_value)]
-        end
-      else
-        []
-      end
-
-    options = Enum.uniq_by(standard ++ role_curated ++ starred, & &1.value)
-
-    if current_value != nil and not Enum.any?(options, &(&1.value == current_value)) do
-      options ++ [current_opt]
-    else
-      options
-    end
-  end
 
   defp default_level_options(_role, _model, level, {:selectable, levels}, _catalog) do
     options = ["" | levels]

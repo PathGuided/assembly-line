@@ -458,8 +458,10 @@ defmodule FactoryHarnessUi.ModelsPageFixesTest do
       assert html =~ ~r/<main[^>]*min-h-0[^>]*overflow-hidden/
       assert html =~ ~s(id="models-page-scroll")
       assert html =~ "Recommendations #{ModelRecommendations.current().updated_at}"
-      assert html =~ "SubQ ("
-      assert html =~ "Decision"
+
+      catalog_html = view |> element("#models-tab-catalog") |> render_click()
+      assert catalog_html =~ "SubQ ("
+      assert catalog_html =~ "Decision"
 
       # Clicking dynamic provider chip and Decision chip updates filter cleanly
       subq_html = render_click(view, "models_filter", %{"filter" => "subq"})
@@ -467,6 +469,43 @@ defmodule FactoryHarnessUi.ModelsPageFixesTest do
 
       dec_html = render_click(view, "models_filter", %{"filter" => "decisions"})
       assert dec_html =~ ~s(phx-value-filter="decisions")
+    end
+
+    test "Concept A supports 1-click workspace profiles, compatible picker drawer filtering, and Catalog Assign jump",
+         %{conn: conn, workspace: workspace} do
+      {:ok, view, html} = live(conn, ~p"/models?workspace_id=#{workspace.id}")
+      assert html =~ "Quick workspace profiles"
+      assert has_element?(view, "#models-preset-balanced")
+      assert has_element?(view, "#models-preset-workhorse")
+      assert has_element?(view, "#models-preset-frontier")
+
+      # Apply Workhorse Saver profile
+      view |> element("#models-preset-workhorse") |> render_click()
+      updated = Workspaces.get_workspace!(workspace.id)
+      assert updated.default_builder == "deepseek/deepseek-v4.1-flash-1214"
+      assert updated.default_reviewer == "mistralai/mistral-5-nano"
+
+      # Open Builder compatible picker drawer and filter
+      view |> element("#models-role-change-builder") |> render_click()
+      assert has_element?(view, "#models-picker-drawer")
+      picker_html = render(view)
+      assert picker_html =~ "Choose Builder model"
+      refute picker_html =~ "liquid/d1.3"
+
+      view |> form("#models-picker-search-form", query: "muse") |> render_change()
+      assert has_element?(view, "#models-picker-drawer button[phx-value-model='meta/muse-ember-1.1']")
+
+      view
+      |> element("#models-picker-drawer button[phx-value-model='meta/muse-ember-1.1']")
+      |> render_click()
+
+      refute has_element?(view, "#models-picker-drawer")
+      assert Workspaces.get_workspace!(workspace.id).default_builder == "meta/muse-ember-1.1"
+
+      # Switch to Catalog tab and jump back to picker via Assign…
+      view |> element("#models-tab-catalog") |> render_click()
+      view |> element("tr[data-model-key='meta/muse-ember-1.1'] button", "Assign…") |> render_click()
+      assert has_element?(view, "#models-picker-drawer")
     end
 
     test "System & background roles disclosure stays open across :clock_tick and defaults to liquid/d1.3",
