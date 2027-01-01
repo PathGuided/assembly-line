@@ -9,7 +9,7 @@ defmodule FactoryHarnessUi.Skills do
   confined supporting-file bundles, and CAS atomic writes.
   """
 
-  alias FactoryHarnessUi.Skills.{Frontmatter, Store}
+  alias FactoryHarnessUi.Skills.{Authoring, DryRun, Frontmatter, Search, Store}
 
   defdelegate valid_slug?(slug), to: Frontmatter
   defdelegate max_secrets(), to: Frontmatter
@@ -32,4 +32,17 @@ defmodule FactoryHarnessUi.Skills do
   defdelegate fork_builtin(workspace, builtin_slug, target_slug \\ nil), to: Store
   defdelegate promote_to_repo(workspace, slug, repo_name, opts \\ []), to: Store
   defdelegate diff_lines(saved, draft), to: Store
+
+  defdelegate draft_from_brief(workspace, slug, brief, opts \\ []), to: Authoring
+
+  defdelegate revise_draft(workspace, slug, current_content, instruction, opts \\ []),
+    to: Authoring
+
+  defdelegate fix_validation_errors(workspace, slug, invalid_content, opts \\ []), to: Authoring
+
+  defdelegate dry_run(workspace, slug, draft_content, sample_prompt, opts \\ []),
+    to: DryRun,
+    as: :run
+
+  defdelegate search(workspace, text), to: Search, as: :query
 end

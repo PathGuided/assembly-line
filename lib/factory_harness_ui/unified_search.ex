@@ -3,6 +3,7 @@ defmodule FactoryHarnessUi.UnifiedSearch do
   alias FactoryHarnessUi.{FileSearch, Search, Threads, Workspaces}
   alias FactoryHarnessUi.Journeys.Search, as: JourneySearch
   alias FactoryHarnessUi.LocalSearch.{Gateway, Identity, Settings}
+  alias FactoryHarnessUi.Skills.Search, as: SkillSearch
 
   def query(ws, text, scope) do
     text = String.trim(text)
@@ -17,6 +18,11 @@ defmodule FactoryHarnessUi.UnifiedSearch do
     journeys =
       if scope in ["all", "journeys"],
         do: JourneySearch.query(ws.id, text),
+        else: []
+
+    skills =
+      if scope in ["all", "documents"],
+        do: SkillSearch.query(ws, text),
         else: []
 
     threads =
@@ -36,7 +42,7 @@ defmodule FactoryHarnessUi.UnifiedSearch do
         end
       else
         {if(scope == "files", do: files, else: []), [],
-         if(scope in ["code", "architecture", "documents"], do: :disabled)}
+         if(scope in ["code", "architecture", "documents"] and skills == [], do: :disabled)}
       end
 
     case threads do
@@ -44,15 +50,15 @@ defmodule FactoryHarnessUi.UnifiedSearch do
         {:ok,
          %{
            mode: mode,
-           results: combine(ws.id, files, rows, results, journeys),
+           results: combine(ws.id, files, rows, results, journeys, skills),
            notice: file_notice || notice
          }}
 
-      _ when rows != [] or files != [] or journeys != [] ->
+      _ when rows != [] or files != [] or journeys != [] or skills != [] ->
         {:ok,
          %{
            mode: :keyword,
-           results: combine(ws.id, files, rows, [], journeys),
+           results: combine(ws.id, files, rows, [], journeys, skills),
            notice: :threads_failed
          }}
 
@@ -63,10 +69,10 @@ defmodule FactoryHarnessUi.UnifiedSearch do
 
   # Use a matching filename's rank but preserve the indexed snippet and
   # content hash. Prefer native spec results when both indexes found one.
-  defp combine(_, files, [], results, journeys),
-    do: FileSearch.interleave([files, journeys, results])
+  defp combine(_, files, [], results, journeys, skills),
+    do: FileSearch.interleave([files, journeys, skills, results])
 
-  defp combine(ws_id, files, rows, results, journeys) do
+  defp combine(ws_id, files, rows, results, journeys, skills) do
     indexed = Map.new(rows, &{FileSearch.coordinates(&1.repo, &1.path), &1})
 
     files =
@@ -92,7 +98,7 @@ defmodule FactoryHarnessUi.UnifiedSearch do
         end
       end)
 
-    FileSearch.interleave([files, journeys, rows, results])
+    FileSearch.interleave([files, journeys, skills, rows, results])
   end
 
   defp repository_matches(ws, text, scope, id) do
