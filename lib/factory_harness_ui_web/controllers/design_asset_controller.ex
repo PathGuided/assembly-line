@@ -1,7 +1,7 @@
 defmodule FactoryHarnessUiWeb.DesignAssetController do
   @moduledoc "Confined assets and opaque-origin previews for the local design studio."
   use FactoryHarnessUiWeb, :controller
-  alias FactoryHarnessUi.{DesignArtifacts, DesignSystems, Threads}
+  alias FactoryHarnessUi.{DesignArtifacts, DesignSystems, Journeys, Threads, Workspaces}
 
   alias FactoryHarnessUi.Design.{
     BrandFonts,
@@ -51,6 +51,35 @@ defmodule FactoryHarnessUiWeb.DesignAssetController do
   def font(conn, %{"workspace_id" => ws, "filename" => name}) do
     with {:ok, w} <- positive(ws), {:ok, file} <- BrandFonts.path(w, name) do
       send_asset(conn, file)
+    else
+      reason -> denied(conn, reason)
+    end
+  end
+
+  def product_graph(conn, %{"workspace_id" => ws, "path" => path}) do
+    with {:ok, w} <- positive(ws),
+         %{} <- Workspaces.get_workspace(w),
+         {:ok, file} <- Journeys.resolve_asset_path(w, path) do
+      send_asset(conn, file)
+    else
+      reason -> denied(conn, reason)
+    end
+  end
+
+  def surface_capture(conn, %{"workspace_id" => ws, "selector" => selector}) do
+    kind =
+      case conn.query_params["kind"] do
+        "live" -> :live
+        "design" -> :design
+        _ -> :auto
+      end
+
+    with {:ok, w} <- positive(ws),
+         %{} <- Workspaces.get_workspace(w),
+         {:ok, file, provenance} <- Journeys.resolve_capture(w, selector, kind: kind) do
+      conn
+      |> put_resp_header("x-capture-provenance", Atom.to_string(provenance))
+      |> send_asset(file)
     else
       reason -> denied(conn, reason)
     end

@@ -18,7 +18,11 @@ defmodule FactoryHarnessUiWeb.Router do
     pipe_through :api
     post "/internal/embeddings", InternalEmbeddingController, :create, log: false
     get "/internal/inference/v1/models/*path", InternalInferenceController, :models, log: false
-    post "/internal/inference/v1/chat/completions", InternalInferenceController, :chat_completions, log: false
+
+    post "/internal/inference/v1/chat/completions",
+         InternalInferenceController,
+         :chat_completions, log: false
+
     get "/api/v1/workspaces/:workspace_id/*path", LocalSearchController, :proxy, log: false
     post "/api/v1/workspaces/:workspace_id/*path", LocalSearchController, :proxy, log: false
   end
@@ -42,6 +46,14 @@ defmodule FactoryHarnessUiWeb.Router do
         :component
 
     get "/workspaces/:workspace_id/design-fonts/:filename", DesignAssetController, :font
+
+    get "/workspaces/:workspace_id/product-graph/assets/*path",
+        DesignAssetController,
+        :product_graph
+
+    get "/workspaces/:workspace_id/product-graph/surfaces/:selector/capture",
+        DesignAssetController,
+        :surface_capture
 
     get "/workspaces/:workspace_id/threads/:thread_id/design-assets/*path",
         DesignAssetController,
