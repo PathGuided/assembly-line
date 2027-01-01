@@ -2,7 +2,8 @@ defmodule FactoryHarnessUiWeb.DesignStage do
   @moduledoc "Shared, scaled specimen and screen viewer. Editing is scoped to a Design thread."
   use FactoryHarnessUiWeb, :live_component
 
-  alias FactoryHarnessUi.{DesignArtifacts, Journeys}
+  alias FactoryHarnessUi.{DesignArtifacts, Journeys, Threads, Workspaces}
+  alias FactoryHarnessUi.Journeys.State
   alias FactoryHarnessUi.Design.{CanvasLayout, FlowLinks, JourneyBridge, Revisions, Variants}
   alias FactoryHarnessUi.Sync.DocBridge
   alias FactoryHarnessUiWeb.{DesignTools, Markdown}
@@ -61,7 +62,8 @@ defmodule FactoryHarnessUiWeb.DesignStage do
 
     journey_impact =
       if a.thread && a.workspace && a[:audit] do
-        JourneyBridge.package_impact(a.workspace.id, package, a.audit.flow_graph)
+        attrs[:journey_impact] ||
+          JourneyBridge.package_impact(a.workspace.id, package, a.audit.flow_graph)
       else
         nil
       end
@@ -166,6 +168,7 @@ defmodule FactoryHarnessUiWeb.DesignStage do
 
   def handle_event("design_escape", _, %{assigns: a} = socket) do
     cond do
+      a.surface_preview -> handle_event("close_surface_preview", %{}, socket)
       a.shortcuts -> handle_event("shortcuts", %{}, socket)
       a.mode != :view -> {:noreply, set_mode(socket, :view)}
       a.compact -> {:noreply, socket}
@@ -192,6 +195,8 @@ defmodule FactoryHarnessUiWeb.DesignStage do
   def handle_event("pulse", _, socket), do: {:noreply, update(socket, :pulse, &(!&1))}
 
   def handle_event("design_flow", %{"screen" => target}, %{assigns: %{mode: :play} = a} = socket) do
+    socket = assign(socket, :surface_preview, nil)
+
     case FlowLinks.resolve_target(target, a.screens, from_id: a.screen.id) do
       {:ok, :back} ->
         case a.trail do
@@ -218,29 +223,26 @@ defmodule FactoryHarnessUiWeb.DesignStage do
 
   def handle_event(
         "design_surface_flow",
-        %{"surface" => surface_id} = params,
-        %{assigns: %{mode: :play, workspace: ws} = a} = socket
+        %{"surface" => surface_id},
+        %{assigns: %{mode: :play, workspace: ws}} = socket
       )
       when is_binary(surface_id) do
-    case Journeys.get_surface(ws.id, surface_id) do
-      {:ok, %{record: surface}} ->
+    case current_surface(ws.id, surface_id) do
+      {:ok, surface} ->
         has_capture? = match?({:ok, _, _}, Journeys.resolve_capture(ws.id, surface.screen_id))
-        hood = a.journey_impact && a.journey_impact.blast_radius
 
         {:noreply,
          assign(socket,
-           surface_preview: %{
-             surface: surface,
-             seam: params["seam"],
-             has_capture?: has_capture?,
-             journeys: (hood && hood.affected_journeys) || []
-           },
+           surface_preview: %{surface: surface, has_capture?: has_capture?},
            error: nil
          )}
 
       _ ->
         {:noreply,
-         assign(socket, :error, "Surface #{surface_id} is not registered in this workspace.")}
+         assign(socket,
+           surface_preview: nil,
+           error: "Surface #{surface_id} is not registered in this workspace."
+         )}
     end
   end
 
@@ -250,26 +252,44 @@ defmodule FactoryHarnessUiWeb.DesignStage do
 
   def handle_event(
         "bind_surface",
-        %{"surface_id" => raw_surface_id},
+        %{
+          "surface_id" => target,
+          "screen_id" => id,
+          "previous" => previous,
+          "package_key" => key
+        },
         %{assigns: %{screen: %{} = screen, thread: %{} = thread, workspace: ws}} = socket
       ) do
+    current = Threads.get_thread(thread.id)
+
     cond do
-      not DocBridge.writable?(ws) ->
+      not DocBridge.writable?(Workspaces.get_workspace(ws.id)) ->
         {:noreply, assign(socket, :error, "Workspace is read-only.")}
 
-      raw_surface_id != "" and not match?({:ok, _}, Journeys.get_surface(ws.id, raw_surface_id)) ->
+      key != Revisions.digest(socket.assigns.package.path) or id != screen.id or
+        previous != (screen.surface_id || "") or is_nil(current) or
+        current.workspace_id != ws.id or current.design_package_path != thread.design_package_path ->
+        {:noreply,
+         assign(socket, :error, "The design changed. Reload before binding this screen.")}
+
+      target != "" and not match?({:ok, _}, current_surface(ws.id, target)) ->
         {:noreply, assign(socket, :error, "Choose a canonical surface from this workspace.")}
 
       true ->
-        target = if raw_surface_id == "", do: nil, else: raw_surface_id
-
-        case DesignArtifacts.bind_screen_surface(thread.design_package_path, screen.id, target) do
+        case DesignArtifacts.bind_screen_surface(thread.design_package_path, id, target,
+               expected: screen.surface_id
+             ) do
           :ok ->
             send(self(), {:design_refresh, nil})
             {:noreply, assign(socket, :error, nil)}
 
           _ ->
-            {:noreply, assign(socket, :error, "Could not update surface binding in design.json.")}
+            {:noreply,
+             assign(
+               socket,
+               :error,
+               "Could not update design.json. Check the manifest and reload the design."
+             )}
         end
     end
   end
@@ -377,6 +397,18 @@ defmodule FactoryHarnessUiWeb.DesignStage do
   end
 
   def handle_event(_, _, socket), do: {:noreply, socket}
+
+  defp current_surface(workspace_id, id) do
+    with true <- State.canonical_surface_id?(id),
+         {:ok, %{record: surface, doc: doc}} <- Journeys.get_surface(workspace_id, id),
+         ^id <- State.canonical_surface_id(doc),
+         {:ok, graph} <- Journeys.workspace_graph(workspace_id),
+         true <- Map.has_key?(graph.nodes_by_id, id) do
+      {:ok, surface}
+    else
+      _ -> :error
+    end
+  end
 
   defp finish_write(socket, {:ok, revision}) do
     send(self(), {:design_refresh, [revision]})
@@ -535,21 +567,37 @@ defmodule FactoryHarnessUiWeb.DesignStage do
             <button phx-click="pulse" phx-target={@myself} aria-pressed={to_string(@pulse)}>Highlight hotspots</button>
           <% end %>
           <form
-            :if={@workspace_surfaces != []}
+            :if={@workspace_surfaces != [] || @screen.surface_id}
             id={"design-surface-bind-form-#{@thread.id}"}
             phx-change="bind_surface"
+            phx-auto-recover="ignore"
             phx-target={@myself}
             class="ml-auto flex items-center gap-1.5 text-[12px]"
           >
+            <input type="hidden" name="package_key" value={Revisions.digest(@package.path)} />
+            <input type="hidden" name="screen_id" value={@screen.id} />
+            <input type="hidden" name="previous" value={@screen.surface_id || ""} />
             <label for={"design-surface-select-#{@thread.id}"} class="font-medium text-muted">
               Surface
             </label>
             <select
               id={"design-surface-select-#{@thread.id}"}
               name="surface_id"
+              disabled={!DocBridge.writable?(@workspace)}
               class="h-7 rounded-control border border-border-strong bg-white px-2 font-mono text-[11.5px] text-ink"
             >
               <option value="" selected={is_nil(@screen.surface_id)}>Unbound</option>
+              <option
+                :if={
+                  @screen.surface_id &&
+                    !Enum.any?(@workspace_surfaces, &(&1.screen_id == @screen.surface_id))
+                }
+                selected
+                disabled
+                value={@screen.surface_id}
+              >
+                {@screen.surface_id} · unavailable
+              </option>
               <option
                 :for={surf <- @workspace_surfaces}
                 value={surf.screen_id}
@@ -725,7 +773,7 @@ defmodule FactoryHarnessUiWeb.DesignStage do
               id="play-flow-surface-preview"
               role="dialog"
               aria-label="Cross-surface seam preview"
-              class="mt-3 rounded-panel border border-pine-border bg-white p-4 shadow-sm"
+              class="absolute inset-x-4 top-28 z-20 max-h-[65%] overflow-auto rounded-panel border border-pine-border bg-white p-4 shadow-lg"
             >
               <div class="flex items-start justify-between gap-2">
                 <div>

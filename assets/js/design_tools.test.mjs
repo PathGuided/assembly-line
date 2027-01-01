@@ -22,7 +22,7 @@ test("preview messages are bound to one window, opaque origin, version, digest a
 
   const surfaceData = {version: 1, digest, generation, kind: "surface", payload: {surface: "SCRN-003", seam: "cross_repo_seam"}}
   assert.equal(read({...event, data: surfaceData}), surfaceData)
-  for (const badPayload of [{surface: "../secret"}, {surface: "javascript:alert(1)"}, {surface: "SCRN-003", seam: "bad-seam!"}]) {
+  for (const badPayload of [{surface: "../secret"}, {surface: "javascript:alert(1)"}, {surface: "SCRN-003", seam: "bad-seam!"}, {surface: "SCRN-003", seam: "unknown"}, {surface: "SCRN-" + "1".repeat(28)}]) {
     assert.equal(read({...event, data: {...surfaceData, payload: badPayload}}), null)
   }
 })

@@ -1082,6 +1082,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                   theme={@design_theme}
                   system={@design_system}
                   audit={@design_audit}
+                  journey_impact={@design_journey_impact}
                   revision_id={@design_revision}
                   refresh={@design_refresh}
                 />

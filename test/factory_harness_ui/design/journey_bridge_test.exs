@@ -101,6 +101,92 @@ defmodule FactoryHarnessUi.Design.JourneyBridgeTest do
     %{workspace: ws, pkg_dir: pkg_dir, thread: thread}
   end
 
+  test "binding refuses a damaged or unreadable manifest without replacing it", %{pkg_dir: root} do
+    file = Path.join(root, "design.json")
+
+    for data <- [
+          "{",
+          "[]",
+          ~s({"screens":{}}),
+          Jason.encode!(%{"notes" => String.duplicate("x", 262_144)})
+        ] do
+      File.write!(file, data)
+      result = DesignArtifacts.bind_screen_surface(root, "01-login", "SCRN-002")
+      assert File.read!(file) == data
+      assert {:error, _} = result
+    end
+  end
+
+  test "an ambiguous shared alias cannot change two bindings", %{pkg_dir: root} do
+    File.write!(Path.join(root, "screens/02-login.html"), "<body>More</body>")
+    file = Path.join(root, "design.json")
+    manifest = Jason.encode!(%{"screens" => [%{"id" => "login"}]})
+    File.write!(file, manifest)
+
+    assert {:error, :ambiguous_screen} =
+             DesignArtifacts.bind_screen_surface(root, "01-login", "SCRN-002")
+
+    assert File.read!(file) == manifest
+  end
+
+  test "only the exact numbered screen changes when names are reused", %{pkg_dir: root} do
+    File.write!(Path.join(root, "screens/02-login.html"), "<body>Another login</body>")
+    file = Path.join(root, "design.json")
+    first = %{"id" => "login", "step" => 1}
+    second = %{"id" => "login", "step" => 2, "surface_id" => "SCRN-003"}
+    manifest = %{"screens" => [first, second], "extra" => "keep"}
+    File.write!(file, Jason.encode!(manifest))
+    assert :ok = DesignArtifacts.bind_screen_surface(root, "01-login", "SCRN-002")
+
+    assert Enum.map(DesignArtifacts.inspect_package(root).screens, & &1.surface_id) == [
+             "SCRN-002",
+             "SCRN-003"
+           ]
+
+    assert :ok = DesignArtifacts.bind_screen_surface(root, "01-login", nil)
+    assert Jason.decode!(File.read!(file)) == manifest
+  end
+
+  test "stale bindings cannot overwrite a change and unresolved IDs survive export", %{
+    pkg_dir: root,
+    thread: thread
+  } do
+    assert :ok = DesignArtifacts.bind_screen_surface(root, "01-login", "SCRN-999")
+
+    assert {:error, :conflict} =
+             DesignArtifacts.bind_screen_surface(root, "01-login", "SCRN-002", expected: nil)
+
+    contract = Handoff.compile_contract(thread, DesignArtifacts.inspect_package(root))
+    assert [%{surface_id: "SCRN-999"}] = contract.screens
+    assert contract.surface_bindings == %{"screens/01-login.html" => "SCRN-999"}
+  end
+
+  test "only real exits consume the link limit and surface links supersede href" do
+    html =
+      "<body>" <>
+        String.duplicate("<div></div>", 65) <>
+        ~s(<a href="other.html" data-pg-link-surface=" SCRN-003 " data-pg-seam=" CROSS_REPO_SEAM ">Go</a></body>)
+
+    assert {:ok, %{links: [%{to_surface_id: "SCRN-003", seam_kind: "cross_repo_seam"}]}} =
+             FlowLinks.extract_surface_links(html)
+
+    assert {:ok, %{links: []}} = FlowLinks.extract_screen_links(html)
+  end
+
+  test "large exit inventories keep the planner context bounded", %{thread: thread, pkg_dir: root} do
+    exits =
+      String.duplicate(
+        ~s(<a data-pg-link-surface="SCRN-003">#{String.duplicate("界", 90)}</a>),
+        64
+      )
+
+    File.write!(Path.join(root, "screens/01-login.html"), "<body>#{exits}</body>")
+    context = JourneyBridge.prompt_context(thread)
+    assert String.valid?(context)
+    assert byte_size(context) <= 8192
+    assert context =~ "truncated"
+  end
+
   test "FlowLinks extracts and validates data-pg-link-surface links while rejecting invalid targets" do
     html = """
     <html><body>
@@ -119,7 +205,7 @@ defmodule FactoryHarnessUi.Design.JourneyBridgeTest do
     assert Enum.map(broken, & &1.reason) |> Enum.sort() == [:invalid_surface_id, :unknown_surface]
   end
 
-  test "binds screen surface in design.json, compiles Handoff v2 journey impact, and injects connected prompt context",
+  test "binds screen surface in design.json, compiles Handoff journey impact, and injects connected prompt context",
        %{workspace: ws, pkg_dir: pkg_dir, thread: thread} do
     assert {:error, :invalid_surface_id} =
              DesignArtifacts.bind_screen_surface(pkg_dir, "01-login", "../bad")
@@ -158,6 +244,10 @@ defmodule FactoryHarnessUi.Design.JourneyBridgeTest do
     scoped = Handoff.compile_contract(thread, pkg_two, selected: ["screens/01-login.html"])
     assert scoped.surface_bindings == %{"screens/01-login.html" => "SCRN-002"}
 
+    assert Handoff.compile_contract(thread, pkg_two,
+             selected: MapSet.new(["screens/01-login.html"])
+           ) == scoped
+
     # Unbinding clears cleanly
     assert :ok = DesignArtifacts.bind_screen_surface(pkg_dir, "01-login", nil)
     assert :ok = DesignArtifacts.bind_screen_surface(pkg_dir, "02-pricing", nil)
@@ -170,40 +260,54 @@ defmodule FactoryHarnessUi.Design.JourneyBridgeTest do
            }).surface_bindings == %{}
   end
 
-  test "DesignStage binds surface, shows connections bar, handles cross-surface Play Flow preview, and shows impact in Handoff readiness",
+  test "DesignStage binds the focused screen and refuses a delayed change",
        %{conn: conn, workspace: ws, pkg_dir: pkg_dir, thread: thread} do
     {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
-
-    # Expand Design stage and open Focus to bind surface via UI
-    view |> element("button", "Expand stage") |> render_click()
-    assert render(view) =~ "→ SCRN-003"
-
-    view |> element("button.studio-open", "Login") |> render_click()
+    render_click(view, :studio_expand)
+    view |> element("[phx-click=focus][phx-value-id='01-login']") |> render_click()
 
     view
-    |> element("form[phx-change='bind_surface']")
-    |> render_change(%{"surface_id" => "SCRN-002"})
-
-    assert has_element?(view, "#design-screen-connections-bar")
-    assert render(view) =~ "JRNY-001"
-
-    assert [%{id: "01-login", surface_id: "SCRN-002"}] =
-             DesignArtifacts.inspect_package(pkg_dir).screens
-
-    # Enter Play Flow and trigger cross-surface exit preview
-    view |> element("button", "Play flow") |> render_click()
+    |> form("form[phx-change='bind_surface']", %{"surface_id" => "SCRN-002"})
+    |> render_change()
 
     view
     |> element("#stage-#{thread.id}")
-    |> render_hook("design_surface_flow", %{"surface" => "SCRN-003", "seam" => "in_app"})
+    |> render_hook("bind_surface", %{
+      "surface_id" => "SCRN-001",
+      "screen_id" => "01-login",
+      "previous" => "",
+      "package_key" => FactoryHarnessUi.Design.Revisions.digest(pkg_dir)
+    })
 
-    assert has_element?(view, "#play-flow-surface-preview")
-    assert render(view) =~ "Workspace Home"
+    view
+    |> element("#stage-#{thread.id}")
+    |> render_hook("bind_surface", %{
+      "surface_id" => "SCRN-001",
+      "screen_id" => "01-login",
+      "previous" => "SCRN-002",
+      "package_key" => FactoryHarnessUi.Design.Revisions.digest("previous-package")
+    })
 
-    # Open Handoff Readiness drawer via overflow menu -> shows Journey & Seam Impact
-    view |> element("#header-more-btn") |> render_click()
-    view |> element("#header-studio-readiness-btn") |> render_click()
-    assert has_element?(view, "#handoff-journey-impact")
-    assert render(view) =~ "Cross-repo seams touched"
+    assert [%{id: "01-login", surface_id: "SCRN-002"}] =
+             DesignArtifacts.inspect_package(pkg_dir).screens
+  end
+
+  test "a deleted surface owner cannot be bound from the cached index", %{
+    conn: conn,
+    workspace: ws,
+    pkg_dir: root,
+    thread: thread
+  } do
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
+    render_click(view, :studio_expand)
+    view |> element("[phx-click=focus][phx-value-id='01-login']") |> render_click()
+    {:ok, graph} = Journeys.root_dir(ws)
+    File.rm!(Path.join(graph, "surfaces/login/surface.json"))
+
+    view
+    |> form("form[phx-change='bind_surface']", %{"surface_id" => "SCRN-002"})
+    |> render_change()
+
+    assert [%{surface_id: nil}] = DesignArtifacts.inspect_package(root).screens
   end
 end

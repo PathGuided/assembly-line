@@ -1888,11 +1888,12 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     pinned_files = SpecFiles.list_files(thread)
     pinned_list = format_pinned_notes(pinned_files)
     notes_context = embed_thread_notes(thread, pinned_files)
-    design_context = embed_design_package_context(thread.design_package_path)
+    package = DesignArtifacts.inspect_package(thread.design_package_path)
+    design_context = embed_design_package_context(package)
     history_context = recent_chat_context(thread)
     package_label = thread.design_package_path || "(not linked yet)"
     system = DesignSystems.prompt_context(thread)
-    journey_ctx = FactoryHarnessUi.Design.JourneyBridge.prompt_context(thread)
+    journey_ctx = FactoryHarnessUi.Design.JourneyBridge.prompt_context(thread, package)
     handoff = handoff_context(thread)
 
     [
@@ -1993,45 +1994,39 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     end
   end
 
-  defp embed_design_package_context(path) when is_binary(path) and path != "" do
-    case DesignArtifacts.inspect_package(path) do
-      %{valid?: true} = pkg ->
-        brief_part =
-          if is_binary(pkg.brief_content) and String.trim(pkg.brief_content) != "" do
-            trimmed = String.trim(pkg.brief_content)
+  defp embed_design_package_context(%{valid?: true} = pkg) do
+    brief_part =
+      if is_binary(pkg.brief_content) and String.trim(pkg.brief_content) != "" do
+        trimmed = String.trim(pkg.brief_content)
 
-            excerpt =
-              if byte_size(trimmed) > 8_000,
-                do: String.byte_slice(trimmed, 0, 8_000) <> "\n\n... [truncated]",
-                else: trimmed
+        excerpt =
+          if byte_size(trimmed) > 8_000,
+            do: String.byte_slice(trimmed, 0, 8_000) <> "\n\n... [truncated]",
+            else: trimmed
 
-            "### `brief.md`\n\n```markdown\n#{excerpt}\n```"
-          else
-            nil
-          end
+        "### `brief.md`\n\n```markdown\n#{excerpt}\n```"
+      else
+        nil
+      end
 
-        screens_part =
-          case pkg.screens do
-            [] ->
-              nil
+    screens_part =
+      case pkg.screens do
+        [] ->
+          nil
 
-            screens ->
-              items =
-                Enum.map_join(screens, "\n", fn s ->
-                  guide = if s.md_rel, do: " (guide: `#{s.md_rel}`)", else: ""
-                  "- `#{s.html_rel}` — #{s.title}#{guide}"
-                end)
+        screens ->
+          items =
+            Enum.map_join(screens, "\n", fn s ->
+              guide = if s.md_rel, do: " (guide: `#{s.md_rel}`)", else: ""
+              "- `#{s.html_rel}` — #{s.title}#{guide}"
+            end)
 
-              "### Screens\n\n#{items}"
-          end
+          "### Screens\n\n#{items}"
+      end
 
-        ["## Linked Design Package (`#{pkg.path}`)", brief_part, screens_part]
-        |> Enum.reject(&is_nil/1)
-        |> Enum.join("\n\n")
-
-      _ ->
-        ""
-    end
+    ["## Linked Design Package (`#{pkg.path}`)", brief_part, screens_part]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join("\n\n")
   end
 
   defp embed_design_package_context(_), do: ""

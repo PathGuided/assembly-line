@@ -13,8 +13,8 @@ export function frameMessage(event, frame, digest, generation) {
   if (data.kind === "surface") {
     const surface = data.payload.surface
     const seam = data.payload.seam
-    const seamOk = seam === undefined || seam === "" || (typeof seam === "string" && /^[a-z_]{1,32}$/.test(seam))
-    return typeof surface === "string" && /^SCRN-[0-9]{3,}$/.test(surface) && seamOk ? data : null
+    const seamOk = seam === undefined || seam === "" || ["in_app", "cross_repo_seam", "external_seam", "branch_or_exit"].includes(seam)
+    return typeof surface === "string" && /^SCRN-[0-9]{3,27}$/.test(surface) && seamOk ? data : null
   }
   if (!["select", "copy"].includes(data.kind)) return null
   const target = data.payload.target

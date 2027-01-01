@@ -6,8 +6,11 @@ defmodule FactoryHarnessUi.Design.JourneyBridge do
   """
 
   alias FactoryHarnessUi.{DesignArtifacts, Journeys}
-  alias FactoryHarnessUi.Design.FlowLinks
+  alias FactoryHarnessUi.Design.{FlowLinks, Revisions}
   alias FactoryHarnessUi.Journeys.Graph
+
+  @context_bytes 8192
+  @truncated "\n… [truncated]"
 
   @spec package_impact(pos_integer() | nil, map() | nil, map() | nil) :: map()
   def package_impact(workspace_id, %{valid?: true, screens: screens}, flow_graph)
@@ -20,9 +23,7 @@ defmodule FactoryHarnessUi.Design.JourneyBridge do
 
     surface_bindings =
       screens
-      |> Enum.filter(
-        &(is_binary(Map.get(&1, :surface_id)) and Map.has_key?(graph.nodes_by_id, &1.surface_id))
-      )
+      |> Enum.filter(&is_binary(Map.get(&1, :surface_id)))
       |> Map.new(&{&1.html_rel, &1.surface_id})
 
     raw_surface_links =
@@ -48,7 +49,9 @@ defmodule FactoryHarnessUi.Design.JourneyBridge do
         }
       end)
 
-    bound_ids = Map.values(surface_bindings)
+    bound_ids =
+      surface_bindings |> Map.values() |> Enum.filter(&Map.has_key?(graph.nodes_by_id, &1))
+
     linked_ids = cross_surface_links |> Enum.filter(& &1.known?) |> Enum.map(& &1.to_surface_id)
     touched_ids = Enum.uniq(bound_ids ++ linked_ids)
 
@@ -85,7 +88,7 @@ defmodule FactoryHarnessUi.Design.JourneyBridge do
   @doc """
   Formats a bounded Markdown context block describing bound surfaces, their
   upstream/downstream neighbors, seams, promises, and affected journeys for
-  `PlannerRunner` `:design` turns. Returns `""` when no screens are bound.
+  `PlannerRunner` `:design` turns. Returns "" when no screens are bound and no exits are declared.
   """
   @spec prompt_context(map(), map() | nil) :: String.t()
   def prompt_context(thread, package \\ nil)
@@ -98,15 +101,9 @@ defmodule FactoryHarnessUi.Design.JourneyBridge do
       snapshots =
         Enum.map(pkg.screens, fn s ->
           html =
-            case DesignArtifacts.resolve_asset_path(pkg.path, s.html_rel) do
-              {:ok, abs} ->
-                case File.read(abs) do
-                  {:ok, content} when byte_size(content) <= 524_288 -> content
-                  _ -> nil
-                end
-
-              _ ->
-                nil
+            case Revisions.read_screen(pkg.path, s.html_rel) do
+              {:ok, content} -> content
+              _ -> nil
             end
 
           %{id: s.id, title: s.title, html_rel: s.html_rel, html: html}
@@ -118,7 +115,13 @@ defmodule FactoryHarnessUi.Design.JourneyBridge do
       if impact.surface_bindings == %{} and impact.cross_surface_links == [] do
         ""
       else
-        render_prompt_markdown(workspace_id, pkg, impact)
+        markdown = render_prompt_markdown(workspace_id, pkg, impact)
+
+        if byte_size(markdown) > @context_bytes do
+          String.byte_slice(markdown, 0, @context_bytes - byte_size(@truncated)) <> @truncated
+        else
+          markdown
+        end
       end
     else
       ""

@@ -13,13 +13,13 @@ defmodule FactoryHarnessUi.Design.FlowLinks do
   """
 
   alias FactoryHarnessUi.Design.HtmlScanner
+  alias FactoryHarnessUi.Journeys.State
 
   @back_target "__back__"
   @link_attr "data-pg-link-screen"
   @surface_link_attr "data-pg-link-surface"
   @seam_attr "data-pg-seam"
   @safe_target_regex ~r/\A[A-Za-z0-9._-]{1,160}\z/
-  @surface_id_regex ~r/\ASCRN-[0-9]{3,}\z/
   @valid_seam_kinds MapSet.new(~w(in_app cross_repo_seam external_seam branch_or_exit))
   @max_bytes 524_288
   @max_links_per_screen 64
@@ -56,6 +56,8 @@ defmodule FactoryHarnessUi.Design.FlowLinks do
   @type graph :: %{
           edges: [edge()],
           canvas_edges: [edge()],
+          surface_links: [map()],
+          surface_links_by_path: %{String.t() => [map()]},
           by_screen: %{String.t() => [map()]},
           by_path: %{String.t() => [map()]},
           broken_links: [map()],
@@ -187,7 +189,7 @@ defmodule FactoryHarnessUi.Design.FlowLinks do
             |> Enum.filter(fn node ->
               node.in_body? and not node.in_head? and
                 not MapSet.member?(@protected_tags, node.tag) and
-                is_binary(attr_value(node, @surface_link_attr))
+                Map.has_key?(node.attr_map, @surface_link_attr)
             end)
             |> Enum.sort_by(& &1.id)
             |> Enum.take(@max_links_per_screen)
@@ -199,7 +201,7 @@ defmodule FactoryHarnessUi.Design.FlowLinks do
 
               {valid?, reason, to_surface_id} =
                 cond do
-                  not Regex.match?(@surface_id_regex, raw_target) ->
+                  not State.canonical_surface_id?(raw_target) ->
                     {false, :invalid_surface_id, nil}
 
                   not is_nil(allowed) and not MapSet.member?(allowed, raw_target) ->
@@ -452,7 +454,15 @@ defmodule FactoryHarnessUi.Design.FlowLinks do
   # ---------------------------------------------------------------------------
 
   # An empty explicit override disables a fallback link without editing its href.
-  defp link_target(node) do
+  defp link_target(%{attr_map: %{@surface_link_attr => _}} = node) do
+    if State.canonical_surface_id?(String.trim(attr_value(node, @surface_link_attr))),
+      do: nil,
+      else: screen_target(node)
+  end
+
+  defp link_target(node), do: screen_target(node)
+
+  defp screen_target(node) do
     case node.attr_map[@link_attr] do
       nil -> fallback_target(node)
       %{value: "", quote: q} when q in ["'", "\""] -> nil

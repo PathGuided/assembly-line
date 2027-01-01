@@ -101,9 +101,10 @@
     if (mode !== "play") return select(event.target)
     const node = event.target.closest(hotspot)
     if (!node) return
-    const surface = node.dataset.pgLinkSurface
-    if (typeof surface === "string" && /^SCRN-[0-9]{3,}$/.test(surface)) {
-      const seam = (node.dataset.pgSeam || "").slice(0, 32)
+    const surface = node.dataset.pgLinkSurface?.trim()
+    if (surface && /^SCRN-[0-9]{3,27}$/.test(surface)) {
+      const kind = node.dataset.pgSeam?.trim().toLowerCase()
+      const seam = ["cross_repo_seam", "external_seam", "branch_or_exit"].includes(kind) ? kind : "in_app"
       return post("surface", {surface, seam})
     }
     const screen = node.dataset.pgLinkScreen ?? node.dataset.pgLinkTarget ?? node.getAttribute("href")?.replace(/^\.\//, "")

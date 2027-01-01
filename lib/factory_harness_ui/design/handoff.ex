@@ -97,14 +97,12 @@ defmodule FactoryHarnessUi.Design.Handoff do
     bundle = system && DesignSystems.inspect_system(system)
     theme = if bundle, do: bundle.theme, else: package.theme
     audit = audit_package(package, theme, opts)
-    selected = Keyword.get(opts, :selected)
+    included = MapSet.new(audit.screens, & &1.html_rel)
 
-    scoped_package =
-      if is_list(selected) and Map.has_key?(package, :screens) do
-        %{package | screens: Enum.filter(package.screens, &(&1.html_rel in selected))}
-      else
-        package
-      end
+    scoped_package = %{
+      package
+      | screens: Enum.filter(package.screens, &MapSet.member?(included, &1.html_rel))
+    }
 
     impact = JourneyBridge.package_impact(thread.workspace_id, scoped_package, audit.flow_graph)
 

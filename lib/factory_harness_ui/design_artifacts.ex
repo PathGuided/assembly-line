@@ -3,7 +3,8 @@ defmodule FactoryHarnessUi.DesignArtifacts do
   Local design package discovery, creation and confined asset resolution.
   Repository bundles use the same inspector on an explicit file allowlist.
   """
-  alias FactoryHarnessUi.Design.{DesignTokens, LibraryFiles, ThemeTokens}
+  alias FactoryHarnessUi.Design.{DesignTokens, LibraryFiles, Revisions, ThemeTokens}
+  alias FactoryHarnessUi.Journeys.State
   alias FactoryHarnessUi.SpecFiles
 
   @allowed_extensions MapSet.new([
@@ -341,8 +342,7 @@ defmodule FactoryHarnessUi.DesignArtifacts do
 
   defp screen_info(rel, body, docs, captures, index, source) do
     stem = Path.basename(rel) |> Path.rootname()
-    unprefixed = Regex.replace(~r/^\d+-/, stem, "")
-    {order, title, surface_id} = index[stem] || index[unprefixed] || {map_size(index), nil, nil}
+    {order, title, surface_id} = screen_entry(index, stem) || {map_size(index), nil, nil}
     guide = Enum.find(docs, &(&1.rel == Path.rootname(rel) <> ".md"))
     content = guide && guide.content
 
@@ -369,110 +369,99 @@ defmodule FactoryHarnessUi.DesignArtifacts do
   Binds or clears a canonical Product Graph `surface_id` (`SCRN-###`) for one
   screen inside `package_path/design.json`, preserving all other manifest fields.
   """
-  @spec bind_screen_surface(String.t(), String.t(), String.t() | nil) ::
-          :ok | {:error, :forbidden | :invalid_surface_id | :not_found | File.posix()}
-  def bind_screen_surface(package_path, screen_id, surface_id)
+  @spec bind_screen_surface(String.t(), String.t(), String.t() | nil, keyword()) ::
+          :ok | {:error, atom()}
+  def bind_screen_surface(package_path, screen_id, surface_id, opts \\ [])
+
+  def bind_screen_surface(package_path, screen_id, surface_id, opts)
       when is_binary(package_path) and is_binary(screen_id) and screen_id != "" do
-    clean_surface =
-      case surface_id do
-        nil -> nil
-        "" -> nil
-        val when is_binary(val) -> String.trim(val)
-        _ -> :invalid
-      end
+    target = if is_binary(surface_id), do: String.trim(surface_id), else: surface_id
+    target = if target == "", do: nil, else: target
 
-    valid_surface? =
-      is_nil(clean_surface) or
-        (is_binary(clean_surface) and Regex.match?(~r/\ASCRN-[0-9]{3,}\z/, clean_surface))
+    with true <- is_nil(target) or State.canonical_surface_id?(target),
+         {:ok, root} <- canonical_dir(package_path) do
+      path = Path.join(root, "design.json")
 
-    with true <- valid_surface?,
-         {:ok, canonical_root} <- canonical_dir(package_path),
-         pkg when pkg.valid? <- inspect_package(canonical_root),
-         screen when not is_nil(screen) <- Enum.find(pkg.screens, &(&1.id == screen_id)) do
-      manifest_path = Path.join(canonical_root, "design.json")
-
-      case File.lstat(manifest_path) do
-        {:ok, %{type: :regular}} ->
-          write_surface_binding(canonical_root, manifest_path, screen, clean_surface)
-
-        {:error, :enoent} ->
-          write_surface_binding(canonical_root, manifest_path, screen, clean_surface)
-
-        _ ->
-          {:error, :forbidden}
-      end
-    else
-      false -> {:error, :invalid_surface_id}
-      nil -> {:error, :not_found}
-      %{valid?: false} -> {:error, :not_found}
-      err -> err
-    end
-  end
-
-  def bind_screen_surface(_, _, _), do: {:error, :invalid_surface_id}
-
-  defp write_surface_binding(canonical_root, manifest_path, screen, clean_surface) do
-    manifest = read_manifest(canonical_root)
-    existing = if is_list(manifest["screens"]), do: manifest["screens"], else: []
-    unprefixed = Regex.replace(~r/^\d+-/, screen.id, "")
-
-    {updated_screens, matched?} =
-      Enum.map_reduce(existing, false, fn item, found ->
-        if is_map(item) and screen_manifest_matches?(item, screen.id, unprefixed) do
-          next_item =
-            if clean_surface,
-              do: Map.put(item, "surface_id", clean_surface),
-              else: Map.delete(item, "surface_id")
-
-          {next_item, true}
+      LibraryFiles.lock(path, fn ->
+        with {:ok, manifest, original} <- binding_manifest(path),
+             %{valid?: true, screens: screens} <- inspect_package(root),
+             [screen] <- Enum.filter(screens, &(&1.id == screen_id)),
+             true <- Keyword.get(opts, :expected, screen.surface_id) == screen.surface_id,
+             {:ok, updated} <- update_binding(manifest, screens, screen, target),
+             {:ok, bytes} <- Jason.encode(updated, pretty: true),
+             true <- byte_size(bytes) < @max_text_bytes do
+          Revisions.atomic_write(path, bytes <> "\n", fn tmp ->
+            case binding_manifest(path) do
+              {:ok, _, ^original} -> File.rename(tmp, path)
+              _ -> {:error, :conflict}
+            end
+          end)
         else
-          {item, found}
+          false -> {:error, :conflict}
+          {:error, reason} when is_atom(reason) -> {:error, reason}
+          _ -> {:error, :not_found}
         end
       end)
-
-    final_screens =
-      if matched? do
-        updated_screens
-      else
-        entry =
-          %{"id" => screen.id, "title" => screen.title}
-          |> then(fn m ->
-            if clean_surface, do: Map.put(m, "surface_id", clean_surface), else: m
-          end)
-
-        updated_screens ++ [entry]
-      end
-
-    next_manifest = Map.put(manifest, "screens", final_screens)
-    bytes = Jason.encode!(next_manifest, pretty: true) <> "\n"
-    tmp = "#{manifest_path}.tmp.#{System.unique_integer([:positive])}"
-
-    with :ok <- File.write(tmp, bytes, [:exclusive]),
-         :ok <- File.rename(tmp, manifest_path) do
-      :ok
     else
-      err ->
-        File.rm(tmp)
-        err
+      false -> {:error, :invalid_surface_id}
+      error -> error
     end
   end
 
-  defp screen_manifest_matches?(item, screen_id, unprefixed) do
-    id = item["id"]
+  def bind_screen_surface(_, _, _, _), do: {:error, :invalid_surface_id}
 
-    cond do
-      not is_binary(id) ->
-        false
+  # Inspection can fall back to an empty manifest. A write must preserve existing data.
+  defp binding_manifest(path) do
+    case File.lstat(path) do
+      {:error, :enoent} ->
+        {:ok, %{}, nil}
 
-      id == screen_id or id == unprefixed ->
-        true
+      {:ok, %{type: :regular, size: size}} when size <= @max_text_bytes ->
+        with {:ok, bytes} when byte_size(bytes) <= @max_text_bytes <- File.read(path),
+             {:ok, manifest} when is_map(manifest) <- Jason.decode(bytes),
+             true <- is_list(Map.get(manifest, "screens", [])) do
+          {:ok, manifest, bytes}
+        else
+          _ -> {:error, :invalid_manifest}
+        end
 
-      is_integer(item["step"]) ->
-        step = item["step"] |> Integer.to_string() |> String.pad_leading(2, "0")
-        "#{step}-#{id}" == screen_id
+      _ ->
+        {:error, :forbidden}
+    end
+  end
 
-      true ->
-        false
+  defp screen_entry(index, stem) do
+    index[stem] || index[Regex.replace(~r/^\d+-/, stem, "")]
+  end
+
+  defp update_binding(manifest, screens, screen, target) do
+    entries = Map.get(manifest, "screens", [])
+    index = screen_index(entries)
+
+    bind = fn item ->
+      if target, do: Map.put(item, "surface_id", target), else: Map.delete(item, "surface_id")
+    end
+
+    updated =
+      case screen_entry(index, screen.id) do
+        {position, _, _} -> List.update_at(entries, position, bind)
+        nil -> entries ++ [bind.(%{"id" => screen.id, "title" => screen.title})]
+      end
+
+    # Unnumbered aliases can resolve to the same entry for multiple HTML screens.
+    next = screen_index(updated)
+
+    if Enum.all?(screens, fn s ->
+         expected = if s.id == screen.id, do: target, else: s.surface_id
+
+         case screen_entry(next, s.id) do
+           {_, _, actual} -> actual == expected
+           nil -> is_nil(expected)
+         end
+       end) do
+      {:ok, Map.put(manifest, "screens", updated)}
+    else
+      {:error, :ambiguous_screen}
     end
   end
 
@@ -507,7 +496,7 @@ defmodule FactoryHarnessUi.DesignArtifacts do
           case item["surface_id"] do
             sid when is_binary(sid) ->
               trimmed = String.trim(sid)
-              if Regex.match?(~r/\ASCRN-[0-9]{3,}\z/, trimmed), do: trimmed, else: nil
+              if State.canonical_surface_id?(trimmed), do: trimmed, else: nil
 
             _ ->
               nil
