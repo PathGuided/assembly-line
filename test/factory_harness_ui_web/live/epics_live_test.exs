@@ -277,7 +277,15 @@ defmodule FactoryHarnessUiWeb.EpicsLiveTest do
       assert child.thread_type == "spec"
     end
 
-    test "renders 5-column By status board, switches to Lineage SVG DAG, highlights path & opens inspector",
+    test "opens the selected thread from its status lane",
+         %{conn: conn, workspace: ws, epic: epic, spec_needs: spec} do
+      {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/epics/#{epic.slug}")
+
+      view |> element("#epic-lane-needs_you #status-card-#{spec.id}") |> render_click()
+      assert_patch(view, ~p"/workspaces/#{ws.id}/threads/#{spec.id}")
+    end
+
+    test "switches from the status board to lineage, highlights the path and opens the inspector",
          %{
            conn: conn,
            workspace: ws,
