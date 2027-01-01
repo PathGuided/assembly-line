@@ -122,12 +122,12 @@ defmodule FactoryHarnessUi.ChatComposerSubmissionTest do
 
     # mix test --only chat_build test/factory_harness_ui/chat_composer_submission_test.exs
     @tag :chat_build
-    test "Build leaves a pending file for an explicit chat send", %{view: view, thread: thread} do
+    test "pending file attaches cleanly on explicit channel send without a Plan/Build switch", %{
+      view: view,
+      thread: thread
+    } do
       upload(view, "note.txt")
-      render_click(view, "toggle_composer_mode", %{})
-      submit(view)
-      assert ChatAttachments.list_for_thread(thread.id) == []
-      render_click(view, "toggle_composer_mode", %{})
+      refute render(view) =~ "Switch to Build"
       submit(view)
       [message] = Threads.list_messages(thread.id)
       assert [%{filename: "note.txt"}] = ChatAttachments.list_for_message(message.id)

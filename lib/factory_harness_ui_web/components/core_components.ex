@@ -36,6 +36,7 @@ defmodule FactoryHarnessUiWeb.CoreComponents do
   """
   attr :id, :string, required: true
   attr :editor, :string, required: true
+  attr :compact, :boolean, default: false
 
   def dictation_control(assigns) do
     ~H"""
@@ -47,16 +48,29 @@ defmodule FactoryHarnessUiWeb.CoreComponents do
       hidden
       class="flex min-w-0 items-center justify-end gap-1.5"
     >
-      <span role="status" class="text-right text-[12px] leading-tight text-muted"></span>
+      <span
+        :if={!@compact}
+        role="status"
+        class="text-right text-[12px] leading-tight text-muted"
+      ></span>
       <button
         type="button"
         aria-pressed="false"
         aria-label="Dictate draft"
         title="Start dictation"
-        class="inline-grid size-11 shrink-0 place-items-center rounded-control text-muted hover:bg-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-pine aria-pressed:bg-error-bg aria-pressed:text-error-fg aria-disabled:opacity-50"
+        class={[
+          "inline-grid shrink-0 cursor-pointer place-items-center rounded-control text-muted hover:bg-surface-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-pine aria-pressed:bg-error-bg aria-pressed:text-error-fg aria-disabled:opacity-50",
+          @compact && "h-7 w-7",
+          !@compact && "size-11"
+        ]}
       >
-        <.icon name="hero-microphone" class="size-4" />
+        <.icon name="hero-microphone" class={if @compact, do: "size-3.5", else: "size-4"} />
       </button>
+      <span
+        :if={@compact}
+        role="status"
+        class="text-left text-[11.5px] leading-tight text-muted"
+      ></span>
     </div>
     """
   end

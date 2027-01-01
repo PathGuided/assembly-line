@@ -168,7 +168,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     """
   end
 
-  defp route_icon(assigns) do
+  defp at_icon(assigns) do
     ~H"""
     <svg
       class="h-3.5 w-3.5 shrink-0"
@@ -180,7 +180,49 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       stroke-linejoin="round"
       aria-hidden="true"
     >
-      <path d="M3 4h5a3 3 0 0 1 3 3v5M11 12l2-2m-2 2-2-2" />
+      <circle cx="8" cy="8" r="2.5" />
+      <path d="M10.5 8v.75a1.75 1.75 0 0 0 3.5 0V8a6 6 0 1 0-2.4 4.8" />
+    </svg>
+    """
+  end
+
+  defp slash_icon(assigns) do
+    ~H"""
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.7"
+      stroke-linecap="round"
+      aria-hidden="true"
+    >
+      <path d="M10.5 3 5.5 13" />
+    </svg>
+    """
+  end
+
+  defp send_icon(assigns) do
+    ~H"""
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.7"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M13.5 2.5 7 9M13.5 2.5 9.3 13.5 7 9 2.5 6.7Z" />
+    </svg>
+    """
+  end
+
+  defp play_icon(assigns) do
+    ~H"""
+    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <path d="M5 3.8v8.4L12.2 8Z" />
     </svg>
     """
   end
@@ -3161,6 +3203,21 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           />
 
           <button
+            :if={
+              not @general? and @spec_ready? and not @run_active? and not @planner_active? and
+                is_nil(@latest_run) and is_nil(@thread.archived_at) and
+                @thread.status not in ["pr_open", "merged", "closed"]
+            }
+            id="header-run-spec-btn"
+            type="button"
+            phx-click="run_spec"
+            class="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-control border border-pine-border bg-pine-bg px-3 text-[12.5px] font-semibold text-pine-fg transition-colors hover:bg-pine-bg/80"
+          >
+            <.play_icon />
+            <span>Run spec</span>
+          </button>
+
+          <button
             :if={@general?}
             id="header-new-thread-btn"
             type="button"
@@ -5411,14 +5468,190 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
 
   # --- 3-Model Composer (01/02/11-run-working.html) ---
 
+  # --- Shared Channel Models Popover (Used by Main Channel Composer across all thread types) ---
+
+  attr :thread, :map, required: true
+  attr :workspace, :map, default: nil
+  attr :roles, :list, required: true
+  attr :composer_roles_open?, :boolean, default: false
+  attr :model_catalog, :map, default: %{}
+  attr :preferred_models, :list, default: []
+  attr :credential_statuses, :list, default: []
+  attr :open_role, :atom, default: nil
+  attr :control_view, :string, default: "preferred"
+  attr :control_search, :string, default: ""
+  attr :clamp_notice, :map, default: nil
+  attr :latest_run, :map, default: nil
+  attr :run_active?, :boolean, default: false
+  attr :planner_active?, :boolean, default: false
+  attr :planner_other_open?, :boolean, default: false
+  attr :planner_other_value, :string, default: ""
+  attr :planner_other_error, :string, default: nil
+  attr :planner_other_location, :string, default: nil
+  attr :sidebar_open?, :boolean, default: false
+
+  def composer_roles_control(assigns) do
+    conv_value =
+      assigns.thread.conversation_model ||
+        FactoryHarnessUi.Workspaces.effective_conversation_model(assigns.workspace)
+
+    conv_label = Helpers.model_display_name(conv_value)
+    role_count = length(assigns.roles)
+    role_count_label = if role_count > 1, do: "#{role_count} roles", else: nil
+    open? = assigns.composer_roles_open? or not is_nil(assigns.open_role)
+    models_href = Helpers.models_path(assigns.workspace, assigns.thread)
+
+    assigns =
+      assigns
+      |> assign(:conv_label, conv_label)
+      |> assign(:role_count_label, role_count_label)
+      |> assign(:open?, open?)
+      |> assign(:models_href, models_href)
+
+    ~H"""
+    <div
+      class="relative min-w-0"
+      phx-click-away={
+        if @open? and is_nil(@open_role), do: JS.push("close_composer_roles"), else: nil
+      }
+    >
+      <button
+        id="composer-roles-trigger"
+        type="button"
+        phx-click="toggle_composer_roles"
+        aria-expanded={to_string(@open?)}
+        aria-haspopup="dialog"
+        aria-controls={if @open?, do: "composer-roles-popover", else: nil}
+        title="Default Conversation model and channel role assignments"
+        class={[
+          "inline-flex h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-control border px-2 text-[12px] transition-colors",
+          @open? && "border-pine-border bg-pine-bg text-pine-fg",
+          !@open? && "border-border bg-white text-ink-2 hover:bg-canvas hover:text-ink"
+        ]}
+      >
+        <span class="max-w-[136px] truncate font-semibold text-ink">{@conv_label}</span>
+        <span :if={@role_count_label} class="hidden shrink-0 text-[11px] text-muted @md:inline">
+          · {@role_count_label}
+        </span>
+        <.chevron_down_icon />
+      </button>
+
+      <div
+        :if={@open?}
+        id="composer-roles-popover"
+        role="dialog"
+        aria-label="Channel models"
+        class="absolute right-0 bottom-10 z-40 w-[356px] max-w-[90vw] rounded-panel border border-border-strong bg-white p-3.5 shadow-[0_14px_38px_rgba(19,32,48,0.18)]"
+      >
+        <div class="flex items-center justify-between gap-2 border-b border-border pb-2">
+          <span class="text-[11.5px] font-semibold uppercase tracking-wide text-muted">
+            Channel Models
+          </span>
+          <.link
+            patch={@models_href}
+            class="shrink-0 text-[11.5px] font-semibold text-pine-fg hover:underline"
+          >
+            Workspace defaults →
+          </.link>
+        </div>
+
+        <div class="mt-2 divide-y divide-border/70">
+          <div
+            :for={role <- @roles}
+            class={[
+              "flex items-center justify-between gap-2.5 py-2 first:pt-1 last:pb-0.5",
+              role == :conversation && "-mx-1.5 rounded-control bg-pine-bg/55 px-1.5"
+            ]}
+          >
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink">
+                <span>{composer_role_title(role, @thread)}</span>
+                <span
+                  :if={role == :conversation}
+                  class="rounded-pill bg-pine-bg px-1.5 text-[10px] font-semibold text-pine-fg"
+                >
+                  Default
+                </span>
+              </div>
+              <p class="text-[11px] leading-snug text-muted">
+                {composer_role_description(role, @thread)}
+              </p>
+            </div>
+            <ModelComponents.role_model_control
+              role={role}
+              label_override={
+                if role == :planner and not Helpers.spec_thread?(@thread), do: "Model", else: nil
+              }
+              in_popover?={true}
+              thread={@thread}
+              model_catalog={@model_catalog}
+              preferred_models={@preferred_models}
+              credential_statuses={@credential_statuses}
+              open_role={@open_role}
+              control_view={@control_view}
+              control_search={@control_search}
+              clamp_notice={@clamp_notice}
+              latest_run={@latest_run}
+              run_active?={@run_active?}
+              planner_active?={@planner_active?}
+              planner_other_open?={@planner_other_open?}
+              planner_other_value={@planner_other_value}
+              planner_other_error={@planner_other_error}
+              planner_other_location={@planner_other_location}
+              workspace={@workspace}
+              sidebar_open?={@sidebar_open?}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  defp composer_role_title(:conversation, _thread), do: "Conversation"
+
+  defp composer_role_title(:planner, thread) do
+    cond do
+      Helpers.research_thread?(thread) -> "Research Model"
+      Helpers.design_thread?(thread) -> "Design Model"
+      true -> "Planner"
+    end
+  end
+
+  defp composer_role_title(:builder, _thread), do: "Builder"
+  defp composer_role_title(:reviewer, _thread), do: "Reviewer"
+
+  defp composer_role_description(:conversation, thread) do
+    if Helpers.general_thread?(thread),
+      do: "Default replies when a channel turn expects AI",
+      else: "Default channel replies (AI stays quiet for team notes)"
+  end
+
+  defp composer_role_description(:planner, thread) do
+    cond do
+      Helpers.research_thread?(thread) -> "Traces codebase and writes findings.md"
+      Helpers.design_thread?(thread) -> "Explores screens and visual critiques"
+      true -> "Triggered automatically when planning or /skills run"
+    end
+  end
+
+  defp composer_role_description(:builder, _thread),
+    do: "Used when you launch a build in the Run Thread"
+
+  defp composer_role_description(:reviewer, _thread),
+    do: "Checks the diff after Builder finishes"
+
+  # --- Unified Main Channel Discussion Composer (Zero Plan/Build toggle) ---
+
   attr :thread, :map, required: true
   attr :composer_body, :string, default: ""
-  attr :composer_mode, :atom, required: true
+  attr :composer_mode, :atom, default: :plan
   attr :run_active?, :boolean, default: false
   attr :spec_ready?, :boolean, default: false
   attr :planner_active?, :boolean, default: false
   attr :sidebar_open?, :boolean, default: false
   attr :show_compact_models, :boolean, default: false
+  attr :composer_roles_open?, :boolean, default: false
   attr :primary_cta, :atom, required: true
   attr :model_catalog, :map, default: %{}
   attr :planner_other_open?, :boolean, default: false
@@ -5438,182 +5671,136 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :staged_attachments, :list, default: []
 
   def composer(assigns) do
-    build_blocked? =
-      assigns.composer_mode == :build and not assigns.run_active? and
-        (not assigns.spec_ready? or assigns.planner_active?)
+    {prefix, name} = Helpers.display_thread_parts(assigns.thread)
+    channel_display = "##{prefix}#{name}"
+    general? = Helpers.general_thread?(assigns.thread)
+    roles = if general?, do: [:conversation], else: [:conversation, :planner, :builder, :reviewer]
+    has_attachments? =
+      (assigns.chat_uploads != nil and assigns.chat_uploads.entries != []) or
+        assigns.staged_attachments != []
 
-    assigns = assign(assigns, :build_blocked?, build_blocked?)
+    assigns =
+      assigns
+      |> assign(:channel_display, channel_display)
+      |> assign(:roles, roles)
+      |> assign(:has_attachments?, has_attachments?)
 
     ~H"""
-    <div class="relative mx-6 mb-5 mt-2 shrink-0 rounded-panel border border-input-border bg-white focus-within:border-pine">
+    <div class="shrink-0 bg-white px-5 pb-4 pt-1">
       <div
-        :if={@build_blocked?}
-        id="composer-spec-gate"
-        role="status"
-        class="flex flex-wrap items-center justify-between gap-2 border-b border-caution-border bg-caution-bg px-3 py-2 text-[13px] text-ink"
+        data-composer-root="true"
+        class="relative mx-auto grid max-w-[760px] grid-cols-[auto_minmax(0,1fr)] rounded-[12px] border border-border-strong bg-white shadow-[0_1px_3px_rgba(19,32,48,0.04)] transition-all focus-within:border-pine focus-within:ring-2 focus-within:ring-pine/15"
       >
-        <p class="min-w-0 flex-1 text-ink-2">
-          <%= if @planner_active? do %>
-            Spec planning is still running. Wait for it to finish (or stop it) before running Factory Harness.
-          <% else %>
-            A description isn't a runnable spec yet. Use Write spec or Fast spec (or edit <code class="font-mono text-[12px] text-ink">spec.md</code>) first.
-          <% end %>
-        </p>
-        <div :if={not @planner_active?} class="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            phx-click="launch_spec_plan"
-            phx-value-mode="full"
-            class="inline-flex h-7 items-center rounded-control border border-border-strong bg-white px-2.5 text-[12.5px] font-semibold text-ink hover:bg-surface"
+        <form
+          id="thread-composer-form"
+          class="contents"
+          phx-submit="send_message"
+          phx-change="composer_change"
+        >
+          <div
+            :if={@has_attachments?}
+            id="composer-attachments-strip"
+            class="col-span-2 flex flex-wrap items-center gap-1.5 rounded-t-[11px] border-b border-border/80 bg-canvas/70 px-3 py-2 text-[12px]"
           >
-            Write spec
-          </button>
-          <button
-            type="button"
-            phx-click="launch_spec_plan"
-            phx-value-mode="fast"
-            class="inline-flex h-7 items-center rounded-control border border-border-strong bg-white px-2.5 text-[12.5px] font-semibold text-ink hover:bg-surface"
-          >
-            Fast spec
-          </button>
-        </div>
-      </div>
+            <span
+              :for={entry <- (@chat_uploads && @chat_uploads.entries) || []}
+              class="inline-flex h-6 items-center gap-1.5 rounded-badge border border-pine-border bg-pine-bg px-2 font-mono text-[11.5px] text-pine-fg"
+            >
+              <span class="max-w-[180px] truncate">{entry.client_name}</span>
+              <span class="text-[10.5px] opacity-75">{entry.progress}%</span>
+              <button
+                type="button"
+                phx-click="cancel_chat_upload"
+                phx-value-ref={entry.ref}
+                aria-label={"Remove #{entry.client_name}"}
+                class="cursor-pointer font-sans font-bold hover:text-error-fg"
+              >
+                ×
+              </button>
+            </span>
+            <span
+              :for={att <- @staged_attachments}
+              class="inline-flex h-6 items-center gap-1.5 rounded-badge border border-border-strong bg-white px-2 font-mono text-[11.5px] text-ink-2"
+            >
+              <span class="max-w-[180px] truncate">{att.filename}</span>
+              <button
+                type="button"
+                phx-click="remove_staged_attachment"
+                phx-value-id={att.id}
+                aria-label={"Remove #{att.filename}"}
+                class="cursor-pointer font-sans font-bold text-muted hover:text-error-fg"
+              >
+                ×
+              </button>
+            </span>
+          </div>
 
-      <form id="thread-composer-form" phx-submit="send_message" phx-change="composer_change">
-        <div class="flex items-center justify-between gap-2 pl-3 pr-1">
-          <label for="thread-composer" class="text-[13px] text-muted">
-            <%= cond do %>
-              <% @composer_mode == :build -> %>
-                Start Factory Harness build
-              <% true -> %>
-                Message ##{@thread.slug} · <span class="font-mono text-[11.5px]">@</span>
-                models/repos/people · <span class="font-mono text-[11.5px]">#</span>
-                channels · <span class="font-mono text-[11.5px]">/</span> skills
-            <% end %>
-          </label>
-          <div class="flex items-center gap-1">
+          <div
+            id={"chat-composer-tiptap-#{@thread.id}"}
+            phx-hook="ChatComposer"
+            phx-update="ignore"
+            data-thread-id={@thread.id}
+            data-textarea-id="thread-composer"
+            data-entities-id="thread-composer-entities"
+            data-catalog={@composer_catalog_json}
+            class="relative col-span-2 px-3.5 pt-2.5 pb-1.5"
+          >
+            <label for="thread-composer" class="sr-only">Message {@channel_display}</label>
+            <div id={"chat-composer-tiptap-mount-#{@thread.id}"} data-tiptap-mount phx-update="ignore">
+            </div>
+            <input id="thread-composer-entities" type="hidden" name="composer[entities]" value="[]" />
+            <textarea
+              id="thread-composer"
+              name="composer[body]"
+              rows="2"
+              placeholder={"Message #{@channel_display}… (@ tag model or teammate, # channel, / skill)"}
+              class="block w-full resize-none border-0 bg-transparent text-[14px] leading-[1.5] text-ink placeholder:text-muted/80 outline-none"
+            >{@composer_body}</textarea>
+          </div>
+
+          <div class="flex h-[42px] items-center gap-0.5 border-t border-border/70 pr-2 pl-2.5">
             <label
               :if={@chat_uploads}
-              class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-control px-2 text-[12px] font-medium text-muted hover:bg-surface hover:text-ink"
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-ink"
               title="Attach files or screenshots"
+              aria-label="Attach files or screenshots"
             >
-              <span>Attach</span>
+              <.plus_icon />
               <.live_file_input upload={@chat_uploads} class="sr-only" />
             </label>
-            <.dictation_control id={"dictation-thread-#{@thread.id}"} editor="thread-composer" />
-          </div>
-        </div>
-
-        <div
-          :if={(@chat_uploads && @chat_uploads.entries != []) or @staged_attachments != []}
-          id="composer-attachments-strip"
-          class="flex flex-wrap items-center gap-1.5 border-b border-border bg-canvas px-3 py-1.5 text-[12px]"
-        >
-          <span
-            :for={entry <- (@chat_uploads && @chat_uploads.entries) || []}
-            class="inline-flex items-center gap-1.5 rounded-badge border border-pine-border bg-pine-bg px-2 py-0.5 font-mono text-pine-fg"
-          >
-            <span class="max-w-[180px] truncate">{entry.client_name}</span>
-            <span>{entry.progress}%</span>
             <button
               type="button"
-              phx-click="cancel_chat_upload"
-              phx-value-ref={entry.ref}
-              aria-label={"Remove #{entry.client_name}"}
-              class="font-sans font-bold hover:text-error-fg"
+              data-composer-trigger="@"
+              title="Tag @model, @teammate, or @repo"
+              aria-label="Mention"
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-ink"
             >
-              ×
+              <.at_icon />
             </button>
-          </span>
-          <span
-            :for={att <- @staged_attachments}
-            class="inline-flex items-center gap-1.5 rounded-badge border border-border-strong bg-white px-2 py-0.5 font-mono text-ink-2"
-          >
-            <span class="max-w-[180px] truncate">{att.filename}</span>
             <button
               type="button"
-              phx-click="remove_staged_attachment"
-              phx-value-id={att.id}
-              aria-label={"Remove #{att.filename}"}
-              class="font-sans font-bold text-muted hover:text-error-fg"
+              data-composer-trigger="/"
+              title="Insert /skill command"
+              aria-label="Slash skills"
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-ink"
             >
-              ×
+              <.slash_icon />
             </button>
-          </span>
-        </div>
-
-        <div
-          id={"chat-composer-tiptap-#{@thread.id}"}
-          phx-hook="ChatComposer"
-          phx-update="ignore"
-          data-thread-id={@thread.id}
-          data-textarea-id="thread-composer"
-          data-entities-id="thread-composer-entities"
-          data-catalog={@composer_catalog_json}
-          class="relative"
-        >
-          <div id={"chat-composer-tiptap-mount-#{@thread.id}"} data-tiptap-mount phx-update="ignore">
+            <span class="mx-1 h-4 w-px bg-border" aria-hidden="true"></span>
+            <.dictation_control
+              id={"dictation-thread-#{@thread.id}"}
+              editor="thread-composer"
+              compact={true}
+            />
           </div>
-          <input id="thread-composer-entities" type="hidden" name="composer[entities]" value="[]" />
-          <textarea
-            id="thread-composer"
-            name="composer[body]"
-            rows="2"
-            placeholder={"Message ##{@thread.slug} or ask Planner…"}
-            class="block w-full resize-none bg-transparent px-3 pb-2 pt-0.5 text-[14.5px] leading-[1.5] text-ink placeholder:text-sublabel outline-none"
-          >{@composer_body}</textarea>
-        </div>
+        </form>
 
-        <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-canvas px-3 py-1.5 text-[12.5px]">
-          <div class="flex min-w-0 items-center gap-1.5 text-ink-2">
-            <span class="text-pine"><.route_icon /></span>
-            <%= if Helpers.general_thread?(@thread) do %>
-              <span class="truncate">
-                Routes to <b class="font-semibold text-ink">Conversation</b>
-                <span class="text-muted">
-                  ({Helpers.model_display_name(
-                    @thread.conversation_model ||
-                      FactoryHarnessUi.Workspaces.effective_conversation_model(@workspace)
-                  )})
-                </span>
-              </span>
-            <% else %>
-              <span class="truncate">
-                Routes to
-                <b class="font-semibold text-ink">
-                  {if @composer_mode == :plan, do: "Chat or Planner", else: "Build"}
-                </b>
-                <span class="text-muted">
-                  {if @composer_mode == :plan,
-                    do: "(#{Helpers.planner_label_with_harness(@thread.planner, @model_catalog)})",
-                    else: "(Factory Harness)"}
-                </span>
-              </span>
-              <button
-                :if={not @run_active?}
-                type="button"
-                phx-click="toggle_composer_mode"
-                class="ml-1 shrink-0 font-semibold text-pine underline-offset-4 hover:text-pine-hover hover:underline"
-              >
-                {if @composer_mode == :plan, do: "Switch to Build", else: "Switch to Plan"}
-              </button>
-            <% end %>
-          </div>
-        </div>
-      </form>
-
-      <div class="flex items-center justify-between gap-2 border-t border-border px-2.5 py-1.5">
-        <div class="flex min-w-0 flex-wrap items-center gap-1">
-          <ModelComponents.role_model_control
-            :for={
-              role <-
-                if(Helpers.general_thread?(@thread),
-                  do: [:conversation],
-                  else: [:conversation, :planner, :builder, :reviewer]
-                )
-            }
-            role={role}
+        <div class="flex h-[42px] min-w-0 items-center justify-end gap-1.5 border-t border-border/70 pr-2.5">
+          <.composer_roles_control
             thread={@thread}
+            workspace={@workspace}
+            roles={@roles}
+            composer_roles_open?={@composer_roles_open?}
             model_catalog={@model_catalog}
             preferred_models={@preferred_models}
             credential_statuses={@credential_statuses}
@@ -5628,23 +5815,23 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             planner_other_value={@planner_other_value}
             planner_other_error={@planner_other_error}
             planner_other_location={@planner_other_location}
-            workspace={@workspace}
             sidebar_open?={@sidebar_open?}
           />
-        </div>
 
-        <button
-          type="submit"
-          form="thread-composer-form"
-          class={[
-            "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-control px-3 text-[13.5px] font-semibold",
-            @primary_cta == :composer_send && "bg-cta text-white hover:bg-cta-hover",
-            @primary_cta != :composer_send &&
-              "border border-border-strong bg-white text-ink hover:border-input-border hover:bg-surface"
-          ]}
-        >
-          Send message
-        </button>
+          <button
+            type="submit"
+            form="thread-composer-form"
+            class={[
+              "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-control px-3 text-[12.5px] font-semibold transition-colors",
+              @primary_cta == :composer_send && "bg-cta text-white hover:bg-cta-hover",
+              @primary_cta != :composer_send &&
+                "border border-border-strong bg-white text-ink hover:bg-canvas"
+            ]}
+          >
+            <span>Send</span>
+            <.send_icon />
+          </button>
+        </div>
       </div>
     </div>
     """

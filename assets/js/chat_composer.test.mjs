@@ -5,6 +5,7 @@ import {
   filterCatalogForTrigger,
   findActiveTrigger,
   serializeEditorDocument,
+  toolbarTriggerText,
 } from "./chat_composer_core.mjs"
 
 test("detects @, #, and / triggers at word boundaries", () => {
@@ -27,6 +28,15 @@ test("detects @, #, and / triggers at word boundaries", () => {
     toOffset: 7,
   })
   assert.equal(findActiveTrigger("email@example.com"), null)
+})
+
+// node --test --test-name-pattern="toolbar triggers" assets/js/chat_composer.test.mjs
+test("toolbar triggers separate from a preceding word and preserve existing boundaries", () => {
+  assert.equal(toolbarTriggerText("e", "@"), " @")
+  assert.equal(toolbarTriggerText("e", "/"), " /")
+  assert.equal(toolbarTriggerText(" ", "@"), "@")
+  assert.equal(toolbarTriggerText("(", "/"), "/")
+  assert.equal(toolbarTriggerText("", "@"), "@")
 })
 
 test("disambiguates @ naming collisions across models, repos, and people", () => {

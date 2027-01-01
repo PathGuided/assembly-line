@@ -171,6 +171,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:epic_picker_open?, false)
       |> assign(:epic_picker_query, "")
       |> assign(:header_popover, nil)
+      |> assign(:composer_roles_open?, false)
       |> assign(:lineage_chain, [])
       |> reset_spawn_epic_modal()
       |> assign(:inspector_handoff_id, nil)
@@ -455,6 +456,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           |> assign(:epic_picker_open?, false)
           |> assign(:epic_picker_query, "")
           |> assign(:header_popover, nil)
+          |> assign(:composer_roles_open?, false)
           |> assign(
             :unassigned_threads,
             if(view_mode == :epic, do: Epics.list_unassigned_threads(workspace.id), else: [])
@@ -1275,6 +1277,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                       planner_active?={@planner_active?}
                       sidebar_open?={not is_nil(@sidebar_mode)}
                       show_compact_models={@show_compact_models}
+                      composer_roles_open?={@composer_roles_open?}
                       primary_cta={@primary_cta}
                       model_catalog={@model_catalog}
                       planner_other_open?={@planner_other_open?}
@@ -1312,24 +1315,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                         breakpoint={@design_width}
                         drift_count={@design_audit.drift_count}
                       />
-                      <div
-                        :if={@design_chips != []}
-                        class="studio-row"
-                        aria-label="Design attachments"
-                      >
-                        <button
-                          :for={chip <- @design_chips}
-                          phx-click="studio_remove"
-                          phx-value-id={chip.id}
-                          aria-label={"Remove #{chip.label}"}
-                        >{chip.label} ×</button>
-                      </div>
                     <% end %>
                     <ThreadTypeComponents.exploration_composer
                       thread={@active_thread}
                       composer_body={@composer_body}
                       planner_active?={@planner_active?}
                       sidebar_open?={not is_nil(@sidebar_mode)}
+                      composer_roles_open?={@composer_roles_open?}
                       model_catalog={@model_catalog}
                       preferred_models={@preferred_models}
                       credential_statuses={@credential_statuses}
@@ -1356,6 +1348,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                       }
                       chat_uploads={@uploads.chat_attachments}
                       staged_attachments={@staged_attachments}
+                      design_chips={@design_chips}
                     />
                   <% end %>
                 </div>
@@ -3124,7 +3117,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         |> assign(:clamp_notice, nil)
 
       if socket.assigns.open_role == role do
-        socket = assign(socket, :open_role, nil) |> assign(:control_search, "")
+        socket =
+          socket
+          |> assign(:composer_roles_open?, true)
+          |> assign(:open_role, nil)
+          |> assign(:control_search, "")
+
         {:noreply, socket}
       else
         view =
@@ -3136,6 +3134,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
         {:noreply,
          socket
+         |> assign(:composer_roles_open?, true)
          |> assign(:open_role, role)
          |> assign(:control_view, view)
          |> assign(:control_search, "")}
@@ -3535,19 +3534,29 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply, socket}
   end
 
-  def handle_event("toggle_compact_models", _params, socket) do
-    {:noreply, assign(socket, :show_compact_models, !socket.assigns.show_compact_models)}
+  def handle_event("toggle_composer_roles", _params, socket) do
+    open? = not (socket.assigns.composer_roles_open? or not is_nil(socket.assigns.open_role))
+
+    socket =
+      socket
+      |> assign(:composer_roles_open?, open?)
+      |> assign(:header_popover, nil)
+      |> assign(:epic_picker_open?, false)
+      |> assign(:epic_picker_query, "")
+      |> then(fn s -> if open?, do: s, else: close_model_control(s) end)
+
+    {:noreply, socket}
   end
 
-  def handle_event("toggle_composer_mode", _params, socket) do
-    next_mode =
-      if socket.assigns.run_active? do
-        :plan
-      else
-        if socket.assigns.composer_mode == :plan, do: :build, else: :plan
-      end
+  def handle_event("close_composer_roles", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:composer_roles_open?, false)
+     |> close_model_control()}
+  end
 
-    {:noreply, assign(socket, :composer_mode, next_mode)}
+  def handle_event("toggle_compact_models", _params, socket) do
+    {:noreply, assign(socket, :show_compact_models, !socket.assigns.show_compact_models)}
   end
 
   def handle_event("switch_todo_tab", %{"tab" => tab}, socket)
@@ -3920,16 +3929,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
       not workspace_writable?(thread) ->
         {:noreply, read_only_notice(socket)}
-
-      Helpers.spec_thread?(thread) and socket.assigns.composer_mode == :build ->
-        if files? do
-          {:noreply, put_flash(socket, :error, "Remove attachments or switch to Plan to send them.")}
-        else
-          case start_run_from_composer(socket, thread, body) do
-            {:ok, socket} -> {:noreply, clear_composer(socket)}
-            {:error, socket} -> {:noreply, socket}
-          end
-        end
 
       uploads.errors != [] ->
         {:noreply, put_flash(socket, :error, "Attach up to six files of 24 MB each.")}
@@ -5001,6 +5000,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply,
      socket
      |> assign(:header_popover, next)
+     |> assign(:composer_roles_open?, false)
      |> assign(:epic_picker_open?, false)
      |> assign(:epic_picker_query, "")}
   end
@@ -5029,6 +5029,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     socket =
       socket
       |> assign(:header_popover, nil)
+      |> assign(:composer_roles_open?, false)
       |> assign(:epic_picker_open?, open?)
       |> assign(:epic_picker_query, "")
 
@@ -6537,36 +6538,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
       {:error, reason} ->
         put_flash(socket, :error, planner_start_error(reason))
-    end
-  end
-
-  defp start_run_from_composer(socket, thread, body) do
-    cond do
-      not Helpers.spec_thread?(thread) ->
-        {:error, put_flash(socket, :error, format_runtime_error(:not_a_spec_thread))}
-
-      runtime_mod().run_active?(thread.id) ->
-        {:error, put_flash(socket, :error, format_runtime_error(:already_running))}
-
-      true ->
-        opts =
-          shared_run_options(socket, thread, prompt: body, author: current_user_author(socket))
-
-        case runtime_mod().start_run(thread, opts) do
-          {:ok, run} ->
-            socket =
-              socket
-              |> consume_team_control(thread)
-              |> load_thread_details(thread.id)
-              |> assign(:composer_mode, :plan)
-              |> put_flash(:info, "Factory Harness run started")
-
-            {:ok, maybe_open_run_thread_url(socket, thread, run.id)}
-
-          {:error, reason} ->
-            {:error,
-             put_flash(socket, :error, "Could not start run: #{format_runtime_error(reason)}")}
-        end
     end
   end
 
@@ -8355,6 +8326,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   defp reset_model_control(socket) do
     socket
     |> assign(:open_role, nil)
+    |> assign(:composer_roles_open?, false)
     |> assign(:control_search, "")
     |> assign(:clamp_notice, nil)
     |> then(fn s ->

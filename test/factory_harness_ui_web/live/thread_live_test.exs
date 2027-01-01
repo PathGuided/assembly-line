@@ -748,22 +748,27 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
 
     assert thread_id == thread.id
 
-    # Open sidebar -> switches composer to compact role+badge chips (no inline full selects)
+    # Open sidebar -> composer stays single-bar with Channel Models popover holding all 4 roles
     view
     |> element("div[aria-label='Pinned to thread'] button", "spec.md")
     |> render_click()
 
     sidebar_html = render(view)
     refute sidebar_html =~ ~s(id="composer-planner")
-    assert sidebar_html =~ "role-model-trigger-planner"
-    assert sidebar_html =~ "role-model-trigger-builder"
-    assert sidebar_html =~ "role-model-trigger-reviewer"
-    assert sidebar_html =~ "Planner"
-    assert sidebar_html =~ "Builder"
-    assert sidebar_html =~ "Reviewer"
+    refute sidebar_html =~ "Switch to Build"
+    assert has_element?(view, "#composer-roles-trigger")
     assert length(Regex.scan(~r/bg-cta text-white/, sidebar_html)) <= 1
 
-    # Role controls remain available while the right sidebar is open.
+    # Role controls remain available inside Channel Models popover while the right sidebar is open.
+    view |> element("#composer-roles-trigger") |> render_click()
+    roles_html = render(view)
+    assert roles_html =~ "role-model-trigger-planner"
+    assert roles_html =~ "role-model-trigger-builder"
+    assert roles_html =~ "role-model-trigger-reviewer"
+    assert roles_html =~ "Planner"
+    assert roles_html =~ "Builder"
+    assert roles_html =~ "Reviewer"
+
     view
     |> element("#role-model-trigger-planner")
     |> render_click()
@@ -1040,16 +1045,8 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
     assert html =~ "Fast spec"
     assert html =~ "Create spec.md manually"
     refute html =~ "Run spec"
+    refute html =~ "Switch to Build"
     assert length(Regex.scan(~r/bg-cta text-white/, html)) == 1
-
-    # Switching composer to Build mode surfaces full-contrast gate notice
-    view
-    |> element("button[phx-click='toggle_composer_mode']")
-    |> render_click()
-
-    build_html = render(view)
-    assert build_html =~ "composer-spec-gate"
-    assert build_html =~ "A description isn&#39;t a runnable spec yet."
 
     # Server-side guard refuses direct start_run and run_spec events
     render_hook(view, "start_run", %{})
@@ -1295,9 +1292,9 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
     assert done_html =~ "critique.md"
     assert done_html =~ "Run spec"
 
-    # Clicking Run spec now succeeds and calls Runtime.start_run
+    # Clicking Run spec in the header now succeeds and calls Runtime.start_run
     view
-    |> element("button", "Run spec")
+    |> element("#header-run-spec-btn")
     |> render_click()
 
     assert_received {:fake_runtime, {:start_run, tid, []}}
@@ -1331,7 +1328,11 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
 
     {:ok, view, _composer_html} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
 
-    # Builder control offers all 5 standard pinned models.
+    # Open Channel Models popover -> Builder control offers all 5 standard pinned models.
+    view
+    |> element("#composer-roles-trigger")
+    |> render_click()
+
     view
     |> element("#role-model-trigger-builder")
     |> render_click()
@@ -1359,7 +1360,7 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
     |> element("#role-model-trigger-reviewer")
     |> render_click()
 
-    # Compact sidebar badges reflect Models.short_badge/1 ("M5" and "ME")
+    # Opening right sidebar keeps Channel Models popover values intact
     view
     |> element("div[aria-label='Pinned to thread'] button", "spec.md")
     |> render_click()
@@ -1435,11 +1436,14 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
     {:ok, thread} =
       Threads.create_thread(ws, %{title: "Menu models", planner: "claude:opus"})
 
-    {:ok, view, html} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
+    {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
 
-    # Groups are headed by harness, and controls/labels name the model.
-    assert html =~ "Claude Code"
-    assert html =~ "Opus"
+    # Open Channel Models popover -> Planner shows Opus, and All models shows GPT Test 1
+    view
+    |> element("#composer-roles-trigger")
+    |> render_click()
+
+    assert render(view) =~ "Opus"
 
     view
     |> element("#role-model-trigger-planner")
@@ -1449,8 +1453,10 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
     |> element("#role-model-popover-planner button[role='tab']", "All models")
     |> render_click()
 
-    assert render(view) =~ "gpt-test-1"
-    assert render(view) =~ "GPT Test 1"
+    popover_html = render(view)
+    assert popover_html =~ "Claude Code"
+    assert popover_html =~ "gpt-test-1"
+    assert popover_html =~ "GPT Test 1"
 
     view
     |> render_change("update_models", %{"models" => %{"planner" => "codex:gpt-test-1"}})
@@ -2381,6 +2387,10 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
       {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread_a.id}")
 
       view
+      |> element("#composer-roles-trigger")
+      |> render_click()
+
+      view
       |> element("#role-model-trigger-builder")
       |> render_click()
 
@@ -2388,6 +2398,7 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
 
       render_patch(view, ~p"/workspaces/#{ws.id}/threads/#{thread_b.id}")
       refute render(view) =~ "role-model-popover-builder"
+      refute render(view) =~ "composer-roles-popover"
       assert Threads.get_thread!(thread_b.id).builder == thread_b.builder
     end
 
@@ -2505,13 +2516,9 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
       {:ok, _} = SpecFiles.write_file(thread, "spec.md", "# Spec\n\nDo it.\n")
 
       {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
-      view |> render_click("toggle_composer_mode", %{})
+      view |> element("#header-run-spec-btn") |> render_click()
 
-      view
-      |> form("#thread-composer-form", composer: %{body: "Build it"})
-      |> render_submit()
-
-      assert_received {:fake_runtime, {:start_run, _tid, [prompt: "Build it", author: _author]}}
+      assert_received {:fake_runtime, {:start_run, _tid, _opts}}
       run = Threads.latest_run(thread.id)
       assert_patch(view, "/workspaces/#{ws.id}/threads/#{thread.id}?run=#{run.id}")
 

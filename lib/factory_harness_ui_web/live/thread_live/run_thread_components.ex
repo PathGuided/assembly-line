@@ -705,7 +705,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
     """
   end
 
-  # --- Builder composer ---
+  # --- Sibling Live Builder Composer (Run Thread footer beneath untouched #1c1e1c stream) ---
 
   attr :run, :map, required: true
   attr :model, :string, required: true
@@ -715,51 +715,104 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
   attr :primary_cta, :atom, required: true
 
   def builder_composer(assigns) do
+    steer? = assigns.mode != "follow_up"
+    assigns = assign(assigns, :steer?, steer?)
+
     ~H"""
     <form
       id="builder-composer-form"
       phx-submit="send_builder_message"
       phx-change="builder_draft_change"
-      class="space-y-2"
+      class="space-y-1.5"
     >
       <input type="hidden" name="builder[run_id]" value={@run.id} />
-      <div class="flex items-center justify-between gap-2">
-        <label for="builder-composer-body" class="font-medium text-ink">
-          Message Builder ({@model})
-        </label>
-        <.dictation_control id={"dictation-builder-#{@run.id}"} editor="builder-composer-body" />
+      <div class="rounded-[12px] border border-border-strong bg-white shadow-[0_1px_2px_rgba(19,32,48,0.04)] transition-all focus-within:border-pine focus-within:ring-2 focus-within:ring-pine/15">
+        <div class="px-3 pt-2.5 pb-1.5">
+          <label for="builder-composer-body" class="sr-only">Message Builder ({@model})</label>
+          <textarea
+            id="builder-composer-body"
+            name="builder[body]"
+            rows="2"
+            placeholder={
+              if @steer?,
+                do: "Steer #{@model} mid-turn…",
+                else: "Queue next instruction for #{@model}…"
+            }
+            class="block w-full resize-none border-0 bg-transparent text-[13.5px] leading-[1.45] text-ink placeholder:text-muted/80 outline-none"
+          >{@body}</textarea>
+        </div>
+
+        <div class="flex h-[40px] items-center justify-between gap-2 border-t border-border/70 px-2.5">
+          <div class="flex min-w-0 items-center gap-1">
+            <span
+              class="inline-flex h-6 min-w-0 items-center gap-1.5 rounded-badge bg-canvas px-2 text-[11.5px] text-ink-2 ring-1 ring-border"
+              title="Locked to active run's Builder model"
+            >
+              <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-pine" aria-hidden="true"></span>
+              <span class="shrink-0 text-muted">Builder</span>
+              <span class="truncate font-semibold text-ink">{@model}</span>
+            </span>
+            <.dictation_control
+              id={"dictation-builder-#{@run.id}"}
+              editor="builder-composer-body"
+              compact={true}
+            />
+          </div>
+
+          <div class="flex shrink-0 items-center gap-1.5">
+            <div
+              role="radiogroup"
+              aria-label="Builder delivery mode"
+              class="inline-flex h-7 items-center rounded-control border border-border bg-canvas p-0.5 text-[11.5px]"
+            >
+              <label class={[
+                "inline-flex h-full cursor-pointer items-center rounded-[6px] px-2 font-medium transition-colors",
+                @steer? && "bg-white font-semibold text-ink shadow-2xs",
+                !@steer? && "text-muted hover:text-ink"
+              ]}>
+                <input
+                  type="radio"
+                  name="builder[mode]"
+                  value="steer"
+                  checked={@steer?}
+                  class="sr-only"
+                />
+                <span>Steer</span>
+              </label>
+              <label class={[
+                "inline-flex h-full cursor-pointer items-center rounded-[6px] px-2 font-medium transition-colors",
+                !@steer? && "bg-white font-semibold text-ink shadow-2xs",
+                @steer? && "text-muted hover:text-ink"
+              ]}>
+                <input
+                  type="radio"
+                  name="builder[mode]"
+                  value="follow_up"
+                  checked={!@steer?}
+                  class="sr-only"
+                />
+                <span>Queue</span>
+              </label>
+            </div>
+
+            <button
+              type="submit"
+              class={[
+                "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-control px-2.5 text-[12px] font-semibold transition-colors",
+                @primary_cta == :builder_send && "bg-cta text-white hover:bg-cta-hover",
+                @primary_cta != :builder_send &&
+                  "border border-border-strong bg-white text-ink hover:bg-canvas"
+              ]}
+            >
+              <span>Send</span>
+            </button>
+          </div>
+        </div>
       </div>
-      <div class="flex items-center gap-2 text-[12.5px]">
-        <label class="inline-flex items-center gap-1">
-          <input type="radio" name="builder[mode]" value="steer" checked={@mode != "follow_up"} />
-          Steer now
-        </label>
-        <label class="inline-flex items-center gap-1">
-          <input type="radio" name="builder[mode]" value="follow_up" checked={@mode == "follow_up"} />
-          Queue follow-up
-        </label>
-      </div>
-      <textarea
-        id="builder-composer-body"
-        name="builder[body]"
-        rows="2"
-        placeholder="Message the live Builder..."
-        class="block w-full resize-none rounded-control border border-input-border bg-white px-3 py-2 text-[13.5px] text-ink outline-none focus:border-pine"
-      >{@body}</textarea>
-      <p :if={@error} id="builder-composer-error" role="alert" class="text-[12.5px] text-error-fg">
+
+      <p :if={@error} id="builder-composer-error" role="alert" class="px-1 text-[12px] text-error-fg">
         {@error}
       </p>
-      <button
-        type="submit"
-        class={[
-          "inline-flex h-9 items-center rounded-control px-3.5 text-[13px] font-semibold",
-          @primary_cta == :builder_send && "bg-cta text-white hover:bg-cta-hover",
-          @primary_cta != :builder_send &&
-            "border border-border-strong bg-white text-ink hover:bg-surface"
-        ]}
-      >
-        Send message
-      </button>
     </form>
     """
   end
