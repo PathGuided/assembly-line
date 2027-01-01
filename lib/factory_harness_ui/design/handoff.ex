@@ -4,7 +4,7 @@ defmodule FactoryHarnessUi.Design.Handoff do
   Handoffs only include the screens chosen by the operator.
   """
   alias FactoryHarnessUi.{DesignArtifacts, DesignSystems}
-  alias FactoryHarnessUi.Design.{Components, FlowLinks, Revisions, TailwindAudit}
+  alias FactoryHarnessUi.Design.{Components, FlowLinks, JourneyBridge, Revisions, TailwindAudit}
 
   def audit_package(package, theme, opts \\ []) do
     selected = Keyword.get(opts, :selected)
@@ -97,6 +97,14 @@ defmodule FactoryHarnessUi.Design.Handoff do
     bundle = system && DesignSystems.inspect_system(system)
     theme = if bundle, do: bundle.theme, else: package.theme
     audit = audit_package(package, theme, opts)
+    included = MapSet.new(audit.screens, & &1.html_rel)
+
+    scoped_package = %{
+      package
+      | screens: Enum.filter(package.screens, &MapSet.member?(included, &1.html_rel))
+    }
+
+    impact = JourneyBridge.package_impact(thread.workspace_id, scoped_package, audit.flow_graph)
 
     %{
       schema_version: 1,
@@ -119,9 +127,17 @@ defmodule FactoryHarnessUi.Design.Handoff do
           purity =
             if s.audit, do: TailwindAudit.summary(s.audit), else: %{"status" => "unavailable"}
 
-          s |> Map.delete(:audit) |> Map.put(:purity, purity)
+          s
+          |> Map.delete(:audit)
+          |> Map.put(:purity, purity)
+          |> Map.put(:surface_id, Map.get(impact.surface_bindings, s.html_rel))
         end),
       flow_graph: audit.flow_graph,
+      surface_bindings: impact.surface_bindings,
+      cross_surface_links: impact.cross_surface_links,
+      affected_journeys: impact.affected_journeys,
+      cross_repo_seams_touched: impact.cross_repo_seams_touched,
+      multi_repo_impact?: impact.multi_repo_impact?,
       components:
         Components.reuse_targets(thread.workspace_id)
         |> Enum.filter(&(&1.system_id in [nil, system && system.id]))
@@ -132,10 +148,24 @@ defmodule FactoryHarnessUi.Design.Handoff do
   def summary(contract) do
     screens =
       Enum.map_join(contract.screens, "\n", fn s ->
-        "- #{s.html_rel} (#{s.purity["status"]}) #{Enum.join(s.purity["theme_tokens_used"] || [], ", ")}"
+        surface = if s[:surface_id], do: " [#{s[:surface_id]}]", else: ""
+
+        "- #{s.html_rel}#{surface} (#{s.purity["status"]}) #{Enum.join(s.purity["theme_tokens_used"] || [], ", ")}"
       end)
 
-    "## Design handoff\nSee handoff-contract.json for screen digests, flow links and component targets.\n#{contract.purity}\n#{screens}"
+    journey_impact =
+      case {Map.get(contract, :affected_journeys, []),
+            Map.get(contract, :multi_repo_impact?, false)} do
+        {[], false} ->
+          ""
+
+        {journeys, multi?} ->
+          j_str = if journeys == [], do: "none", else: Enum.join(journeys, ", ")
+          seam_note = if multi?, do: " (touches cross-repo seams — consider an Epic)", else: ""
+          "\nAffected journeys: #{j_str}#{seam_note}"
+      end
+
+    "## Design handoff\nSee handoff-contract.json for screen digests, flow links and component targets.\n#{contract.purity}#{journey_impact}\n#{screens}"
   end
 
   def save_contract(thread, spec_dir, opts \\ []) do

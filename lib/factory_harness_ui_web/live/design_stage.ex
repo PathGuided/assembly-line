@@ -2,7 +2,10 @@ defmodule FactoryHarnessUiWeb.DesignStage do
   @moduledoc "Shared, scaled specimen and screen viewer. Editing is scoped to a Design thread."
   use FactoryHarnessUiWeb, :live_component
 
-  alias FactoryHarnessUi.Design.{CanvasLayout, FlowLinks, Revisions, Variants}
+  alias FactoryHarnessUi.{DesignArtifacts, Journeys, Threads, Workspaces}
+  alias FactoryHarnessUi.Journeys.State
+  alias FactoryHarnessUi.Design.{CanvasLayout, FlowLinks, JourneyBridge, Revisions, Variants}
+  alias FactoryHarnessUi.Sync.DocBridge
   alias FactoryHarnessUiWeb.{DesignTools, Markdown}
   alias FactoryHarnessUiWeb.ThreadLive.Helpers
 
@@ -29,7 +32,10 @@ defmodule FactoryHarnessUiWeb.DesignStage do
        refresh: 0,
        widths: @widths,
        directions: Variants.directions(),
-       layout: nil
+       layout: nil,
+       workspace_surfaces: [],
+       journey_impact: nil,
+       surface_preview: nil
      )}
   end
 
@@ -51,11 +57,24 @@ defmodule FactoryHarnessUiWeb.DesignStage do
     current = if a.compact, do: a.focus_id, else: a.screen && a.screen.id
     screen = Enum.find(screens, &(&1.id == current))
 
+    workspace_surfaces =
+      if a.thread && a.workspace, do: Journeys.list_surfaces(a.workspace.id), else: []
+
+    journey_impact =
+      if a.thread && a.workspace && a[:audit] do
+        attrs[:journey_impact] ||
+          JourneyBridge.package_impact(a.workspace.id, package, a.audit.flow_graph)
+      else
+        nil
+      end
+
     socket =
       assign(socket,
         screens: screens,
         screen: screen,
         layout: layout,
+        workspace_surfaces: workspace_surfaces,
+        journey_impact: journey_impact,
         selected: Enum.filter(a.selected, fn id -> Enum.any?(screens, &(&1.id == id)) end)
       )
 
@@ -100,7 +119,8 @@ defmodule FactoryHarnessUiWeb.DesignStage do
         pulse: false,
         revisions: [],
         revision: nil,
-        variants: []
+        variants: [],
+        surface_preview: nil
       )
 
     case mode do
@@ -148,6 +168,7 @@ defmodule FactoryHarnessUiWeb.DesignStage do
 
   def handle_event("design_escape", _, %{assigns: a} = socket) do
     cond do
+      a.surface_preview -> handle_event("close_surface_preview", %{}, socket)
       a.shortcuts -> handle_event("shortcuts", %{}, socket)
       a.mode != :view -> {:noreply, set_mode(socket, :view)}
       a.compact -> {:noreply, socket}
@@ -174,6 +195,8 @@ defmodule FactoryHarnessUiWeb.DesignStage do
   def handle_event("pulse", _, socket), do: {:noreply, update(socket, :pulse, &(!&1))}
 
   def handle_event("design_flow", %{"screen" => target}, %{assigns: %{mode: :play} = a} = socket) do
+    socket = assign(socket, :surface_preview, nil)
+
     case FlowLinks.resolve_target(target, a.screens, from_id: a.screen.id) do
       {:ok, :back} ->
         case a.trail do
@@ -195,6 +218,79 @@ defmodule FactoryHarnessUiWeb.DesignStage do
 
       _ ->
         {:noreply, assign(socket, :error, "This link has no matching screen.")}
+    end
+  end
+
+  def handle_event(
+        "design_surface_flow",
+        %{"surface" => surface_id},
+        %{assigns: %{mode: :play, workspace: ws}} = socket
+      )
+      when is_binary(surface_id) do
+    case current_surface(ws.id, surface_id) do
+      {:ok, surface} ->
+        has_capture? = match?({:ok, _, _}, Journeys.resolve_capture(ws.id, surface.screen_id))
+
+        {:noreply,
+         assign(socket,
+           surface_preview: %{surface: surface, has_capture?: has_capture?},
+           error: nil
+         )}
+
+      _ ->
+        {:noreply,
+         assign(socket,
+           surface_preview: nil,
+           error: "Surface #{surface_id} is not registered in this workspace."
+         )}
+    end
+  end
+
+  def handle_event("close_surface_preview", _, socket) do
+    {:noreply, assign(socket, :surface_preview, nil)}
+  end
+
+  def handle_event(
+        "bind_surface",
+        %{
+          "surface_id" => target,
+          "screen_id" => id,
+          "previous" => previous,
+          "package_key" => key
+        },
+        %{assigns: %{screen: %{} = screen, thread: %{} = thread, workspace: ws}} = socket
+      ) do
+    current = Threads.get_thread(thread.id)
+
+    cond do
+      not DocBridge.writable?(Workspaces.get_workspace(ws.id)) ->
+        {:noreply, assign(socket, :error, "Workspace is read-only.")}
+
+      key != Revisions.digest(socket.assigns.package.path) or id != screen.id or
+        previous != (screen.surface_id || "") or is_nil(current) or
+        current.workspace_id != ws.id or current.design_package_path != thread.design_package_path ->
+        {:noreply,
+         assign(socket, :error, "The design changed. Reload before binding this screen.")}
+
+      target != "" and not match?({:ok, _}, current_surface(ws.id, target)) ->
+        {:noreply, assign(socket, :error, "Choose a canonical surface from this workspace.")}
+
+      true ->
+        case DesignArtifacts.bind_screen_surface(thread.design_package_path, id, target,
+               expected: screen.surface_id
+             ) do
+          :ok ->
+            send(self(), {:design_refresh, nil})
+            {:noreply, assign(socket, :error, nil)}
+
+          _ ->
+            {:noreply,
+             assign(
+               socket,
+               :error,
+               "Could not update design.json. Check the manifest and reload the design."
+             )}
+        end
     end
   end
 
@@ -301,6 +397,18 @@ defmodule FactoryHarnessUiWeb.DesignStage do
   end
 
   def handle_event(_, _, socket), do: {:noreply, socket}
+
+  defp current_surface(workspace_id, id) do
+    with true <- State.canonical_surface_id?(id),
+         {:ok, %{record: surface, doc: doc}} <- Journeys.get_surface(workspace_id, id),
+         ^id <- State.canonical_surface_id(doc),
+         {:ok, graph} <- Journeys.workspace_graph(workspace_id),
+         true <- Map.has_key?(graph.nodes_by_id, id) do
+      {:ok, surface}
+    else
+      _ -> :error
+    end
+  end
 
   defp finish_write(socket, {:ok, revision}) do
     send(self(), {:design_refresh, [revision]})
@@ -458,7 +566,59 @@ defmodule FactoryHarnessUiWeb.DesignStage do
             >Back</button>
             <button phx-click="pulse" phx-target={@myself} aria-pressed={to_string(@pulse)}>Highlight hotspots</button>
           <% end %>
+          <form
+            :if={@workspace_surfaces != [] || @screen.surface_id}
+            id={"design-surface-bind-form-#{@thread.id}"}
+            phx-change="bind_surface"
+            phx-auto-recover="ignore"
+            phx-target={@myself}
+            class="ml-auto flex items-center gap-1.5 text-[12px]"
+          >
+            <input type="hidden" name="package_key" value={Revisions.digest(@package.path)} />
+            <input type="hidden" name="screen_id" value={@screen.id} />
+            <input type="hidden" name="previous" value={@screen.surface_id || ""} />
+            <label for={"design-surface-select-#{@thread.id}"} class="font-medium text-muted">
+              Surface
+            </label>
+            <select
+              id={"design-surface-select-#{@thread.id}"}
+              name="surface_id"
+              disabled={!DocBridge.writable?(@workspace)}
+              class="h-7 rounded-control border border-border-strong bg-white px-2 font-mono text-[11.5px] text-ink"
+            >
+              <option value="" selected={is_nil(@screen.surface_id)}>Unbound</option>
+              <option
+                :if={
+                  @screen.surface_id &&
+                    !Enum.any?(@workspace_surfaces, &(&1.screen_id == @screen.surface_id))
+                }
+                selected
+                disabled
+                value={@screen.surface_id}
+              >
+                {@screen.surface_id} · unavailable
+              </option>
+              <option
+                :for={surf <- @workspace_surfaces}
+                value={surf.screen_id}
+                selected={@screen.surface_id == surf.screen_id}
+              >
+                {surf.screen_id} · {surf.name}
+              </option>
+            </select>
+          </form>
         </div>
+        <.screen_connections_bar
+          :if={
+            @screen && @journey_impact &&
+              (@screen.surface_id ||
+                 Map.has_key?(@audit.flow_graph.surface_links_by_path, @screen.html_rel))
+          }
+          workspace={@workspace}
+          screen={@screen}
+          impact={@journey_impact}
+          exits={Map.get(@audit.flow_graph.surface_links_by_path, @screen.html_rel, [])}
+        />
         <.live_component
           module={DesignTools}
           id={"tools-#{@thread.id}"}
@@ -523,6 +683,27 @@ defmodule FactoryHarnessUiWeb.DesignStage do
                     phx-value-id={s.id}
                     phx-target={@myself}
                   >{s.title}</button>
+                  <span
+                    :if={s[:surface_id]}
+                    class="rounded-badge bg-pine-bg px-1.5 py-0.5 font-mono text-[10px] font-semibold text-pine-fg"
+                  >
+                    {s.surface_id}
+                  </span>
+                </div>
+                <div
+                  :if={
+                    @thread && Map.get(@audit.flow_graph.surface_links_by_path, s.html_rel, []) != []
+                  }
+                  class="flex flex-wrap gap-1 px-2 pb-2"
+                >
+                  <span
+                    :for={
+                      exit_link <- Map.get(@audit.flow_graph.surface_links_by_path, s.html_rel, [])
+                    }
+                    class="rounded-pill border border-pine-border bg-pine-bg/60 px-2 py-0.5 font-mono text-[10px] font-semibold text-pine-fg"
+                  >
+                    → {exit_link.to_surface_id}
+                  </span>
                 </div>
               </article>
               <svg :if={@thread} class="studio-arrows" aria-hidden="true">
@@ -587,6 +768,50 @@ defmodule FactoryHarnessUiWeb.DesignStage do
               color={@color}
               myself={@myself}
             />
+            <section
+              :if={@surface_preview}
+              id="play-flow-surface-preview"
+              role="dialog"
+              aria-label="Cross-surface seam preview"
+              class="absolute inset-x-4 top-28 z-20 max-h-[65%] overflow-auto rounded-panel border border-pine-border bg-white p-4 shadow-lg"
+            >
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <span class="font-mono text-[11px] font-semibold text-pine-fg">
+                    Cross-surface exit → {@surface_preview.surface.screen_id}
+                  </span>
+                  <h3 class="font-display text-[16px] font-semibold text-ink">
+                    {@surface_preview.surface.name}
+                  </h3>
+                  <p class="font-mono text-[11.5px] text-muted">
+                    {@surface_preview.surface.repository || "unassigned"} · {@surface_preview.surface.route_pattern ||
+                      @surface_preview.surface.slug}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  phx-click="close_surface_preview"
+                  phx-target={@myself}
+                  class="rounded-control border border-border-strong bg-white px-2.5 py-1 text-[12px] font-semibold text-ink"
+                >
+                  Close
+                </button>
+              </div>
+              <img
+                :if={@surface_preview.has_capture?}
+                src={"/workspaces/#{@workspace.id}/product-graph/surfaces/#{@surface_preview.surface.screen_id}/capture"}
+                alt={@surface_preview.surface.name}
+                class="mt-3 max-h-64 w-full rounded-control border border-border object-contain"
+              />
+              <div class="mt-3 flex flex-wrap gap-2 text-[12px]">
+                <.link
+                  navigate={"/workspaces/#{@workspace.id}/journeys?view=map&surface=#{@surface_preview.surface.screen_id}"}
+                  class="inline-flex h-7 items-center rounded-control border border-pine-border bg-pine-bg px-2.5 font-semibold text-pine-fg"
+                >
+                  Inspect on Connection Map →
+                </.link>
+              </div>
+            </section>
             <details :if={!@compact && @screen.md_content} class="studio-guide">
               <summary>Interaction guide · {@screen.md_rel}</summary>
               <Markdown.markdown content={@screen.md_content} />
@@ -602,6 +827,46 @@ defmodule FactoryHarnessUiWeb.DesignStage do
         <button phx-click="shortcuts" phx-target={@myself}>Close shortcuts</button>
       </section>
     </section>
+    """
+  end
+
+  defp screen_connections_bar(assigns) do
+    hood = Map.get(assigns.impact.neighbors_by_screen, assigns.screen.html_rel)
+    up_count = if hood, do: length(hood.upstream_edges), else: 0
+    down_count = if hood, do: length(hood.downstream_edges), else: 0
+    journeys = if hood, do: hood.journeys, else: []
+
+    assigns =
+      assigns
+      |> assign(:up_count, up_count)
+      |> assign(:down_count, down_count)
+      |> assign(:journeys, journeys)
+
+    ~H"""
+    <div
+      id="design-screen-connections-bar"
+      class="flex flex-wrap items-center gap-2 border-b border-border bg-canvas px-3 py-1.5 text-[11.5px]"
+    >
+      <span :if={@screen.surface_id} class="font-mono font-semibold text-pine-fg">
+        {@screen.surface_id}
+      </span>
+      <span :if={@screen.surface_id} class="text-muted">
+        in {@up_count} · out {@down_count}
+      </span>
+      <.link
+        :for={jid <- @journeys}
+        navigate={"/workspaces/#{@workspace.id}/journeys/#{jid}?surface=#{@screen.surface_id}"}
+        class="rounded-pill border border-pine-border bg-white px-2 py-0.5 font-mono text-[10.5px] font-semibold text-pine-fg hover:bg-pine hover:text-white"
+      >
+        {jid}
+      </.link>
+      <span
+        :for={ex <- @exits}
+        class="rounded-pill border border-caution-border bg-caution-bg px-2 py-0.5 font-mono text-[10.5px] font-semibold text-caution-fg"
+      >
+        Exit → {ex.to_surface_id}
+      </span>
+    </div>
     """
   end
 

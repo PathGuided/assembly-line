@@ -3,7 +3,8 @@ defmodule FactoryHarnessUi.DesignArtifacts do
   Local design package discovery, creation and confined asset resolution.
   Repository bundles use the same inspector on an explicit file allowlist.
   """
-  alias FactoryHarnessUi.Design.{DesignTokens, LibraryFiles, ThemeTokens}
+  alias FactoryHarnessUi.Design.{DesignTokens, LibraryFiles, Revisions, ThemeTokens}
+  alias FactoryHarnessUi.Journeys.State
   alias FactoryHarnessUi.SpecFiles
 
   @allowed_extensions MapSet.new([
@@ -28,6 +29,7 @@ defmodule FactoryHarnessUi.DesignArtifacts do
           title: String.t(),
           html_rel: String.t(),
           sha256: String.t(),
+          surface_id: String.t() | nil,
           md_rel: String.t() | nil,
           md_content: String.t() | nil,
           capture_1280_rel: String.t() | nil,
@@ -340,8 +342,7 @@ defmodule FactoryHarnessUi.DesignArtifacts do
 
   defp screen_info(rel, body, docs, captures, index, source) do
     stem = Path.basename(rel) |> Path.rootname()
-    unprefixed = Regex.replace(~r/^\d+-/, stem, "")
-    {order, title} = index[stem] || index[unprefixed] || {map_size(index), nil}
+    {order, title, surface_id} = screen_entry(index, stem) || {map_size(index), nil, nil}
     guide = Enum.find(docs, &(&1.rel == Path.rootname(rel) <> ".md"))
     content = guide && guide.content
 
@@ -351,6 +352,7 @@ defmodule FactoryHarnessUi.DesignArtifacts do
       title: title || extract_markdown_heading(content) || humanize_stem(stem),
       html_rel: rel,
       sha256: LibraryFiles.sha(body),
+      surface_id: surface_id,
       md_rel: guide && guide.rel,
       md_content: content,
       capture_1280_rel:
@@ -361,6 +363,106 @@ defmodule FactoryHarnessUi.DesignArtifacts do
       capture_1440_rel:
         Enum.find(["captures/#{stem}@1440.png", "captures/#{stem}-1440.png"], &(&1 in captures))
     }
+  end
+
+  @doc """
+  Binds or clears a canonical Product Graph `surface_id` (`SCRN-###`) for one
+  screen inside `package_path/design.json`, preserving all other manifest fields.
+  """
+  @spec bind_screen_surface(String.t(), String.t(), String.t() | nil, keyword()) ::
+          :ok | {:error, atom()}
+  def bind_screen_surface(package_path, screen_id, surface_id, opts \\ [])
+
+  def bind_screen_surface(package_path, screen_id, surface_id, opts)
+      when is_binary(package_path) and is_binary(screen_id) and screen_id != "" do
+    target = if is_binary(surface_id), do: String.trim(surface_id), else: surface_id
+    target = if target == "", do: nil, else: target
+
+    with true <- is_nil(target) or State.canonical_surface_id?(target),
+         {:ok, root} <- canonical_dir(package_path) do
+      path = Path.join(root, "design.json")
+
+      LibraryFiles.lock(path, fn ->
+        with {:ok, manifest, original} <- binding_manifest(path),
+             %{valid?: true, screens: screens} <- inspect_package(root),
+             [screen] <- Enum.filter(screens, &(&1.id == screen_id)),
+             true <- Keyword.get(opts, :expected, screen.surface_id) == screen.surface_id,
+             {:ok, updated} <- update_binding(manifest, screens, screen, target),
+             {:ok, bytes} <- Jason.encode(updated, pretty: true),
+             true <- byte_size(bytes) < @max_text_bytes do
+          Revisions.atomic_write(path, bytes <> "\n", fn tmp ->
+            case binding_manifest(path) do
+              {:ok, _, ^original} -> File.rename(tmp, path)
+              _ -> {:error, :conflict}
+            end
+          end)
+        else
+          false -> {:error, :conflict}
+          {:error, reason} when is_atom(reason) -> {:error, reason}
+          _ -> {:error, :not_found}
+        end
+      end)
+    else
+      false -> {:error, :invalid_surface_id}
+      error -> error
+    end
+  end
+
+  def bind_screen_surface(_, _, _, _), do: {:error, :invalid_surface_id}
+
+  # Inspection can fall back to an empty manifest. A write must preserve existing data.
+  defp binding_manifest(path) do
+    case File.lstat(path) do
+      {:error, :enoent} ->
+        {:ok, %{}, nil}
+
+      {:ok, %{type: :regular, size: size}} when size <= @max_text_bytes ->
+        with {:ok, bytes} when byte_size(bytes) <= @max_text_bytes <- File.read(path),
+             {:ok, manifest} when is_map(manifest) <- Jason.decode(bytes),
+             true <- is_list(Map.get(manifest, "screens", [])) do
+          {:ok, manifest, bytes}
+        else
+          _ -> {:error, :invalid_manifest}
+        end
+
+      _ ->
+        {:error, :forbidden}
+    end
+  end
+
+  defp screen_entry(index, stem) do
+    index[stem] || index[Regex.replace(~r/^\d+-/, stem, "")]
+  end
+
+  defp update_binding(manifest, screens, screen, target) do
+    entries = Map.get(manifest, "screens", [])
+    index = screen_index(entries)
+
+    bind = fn item ->
+      if target, do: Map.put(item, "surface_id", target), else: Map.delete(item, "surface_id")
+    end
+
+    updated =
+      case screen_entry(index, screen.id) do
+        {position, _, _} -> List.update_at(entries, position, bind)
+        nil -> entries ++ [bind.(%{"id" => screen.id, "title" => screen.title})]
+      end
+
+    # Unnumbered aliases can resolve to the same entry for multiple HTML screens.
+    next = screen_index(updated)
+
+    if Enum.all?(screens, fn s ->
+         expected = if s.id == screen.id, do: target, else: s.surface_id
+
+         case screen_entry(next, s.id) do
+           {_, _, actual} -> actual == expected
+           nil -> is_nil(expected)
+         end
+       end) do
+      {:ok, Map.put(manifest, "screens", updated)}
+    else
+      {:error, :ambiguous_screen}
+    end
   end
 
   defp text(root, rel, cap \\ @max_text_bytes) do
@@ -389,7 +491,18 @@ defmodule FactoryHarnessUi.DesignArtifacts do
     |> Enum.reduce(%{}, fn
       {%{"id" => id} = item, order}, acc when is_binary(id) and id != "" ->
         title = if is_binary(item["title"]), do: String.trim(item["title"])
-        value = {order, if(title != "", do: title)}
+
+        surface_id =
+          case item["surface_id"] do
+            sid when is_binary(sid) ->
+              trimmed = String.trim(sid)
+              if State.canonical_surface_id?(trimmed), do: trimmed, else: nil
+
+            _ ->
+              nil
+          end
+
+        value = {order, if(title != "", do: title), surface_id}
         acc = Map.put(acc, id, value)
 
         if is_integer(item["step"]) do
