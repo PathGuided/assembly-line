@@ -4410,6 +4410,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                           class="inline-flex h-8 items-center rounded-control bg-cta px-3 text-[13px] font-semibold text-white hover:bg-cta-hover"
                         >
                           {case proposal["kind"] do
+                            "map_journeys" ->
+                              "Create research thread"
+
+                            "refine_surfaces" ->
+                              if(proposal["destination"] == "epic",
+                                do: "Create epic",
+                                else: "Create spec thread"
+                              )
+
                             "create_design" ->
                               "Create design thread"
 
@@ -4438,6 +4447,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                         <button
                           :if={
                             proposal["kind"] not in [
+                              "map_journeys",
+                              "refine_surfaces",
                               "edit_todo",
                               "edit_containerfile",
                               "start_run",

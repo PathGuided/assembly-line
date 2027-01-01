@@ -389,7 +389,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
         socket =
           if previous_workspace_id != nil and previous_workspace_id != workspace.id do
-            socket |> reset_search_for_workspace_change() |> reset_workspace_documents() |> reset_quick_start()
+            socket
+            |> reset_search_for_workspace_change()
+            |> reset_workspace_documents()
+            |> reset_quick_start()
           else
             socket
           end
@@ -399,7 +402,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
         socket =
           socket
-          |> assign(:quick_start_repo, socket.assigns.quick_start_repo || List.first(workspace.repo_paths))
+          |> assign(
+            :quick_start_repo,
+            socket.assigns.quick_start_repo || List.first(workspace.repo_paths)
+          )
           |> sync_workspace_subscription(workspace.id)
 
         general_thread =
@@ -1626,7 +1632,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   # --- Search Events ---
 
   def handle_event("search_scope", %{"scope" => scope}, socket)
-      when scope in ["all", "threads", "specs", "files", "code", "architecture", "documents"] do
+      when scope in [
+             "all",
+             "threads",
+             "specs",
+             "files",
+             "code",
+             "architecture",
+             "documents",
+             "journeys"
+           ] do
     socket = socket |> discard_search_work(clear_results: true) |> assign(:search_scope, scope)
     handle_event("search_submit", %{"query" => socket.assigns.search_query}, socket)
   end
@@ -1887,6 +1902,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     cond do
       is_nil(result) ->
         {:noreply, socket}
+
+      result.source == :journey and is_binary(result[:url]) ->
+        {:noreply, push_navigate(socket, to: result.url)}
 
       result.source in [:repository, :filename, :guide] ->
         case FactoryHarnessUi.FileSearch.destination(socket.assigns.active_workspace, result) do
@@ -6826,7 +6844,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     a = socket.assigns
 
     if a.view_mode == :search and a.active_workspace.id == id and a.search_submitted? and
-         a.search_scope not in ["threads", "specs", "files"] and
+         a.search_scope not in ["threads", "specs", "files", "journeys"] and
          info.status in [:ready, :error] and
          (info.status == :error or
             a.repository_notice in [:pending, :updating, :keyword, :unavailable] or
@@ -7477,18 +7495,24 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   defp apply_chat_decision(socket, thread, _, {:propose_action, proposal}, _) do
+    scope =
+      proposal
+      |> Map.take([:surface_ids, :scope_digest, :destination])
+      |> Map.new(fn {k, v} -> {Atom.to_string(k), v} end)
+
     case Threads.create_message(thread, %{
            role: "system",
            author: "Decision Router",
            kind: "action_proposal",
            body: proposal.title,
-           metadata: %{
-             "kind" => proposal.kind,
-             "title" => proposal.title,
-             "repo_alias" => proposal.repo_alias,
-             "summary" => proposal.summary,
-             "proposal_status" => "pending"
-           }
+           metadata:
+             Map.merge(scope, %{
+               "kind" => proposal.kind,
+               "title" => proposal.title,
+               "repo_alias" => proposal.repo_alias,
+               "summary" => proposal.summary,
+               "proposal_status" => "pending"
+             })
          }) do
       {:ok, _} -> socket
       _ -> put_flash(socket, :error, "Could not save the proposal.")
@@ -8947,6 +8971,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   defp latest_user_prompt(_), do: nil
+
+  defp format_runtime_error(:invalid_surface_selection),
+    do: "Choose 1 to 16 current surfaces with connected repositories and try again."
 
   defp format_runtime_error(:workspace_model_policy),
     do: "This workspace requires a model route the local CLI cannot verify."

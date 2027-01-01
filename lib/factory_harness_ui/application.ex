@@ -54,7 +54,11 @@ defmodule FactoryHarnessUi.Application do
 
   defp local_search_children do
     if Phoenix.Endpoint.server?(:factory_harness_ui, FactoryHarnessUiWeb.Endpoint) do
-      [{FactoryHarnessUi.LocalSearch.Settings, []}, FactoryHarnessUi.Architecture.Maintenance]
+      [
+        {FactoryHarnessUi.LocalSearch.Settings, []},
+        FactoryHarnessUi.Architecture.Maintenance,
+        FactoryHarnessUi.Journeys.Maintenance
+      ]
     else
       []
     end

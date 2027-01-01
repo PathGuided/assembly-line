@@ -10,7 +10,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
   use FactoryHarnessUiWeb, :live_view
 
   alias FactoryHarnessUi.{Journeys, Runtime, Threads, Workspaces}
-  alias FactoryHarnessUi.Journeys.{Graph, Handoffs, MapLayout, State}
+  alias FactoryHarnessUi.Journeys.{Graph, Handoffs, Maintenance, MapLayout, Parity, State}
   alias FactoryHarnessUi.Sync.DocBridge
   alias FactoryHarnessUiWeb.JourneysLive.Components, as: JourneyComponents
   alias FactoryHarnessUiWeb.JourneysLive.DetailComponents
@@ -194,6 +194,69 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
 
       {:error, _} ->
         {:noreply, put_flash(socket, :error, "Could not refresh the Product Graph directory.")}
+    end
+  end
+
+  def handle_event("check_drift", _params, socket) do
+    case Maintenance.check_workspace(socket.assigns.workspace) do
+      {:ok, %{flagged_surfaces: [], affected_journeys: []}} ->
+        {:noreply,
+         socket
+         |> load_product_graph()
+         |> put_flash(:info, "No mapped surfaces were touched by recent repository commits.")}
+
+      {:ok, %{flagged_surfaces: flagged, affected_journeys: journeys}} ->
+        {:noreply,
+         socket
+         |> load_product_graph()
+         |> reload_active_detail()
+         |> put_flash(
+           :info,
+           "Flagged #{length(flagged)} surface(s) for polish across #{length(journeys)} journey(s)."
+         )}
+
+      {:error, :read_only} ->
+        {:noreply, put_flash(socket, :error, "Workspace is currently read-only.")}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Could not run drift check.")}
+    end
+  end
+
+  def handle_event("run_parity_check", %{"surface_id" => sid}, socket) when is_binary(sid) do
+    case Parity.analyze_surface(socket.assigns.workspace, sid,
+           viewport: socket.assigns.detail_viewport
+         ) do
+      {:ok, %{notes: []}} ->
+        {:noreply,
+         socket
+         |> load_product_graph()
+         |> reload_active_detail()
+         |> put_flash(:info, "Visual parity check for #{sid}: no issues observed.")}
+
+      {:ok, %{notes: notes}} ->
+        {:noreply,
+         socket
+         |> load_product_graph()
+         |> reload_active_detail()
+         |> put_flash(
+           :info,
+           "Visual parity check recorded #{length(notes)} triage note(s) for #{sid}."
+         )}
+
+      {:error, :missing_captures} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Both a Design baseline capture and a Live capture are required for visual parity triage."
+         )}
+
+      {:error, :read_only} ->
+        {:noreply, put_flash(socket, :error, "Workspace is currently read-only.")}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Could not complete visual parity check.")}
     end
   end
 
@@ -1188,6 +1251,15 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
           </div>
 
           <div class="flex shrink-0 items-center gap-2">
+            <button
+              :if={@writable? and @all_surfaces != []}
+              id="check-drift-btn"
+              type="button"
+              phx-click="check_drift"
+              class="inline-flex h-8 items-center gap-1.5 rounded-control border border-border-strong bg-white px-2.5 text-[12.5px] font-semibold text-ink hover:bg-surface"
+            >
+              Check drift
+            </button>
             <button
               id="journeys-refresh-btn"
               type="button"

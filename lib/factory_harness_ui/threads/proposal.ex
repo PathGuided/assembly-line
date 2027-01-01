@@ -1,10 +1,20 @@
 defmodule FactoryHarnessUi.Threads.Proposal do
   @moduledoc "Applies a pending chat proposal and its destination in a single transaction."
-  alias FactoryHarnessUi.{ContainerGenerator, Epics, Repo, Threads, WorkspaceDocs, Workspaces}
+  alias FactoryHarnessUi.{
+    ContainerGenerator,
+    Epics,
+    Journeys,
+    Repo,
+    Threads,
+    WorkspaceDocs,
+    Workspaces
+  }
+
+  alias FactoryHarnessUi.Journeys.{Graph, Handoffs}
   alias FactoryHarnessUi.Sync.DocBridge
   alias FactoryHarnessUi.Threads.{Message, Thread}
 
-  @supported_kinds ~w(create_design create_spec create_epic edit_todo edit_containerfile start_run run_verification archive_thread)
+  @supported_kinds ~w(create_design create_spec create_epic edit_todo edit_containerfile start_run run_verification archive_thread map_journeys refine_surfaces)
 
   def pending(%Thread{} = thread, id) do
     with true <- DocBridge.writable?(Workspaces.get_workspace(thread.workspace_id)),
@@ -33,7 +43,8 @@ defmodule FactoryHarnessUi.Threads.Proposal do
 
   def accept(thread, id, workspace, attrs, seed \\ nil) do
     with true <- thread.workspace_id == workspace.id,
-         %Message{metadata: meta} <- pending(thread, id) do
+         %Message{metadata: meta} <- pending(thread, id),
+         {:ok, workspace} <- Journeys.writable_workspace(workspace.id) do
       case meta["kind"] do
         kind when kind in ["edit_todo", "edit_containerfile"] ->
           instruction = present(meta["summary"]) || present(meta["title"])
@@ -62,6 +73,12 @@ defmodule FactoryHarnessUi.Threads.Proposal do
               error -> error
             end
           end)
+
+        "map_journeys" ->
+          accept_map_journeys(thread, id, workspace, meta, attrs)
+
+        "refine_surfaces" ->
+          accept_refine_surfaces(thread, id, workspace, meta, attrs)
 
         kind ->
           transact(thread, id, fn msg ->
@@ -159,6 +176,121 @@ defmodule FactoryHarnessUi.Threads.Proposal do
   end
 
   defp create(_, _, _, _), do: {:error, :invalid_proposal}
+
+  defp accept_map_journeys(thread, id, workspace, meta, attrs) do
+    with {:ok, repo_path} <-
+           Handoffs.resolve_repo_path(
+             workspace,
+             meta["repo_alias"] || List.first(workspace.repo_paths)
+           ),
+         {:ok, pg_root} <- Journeys.prepare_discovery(workspace) do
+      title = present(attrs["title"]) || present(meta["title"]) || "Map workspace journeys"
+
+      seed =
+        "Map canonical screens (`SCRN-###`), screen-to-screen seams, and User Journeys (`JRNY-###`) into `#{pg_root}` across workspace #{workspace.name}."
+
+      thread_attrs = %{
+        "title" => title,
+        "thread_type" => "research",
+        "repo_path" => repo_path,
+        "source_thread_id" => thread.id
+      }
+
+      transact(thread, id, fn msg ->
+        with true <- msg.metadata == meta,
+             {:ok, created, link} <- create("create_spec", workspace, thread_attrs, seed),
+             {:ok, _} <- update(msg, Map.put(link, "proposal_status", "accepted")) do
+          {:ok, created}
+        else
+          false -> {:error, :invalid_proposal}
+          error -> error
+        end
+      end)
+    end
+  end
+
+  @doc "Resolve all requested surfaces and connected repositories before offering a destination."
+  def refinement_plan(ws, ids) do
+    with true <- is_list(ids) and length(ids) in 1..16,
+         {:ok, graph} <- Handoffs.current_graph(ws),
+         true <-
+           Enum.all?(ids, fn id ->
+             match?(
+               %{repository: repo} when is_binary(repo) and repo != "",
+               graph.nodes_by_id[id]
+             ) and
+               match?({:ok, _}, Journeys.surface_owner(ws.id, id))
+           end),
+         radius = Graph.blast_radius(graph, ids),
+         {:ok, paths} <- resolve_paths(ws, radius.touched_repositories),
+         [path | _] <- paths do
+      scope =
+        {ids, Enum.map(ids, &graph.nodes_by_id[&1].repository), paths, radius.affected_journeys}
+
+      digest = :crypto.hash(:sha256, :erlang.term_to_binary(scope)) |> Base.encode16(case: :lower)
+
+      {:ok,
+       %{
+         ids: ids,
+         path: path,
+         multi?: radius.multi_repo?,
+         digest: digest,
+         journeys: radius.affected_journeys,
+         repositories: radius.touched_repositories
+       }}
+    else
+      _ -> {:error, :invalid_proposal}
+    end
+  end
+
+  defp resolve_paths(ws, names) do
+    Enum.reduce_while(names, {:ok, []}, fn name, {:ok, paths} ->
+      case Handoffs.resolve_repo_path(ws, name) do
+        {:ok, path} -> {:cont, {:ok, [path | paths]}}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp accept_refine_surfaces(thread, id, workspace, meta, attrs) do
+    transact(thread, id, fn msg ->
+      ids = meta["surface_ids"]
+
+      with true <- msg.metadata == meta and Map.get(attrs, "surface_ids", ids) == ids,
+           {:ok, current} <- Journeys.writable_workspace(workspace.id),
+           {:ok, plan} <- refinement_plan(current, ids),
+           true <- Map.get(meta, "scope_digest", plan.digest) == plan.digest do
+        title =
+          present(attrs["title"]) || present(meta["title"]) || "Refine #{Enum.join(ids, ", ")}"
+
+        brief = present(attrs["goal"]) || present(meta["summary"]) || title
+
+        goal =
+          "#{brief}\n\nCanonical surfaces: #{Enum.join(ids, ", ")}\nRepositories: #{Enum.join(plan.repositories, ", ")}\nAffected journeys: #{Enum.join(plan.journeys, ", ")}"
+
+        common = %{"title" => title, "source_thread_id" => thread.id}
+
+        result =
+          if plan.multi? do
+            create("create_epic", current, Map.put(common, "goal", goal), nil)
+          else
+            create(
+              "create_spec",
+              current,
+              Map.merge(common, %{"thread_type" => "spec", "repo_path" => plan.path}),
+              goal
+            )
+          end
+
+        with {:ok, destination, link} <- result,
+             {:ok, _} <- update(msg, Map.put(link, "proposal_status", "accepted")) do
+          {:ok, destination}
+        end
+      else
+        _ -> {:error, :invalid_proposal}
+      end
+    end)
+  end
 
   defp present(v) when is_binary(v) do
     case String.trim(v) do

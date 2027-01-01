@@ -11,6 +11,7 @@ defmodule FactoryHarnessUi.Toolbox do
 
   alias FactoryHarnessUi.{
     ChatAttachments,
+    Journeys,
     ModelCatalog,
     ModelPreferences,
     Models,
@@ -18,6 +19,8 @@ defmodule FactoryHarnessUi.Toolbox do
     Threads,
     Workspaces
   }
+
+  alias FactoryHarnessUi.Journeys.Graph
 
   alias FactoryHarnessUi.Workspaces.Workspace
 
@@ -46,7 +49,8 @@ defmodule FactoryHarnessUi.Toolbox do
     %{
       id: "thread-search",
       label: "Thread history search",
-      description: "Search full thread history and other workspace channels via FTS5 + semantic RAG",
+      description:
+        "Search full thread history and other workspace channels via FTS5 + semantic RAG",
       tier: :read_only,
       kind: :tool,
       requires_vision?: false,
@@ -73,15 +77,75 @@ defmodule FactoryHarnessUi.Toolbox do
     %{
       id: "inspect-image",
       label: "Inspect image attachment",
-      description: "Run the Image Analysis (Vision) model on an attached screenshot with a specific question",
+      description:
+        "Run the Image Analysis (Vision) model on an attached screenshot with a specific question",
       tier: :read_only,
       kind: :tool,
       requires_vision?: true,
+      source_path: nil
+    },
+    %{
+      id: "list-journeys",
+      label: "List user journeys",
+      description: "List workspace User Journeys (JRNY-###), actors, statuses, and repositories",
+      tier: :read_only,
+      kind: :tool,
+      requires_vision?: false,
+      source_path: nil
+    },
+    %{
+      id: "inspect-journey",
+      label: "Inspect user journey",
+      description:
+        "Inspect a JRNY-### journey's ordered steps, seams, context losses, and flagged screens",
+      tier: :read_only,
+      kind: :tool,
+      requires_vision?: false,
+      source_path: nil
+    },
+    %{
+      id: "inspect-surface",
+      label: "Inspect canonical surface",
+      description:
+        "Inspect a SCRN-### screen's route, repo, promises, polish status, and triage notes",
+      tier: :read_only,
+      kind: :tool,
+      requires_vision?: false,
+      source_path: nil
+    },
+    %{
+      id: "surface-connections",
+      label: "Surface connections & blast radius",
+      description:
+        "Trace upstream/downstream screens, cross-repo seams, context continuity, and affected journeys for a SCRN-###",
+      tier: :read_only,
+      kind: :tool,
+      requires_vision?: false,
       source_path: nil
     }
   ]
 
   @proposal_tools [
+    %{
+      id: "map-journeys",
+      label: "Map workspace journeys",
+      description:
+        "Propose a workspace-wide discovery pass to map canonical screens (SCRN-###) and journeys (JRNY-###)",
+      tier: :scoped_proposal,
+      kind: :tool,
+      requires_vision?: false,
+      source_path: "priv/skills/journey-map/SKILL.md"
+    },
+    %{
+      id: "refine-surfaces",
+      label: "Refine flagged surfaces",
+      description:
+        "Propose a scoped Spec or multi-repo Epic for flagged SCRN-### surfaces and seams",
+      tier: :scoped_proposal,
+      kind: :tool,
+      requires_vision?: false,
+      source_path: nil
+    },
     %{
       id: "create-spec",
       label: "Create spec",
@@ -195,7 +259,7 @@ defmodule FactoryHarnessUi.Toolbox do
       |> Enum.reject(&Models.decision_model?(&1, catalog))
       |> Enum.map(fn key ->
         family = Models.family(key)
-        alias_handle = family || (key |> String.split("/") |> List.last())
+        alias_handle = family || key |> String.split("/") |> List.last()
 
         %{
           entity: "model",
@@ -264,11 +328,39 @@ defmodule FactoryHarnessUi.Toolbox do
         }
       end)
 
+    journey_items =
+      workspace.id
+      |> Journeys.list_journeys()
+      |> Enum.map(fn j ->
+        %{
+          entity: "journey",
+          id: j.journey_id,
+          alias: j.slug,
+          label: "#{j.journey_id} · #{j.title}",
+          sublabel: "#{j.step_count} steps · #{j.status}"
+        }
+      end)
+
+    surface_items =
+      workspace.id
+      |> Journeys.list_surfaces()
+      |> Enum.map(fn s ->
+        %{
+          entity: "surface",
+          id: s.screen_id,
+          alias: s.slug,
+          label: "#{s.screen_id} · #{s.name}",
+          sublabel: Enum.reject([s.repository, s.route_pattern], &is_nil/1) |> Enum.join(" · ")
+        }
+      end)
+
     %{
       models: model_items,
       repos: repo_items,
       people: person_items,
       threads: thread_items,
+      journeys: journey_items,
+      surfaces: surface_items,
       skills: skill_items
     }
   end
@@ -320,6 +412,12 @@ defmodule FactoryHarnessUi.Toolbox do
     thread_mentions =
       resolve_thread_mentions(body, chips, workspace)
 
+    journey_mentions =
+      resolve_journey_mentions(body, chips, workspace)
+
+    {surface_mentions, unresolved_surface?} =
+      resolve_surface_mentions(body, chips, workspace)
+
     person_mentions =
       chips
       |> Enum.filter(&(entity_type(&1) == "person"))
@@ -344,6 +442,9 @@ defmodule FactoryHarnessUi.Toolbox do
       model_mentions: model_mentions,
       repo_mentions: repo_mentions,
       thread_mentions: thread_mentions,
+      journey_mentions: journey_mentions,
+      surface_mentions: surface_mentions,
+      unresolved_surface?: unresolved_surface?,
       person_mentions: person_mentions,
       skill_directives: skill_directives,
       target_model_override: target_model,
@@ -358,11 +459,15 @@ defmodule FactoryHarnessUi.Toolbox do
         "type" => "function",
         "function" => %{
           "name" => "search_thread_history",
-          "description" => "Search older messages and notes in this thread or workspace channels.",
+          "description" =>
+            "Search older messages and notes in this thread or workspace channels.",
           "parameters" => %{
             "type" => "object",
             "properties" => %{
-              "query" => %{"type" => "string", "description" => "Keywords or question to search for"}
+              "query" => %{
+                "type" => "string",
+                "description" => "Keywords or question to search for"
+              }
             },
             "required" => ["query"]
           }
@@ -377,8 +482,14 @@ defmodule FactoryHarnessUi.Toolbox do
             "type" => "object",
             "properties" => %{
               "repo" => %{"type" => "string", "description" => "Repository folder basename"},
-              "path" => %{"type" => "string", "description" => "Relative file path inside the repo"},
-              "max_bytes" => %{"type" => "integer", "description" => "Optional max bytes (default 8000)"}
+              "path" => %{
+                "type" => "string",
+                "description" => "Relative file path inside the repo"
+              },
+              "max_bytes" => %{
+                "type" => "integer",
+                "description" => "Optional max bytes (default 8000)"
+              }
             },
             "required" => ["path"]
           }
@@ -402,13 +513,89 @@ defmodule FactoryHarnessUi.Toolbox do
         "type" => "function",
         "function" => %{
           "name" => "read_attachment_summary",
-          "description" => "Read the cached Vision summary or text content of an attachment in this thread.",
+          "description" =>
+            "Read the cached Vision summary or text content of an attachment in this thread.",
           "parameters" => %{
             "type" => "object",
             "properties" => %{
               "attachment_id" => %{"type" => "integer", "description" => "Attachment ID"}
             },
             "required" => ["attachment_id"]
+          }
+        }
+      },
+      %{
+        "type" => "function",
+        "function" => %{
+          "name" => "list_journeys",
+          "description" =>
+            "List all mapped User Journeys (JRNY-###) in the current workspace, with actors, statuses, repositories, and step counts.",
+          "parameters" => %{
+            "type" => "object",
+            "properties" => %{
+              "repository" => %{
+                "type" => "string",
+                "description" => "Optional repository basename filter"
+              },
+              "status" => %{
+                "type" => "string",
+                "description" => "Optional status filter (live, mixed, planned)"
+              }
+            }
+          }
+        }
+      },
+      %{
+        "type" => "function",
+        "function" => %{
+          "name" => "inspect_journey",
+          "description" =>
+            "Inspect one User Journey (JRNY-### or slug): ordered steps, seams, context established/required/lost, and flagged surfaces.",
+          "parameters" => %{
+            "type" => "object",
+            "properties" => %{
+              "journey_id" => %{
+                "type" => "string",
+                "description" => "Journey ID (e.g. JRNY-001) or slug"
+              }
+            },
+            "required" => ["journey_id"]
+          }
+        }
+      },
+      %{
+        "type" => "function",
+        "function" => %{
+          "name" => "inspect_surface",
+          "description" =>
+            "Inspect one Canonical Surface (SCRN-### or slug): route, repository, promises, source files, polish state, and visual parity triage notes.",
+          "parameters" => %{
+            "type" => "object",
+            "properties" => %{
+              "surface_id" => %{
+                "type" => "string",
+                "description" => "Surface ID (e.g. SCRN-002) or slug"
+              }
+            },
+            "required" => ["surface_id"]
+          }
+        }
+      },
+      %{
+        "type" => "function",
+        "function" => %{
+          "name" => "surface_connections",
+          "description" =>
+            "Return upstream and downstream connected screens, cross-repo seams, context continuity/losses, affected journeys, and multi-repo blast radius for a SCRN-### surface.",
+          "parameters" => %{
+            "type" => "object",
+            "properties" => %{
+              "surface_id" => %{
+                "type" => "string",
+                "description" => "Surface ID (e.g. SCRN-002) or slug"
+              }
+            },
+            "required" => ["surface_id"]
           }
         }
       }
@@ -444,7 +631,14 @@ defmodule FactoryHarnessUi.Toolbox do
          {:ok, bytes} <- File.read(full_path) do
       max_bytes = min(args["max_bytes"] || 8_000, 24_000)
       excerpt = binary_part(bytes, 0, min(byte_size(bytes), max_bytes))
-      {:ok, %{repo: Path.basename(repo_root), path: args["path"], content: excerpt, truncated: byte_size(bytes) > max_bytes}}
+
+      {:ok,
+       %{
+         repo: Path.basename(repo_root),
+         path: args["path"],
+         content: excerpt,
+         truncated: byte_size(bytes) > max_bytes
+       }}
     else
       {:error, reason} -> {:error, reason}
     end
@@ -482,6 +676,197 @@ defmodule FactoryHarnessUi.Toolbox do
     end
   end
 
+  def execute_read_tool("list_journeys", args, %{workspace: ws}) when is_map(args) do
+    repo_filter = args["repository"]
+    status_filter = args["status"]
+
+    surfaces_by_id =
+      ws.id
+      |> Journeys.list_surfaces()
+      |> Map.new(&{&1.screen_id, &1})
+
+    journeys =
+      ws.id
+      |> Journeys.list_journeys()
+      |> Enum.map(fn j ->
+        repos =
+          (j.surface_ids_json || [])
+          |> Enum.map(fn sid ->
+            case Map.get(surfaces_by_id, sid) do
+              %{repository: r} when is_binary(r) -> r
+              _ -> nil
+            end
+          end)
+          |> Enum.reject(&is_nil/1)
+          |> Enum.uniq()
+
+        {j, repos}
+      end)
+      |> Enum.filter(fn {j, repos} ->
+        repo_ok =
+          not is_binary(repo_filter) or repo_filter == "" or repo_filter in repos
+
+        status_ok =
+          not is_binary(status_filter) or status_filter == "" or j.status == status_filter
+
+        repo_ok and status_ok
+      end)
+      |> Enum.map(fn {j, repos} ->
+        %{
+          journey_id: j.journey_id,
+          slug: j.slug,
+          title: j.title,
+          actor: j.actor,
+          status: j.status,
+          step_count: j.step_count,
+          seam_count: j.seam_count,
+          needs_polish_count: j.needs_polish_count,
+          repositories: repos,
+          surface_ids: j.surface_ids_json || []
+        }
+      end)
+
+    {:ok, %{journeys: journeys, count: length(journeys)}}
+  end
+
+  def execute_read_tool("inspect_journey", %{"journey_id" => selector}, %{workspace: ws})
+      when is_binary(selector) do
+    case Journeys.get_journey(ws.id, selector) do
+      {:ok, %{record: j, doc: doc, steps: steps}} ->
+        surfaces_by_id =
+          ws.id
+          |> Journeys.list_surfaces()
+          |> Map.new(&{&1.screen_id, &1})
+
+        repos =
+          (j.surface_ids_json || [])
+          |> Enum.map(fn sid ->
+            case Map.get(surfaces_by_id, sid) do
+              %{repository: r} when is_binary(r) -> r
+              _ -> nil
+            end
+          end)
+          |> Enum.reject(&is_nil/1)
+          |> Enum.uniq()
+
+        connections =
+          ws.id
+          |> Journeys.list_connections()
+          |> Enum.filter(&(&1.journey_id == j.journey_id))
+          |> Enum.map(fn c ->
+            %{
+              edge_key: c.edge_key,
+              from: c.from_surface_id,
+              to: c.to_surface_id,
+              kind: c.kind,
+              channel: c.channel,
+              trigger_cta: c.trigger_cta,
+              context_established: c.context_established_json || [],
+              context_required: c.context_required_json || [],
+              context_lost: c.context_lost_json || [],
+              risk_severity: c.risk_severity
+            }
+          end)
+
+        {:ok,
+         %{
+           journey_id: j.journey_id,
+           slug: j.slug,
+           title: j.title,
+           actor: j.actor,
+           trigger: j.trigger,
+           outcome: j.outcome,
+           status: j.status,
+           repositories: repos,
+           steps:
+             Enum.map(steps, fn st ->
+               %{
+                 order: st["order"],
+                 id: st["id"],
+                 screen_id: st["screen_id"] || st["surface_id"],
+                 trigger_cta: st["trigger_cta"],
+                 summary: st["summary"]
+               }
+             end),
+           seams: connections,
+           continues_in: List.wrap(doc["continues_in"])
+         }}
+
+      _ ->
+        {:error, :not_found}
+    end
+  end
+
+  def execute_read_tool("inspect_surface", %{"surface_id" => selector}, %{workspace: ws})
+      when is_binary(selector) do
+    case Journeys.get_surface(ws.id, selector) do
+      {:ok, %{record: s, doc: doc}} ->
+        triage =
+          List.wrap(doc["ai_triage_notes"] || get_in(doc, ["polish", "ai_triage_notes"]))
+
+        {:ok,
+         %{
+           screen_id: s.screen_id,
+           slug: s.slug,
+           name: s.name,
+           repository: s.repository,
+           route_pattern: s.route_pattern,
+           implementation_status: s.implementation_status,
+           polish_state: s.polish_state,
+           promises: s.promises_json || [],
+           source_files: s.source_files_json || [],
+           ai_triage_notes: triage,
+           shared_journey_count: s.shared_journey_count,
+           inbound_count: s.inbound_count,
+           outbound_count: s.outbound_count,
+           design_package_path: s.design_package_path
+         }}
+
+      _ ->
+        {:error, :not_found}
+    end
+  end
+
+  def execute_read_tool("surface_connections", %{"surface_id" => selector}, %{workspace: ws})
+      when is_binary(selector) do
+    with {:ok, %{record: s}} <- Journeys.get_surface(ws.id, selector),
+         {:ok, graph} <- Journeys.workspace_graph(ws.id) do
+      hood = Graph.surface_neighborhood(graph, s.screen_id)
+      radius = Graph.blast_radius(graph, [s.screen_id])
+
+      format_edge = fn e ->
+        %{
+          edge_key: e.edge_key,
+          from_surface_id: e.from_surface_id,
+          to_surface_id: e.to_surface_id,
+          journey_id: e.journey_id,
+          kind: e.kind,
+          channel: e.channel,
+          trigger_cta: e.trigger_cta,
+          context_established: e.context_established,
+          context_required: e.context_required,
+          context_lost: e.context_lost
+        }
+      end
+
+      {:ok,
+       %{
+         screen_id: s.screen_id,
+         name: s.name,
+         repository: s.repository,
+         upstream: Enum.map(hood.upstream_edges, format_edge),
+         downstream: Enum.map(hood.downstream_edges, format_edge),
+         affected_journeys: radius.affected_journeys,
+         touched_repositories: radius.touched_repositories,
+         cross_repo_seams: Enum.map(radius.cross_repo_seams, format_edge),
+         multi_repo_impact?: radius.multi_repo?,
+         recommends_epic?: radius.multi_repo?
+       }}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
   def execute_read_tool(name, _args, _ctx), do: {:error, {:unknown_tool, name}}
 
   # --- Helpers ---
@@ -496,7 +881,7 @@ defmodule FactoryHarnessUi.Toolbox do
           path -> {:ok, Path.expand(path)}
         end
 
-      thread && is_binary(thread.repo_path) and thread.repo_path != "" ->
+      (thread && is_binary(thread.repo_path)) and thread.repo_path != "" ->
         root = Path.expand(thread.repo_path)
 
         if Enum.any?(paths, &(Path.expand(&1) == root)),
@@ -652,6 +1037,88 @@ defmodule FactoryHarnessUi.Toolbox do
       end)
 
     Enum.uniq_by(from_chips ++ from_inline, & &1.thread_id)
+  end
+
+  defp resolve_journey_mentions(body, chips, %Workspace{id: workspace_id}) do
+    journeys = Journeys.list_journeys(workspace_id)
+    by_id = Map.new(journeys, &{String.upcase(&1.journey_id), &1})
+    by_slug = Map.new(journeys, &{String.downcase(&1.slug), &1})
+
+    lookup = fn raw ->
+      token = raw |> to_string() |> String.trim()
+      Map.get(by_id, String.upcase(token)) || Map.get(by_slug, String.downcase(token))
+    end
+
+    from_chips =
+      chips
+      |> Enum.filter(&(entity_type(&1) == "journey"))
+      |> Enum.flat_map(fn c ->
+        case lookup.(c["id"] || c[:id] || c["alias"] || c[:alias]) do
+          nil -> []
+          j -> [%{journey_id: j.journey_id, slug: j.slug, title: j.title}]
+        end
+      end)
+
+    from_inline =
+      (~r/(?:^|[\s(])@journey:([a-zA-Z0-9_-]{2,64})\b/
+       |> Regex.scan(body)
+       |> Enum.map(&List.last/1)) ++
+        (~r/(?:^|[\s(])#?(JRNY-[0-9]{3,})\b/i
+         |> Regex.scan(body)
+         |> Enum.map(&List.last/1))
+
+    resolved_inline =
+      Enum.flat_map(from_inline, fn token ->
+        case lookup.(token) do
+          nil -> []
+          j -> [%{journey_id: j.journey_id, slug: j.slug, title: j.title}]
+        end
+      end)
+
+    Enum.uniq_by(from_chips ++ resolved_inline, & &1.journey_id)
+  end
+
+  defp resolve_surface_mentions(body, chips, %Workspace{id: workspace_id}) do
+    surfaces = Journeys.list_surfaces(workspace_id)
+    by_id = Map.new(surfaces, &{String.upcase(&1.screen_id), &1})
+    by_slug = Map.new(surfaces, &{String.downcase(&1.slug), &1})
+
+    lookup = fn raw ->
+      token = raw |> to_string() |> String.trim()
+      Map.get(by_id, String.upcase(token)) || Map.get(by_slug, String.downcase(token))
+    end
+
+    from_chips =
+      chips
+      |> Enum.filter(&(entity_type(&1) == "surface"))
+      |> Enum.flat_map(fn c ->
+        case lookup.(c["id"] || c[:id] || c["alias"] || c[:alias]) do
+          nil -> []
+          s -> [%{screen_id: s.screen_id, slug: s.slug, name: s.name, repository: s.repository}]
+        end
+      end)
+
+    from_inline =
+      (~r/(?:^|[\s(,])@surface:([a-zA-Z0-9_-]{2,64})\b/
+       |> Regex.scan(body)
+       |> Enum.map(&List.last/1)) ++
+        (~r/(?:^|[\s(,])#?(SCRN-[0-9]{3,})\b/i
+         |> Regex.scan(body)
+         |> Enum.map(&List.last/1))
+
+    resolved_inline =
+      Enum.flat_map(from_inline, fn token ->
+        case lookup.(token) do
+          nil -> []
+          s -> [%{screen_id: s.screen_id, slug: s.slug, name: s.name, repository: s.repository}]
+        end
+      end)
+
+    missing? =
+      length(resolved_inline) != length(from_inline) or
+        length(from_chips) != Enum.count(chips, &(entity_type(&1) == "surface"))
+
+    {Enum.uniq_by(from_chips ++ resolved_inline, & &1.screen_id), missing?}
   end
 
   defp resolve_skill_directives(body, chips, workspace) do

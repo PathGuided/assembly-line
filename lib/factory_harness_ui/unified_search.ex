@@ -1,6 +1,7 @@
 defmodule FactoryHarnessUi.UnifiedSearch do
   @moduledoc "Search the current workspace, keeping the two rankers independent."
   alias FactoryHarnessUi.{FileSearch, Search, Threads, Workspaces}
+  alias FactoryHarnessUi.Journeys.Search, as: JourneySearch
   alias FactoryHarnessUi.LocalSearch.{Gateway, Identity, Settings}
 
   def query(ws, text, scope) do
@@ -12,6 +13,11 @@ defmodule FactoryHarnessUi.UnifiedSearch do
 
     local = if key, do: Task.async(fn -> repository_matches(ws, text, scope, key) end)
     {files, file_notice} = FileSearch.query(ws, text, scope)
+
+    journeys =
+      if scope in ["all", "journeys"],
+        do: JourneySearch.query(ws.id, text),
+        else: []
 
     threads =
       if scope in ["all", "threads", "specs"],
@@ -38,13 +44,17 @@ defmodule FactoryHarnessUi.UnifiedSearch do
         {:ok,
          %{
            mode: mode,
-           results: combine(ws.id, files, rows, results),
+           results: combine(ws.id, files, rows, results, journeys),
            notice: file_notice || notice
          }}
 
-      _ when rows != [] or files != [] ->
+      _ when rows != [] or files != [] or journeys != [] ->
         {:ok,
-         %{mode: :keyword, results: combine(ws.id, files, rows, []), notice: :threads_failed}}
+         %{
+           mode: :keyword,
+           results: combine(ws.id, files, rows, [], journeys),
+           notice: :threads_failed
+         }}
 
       error ->
         error
@@ -53,9 +63,10 @@ defmodule FactoryHarnessUi.UnifiedSearch do
 
   # Use a matching filename's rank but preserve the indexed snippet and
   # content hash. Prefer native spec results when both indexes found one.
-  defp combine(_, files, [], results), do: FileSearch.interleave([files, results])
+  defp combine(_, files, [], results, journeys),
+    do: FileSearch.interleave([files, journeys, results])
 
-  defp combine(ws_id, files, rows, results) do
+  defp combine(ws_id, files, rows, results, journeys) do
     indexed = Map.new(rows, &{FileSearch.coordinates(&1.repo, &1.path), &1})
 
     files =
@@ -81,7 +92,7 @@ defmodule FactoryHarnessUi.UnifiedSearch do
         end
       end)
 
-    FileSearch.interleave([files, rows, results])
+    FileSearch.interleave([files, journeys, rows, results])
   end
 
   defp repository_matches(ws, text, scope, id) do

@@ -10,7 +10,17 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
   - Automatic background compaction when uncompacted turns pass threshold
   """
 
-  alias FactoryHarnessUi.{Models, Threads, Toolbox, UtilityModel, WorkspaceDocs, Workspaces}
+  alias FactoryHarnessUi.{
+    Journeys,
+    Models,
+    Threads,
+    Toolbox,
+    UtilityModel,
+    WorkspaceDocs,
+    Workspaces
+  }
+
+  alias FactoryHarnessUi.Journeys.Graph
   alias FactoryHarnessUi.Threads.{Compaction, Thread}
 
   @max_tool_rounds 4
@@ -319,10 +329,13 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
         ""
       end
 
+    product_graph_section = build_product_graph_context(workspace, directives)
+
     [
       role_intro,
       repos_line,
       skill_section,
+      product_graph_section,
       docs_section,
       summary_section,
       recalled_section,
@@ -330,6 +343,81 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
     ]
     |> Enum.reject(&(&1 == ""))
     |> Enum.join("\n\n")
+  end
+
+  defp build_product_graph_context(workspace, directives) do
+    j_mentions = Map.get(directives, :journey_mentions, [])
+    s_mentions = Map.get(directives, :surface_mentions, [])
+
+    if j_mentions == [] and s_mentions == [] do
+      ""
+    else
+      graph =
+        case Journeys.workspace_graph(workspace.id) do
+          {:ok, g} -> g
+          _ -> nil
+        end
+
+      journey_lines =
+        Enum.flat_map(j_mentions, fn %{journey_id: jid} ->
+          case Journeys.get_journey(workspace.id, jid) do
+            {:ok, %{record: j, steps: steps}} ->
+              step_chain =
+                Enum.map_join(steps, " → ", fn st ->
+                  st["screen_id"] || st["surface_id"] || st["id"] || "step"
+                end)
+
+              [
+                "- **#{j.journey_id} (#{j.title})** [#{j.status}]: actor=#{j.actor || "user"}; steps=#{j.step_count}; chain=#{step_chain}"
+              ]
+
+            _ ->
+              []
+          end
+        end)
+
+      surface_lines =
+        Enum.flat_map(s_mentions, fn %{screen_id: sid} ->
+          case Journeys.get_surface(workspace.id, sid) do
+            {:ok, %{record: s}} ->
+              hood = graph && Graph.surface_neighborhood(graph, sid)
+              radius = graph && Graph.blast_radius(graph, [sid])
+
+              upstream =
+                case hood && hood.upstream_edges do
+                  list when is_list(list) and list != [] ->
+                    Enum.map_join(list, ", ", & &1.from_surface_id)
+
+                  _ ->
+                    "entry"
+                end
+
+              downstream =
+                case hood && hood.downstream_edges do
+                  list when is_list(list) and list != [] ->
+                    Enum.map_join(list, ", ", &(&1.to_surface_id || "exit"))
+
+                  _ ->
+                    "exit"
+                end
+
+              affected = (radius && radius.affected_journeys) || []
+
+              [
+                "- **#{s.screen_id} (#{s.name})** [#{s.repository || "unassigned"} #{s.route_pattern || ""} · #{s.polish_state}]: upstream=[#{upstream}] downstream=[#{downstream}] journeys=[#{Enum.join(affected, ", ")}]"
+              ]
+
+            _ ->
+              []
+          end
+        end)
+
+      lines = journey_lines ++ surface_lines
+
+      if lines == [],
+        do: "",
+        else: "## Referenced Product Journeys & Surfaces\n" <> Enum.join(lines, "\n")
+    end
   end
 
   defp build_llm_messages(system_prompt, context, prompt) do
