@@ -500,29 +500,16 @@ defmodule FactoryHarnessUi.Skills.Frontmatter do
   end
 
   defp validate_secret_entries(inner, line) do
-    cond do
-      String.contains?(inner, [":", "="]) ->
-        [
-          document_problem(
-            "secret-value-forbidden",
-            line,
-            :secrets,
-            "only secret names are accepted, never values or assignments"
-          )
-        ]
+    entries =
+      if String.trim(inner) == "" do
+        []
+      else
+        inner |> String.split(",") |> Enum.map(&String.trim/1)
+      end
 
-      true ->
-        entries =
-          if String.trim(inner) == "" do
-            []
-          else
-            inner |> String.split(",") |> Enum.map(&String.trim/1)
-          end
-
-        case validate_secret_list_at(entries, line) do
-          :ok -> []
-          {:error, problems} -> problems
-        end
+    case validate_secret_list_at(entries, line) do
+      :ok -> []
+      {:error, problems} -> problems
     end
   end
 
@@ -537,6 +524,17 @@ defmodule FactoryHarnessUi.Skills.Frontmatter do
 
   defp validate_secret_list_at(entries, line) do
     cond do
+      Enum.any?(entries, &String.contains?(&1, [":", "="])) ->
+        {:error,
+         [
+           document_problem(
+             "secret-value-forbidden",
+             line,
+             :secrets,
+             "only secret names are accepted, never values or assignments"
+           )
+         ]}
+
       Enum.any?(entries, &(&1 == "")) ->
         {:error, [document_problem("secrets-invalid", line, :secrets, "empty secret entry")]}
 
@@ -578,7 +576,7 @@ defmodule FactoryHarnessUi.Skills.Frontmatter do
                     "secret-name-invalid",
                     line,
                     :secrets,
-                    "secret name '#{name}' must match [A-Z][A-Z0-9_]{1,63}"
+                    "secret name must match [A-Z][A-Z0-9_]{1,63}"
                   )
                 ]
             end

@@ -101,4 +101,20 @@ defmodule FactoryHarnessUi.Skills.FrontmatterTest do
     assert {:error, {:validation, [%{code: "secret-name-reserved"}]}} =
              Frontmatter.upsert_declared_secrets("qa-audit", doc, ["LD_PRELOAD"])
   end
+
+  # mix test test/factory_harness_ui/skills/frontmatter_test.exs --only secret_diagnostics
+  @tag :secret_diagnostics
+  test "secret edits reject assignments without repeating pasted values" do
+    doc = Frontmatter.starter_template("audit", "Run an audit")
+
+    for {raw, code} <- [
+          {"TOKEN=private-value", "secret-value-forbidden"},
+          {"private-value", "secret-name-invalid"}
+        ] do
+      assert {:error, {:validation, [%{code: ^code} = problem]}} =
+               Frontmatter.upsert_declared_secrets("audit", doc, [raw])
+
+      refute problem.message =~ "private-value"
+    end
+  end
 end

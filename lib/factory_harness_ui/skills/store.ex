@@ -260,6 +260,8 @@ defmodule FactoryHarnessUi.Skills.Store do
                confined_regular_file(bundle_dir, ["SKILL.md"], @max_skill_md_bytes),
              {:ok, current} <- read_capped(skill_path, @max_skill_md_bytes),
              true <- sha256(current) == expected_sha256,
+             {:ok, files, total} <- walk_bundle_files(bundle_dir),
+             :ok <- check_caps(length(files), total - byte_size(current) + byte_size(content)),
              :ok <- atomic_replace(skill_path, content) do
           detail(ws, scope, slug)
         else
@@ -414,15 +416,13 @@ defmodule FactoryHarnessUi.Skills.Store do
 
         case File.lstat(dest_dir) do
           {:ok, %{type: :directory}} when overwrite? ->
-            copy_bundle(ws, src_detail, {:repo, repo_name}, slug, dest_dir)
+            copy_bundle(ws, src_detail, {:repo, repo_name}, dest_dir, :overwrite)
 
           {:ok, _} ->
             {:error, :already_exists}
 
           {:error, :enoent} ->
-            with :ok <- File.mkdir(dest_dir) do
-              copy_bundle(ws, src_detail, {:repo, repo_name}, slug, dest_dir)
-            end
+            copy_bundle(ws, src_detail, {:repo, repo_name}, dest_dir, :new)
 
           err ->
             err
@@ -476,24 +476,77 @@ defmodule FactoryHarnessUi.Skills.Store do
     end
   end
 
-  defp copy_bundle(ws, src_detail, dest_scope, slug, dest_dir) do
-    skill_dest = Path.join(dest_dir, "SKILL.md")
+  # Assemble the incoming bundle beside the destination so publication uses
+  # same-filesystem renames and a failed source read never changes the repo copy.
+  defp copy_bundle(ws, src, scope, dest_dir, mode) do
+    scratch = Path.join(Path.dirname(dest_dir), ".promotion-" <> Ecto.UUID.generate())
+    # Legacy discovery looks for SKILL.md in each direct child of the skills root.
+    stage = Path.join(scratch, "bundle")
 
-    with true <- regular_or_missing?(skill_dest),
-         :ok <- atomic_replace(skill_dest, src_detail.content),
-         :ok <- copy_supporting_files(ws, src_detail, dest_dir) do
-      detail(ws, dest_scope, slug)
-    else
-      false -> {:error, :forbidden}
-      err -> err
+    with :ok <- File.mkdir(scratch) do
+      result =
+        with :ok <- File.chmod(scratch, 0o700),
+             :ok <- File.mkdir(stage),
+             :ok <- atomic_write_exclusive(Path.join(stage, "SKILL.md"), src.content),
+             :ok <- copy_supporting_files(ws, src, stage) do
+          publish_bundle(stage, dest_dir, mode, src.files)
+        end
+
+      # Keep the originals available for recovery if the filesystem also
+      # refused to restore a previous version.
+      unless result == {:error, :rollback_failed}, do: File.rm_rf(scratch)
+      with :ok <- result, do: detail(ws, scope, src.slug)
     end
   end
 
-  defp regular_or_missing?(path) do
-    case File.lstat(path) do
-      {:error, :enoent} -> true
-      {:ok, %{type: :regular}} -> true
-      _ -> false
+  defp publish_bundle(stage, dest_dir, :new, _incoming), do: File.rename(stage, dest_dir)
+
+  defp publish_bundle(stage, dest_dir, :overwrite, incoming) do
+    with {:ok, existing, _} <- walk_bundle_files(dest_dir),
+         sizes = Map.new(existing ++ incoming, &{&1.rel, &1.size}),
+         :ok <- check_caps(map_size(sizes), Enum.sum(Map.values(sizes))),
+         {:ok, changes} <- prepare_overwrite(stage, dest_dir, incoming) do
+      apply_overwrite(changes)
+    end
+  end
+
+  # Keep repo-only files in place. Link each original into the private staging
+  # directory before replacing anything, and publish SKILL.md last.
+  defp prepare_overwrite(stage, dest_dir, incoming) do
+    Enum.reduce_while(incoming, {:ok, []}, fn file, {:ok, changes} ->
+      staged = Path.join(stage, file.rel)
+      backup = Path.join(stage, ".original-#{length(changes)}")
+
+      with {:ok, dest} <- ensure_support_parent(dest_dir, Path.split(file.rel)),
+           :ok <- preserve_mode(dest, staged),
+           {:ok, original} <- backup_original(dest, backup) do
+        {:cont, {:ok, [{staged, dest, original} | changes]}}
+      else
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp backup_original(dest, backup) do
+    case File.ln(dest, backup) do
+      :ok -> {:ok, backup}
+      {:error, :enoent} -> {:ok, nil}
+      error -> error
+    end
+  end
+
+  defp apply_overwrite([]), do: :ok
+
+  defp apply_overwrite([{staged, dest, original} | rest]) do
+    with :ok <- File.rename(staged, dest) do
+      case apply_overwrite(rest) do
+        :ok ->
+          :ok
+
+        error ->
+          restore = if original, do: File.rename(original, dest), else: File.rm(dest)
+          if restore == :ok, do: error, else: {:error, :rollback_failed}
+      end
     end
   end
 
@@ -501,12 +554,15 @@ defmodule FactoryHarnessUi.Skills.Store do
     src_detail.files
     |> Enum.reject(&(&1.rel == "SKILL.md"))
     |> Enum.reduce_while(:ok, fn file, :ok ->
-      with {:ok, %{content: bytes}} <- read_file(ws, src_detail.scope, src_detail.slug, file.rel),
+      with {:ok, %{content: bytes, sha256: sha}} <-
+             read_file(ws, src_detail.scope, src_detail.slug, file.rel),
+           true <- sha == file.sha256,
            {:ok, segments} <- normalize_support_segments(file.rel),
            {:ok, dest} <- ensure_support_parent(dest_dir, segments),
            :ok <- atomic_replace(dest, bytes) do
         {:cont, :ok}
       else
+        false -> {:halt, {:error, :conflict}}
         err -> {:halt, err}
       end
     end)
@@ -743,12 +799,11 @@ defmodule FactoryHarnessUi.Skills.Store do
       true ->
         segments = String.split(rel, "/")
         top = List.first(segments)
-        leaf = List.last(segments)
 
         valid? =
           length(segments) in 2..@max_depth and
             top in @allowed_support_dirs and
-            not MapSet.member?(@reserved_files, leaf) and
+            not Enum.any?(segments, &MapSet.member?(@reserved_files, &1)) and
             Enum.all?(segments, &Regex.match?(@segment_re, &1))
 
         if valid?, do: {:ok, segments}, else: {:error, :invalid_path}
@@ -761,6 +816,10 @@ defmodule FactoryHarnessUi.Skills.Store do
     next_count = if(existing, do: length(files), else: length(files) + 1)
     next_bytes = total_bytes - ((existing && existing.size) || 0) + new_size
 
+    check_caps(next_count, next_bytes)
+  end
+
+  defp check_caps(next_count, next_bytes) do
     cond do
       next_count > @max_files_per_bundle -> {:error, :too_many_files}
       next_bytes > @max_bundle_bytes -> {:error, :bundle_too_large}
@@ -823,15 +882,23 @@ defmodule FactoryHarnessUi.Skills.Store do
   end
 
   defp atomic_replace(path, bytes) do
-    tmp = "#{path}.tmp.#{System.unique_integer([:positive])}"
+    tmp = Path.join(Path.dirname(path), ".write-" <> Ecto.UUID.generate())
 
-    with :ok <- File.write(tmp, bytes, [:exclusive]),
-         :ok <- File.rename(tmp, path) do
-      :ok
-    else
-      err ->
+    with :ok <- File.write(tmp, bytes, [:exclusive]) do
+      try do
+        with :ok <- preserve_mode(path, tmp), do: File.rename(tmp, path)
+      after
         File.rm(tmp)
-        err
+      end
+    end
+  end
+
+  defp preserve_mode(path, tmp) do
+    case File.lstat(path) do
+      {:ok, %{type: :regular, mode: mode}} -> File.chmod(tmp, Bitwise.band(mode, 0o777))
+      {:ok, _} -> {:error, :forbidden}
+      {:error, :enoent} -> :ok
+      error -> error
     end
   end
 

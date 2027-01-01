@@ -179,4 +179,102 @@ defmodule FactoryHarnessUi.Skills.StoreTest do
     assert {:error, :read_only} = Skills.create(readonly_ws, :workspace, "blocked", content)
     assert {:error, :read_only} = Skills.fork_builtin(readonly_ws, "journey-map", "fork-ro")
   end
+
+  # mix test test/factory_harness_ui/skills/store_test.exs --only skill_save_cap
+  @tag :skill_save_cap
+  test "a save over the bundle limit leaves the previous document intact", %{workspace: ws} do
+    content = Skills.starter_template("full", "Full bundle")
+    {:ok, skill} = Skills.create(ws, :workspace, "full", content)
+    dir = Path.join(Path.dirname(skill.source_path), "references")
+    File.mkdir!(dir)
+    chunk = :binary.copy("x", 2_097_152)
+    for i <- 1..3, do: File.write!(Path.join(dir, "part-#{i}"), chunk)
+
+    File.write!(
+      Path.join(dir, "last"),
+      binary_part(chunk, 0, byte_size(chunk) - byte_size(content))
+    )
+
+    assert {:error, :bundle_too_large} =
+             Skills.save_skill(ws, :workspace, "full", content <> "x", skill.sha256)
+
+    assert File.read!(skill.source_path) == content
+    assert {:ok, %{content: ^content}} = Skills.detail(ws, :workspace, "full")
+  end
+
+  # mix test test/factory_harness_ui/skills/store_test.exs --only skill_promotion_conflict
+  @tag :skill_promotion_conflict
+  test "failed promotion preserves the repository document and earlier support files", %{
+    workspace: ws
+  } do
+    original = Skills.starter_template("demo", "Repo version")
+    repo = {:repo, "app"}
+    {:ok, skill} = Skills.create(ws, repo, "demo", original)
+    {:ok, _} = Skills.put_file(ws, repo, "demo", "references/a", "original")
+    File.write!(Path.join(Path.dirname(skill.source_path), "templates"), "occupied")
+
+    {:ok, _} =
+      Skills.create(ws, :workspace, "demo", Skills.starter_template("demo", "New version"))
+
+    {:ok, _} = Skills.put_file(ws, :workspace, "demo", "references/a", "new")
+    {:ok, _} = Skills.put_file(ws, :workspace, "demo", "templates/a", "new")
+
+    assert {:error, :forbidden} = Skills.promote_to_repo(ws, "demo", "app", overwrite: true)
+    assert File.read!(skill.source_path) == original
+    assert {:ok, %{content: "original"}} = Skills.read_file(ws, repo, "demo", "references/a")
+  end
+
+  # mix test test/factory_harness_ui/skills/store_test.exs --only skill_promotion_limit
+  @tag :skill_promotion_limit
+  test "promotion counts retained repo files and permits replacing files at the limit", %{
+    workspace: ws
+  } do
+    original = Skills.starter_template("demo", "Repo version")
+    {:ok, skill} = Skills.create(ws, {:repo, "app"}, "demo", original)
+    dir = Path.join(Path.dirname(skill.source_path), "references")
+    File.mkdir!(dir)
+    for i <- 1..127, do: File.write!(Path.join(dir, "file-#{i}"), "keep")
+
+    updated = Skills.starter_template("demo", "Workspace version")
+    {:ok, _} = Skills.create(ws, :workspace, "demo", updated)
+    {:ok, _} = Skills.put_file(ws, :workspace, "demo", "references/file-128", "new")
+    assert {:error, :too_many_files} = Skills.promote_to_repo(ws, "demo", "app", overwrite: true)
+    assert File.read!(skill.source_path) == original
+    refute File.exists?(Path.join(dir, "file-128"))
+
+    File.rename!(Path.join(dir, "file-127"), Path.join(dir, "file-128"))
+
+    assert {:ok, %{files_count: 128, content: ^updated}} =
+             Skills.promote_to_repo(ws, "demo", "app", overwrite: true)
+
+    assert File.read!(Path.join(dir, "file-1")) == "keep"
+    assert File.read!(Path.join(dir, "file-128")) == "new"
+  end
+
+  # mix test test/factory_harness_ui/skills/store_test.exs --only skill_support_path
+  @tag :skill_support_path
+  test "reserved names cannot hide nested support files", %{workspace: ws} do
+    {:ok, _} = Skills.create(ws, :workspace, "demo", Skills.starter_template("demo", "Demo"))
+
+    assert {:error, :invalid_path} =
+             Skills.put_file(ws, :workspace, "demo", "references/skill.json/guide.md", "notes")
+  end
+
+  # mix test test/factory_harness_ui/skills/store_test.exs --only skill_script_mode
+  @tag :skill_script_mode
+  test "editing a script preserves its executable and private permissions", %{workspace: ws} do
+    repo = {:repo, "app"}
+    {:ok, skill} = Skills.create(ws, repo, "demo", Skills.starter_template("demo", "Demo"))
+    {:ok, _} = Skills.put_file(ws, repo, "demo", "scripts/run.sh", "exit 1")
+    script = Path.join(Path.dirname(skill.source_path), "scripts/run.sh")
+    File.chmod!(script, 0o700)
+    {:ok, file} = Skills.read_file(ws, repo, "demo", "scripts/run.sh")
+
+    assert {:ok, _} =
+             Skills.put_file(ws, repo, "demo", "scripts/run.sh", "exit 0",
+               expected_sha256: file.sha256
+             )
+
+    assert Bitwise.band(File.stat!(script).mode, 0o777) == 0o700
+  end
 end
