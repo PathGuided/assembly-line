@@ -955,10 +955,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
       )
 
     ~H"""
-    <div class="shrink-0 bg-white px-5 pb-4 pt-1">
+    <div class="shrink-0 bg-white px-6 pb-4 pt-1">
       <div
         data-composer-root="true"
-        class="relative mx-auto grid max-w-[760px] grid-cols-[auto_minmax(0,1fr)] rounded-[12px] border border-border-strong bg-white shadow-[0_1px_3px_rgba(19,32,48,0.04)] transition-all focus-within:border-pine focus-within:ring-2 focus-within:ring-pine/15"
+        class="relative grid w-full grid-cols-[auto_minmax(0,1fr)] rounded-[12px] border border-border-strong bg-white shadow-[0_1px_3px_rgba(19,32,48,0.04)] transition-all focus-within:border-pine focus-within:ring-2 focus-within:ring-pine/15"
       >
         <form
           id="thread-composer-form"

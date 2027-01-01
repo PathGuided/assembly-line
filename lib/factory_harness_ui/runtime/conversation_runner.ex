@@ -114,6 +114,8 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
             Models.display_name(used_model)
           end
 
+        reply_to_message_id = Keyword.get(opts, :reply_to_message_id)
+
         metadata =
           %{
             "conversation_reply" => true,
@@ -125,6 +127,11 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
           |> then(fn m ->
             if is_binary(summoned_alias) and summoned_alias != "",
               do: Map.put(m, "summoned_alias", summoned_alias),
+              else: m
+          end)
+          |> then(fn m ->
+            if is_integer(reply_to_message_id),
+              do: Map.put(m, "reply_to_message_id", reply_to_message_id),
               else: m
           end)
 

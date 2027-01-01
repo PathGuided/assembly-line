@@ -190,6 +190,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:sidebar_mode, nil)
       |> assign(:sidebar_file, nil)
       |> assign(:sidebar_run_id, nil)
+      |> assign(:sidebar_message_id, nil)
+      |> assign(:thread_reply_body, "")
+      |> assign(:thread_reply_broadcast, false)
+      |> assign(:open_reaction_picker_id, nil)
       |> assign(:pane_checkout_info, nil)
       |> assign(:url_run_id, nil)
       |> assign(:focus_run_on_open, false)
@@ -1077,7 +1081,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                           Helpers.spec_thread?(@active_thread) and @spec_ready? and
                             not Enum.any?(@messages, &(&1.kind == "spec_card"))
                         }
-                        class="px-6 py-2.5"
+                        class="py-2 pl-[68px] pr-6"
                       >
                         <Components.spec_document_card
                           thread={@active_thread}
@@ -1149,6 +1153,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                         </button>
                       </li>
 
+                      <% message_threads = Helpers.message_threads_by_parent(@messages) %>
                       <%= for item <- @channel_feed do %>
                         <%= case item do %>
                           <% {:message, msg} -> %>
@@ -1165,6 +1170,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                               planner_active?={@planner_active?}
                               sidebar_mode={@sidebar_mode}
                               sidebar_file={@sidebar_file}
+                              sidebar_message_id={@sidebar_message_id}
                               primary_cta={@primary_cta}
                               pr_form_open={@channel_pr_form_open}
                               verification_pr_form_open={@verification_pr_form_open}
@@ -1178,7 +1184,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                                 if @active_workspace.sync_mode == "linked" and @cloud_account,
                                   do: @cloud_account["user"]["id"]
                               }
-                              shared_can_write={@active_workspace.cloud_role in ["admin", "editor"]}
+                              shared_can_write={
+                                if @active_workspace.sync_mode == "linked",
+                                  do: @active_workspace.cloud_role in ["admin", "editor"],
+                                  else: true
+                              }
+                              reaction_picker_open?={@open_reaction_picker_id == msg.id}
+                              thread_replies={Map.get(message_threads, msg.id, [])}
                               own_comment={
                                 Threads.own_comment?(msg, @active_workspace, get_in(@cloud_account, ["user", "id"]))
                               }
@@ -1220,7 +1232,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                           Helpers.spec_thread?(@active_thread) and not @spec_ready? and
                             not @planner_active?
                         }
-                        class="px-6 py-2.5"
+                        class="py-2 pl-[68px] pr-6"
                       >
                         <Components.spec_needed_card
                           thread={@active_thread}
@@ -1437,6 +1449,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           verification_plan_saved_json={@verification_plan_saved_json}
           verification_plan_error={@verification_plan_error}
           verification_active?={@verification_active?}
+          sidebar_message_id={@sidebar_message_id}
+          thread_reply_body={@thread_reply_body}
+          thread_reply_broadcast={@thread_reply_broadcast}
         />
 
         <Components.create_workspace_modal
@@ -1867,13 +1882,141 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   def handle_event("toggle_shared_reaction", %{"message" => id, "emoji" => emoji}, socket) do
-    with %{id: thread_id} <- socket.assigns.active_thread,
-         %{} = message <- Enum.find(socket.assigns.messages, &(to_string(&1.id) == id)),
-         {:ok, ^thread_id} <- Events.toggle_reaction(message, emoji) do
-      Events.reaction_updated(thread_id)
-      {:noreply, assign(socket, :shared_reactions, Events.reactions(thread_id))}
+    handle_event("toggle_reaction", %{"message" => id, "emoji" => emoji}, socket)
+  end
+
+  def handle_event("toggle_reaction_picker", %{"message" => id}, socket) do
+    parsed_id = parse_int(id)
+    next_id = if socket.assigns.open_reaction_picker_id == parsed_id, do: nil, else: parsed_id
+    {:noreply, assign(socket, :open_reaction_picker_id, next_id)}
+  end
+
+  def handle_event("toggle_reaction", %{"message" => id, "emoji" => emoji}, socket) do
+    %{active_thread: thread, active_workspace: workspace, cloud_account: account} = socket.assigns
+
+    with %Thread{id: thread_id} <- thread,
+         %Message{} = message <- Enum.find(socket.assigns.messages, &(to_string(&1.id) == id)) do
+      if workspace && workspace.sync_mode == "linked" and account do
+        case Events.toggle_reaction(message, emoji) do
+          {:ok, ^thread_id} ->
+            Events.reaction_updated(thread_id)
+
+            {:noreply,
+             socket
+             |> assign(:shared_reactions, Events.reactions(thread_id))
+             |> assign(:open_reaction_picker_id, nil)}
+
+          _ ->
+            {:noreply, put_flash(socket, :error, "Could not update reaction")}
+        end
+      else
+        actor_id = get_in(account || %{}, ["user", "id"]) || "local"
+        actor_name = get_in(account || %{}, ["user", "name"]) || "You"
+        meta = message.metadata || %{}
+        local = Map.get(meta, "local_reactions") || %{}
+        entries = Map.get(local, emoji, [])
+
+        updated_entries =
+          if Enum.any?(entries, &(&1["id"] == actor_id)) do
+            Enum.reject(entries, &(&1["id"] == actor_id))
+          else
+            entries ++ [%{"id" => actor_id, "name" => actor_name}]
+          end
+
+        updated_local =
+          if updated_entries == [] do
+            Map.delete(local, emoji)
+          else
+            Map.put(local, emoji, updated_entries)
+          end
+
+        updated_meta = Map.put(meta, "local_reactions", updated_local)
+
+        case Threads.update_message(message, %{metadata: updated_meta}) do
+          {:ok, _updated} ->
+            {:noreply,
+             socket
+             |> assign(:open_reaction_picker_id, nil)
+             |> load_thread_details(thread_id)}
+
+          _ ->
+            {:noreply, put_flash(socket, :error, "Could not update reaction")}
+        end
+      end
     else
       _ -> {:noreply, put_flash(socket, :error, "Could not update reaction")}
+    end
+  end
+
+  def handle_event("open_message_thread", %{"id" => id}, socket) do
+    parent_id = parse_int(id)
+
+    cond do
+      is_nil(parent_id) ->
+        {:noreply, socket}
+
+      socket.assigns.sidebar_mode == :message_thread and
+          socket.assigns.sidebar_message_id == parent_id ->
+        {:noreply,
+         socket
+         |> assign(:sidebar_mode, nil)
+         |> assign(:sidebar_message_id, nil)
+         |> assign(:thread_reply_body, "")
+         |> assign(:thread_reply_broadcast, false)}
+
+      true ->
+        {:noreply,
+         socket
+         |> assign(:sidebar_mode, :message_thread)
+         |> assign(:sidebar_message_id, parent_id)
+         |> assign(:thread_reply_body, "")
+         |> assign(:thread_reply_broadcast, false)}
+    end
+  end
+
+  def handle_event("thread_reply_change", %{"reply" => params}, socket) do
+    {:noreply,
+     socket
+     |> assign(:thread_reply_body, params["body"] || "")
+     |> assign(:thread_reply_broadcast, params["broadcast"] == "true")}
+  end
+
+  def handle_event("send_thread_reply", %{"reply" => params}, socket) do
+    body = String.trim(params["body"] || "")
+    parent_id = parse_int(params["parent_id"]) || socket.assigns.sidebar_message_id
+    broadcast? = params["broadcast"] == "true"
+
+    with %Thread{} = thread <- socket.assigns.active_thread,
+         true <- workspace_writable?(thread),
+         true <- body != "" and is_integer(parent_id),
+         %Message{} <- Enum.find(socket.assigns.messages, &(&1.id == parent_id)) do
+      author = get_in(socket.assigns.cloud_account || %{}, ["user", "name"]) || "You"
+
+      meta = %{
+        "reply_to_message_id" => parent_id,
+        "also_send_to_channel" => broadcast?
+      }
+
+      case Threads.create_message(thread, %{
+             role: "user",
+             author: author,
+             kind: "chat",
+             body: body,
+             metadata: meta
+           }) do
+        {:ok, _reply} ->
+          {:noreply,
+           socket
+           |> assign(:thread_reply_body, "")
+           |> assign(:thread_reply_broadcast, false)
+           |> load_thread_details(thread.id)}
+
+        {:error, _} ->
+          {:noreply, put_flash(socket, :error, "Could not post thread reply")}
+      end
+    else
+      false -> {:noreply, socket}
+      _ -> {:noreply, socket}
     end
   end
 
@@ -2761,6 +2904,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
   def handle_event("close_sidebar", _params, socket) do
     cond do
+      socket.assigns.sidebar_mode == :message_thread ->
+        {:noreply,
+         socket
+         |> assign(:sidebar_mode, nil)
+         |> assign(:sidebar_message_id, nil)
+         |> assign(:thread_reply_body, "")
+         |> assign(:thread_reply_broadcast, false)}
+
       socket.assigns.sidebar_mode == :run_thread ->
         {:noreply,
          socket
@@ -3754,7 +3905,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
          %Message{} = msg <- current_chat(thread, id) do
       ws = socket.assigns.active_workspace
       directives = Toolbox.parse_composer_directives(msg.body, msg.metadata, ws)
-      {:noreply, start_reply(socket, thread, msg, directives, [])}
+
+      opts =
+        case (msg.metadata || %{})["reply_to_message_id"] do
+          parent_id when is_integer(parent_id) -> [reply_to_message_id: parent_id]
+          _ -> []
+        end
+
+      {:noreply, start_reply(socket, thread, msg, directives, opts)}
     else
       false -> {:noreply, read_only_notice(socket)}
       _ -> {:noreply, socket}
@@ -4042,7 +4200,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   def handle_event("submit_follow_up_run", %{"follow_up" => params}, socket) do
-    if socket.assigns.follow_up_form_open and current_drawer_action?(socket, params, :follow_up) do
+    if (socket.assigns.follow_up_form_open or socket.assigns.sidebar_mode == :run_thread) and
+         current_drawer_action?(socket, params, :follow_up) do
       opts =
         case String.trim(params["prompt"] || "") do
           "" -> []
@@ -7455,6 +7614,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           end
 
         shared_run_subscription(socket, run)
+
+      socket.assigns.sidebar_mode == :message_thread ->
+        {:noreply,
+         socket
+         |> assign(:sidebar_mode, nil)
+         |> assign(:sidebar_message_id, nil)
+         |> assign(:thread_reply_body, "")
+         |> assign(:thread_reply_broadcast, false)}
 
       socket.assigns.sidebar_mode == :run_thread ->
         close_run_thread_if_open(socket)

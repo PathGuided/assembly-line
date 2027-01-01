@@ -22,9 +22,18 @@ const STATUS_PREPARING = "Preparing audio"
 const STATUS_PLAYING = "Playing summary"
 const STATUS_FAILED = "Couldn’t play summary. Check browser audio and try again."
 
-const BUTTON_CLASS =
-  "inline-flex min-h-11 min-w-11 items-center justify-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-semibold text-ink hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pine disabled:cursor-not-allowed disabled:opacity-50"
-const STATUS_CLASS = "ml-2 align-middle text-[12.5px] text-muted"
+const BUTTON_CLASS_IDLE =
+  "inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[6px] text-muted/70 transition-colors hover:bg-surface hover:text-pine focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pine disabled:cursor-not-allowed disabled:opacity-40"
+const BUTTON_CLASS_ACTIVE =
+  "inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[6px] bg-pine-bg text-pine-fg transition-colors hover:bg-pine-bg/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pine disabled:cursor-not-allowed disabled:opacity-40"
+const STATUS_CLASS = "ml-1.5 align-middle text-[11.5px] font-normal text-muted empty:hidden"
+
+const ICON_SPEAKER =
+  '<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2h2.7L8.5 3.5v9l-3.3-2.7H2.5Z"/><path d="M11 5.6a3.4 3.4 0 0 1 0 4.8M12.9 3.8a6 6 0 0 1 0 8.4"/></svg>'
+const ICON_STOP =
+  '<svg class="h-3 w-3 shrink-0" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>'
+const ICON_RETRY =
+  '<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.3-3.4M13 3.2v2.4h-2.4"/></svg>'
 
 function defaultLoadModule() {
   return import("/voice/kanti-1.0.0/index.js")
@@ -213,9 +222,20 @@ export function createReadback(overrides = {}) {
     if (element && element.textContent !== text) element.textContent = text
   }
 
-  function setButton(button, label, disabled) {
+  function setButton(controls, label, disabled, mode = "idle") {
+    const {button, iconEl, labelEl} = controls
     if (!button) return
-    setText(button, label)
+    setText(labelEl, label)
+    if (typeof button.setAttribute === "function") {
+      button.setAttribute("aria-label", label)
+      button.setAttribute("title", label)
+    }
+    const active = mode === "playing" || mode === "preparing"
+    button.className = active ? BUTTON_CLASS_ACTIVE : BUTTON_CLASS_IDLE
+    if (iconEl) {
+      const svg = mode === "stop" || active ? ICON_STOP : mode === "retry" ? ICON_RETRY : ICON_SPEAKER
+      if (iconEl.innerHTML !== svg) iconEl.innerHTML = svg
+    }
     if (button.disabled !== disabled) button.disabled = disabled
   }
 
@@ -229,40 +249,40 @@ export function createReadback(overrides = {}) {
 
   function render(self, rb) {
     if (!rb || !rb.controls) return
-    const {button, statusEl} = rb.controls
+    const {statusEl} = rb.controls
 
     if (!ifConnected(self, rb)) {
-      setButton(button, BUTTON_PLAY, true)
+      setButton(rb.controls, BUTTON_PLAY, true, "idle")
       setStatus(statusEl, "")
       return
     }
 
     switch (rb.state) {
       case "unsupported":
-        setButton(button, BUTTON_PLAY, true)
+        setButton(rb.controls, BUTTON_PLAY, true, "idle")
         setStatus(statusEl, STATUS_UNAVAILABLE)
         break
 
       case "preparing": {
         const elapsed = rb.attempt ? elapsedOf(rb.attempt) : 0
-        setButton(button, BUTTON_STOP, false)
+        setButton(rb.controls, BUTTON_STOP, false, "preparing")
         setStatus(statusEl, elapsed >= PREPARE_ANNOUNCE_MS ? STATUS_PREPARING : "")
         break
       }
 
       case "playing":
-        setButton(button, BUTTON_STOP, false)
+        setButton(rb.controls, BUTTON_STOP, false, "playing")
         setStatus(statusEl, STATUS_PLAYING)
         break
 
       case "failed":
-        setButton(button, BUTTON_RETRY, false)
+        setButton(rb.controls, BUTTON_RETRY, false, "retry")
         setStatus(statusEl, STATUS_FAILED)
         break
 
       case "idle":
       default:
-        setButton(button, BUTTON_PLAY, false)
+        setButton(rb.controls, BUTTON_PLAY, false, "idle")
         setStatus(statusEl, "")
         break
     }
@@ -272,26 +292,39 @@ export function createReadback(overrides = {}) {
     if (rb.controls) return rb.controls
     const el = self.el
     const button = runtime.createElement(el, "button")
+    const iconEl = runtime.createElement(el, "span")
+    const labelEl = runtime.createElement(el, "span")
     const statusEl = runtime.createElement(el, "span")
     const description = runtime.createElement(el, "span")
-    if (!button || !statusEl || !description) return null
+    if (!button || !iconEl || !labelEl || !statusEl || !description) return null
 
     const baseId = readElementId(el) || "readback"
     description.id = `${baseId}-description`
     description.className = "sr-only"
     setText(description, DESCRIPTION)
 
+    iconEl.className = "inline-flex items-center justify-center"
+    if (typeof iconEl.setAttribute === "function") {
+      iconEl.setAttribute("aria-hidden", "true")
+    }
+    iconEl.innerHTML = ICON_SPEAKER
+
+    labelEl.className = "sr-only"
+    setText(labelEl, BUTTON_PLAY)
+
     if (typeof button.setAttribute === "function") {
       button.setAttribute("type", "button")
+      button.setAttribute("aria-label", BUTTON_PLAY)
+      button.setAttribute("title", BUTTON_PLAY)
       button.setAttribute("aria-describedby", description.id)
     }
-    button.className = BUTTON_CLASS
-    if (button.style) {
-      button.style.minWidth = "44px"
-      button.style.minHeight = "44px"
-    }
-    setText(button, BUTTON_PLAY)
+    button.className = BUTTON_CLASS_IDLE
     button.disabled = false
+
+    if (typeof button.appendChild === "function") {
+      button.appendChild(iconEl)
+      button.appendChild(labelEl)
+    }
 
     if (typeof statusEl.setAttribute === "function") {
       statusEl.setAttribute("role", "status")
@@ -314,7 +347,7 @@ export function createReadback(overrides = {}) {
       el.appendChild(description)
     }
 
-    rb.controls = {button, statusEl, description, onClick}
+    rb.controls = {button, iconEl, labelEl, statusEl, description, onClick}
     return rb.controls
   }
 

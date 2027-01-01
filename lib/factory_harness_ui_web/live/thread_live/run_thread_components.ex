@@ -79,29 +79,38 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
       |> assign(:path, path)
 
     ~H"""
-    <li id={"run-card-#{@run.id}"} class="px-6 py-2">
+    <li id={"run-card-#{@run.id}"} class="py-2 pl-[68px] pr-6">
       <section
         aria-label={"Run ##{@run.id}"}
-        class="rounded-panel border border-border-strong bg-white px-4 py-3 text-[14px]"
+        class={[
+          "border-l-[3px] py-2.5 pl-4 pr-3.5 text-[14px]",
+          @run.status == "error" && "border-error-fg bg-error-bg/35",
+          @run.status in ["blocked", "waiting_decision"] && "border-waypoint bg-caution-bg/35",
+          @run.status not in ["error", "blocked", "waiting_decision"] &&
+            "border-pine bg-canvas/55"
+        ]}
       >
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <h3 class="text-[14.5px] font-semibold text-ink">Run #{@run.id}</h3>
+          <h3 class="font-display text-[14.5px] font-semibold text-ink">Run #{@run.id}</h3>
           <span class={[
-            "rounded-badge px-2 py-0.5 text-[12px]",
-            @run.status == "blocked" && "bg-caution-bg font-semibold text-caution-fg",
+            "rounded-pill px-2 py-0.5 text-[11.5px]",
+            @run.status in ["blocked", "waiting_decision"] &&
+              "bg-caution-bg font-semibold text-caution-fg",
             @run.status == "error" && "bg-error-bg font-semibold text-error-fg",
-            @run.status not in ["blocked", "error"] && "bg-surface font-medium text-ink-2"
+            @run.status == "finished" && "bg-pine-bg font-semibold text-pine-fg",
+            @run.status not in ["blocked", "waiting_decision", "error", "finished"] &&
+              "bg-surface font-medium text-ink-2"
           ]}>
             {@status_label}
           </span>
-          <span :if={@strip} class="text-[13px] text-ink-2">{@strip.text}</span>
+          <span :if={@strip} class="text-[12.5px] text-ink-2">{@strip.text}</span>
           <span
             :if={@strip && @strip.parallel}
-            class="rounded-badge bg-pine-bg px-2 py-0.5 text-[12px] font-medium text-pine-fg"
+            class="rounded-badge bg-pine-bg px-2 py-0.5 text-[11.5px] font-medium text-pine-fg"
           >
             {@strip.parallel}
           </span>
-          <time class="ml-auto text-[12.5px] tabular-nums text-muted">{@relative}</time>
+          <time class="ml-auto font-mono text-[11.5px] tabular-nums text-muted">{@relative}</time>
         </div>
 
         <p :if={@pending_data} class="mt-1.5 text-[13.5px] font-medium text-ink">
@@ -112,7 +121,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
           :if={@stop_reason}
           id={"run-card-reason-#{@run.id}"}
           class={[
-            "mt-1.5 truncate text-[13.5px] font-medium",
+            "mt-1.5 truncate text-[13px] font-medium",
             @run.status == "error" && "text-error-fg",
             @run.status != "error" && "text-caution-fg"
           ]}
@@ -120,11 +129,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
           {@stop_reason}
         </p>
 
-        <p :if={@activity} class="mt-1 truncate text-[13.5px] text-ink-2">
+        <p :if={@activity} class="mt-1 max-w-[82ch] truncate text-[13px] text-ink-2">
           {@activity}
         </p>
 
-        <div class="mt-2 flex flex-wrap items-center justify-between gap-2 text-[13px] text-muted">
+        <div class="mt-2 flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-muted">
           <span>{Helpers.run_reply_count_text(@replies)}</span>
           <div class="flex items-center gap-2">
             <span
@@ -139,10 +148,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
               patch={@path}
               phx-mounted={if @focus?, do: JS.focus()}
               class={[
-                "inline-flex h-8 items-center rounded-control px-3 text-[13px] font-semibold",
+                "inline-flex h-8 items-center rounded-control px-3 text-[12.5px] font-semibold",
                 @primary_cta == :open_decision_thread && "bg-cta text-white hover:bg-cta-hover",
                 @primary_cta != :open_decision_thread &&
-                  "border border-border-strong bg-white text-ink hover:bg-surface"
+                  "text-pine-fg hover:underline"
               ]}
             >
               View thread →
@@ -974,13 +983,38 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
             phx-click="start_follow_up_run"
             phx-value-run_id={@run.id}
             phx-value-result_id={@latest_result_id}
-            class="inline-flex h-9 items-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-semibold text-ink hover:bg-surface"
+            class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-surface"
           >
             Start follow-up run
           </button>
         </div>
 
-        <p :if={@no_pr_changed?} class="text-[12.5px] text-muted">
+        <form
+          id="run-thread-quick-follow-up"
+          phx-submit="submit_follow_up_run"
+          class="flex items-center gap-1.5 pt-1"
+        >
+          <input type="hidden" name="follow_up[run_id]" value={@run.id} />
+          <input type="hidden" name="follow_up[result_id]" value={@latest_result_id} />
+          <label for={"quick-follow-up-#{@run.id}"} class="sr-only">
+            Message Builder for a follow-up run
+          </label>
+          <input
+            id={"quick-follow-up-#{@run.id}"}
+            name="follow_up[prompt]"
+            type="text"
+            placeholder="Message Builder to start a follow-up run…"
+            class="h-8 min-w-0 flex-1 rounded-control border border-input-border bg-white px-2.5 text-[12.5px] text-ink placeholder:text-muted/80 focus:border-pine focus:outline-none"
+          />
+          <button
+            type="submit"
+            class="inline-flex h-8 shrink-0 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-canvas"
+          >
+            Send
+          </button>
+        </form>
+
+        <p :if={@no_pr_changed?} class="text-[12px] text-muted">
           Starts from the repository's current commit. Run #{@run.id}'s changes are not included. After it starts, you can no longer open a pull request for run #{@run.id} here.
         </p>
       </div>
@@ -1675,7 +1709,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
               <legend class="sr-only select-none" data-rs-sr>{@data.headline}</legend>
               <label
                 :for={alt <- @data.alternatives}
-                class="flex items-baseline gap-1.5 text-[12.5px] leading-[1.45] text-term-ink"
+                class="flex cursor-pointer items-start gap-2 rounded-[8px] border border-term-border bg-term-surface/70 px-2.5 py-2 text-[12.5px] leading-[1.45] text-term-ink transition-colors hover:border-term-muted/60 has-[:checked]:border-term-blue has-[:checked]:bg-term-surface"
                 data-rs-decision-option
               >
                 <input
@@ -1683,19 +1717,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
                   name="decision[choice]"
                   value={alt.index}
                   checked={@data.default_choice == alt.index}
-                  class="accent-term-blue"
+                  class="mt-[3px] shrink-0 accent-term-blue"
                 />
-                <span>
-                  <span class="text-term-ink">{alt.label}</span>
+                <span class="min-w-0 flex-1">
+                  <span class="font-medium text-term-ink">{alt.label}</span>
                   <span
                     :if={alt.recommended?}
-                    class="ml-1.5 text-[11px] font-medium text-term-green"
+                    class="ml-1.5 rounded bg-term-add px-1.5 py-0.5 text-[10.5px] font-medium text-term-green"
                   >
                     Recommended
                   </span>
                   <span
                     :if={alt.detail != ""}
-                    class="block text-[11.5px] text-term-muted"
+                    class="mt-0.5 block text-[11.5px] text-term-muted"
                   >
                     {alt.detail}
                   </span>
