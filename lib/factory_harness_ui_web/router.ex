@@ -84,6 +84,8 @@ defmodule FactoryHarnessUiWeb.Router do
     live "/workspaces/:workspace_id/journeys/:journey_id", JourneysLive, :show
     live "/workspaces/:workspace_id/skills", SkillsLive, :index
     live "/workspaces/:workspace_id/skills/:scope/:slug", SkillsLive, :show
+    live "/workspaces/:workspace_id/frozen-data", FrozenDataLive, :index
+    live "/workspaces/:workspace_id/frozen-data/:dataset_id", FrozenDataLive, :show
     live "/workspaces/:workspace_id/epics", ThreadLive, :epics
     live "/workspaces/:workspace_id/epics/:epic_slug", ThreadLive, :epic
     live "/workspaces/:workspace_id/threads/:thread_id", ThreadLive, :thread

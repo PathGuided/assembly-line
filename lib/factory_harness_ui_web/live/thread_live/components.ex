@@ -999,6 +999,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 <span class="font-mono text-[11px] text-muted">↗</span>
               </.link>
             </li>
+            <li>
+              <.link
+                id="settings-frozen-data-link"
+                navigate={~p"/workspaces/#{@workspace.id}/frozen-data"}
+                class="flex h-[34px] items-center justify-between rounded-control px-2.5 text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
+              >
+                <span class="truncate">Frozen Data</span>
+                <span class="font-mono text-[11px] text-muted">↗</span>
+              </.link>
+            </li>
           </ul>
         </section>
 
