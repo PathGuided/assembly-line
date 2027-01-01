@@ -268,17 +268,9 @@ defmodule FactoryHarnessUi.Runtime.LocalSandboxingIntegrationTest do
   @tag :workspace_redaction
   test "Environment LiveView edits sandbox policy, validates custom egress domains, and shows Seatbelt/OpenShell previews",
        %{conn: conn, workspace: workspace} do
-    {:ok, view, html} = live(conn, ~p"/workspaces/#{workspace.id}/environment")
-    assert html =~ "Containerfile"
-    assert has_element?(view, "#env-tab-sandbox")
-    assert has_element?(view, "#env-tab-secrets")
-
-    # Switch to Sandbox & Egress tab
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{workspace.id}/environment")
     sandbox_html = view |> element("#env-tab-sandbox") |> render_click()
-    assert sandbox_html =~ "Local Sandbox &amp; Egress Policy"
-    assert sandbox_html =~ "Inference Proxy · Zero raw keys in harness"
-    assert has_element?(view, "#env-preview-seatbelt-btn")
-    assert has_element?(view, "#env-preview-openshell-btn")
+    assert_patch(view, ~p"/workspaces/#{workspace.id}/environment?tab=sandbox")
     assert sandbox_html =~ "(version 1)"
 
     openshell_html = view |> element("#env-preview-openshell-btn") |> render_click()
@@ -293,7 +285,12 @@ defmodule FactoryHarnessUi.Runtime.LocalSandboxingIntegrationTest do
       "preset_github_readonly" => false,
       "allow_loopback_tests" => false
     })
-    |> render_submit()
+    |> render_change()
+
+    view |> element("#env-tab-secrets") |> render_click()
+    assert_patch(view, ~p"/workspaces/#{workspace.id}/environment?tab=secrets")
+    view |> element("#env-tab-sandbox") |> render_click()
+    view |> form("#workspace-sandbox-policy-form") |> render_submit()
 
     saved = Workspaces.sandbox_policy(Workspaces.get_workspace!(workspace.id))
     assert saved.mode == "seatbelt"

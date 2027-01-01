@@ -526,6 +526,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
   end
 
   attr :workspace, :map, required: true
+  attr :container_revision, :string, default: nil
+  attr :sandbox_draft, :map, default: nil
+  attr :env_refine_error, :string, default: nil
   attr :env_tab, :string, default: "containerfile"
   attr :env_refine_open, :boolean, default: false
   attr :env_preview_format, :string, default: "seatbelt"
@@ -542,10 +545,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
   attr :workspace_secrets, :list, default: nil
 
   def workspace_environment_view(assigns) do
-    scan = ContainerGenerator.scan_workspace_manifests(assigns.workspace)
-    detected_stacks = scan |> Enum.flat_map(& &1.stacks) |> Enum.uniq()
-    meta = assigns.workspace.container_meta || %{}
     sandbox_policy = SandboxPolicy.from_map(assigns.workspace.sandbox_policy)
+
+    sandbox_policy =
+      if assigns.sandbox_draft do
+        %{
+          SandboxPolicy.from_map(assigns.sandbox_draft)
+          | allowed_domains: sandbox_policy.allowed_domains
+        }
+      else
+        sandbox_policy
+      end
+
     seatbelt_available? = SandboxPolicy.seatbelt_available?()
     bwrap_available? = SandboxPolicy.bwrap_available?()
     workspace_secrets = assigns.workspace_secrets || WorkspaceSecrets.list(assigns.workspace)
@@ -575,9 +586,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
 
     assigns =
       assigns
-      |> assign(:scan, scan)
-      |> assign(:detected_stacks, detected_stacks)
-      |> assign(:meta, meta)
       |> assign(:sandbox_policy, sandbox_policy)
       |> assign(:seatbelt_available?, seatbelt_available?)
       |> assign(:bwrap_available?, bwrap_available?)
@@ -625,11 +633,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
 
         <div class="flex h-[40px] items-center justify-between border-t border-border/80 bg-canvas/55 px-6 text-[12.5px]">
           <nav class="flex h-full items-stretch gap-5" aria-label="Environment sections">
-            <button
+            <.link
               id="env-tab-containerfile"
-              type="button"
-              phx-click="switch_env_tab"
-              phx-value-tab="containerfile"
+              patch={~p"/workspaces/#{@workspace.id}/environment?tab=containerfile"}
+              aria-current={@env_tab == "containerfile" && "page"}
               class={[
                 "relative flex h-full cursor-pointer items-center gap-1.5 transition-colors",
                 @env_tab == "containerfile" && "font-semibold text-pine-fg",
@@ -654,13 +661,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                 :if={@env_tab == "containerfile"}
                 class="absolute inset-x-0 bottom-0 h-[2px] bg-pine"
               />
-            </button>
+            </.link>
 
-            <button
+            <.link
               id="env-tab-sandbox"
-              type="button"
-              phx-click="switch_env_tab"
-              phx-value-tab="sandbox"
+              patch={~p"/workspaces/#{@workspace.id}/environment?tab=sandbox"}
+              aria-current={@env_tab == "sandbox" && "page"}
               class={[
                 "relative flex h-full cursor-pointer items-center gap-1.5 transition-colors",
                 @env_tab == "sandbox" && "font-semibold text-pine-fg",
@@ -685,13 +691,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                 :if={@env_tab == "sandbox"}
                 class="absolute inset-x-0 bottom-0 h-[2px] bg-pine"
               />
-            </button>
+            </.link>
 
-            <button
+            <.link
               id="env-tab-secrets"
-              type="button"
-              phx-click="switch_env_tab"
-              phx-value-tab="secrets"
+              patch={~p"/workspaces/#{@workspace.id}/environment?tab=secrets"}
+              aria-current={@env_tab == "secrets" && "page"}
               class={[
                 "relative flex h-full cursor-pointer items-center gap-1.5 transition-colors",
                 @env_tab == "secrets" && "font-semibold text-pine-fg",
@@ -719,7 +724,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                 :if={@env_tab == "secrets"}
                 class="absolute inset-x-0 bottom-0 h-[2px] bg-pine"
               />
-            </button>
+            </.link>
           </nav>
 
           <button
@@ -785,6 +790,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
             <div class="divide-y divide-border">
               <form
                 id="workspace-sandbox-policy-form"
+                phx-change="edit_workspace_sandbox_policy"
                 phx-submit="save_workspace_sandbox_policy"
                 class="divide-y divide-border"
               >
@@ -1131,30 +1137,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
           </section>
 
         <% true -> %>
-          <div class="shrink-0 border-b border-border bg-canvas/55 px-6 py-2.5 text-[12.5px]">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="flex flex-wrap items-center gap-1.5">
-                <span class="font-semibold text-ink">Detected stacks</span>
-                <span :if={@detected_stacks == []} class="text-muted">Standard Linux toolchain</span>
-                <span
-                  :for={stack <- @detected_stacks}
-                  class="rounded-pill bg-pine-bg px-2 py-0.5 font-mono text-[11px] font-medium text-pine-fg"
-                >
-                  {stack}
-                </span>
-                <span :if={@scan != []} class="mx-1 text-border">·</span>
-                <span
-                  :for={entry <- @scan}
-                  class="font-mono text-[11.5px] text-muted"
-                >
-                  <strong class="font-medium text-ink-2">{entry.repo}</strong>: {if entry.manifests == [], do: "no manifests", else: Enum.map_join(entry.manifests, ", ", & &1.file)}
-                </span>
-              </div>
-              <span class="font-mono text-[11px] text-muted">
-                {length(@workspace.repo_paths)} {if length(@workspace.repo_paths) == 1, do: "repo", else: "repos"} · toolchain-only{if @meta["last_generated_at"], do: " · Generated #{@meta["last_generated_at"]}", else: ""}
-              </span>
-            </div>
-          </div>
+          <.manifest_strip workspace={@workspace} />
 
           <section
             :if={@env_refine_open and is_binary(@containerfile_content)}
@@ -1201,6 +1184,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                 Trim image layers
               </button>
             </div>
+            <p :if={@env_refine_error} role="alert" class="mt-2 text-[12px] text-error-fg">
+              {@env_refine_error}
+            </p>
             <form
               id="workspace-container-refine-form"
               phx-submit="refine_workspace_containerfile"
@@ -1249,12 +1235,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                   ]}
                 >
                   <span class="w-3 shrink-0 select-none font-bold">{line.badge}</span>
-                  <span class="min-w-0 flex-1 break-words">{line.text}</span>
+                  <span class="min-w-0 flex-1 whitespace-pre-wrap break-words">{line.text}</span>
                 </div>
               </div>
-            <% else %>
-              <pre class="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[12px] text-ink-2">{@container_proposal.proposed}</pre>
             <% end %>
+            <details open={@proposal_diff == []} class="mt-2">
+              <summary class="cursor-pointer font-medium text-ink-2">
+                Full proposed Containerfile
+              </summary>
+              <pre class="mt-2 max-h-48 overflow-auto font-mono text-[12px] text-ink-2">{@container_proposal.proposed}</pre>
+            </details>
 
             <div class="mt-2.5 flex items-center gap-2">
               <button
@@ -1318,9 +1308,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
             <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
               <form
                 id="workspace-containerfile-form"
+                phx-change="edit_workspace_containerfile"
                 phx-submit="save_workspace_containerfile"
                 class="flex min-h-0 flex-1 flex-col"
               >
+                <input type="hidden" name="revision" value={@container_revision} />
                 <label for="workspace-containerfile-editor" class="sr-only">Containerfile</label>
                 <textarea
                   id="workspace-containerfile-editor"
@@ -1433,6 +1425,51 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
             </div>
           <% end %>
       <% end %>
+    </div>
+    """
+  end
+
+  defp manifest_strip(assigns) do
+    scan = ContainerGenerator.scan_workspace_manifests(assigns.workspace)
+    detected_stacks = scan |> Enum.flat_map(& &1.stacks) |> Enum.uniq()
+    meta = assigns.workspace.container_meta || %{}
+
+    assigns =
+      assigns
+      |> assign(:scan, scan)
+      |> assign(:detected_stacks, detected_stacks)
+      |> assign(:meta, meta)
+
+    ~H"""
+    <div class="shrink-0 border-b border-border bg-canvas/55 px-6 py-2.5 text-[12.5px]">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="font-semibold text-ink">Detected stacks</span>
+          <span :if={@detected_stacks == []} class="text-muted">Standard Linux toolchain</span>
+          <span
+            :for={stack <- @detected_stacks}
+            class="rounded-pill bg-pine-bg px-2 py-0.5 font-mono text-[11px] font-medium text-pine-fg"
+          >
+            {stack}
+          </span>
+          <span :if={@scan != []} class="mx-1 text-border">·</span>
+          <span
+            :for={entry <- @scan}
+            class="font-mono text-[11.5px] text-muted"
+          >
+            <strong class="font-medium text-ink-2">{entry.repo}</strong>: {if entry.manifests == [],
+              do: "no manifests",
+              else: Enum.map_join(entry.manifests, ", ", & &1.file)}
+          </span>
+        </div>
+        <span class="font-mono text-[11px] text-muted">
+          {length(@workspace.repo_paths)} {if length(@workspace.repo_paths) == 1,
+            do: "repo",
+            else: "repos"} · toolchain-only{if @meta["last_generated_at"],
+            do: " · Generated #{@meta["last_generated_at"]}",
+            else: ""}
+        </span>
+      </div>
     </div>
     """
   end
