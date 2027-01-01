@@ -256,6 +256,33 @@ defmodule FactoryHarnessUi.Workspaces do
   def set_role_default(%Workspace{} = workspace, role, attrs)
       when role in [:conversation, :planner, :builder, :reviewer, :utility, :decision, :vision, :judgement] and
              is_map(attrs) do
+    set_role_defaults(workspace, %{role => attrs})
+  end
+
+  @doc "Validates all role assignments before saving and broadcasting one workspace change."
+  def set_role_defaults(%Workspace{} = workspace, assignments) do
+    catalog = ModelCatalog.snapshot()
+
+    result =
+      Enum.reduce_while(assignments, {:ok, %{}}, fn {role, attrs}, {:ok, changes} ->
+        case role_default_fields(workspace, role, attrs, catalog) do
+          {:ok, fields} -> {:cont, {:ok, Map.merge(changes, fields)}}
+          {:error, _} = error -> {:halt, error}
+        end
+      end)
+
+    with {:ok, fields} <- result,
+         false <- Map.take(workspace, Map.keys(fields)) == fields,
+         {:ok, updated} <- workspace |> Workspace.model_defaults_changeset(fields) |> Repo.update() do
+      broadcast(updated.id, {:workspace_updated, updated.id})
+      {:ok, updated}
+    else
+      true -> {:ok, workspace}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp role_default_fields(workspace, role, attrs, catalog) do
     supplied_model =
       if has_any_key?(attrs, [:model, "model"]),
         do: fetch_raw(attrs, [:model, "model"]),
@@ -266,13 +293,17 @@ defmodule FactoryHarnessUi.Workspaces do
         do: fetch_raw(attrs, [:reasoning, "reasoning"]),
         else: :absent
 
-    if supplied_model == :absent and supplied_level == :absent do
-      {:ok, workspace}
-    else
-      if role in [:decision, :vision, :judgement] do
-        model = if supplied_model == :absent, do: Map.get(workspace, model_field(role)), else: supplied_model
-        persist_system_role_default(workspace, role, model)
-      else
+    cond do
+      supplied_model == :absent and supplied_level == :absent ->
+        {:ok, %{}}
+
+      role in [:decision, :vision, :judgement] ->
+        field = model_field(role)
+        model = if supplied_model == :absent, do: Map.get(workspace, field), else: supplied_model
+        normalized = if is_binary(model) and String.trim(model) != "", do: String.trim(model)
+        {:ok, %{field => normalized}}
+
+      true ->
         stored_model =
           case role do
             :utility -> effective_utility_model(workspace)
@@ -281,7 +312,6 @@ defmodule FactoryHarnessUi.Workspaces do
           end
 
         stored_level = Map.get(workspace, reasoning_field(role))
-        catalog = ModelCatalog.snapshot()
 
         case Reasoning.resolve_write(
                role,
@@ -292,33 +322,15 @@ defmodule FactoryHarnessUi.Workspaces do
                catalog
              ) do
           {:ok, model, level} ->
-            if role in [:builder, :reviewer] and not Models.harness_supported?(model) do
-              error_changeset = changeset_error(workspace, model_field(role), "is not supported")
-              {:error, error_changeset}
+            if role in [:builder, :reviewer] and not Models.harness_supported?(model, catalog) do
+              {:error, changeset_error(workspace, model_field(role), "is not supported")}
             else
-              persist_role_default(workspace, role, model, level)
+              {:ok, %{model_field(role) => model, reasoning_field(role) => level}}
             end
 
           {:error, field, message} ->
-            ws_field = workspace_field(field)
-            {:error, changeset_error(workspace, ws_field, message)}
+            {:error, changeset_error(workspace, workspace_field(field), message)}
         end
-      end
-    end
-  end
-
-  defp persist_system_role_default(workspace, role, model) do
-    field = model_field(role)
-    normalized = if is_binary(model) and String.trim(model) != "", do: String.trim(model), else: nil
-
-    if Map.get(workspace, field) == normalized do
-      {:ok, workspace}
-    else
-      with {:ok, updated} <-
-             workspace |> Workspace.model_defaults_changeset(%{field => normalized}) |> Repo.update() do
-        broadcast(updated.id, {:workspace_updated, updated.id})
-        {:ok, updated}
-      end
     end
   end
 
@@ -327,24 +339,6 @@ defmodule FactoryHarnessUi.Workspaces do
       fetch_non_blank(attrs, keys)
     else
       fallback
-    end
-  end
-
-  defp persist_role_default(workspace, role, model, level) do
-    model_field = model_field(role)
-    reasoning_field = reasoning_field(role)
-
-    if Map.get(workspace, model_field) == model and
-         Map.get(workspace, reasoning_field) == level do
-      {:ok, workspace}
-    else
-      attrs = %{model_field => model, reasoning_field => level}
-
-      with {:ok, updated} <-
-             workspace |> Workspace.model_defaults_changeset(attrs) |> Repo.update() do
-        broadcast(updated.id, {:workspace_updated, updated.id})
-        {:ok, updated}
-      end
     end
   end
 

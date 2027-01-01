@@ -212,7 +212,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
 
   # --- Models page rows/search ---
 
-  def workspace_models_list(catalog, preferred_models, credential_statuses) do
+  def workspace_models_list(catalog, preferred_models, credential_statuses, extra_keys \\ []) do
     pref_set = MapSet.new(preferred_models)
     catalog = catalog || %{}
     missing_key? = openrouter_missing_key?(credential_statuses)
@@ -287,8 +287,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
 
     known_keys = MapSet.new(Enum.map(standard ++ remote_gateway ++ cli, & &1.key))
 
-    extra_starred =
-      preferred_models
+    extra_rows =
+      (preferred_models ++ extra_keys)
       |> Enum.reject(&MapSet.member?(known_keys, &1))
       |> Enum.map(fn key ->
         if ModelPreferences.cli_key?(key) do
@@ -331,7 +331,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
 
     connected_providers = connected_provider_set(credential_statuses, catalog)
 
-    (standard ++ cli ++ extra_starred ++ remote_gateway)
+    (standard ++ cli ++ extra_rows ++ remote_gateway)
     |> Enum.uniq_by(& &1.key)
     |> Enum.map(fn row ->
       row =
@@ -1025,7 +1025,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     workspaces = if assigns.workspaces == [], do: [workspace], else: assigns.workspaces
     catalog = assigns.model_catalog || %{}
     prefs = assigns.preferred_models || []
-    rows = workspace_models_list(catalog, prefs, assigns.credential_statuses)
+
+    picker_keys =
+      if role = assigns.models_picker_role do
+        current = workspace_model(workspace, role)
+        key = canonical_key(current)
+        defaults = picker_defaults(role)
+        if key && offered_value(role, key) == current, do: [key | defaults], else: defaults
+      else
+        []
+      end
+
+    rows = workspace_models_list(catalog, prefs, assigns.credential_statuses, picker_keys)
     rows_by_key = Map.new(rows, &{&1.key, &1})
     filtered_rows = filter_rows(rows, assigns.search, assigns.models_filter)
     default_roles = default_role_labels(workspace)
@@ -1099,8 +1110,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
         vision_warning?: role == :vision and not Models.supports_vision?(model, catalog),
         decision_warning?: role == :decision and not Models.decision_model?(model, catalog),
         level: level,
-        support: support,
-        level_options: default_level_options(role, model, level, support, catalog)
+        support: support
       }
     end
 
@@ -1881,7 +1891,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     <div
       id={"models-role-row-#{@state.role}"}
       class={[
-        "grid items-center gap-3 border-l-[3px] px-6 py-3.5 transition-colors @3xl:grid-cols-[224px_minmax(0,1fr)_228px]",
+        "grid items-center gap-3 border-l-[3px] px-6 py-3.5 transition-colors @3xl:grid-cols-[224px_minmax(0,1fr)_auto]",
         @picking? && "border-l-pine bg-pine-bg/35",
         not @picking? && "border-l-transparent hover:bg-canvas/65"
       ]}
@@ -1960,7 +1970,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
               <div
                 role="group"
                 aria-label={"Default #{@state.role} reasoning level"}
-                class="flex items-center gap-0.5 rounded-control border border-border bg-canvas p-0.5 text-[11px]"
+                class="flex min-w-[228px] max-w-full items-center gap-0.5 overflow-x-auto rounded-control border border-border bg-canvas p-0.5 text-[11px]"
               >
                 <button
                   id={"models-role-reasoning-#{@state.role}-default"}
@@ -1978,7 +1988,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                   Auto
                 </button>
                 <button
-                  :for={lvl <- Enum.take(levels, 4)}
+                  :for={lvl <- levels}
                   id={"models-role-reasoning-#{@state.role}-#{lvl}"}
                   type="button"
                   phx-click="set_role_reasoning"
@@ -2004,6 +2014,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
               <span class="font-mono text-[11.5px] text-muted">
                 {if @state.level, do: full_level_label(@state.level), else: "Model default"}
               </span>
+              <button
+                :if={@state.level}
+                type="button"
+                phx-click="set_role_reasoning"
+                phx-value-role={@state.role}
+                phx-value-reasoning=""
+                class="ml-2 text-[12px] font-semibold text-pine hover:underline"
+              >
+                Use model default
+              </button>
           <% end %>
         <% end %>
       </div>
@@ -2091,21 +2111,37 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     end
   end
 
+  defp picker_defaults(:planner), do: PlannerSelection.local_harnesses()
+  defp picker_defaults(:decision), do: Models.recommended_decision_models()
+  defp picker_defaults(:vision), do: [Models.default_vision_model()]
+  defp picker_defaults(_), do: []
+
+  # Use the same role conversion and availability checks for rendering and saving.
+  def picker_model_allowed?(role, value, catalog) do
+    with key when is_binary(key) <- canonical_key(value),
+         ^value <- offered_value(role, key),
+         %{available?: true} <- picker_availability(role, value, catalog) do
+      true
+    else
+      _ -> false
+    end
+  end
+
+  defp picker_availability(:vision, value, catalog) do
+    if value == Models.default_vision_model() or Models.supports_vision?(value, catalog),
+      do: availability(:vision, value, catalog),
+      else: %{available?: false, reason: :unavailable}
+  end
+
+  defp picker_availability(role, value, catalog), do: availability(role, value, catalog)
+
   defp compatible_picker_options(role, current_value, rows, catalog, search) do
     q = search |> to_string() |> String.trim() |> String.downcase()
-
     options =
-      rows
-      |> Enum.map(fn row ->
-        value =
-          if role == :planner do
-            offered_value(:planner, row.key) || row.value
-          else
-            row.value
-          end
-
-        avail = availability(role, value, catalog)
-
+      for row <- rows,
+          value = offered_value(role, row.key),
+          avail = picker_availability(role, value, catalog),
+          avail.available? or avail[:reason] == :not_installed do
         %{
           key: row.key,
           value: value,
@@ -2115,58 +2151,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
           price: format_price(Map.get(row, :pricing_per_1m)),
           ctx: format_context(Map.get(row, :context_length)),
           preferred?: row.preferred?,
-          selected?: value == current_value or row.key == canonical_key(current_value),
+          selected?: value == current_value,
           available?: avail.available?,
           missing_key?: row.missing_key?,
           not_installed?: avail[:reason] == :not_installed,
-          vision?: get_in(row, [:capabilities, :vision]) == true,
           decision?: get_in(row, [:capabilities, :decisions]) == true,
           search_text: row.search_text
         }
-      end)
-      |> Enum.filter(fn opt ->
-        cond do
-          opt.selected? -> true
-          not opt.available? and not opt.not_installed? -> false
-          role == :decision -> opt.decision? or UtilityModel.supported_model?(opt.value)
-          role == :vision -> opt.vision?
-          true -> true
-        end
-      end)
-      |> Enum.uniq_by(& &1.value)
-
-    options =
-      if is_binary(current_value) and current_value != "" and
-           not Enum.any?(options, & &1.selected?) do
-        fallback = %{
-          key: canonical_key(current_value) || current_value,
-          value: current_value,
-          label:
-            if(role == :planner,
-              do: Helpers.planner_model_label(current_value, catalog),
-              else: Models.display_name(current_value)
-            ),
-          tier: Models.tier(current_value, catalog),
-          provider:
-            if(role == :planner,
-              do: PlannerSelection.harness_name(PlannerSelection.parse!(current_value).harness),
-              else: elem(parse_workhorse_provider(current_value, catalog), 1)
-            ),
-          price: nil,
-          ctx: nil,
-          preferred?: false,
-          selected?: true,
-          available?: true,
-          missing_key?: false,
-          not_installed?: false,
-          vision?: Models.supports_vision?(current_value, catalog),
-          decision?: Models.decision_model?(current_value, catalog),
-          search_text: String.downcase(current_value)
-        }
-
-        [fallback | options]
-      else
-        options
       end
 
     options =
@@ -2188,14 +2179,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     planner_balanced =
       cond do
         installed?(catalog, "claude") -> "claude:sonnet"
-        installed?(catalog, "codex") -> "codex:default"
+        installed?(catalog, "codex") -> "codex"
         true -> "pi:openrouter/meta/muse-ember-1.1"
       end
 
     planner_frontier =
       cond do
         installed?(catalog, "claude") -> "claude:opus"
-        installed?(catalog, "codex") -> "codex:default"
+        installed?(catalog, "codex") -> "codex"
         true -> "pi:openrouter/meta/muse-ember-1.1"
       end
 
@@ -2246,17 +2237,32 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
         }
       }
     ]
-  end
+    |> Enum.map(fn preset ->
+      assignments =
+        Map.new(preset.assignments, fn
+          {role, %{model: model, reasoning: level} = attrs} ->
+            # A preset replaces any old level, even when the new model has no known levels.
+            support = Reasoning.support(role, model, catalog)
+            effective = if support != :unknown, do: Reasoning.clamp(level, support)
+            {role, %{attrs | reasoning: effective}}
 
-  defp matching_preset_id(workspace, presets) do
-    Enum.find_value(presets, fn preset ->
-      matches? =
-        Enum.all?([:conversation, :builder, :reviewer], fn role ->
-          desired = preset.assignments[role]
-          workspace_model(workspace, role) == desired.model
+          assignment ->
+            assignment
         end)
 
-      if matches?, do: preset.id, else: nil
+      %{preset | assignments: assignments}
+    end)
+  end
+
+  def matching_preset_id(workspace, presets) do
+    Enum.find_value(presets, fn preset ->
+      matches? =
+        Enum.all?(preset.assignments, fn {role, desired} ->
+          workspace_model(workspace, role) == desired.model and
+            workspace_level(workspace, role) == desired[:reasoning]
+        end)
+
+      if matches?, do: preset.id
     end)
   end
 
@@ -2303,18 +2309,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     do: "Fast routing & judgment (reply vs. quiet, proposals, triage)"
 
   defp role_sublabel(:utility), do: "Handoff briefs & PR copy"
-
-  defp default_level_options(_role, _model, level, {:selectable, levels}, _catalog) do
-    options = ["" | levels]
-
-    if is_binary(level) and level != "" and not Enum.member?(levels, level) do
-      options ++ [level]
-    else
-      options
-    end
-  end
-
-  defp default_level_options(_role, _model, _level, _support, _catalog), do: [""]
 
   # --- Role model control (composer) ---
 
