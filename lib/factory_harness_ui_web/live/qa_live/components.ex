@@ -636,6 +636,7 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
               type="button"
               phx-click="delete_auth_profile"
               phx-value-site_id={site.id}
+              data-confirm={"Clear the saved sign-in session for #{site.name}? You’ll need to save a new session to run signed-in checks."}
               class="inline-flex h-7 items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-muted hover:text-error-fg"
             >
               Clear auth
@@ -645,9 +646,10 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
               type="button"
               phx-click="delete_site"
               phx-value-id={site.id}
+              data-confirm={"Permanently delete #{site.name} (#{site.slug}), its saved sign-in session and all its QA suites, runs and scenario results?"}
               class="ml-auto inline-flex h-7 items-center rounded-control border border-error-border bg-white px-2.5 text-[12px] font-semibold text-error-fg hover:bg-error-bg"
             >
-              Delete
+              Delete site
             </button>
           </div>
         </article>
@@ -785,7 +787,7 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
       aria-modal="true"
       class="fixed inset-0 z-40 flex items-center justify-center bg-ink/40 p-4"
     >
-      <div class="w-full max-w-lg rounded-panel border border-border bg-white p-5 shadow-lg">
+      <div class="max-h-full w-full max-w-lg overflow-y-auto rounded-panel border border-border bg-white p-5 shadow-lg">
         <h2 class="font-display text-[17px] font-semibold text-ink">New QA Suite</h2>
         <div
           :if={@error}
@@ -851,7 +853,7 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
               />
             </div>
             <div>
-              <label for="suite-surfaces" class="block font-semibold text-ink-2">Surface IDs (comma-separated)</label>
+              <label for="suite-surfaces" class="block font-semibold text-ink-2">Other surface IDs (comma-separated)</label>
               <input
                 id="suite-surfaces"
                 type="text"
@@ -896,6 +898,23 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
                 class="mt-1 h-8 w-full rounded-control border border-border-strong px-2 font-mono"
               />
             </div>
+          </div>
+          <div>
+            <label for="suite-scen-screen" class="block font-semibold text-ink-2">
+              Scenario screen ID (optional)
+            </label>
+            <input
+              id="suite-scen-screen"
+              type="text"
+              name="suite[scenario_screen_id]"
+              value={@form["scenario_screen_id"]}
+              placeholder="SCRN-003"
+              aria-describedby="suite-scen-screen-help"
+              class="mt-1 h-8 w-full rounded-control border border-border-strong px-2.5 font-mono"
+            />
+            <p id="suite-scen-screen-help" class="mt-1 text-muted">
+              Links the capture to the screen’s design and adds it to suite coverage.
+            </p>
           </div>
           <label class="flex items-center gap-2 pt-1">
             <input

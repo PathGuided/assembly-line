@@ -98,6 +98,13 @@ defmodule FactoryHarnessUiWeb.QaLiveTest do
   end
 
   describe "QaLive Sites & Sign-In tab" do
+    # mix test test/factory_harness_ui_web/live/qa_live_test.exs --only qa_session_log
+    @tag :qa_session_log
+    test "LiveView parameter logging redacts the submitted browser session" do
+      params = %{"storage_state" => ~s({"cookies":[{"name":"sid","value":"example"}]})}
+      assert Phoenix.Logger.filter_values(params) == %{"storage_state" => "[FILTERED]"}
+    end
+
     test "registers site, rejects invalid origin, encrypts auth session, checks sign-in, and clears auth",
          %{conn: conn, ws: ws} do
       Application.put_env(:factory_harness_ui, :qa_sign_in_probe_opts,
@@ -166,6 +173,32 @@ defmodule FactoryHarnessUiWeb.QaLiveTest do
   end
 
   describe "QaLive Suites & Triage tab, SVG pins, and Spec/Epic handoffs" do
+    # mix test test/factory_harness_ui_web/live/qa_live_test.exs --only qa_screen_binding
+    @tag :qa_screen_binding
+    test "creating a suite binds the scenario to its screen and retains other coverage",
+         %{conn: conn, ws: ws} do
+      {:ok, _site} =
+        Qa.create_site(ws, %{slug: "app", name: "App", base_url: "http://localhost:4000"})
+
+      {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/qa")
+      view |> element("#open-new-suite-btn") |> render_click()
+
+      view
+      |> form("#qa-new-suite-form", %{
+        "suite" => %{
+          "slug" => "signup",
+          "title" => "Signup",
+          "surface_ids" => "SCRN-001",
+          "scenario_screen_id" => "SCRN-002"
+        }
+      })
+      |> render_submit()
+
+      suite = Qa.get_suite_by_slug(ws, "signup")
+      assert [%{"screen_id" => "SCRN-002"}] = suite.scenarios_json
+      assert Enum.sort(suite.surface_ids_json) == ["SCRN-001", "SCRN-002"]
+    end
+
     test "renders KPIs, SVG verified pins, inspector tabs, Spec vs Epic handoffs, and read-only guard",
          %{conn: conn, ws: ws} do
       {:ok, _} =
