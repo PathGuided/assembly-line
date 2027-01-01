@@ -1428,11 +1428,69 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Helpers do
 
   defp datetime_to_ms(ms) when is_integer(ms), do: ms
 
+  @doc "Replies belonging to a specific parent message thread, in ascending order."
+  def message_thread_replies(messages, parent_id)
+      when is_list(messages) and is_integer(parent_id) do
+    messages
+    |> Enum.filter(fn msg ->
+      is_nil(msg.deleted_at) and
+        (Map.get(msg, :metadata) || %{})["reply_to_message_id"] == parent_id
+    end)
+    |> Enum.sort_by(fn msg -> {microsecond_key(msg.inserted_at), msg.id} end)
+  end
+
+  def message_thread_replies(_, _), do: []
+
+  @doc "Map of parent_message_id => non-deleted thread replies."
+  def message_threads_by_parent(messages) when is_list(messages) do
+    messages
+    |> Enum.filter(fn msg ->
+      is_nil(msg.deleted_at) and
+        is_integer((Map.get(msg, :metadata) || %{})["reply_to_message_id"])
+    end)
+    |> Enum.sort_by(fn msg -> {microsecond_key(msg.inserted_at), msg.id} end)
+    |> Enum.group_by(fn msg -> (Map.get(msg, :metadata) || %{})["reply_to_message_id"] end)
+  end
+
+  def message_threads_by_parent(_), do: %{}
+
+  @doc "Normalized reaction entries for a message (combines linked Sync reactions or local metadata reactions)."
+  def message_reactions(%Message{} = message, shared_reactions) when is_list(shared_reactions) do
+    if shared_reactions != [] do
+      shared_reactions
+    else
+      local = (Map.get(message, :metadata) || %{})["local_reactions"]
+
+      if is_map(local) do
+        Enum.flat_map(local, fn
+          {emoji, actors} when is_binary(emoji) and is_list(actors) ->
+            Enum.map(actors, fn actor ->
+              %{
+                emoji: emoji,
+                actor_user_id: actor["id"] || "local",
+                actor_name: actor["name"] || "You"
+              }
+            end)
+
+          _ ->
+            []
+        end)
+      else
+        []
+      end
+    end
+  end
+
+  def message_reactions(_, _), do: []
+
   defp channel_message?(%Message{} = msg, run_ids) do
     meta = Map.get(msg, :metadata) || %{}
     run_id = meta["run_id"]
+    thread_reply_only? =
+      is_integer(meta["reply_to_message_id"]) and meta["also_send_to_channel"] != true
 
     cond do
+      thread_reply_only? -> false
       is_nil(run_id) or not MapSet.member?(run_ids, run_id) -> true
       msg.kind == "pr" -> true
       msg.kind == "result" -> true

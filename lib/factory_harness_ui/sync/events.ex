@@ -43,8 +43,10 @@ defmodule FactoryHarnessUi.Sync.Events do
     event maker details answered answer_choice answer_summary preferred recommended text
     index value duration_ms name scope decision action role content exit_code cost_usd
     started_at completed_at finished_at start_commit head_commit
-    proposal_status repo_alias created_slug created_epic_slug router_disposition router_reason)
+    proposal_status repo_alias created_slug created_epic_slug router_disposition router_reason
+    also_send_to_channel)
   @message_links [
+    {"reply_to_message_id", "message_parent_sync_id", Message},
     {"run_id", "message_run_sync_id", Run},
     {"verification_id", "message_verification_sync_id", Verification},
     {"created_thread_id", "message_created_thread_sync_id", Thread},

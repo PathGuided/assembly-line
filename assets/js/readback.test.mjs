@@ -81,9 +81,22 @@ class FakeElement {
     this.listeners = new Map()
     this.style = {}
     this.className = ""
-    this.textContent = ""
+    this._textContent = ""
+    this.innerHTML = ""
     this.disabled = false
     this.isConnected = true
+  }
+
+  get textContent() {
+    if (this.children.length > 0) {
+      return this.children.map(child => child.textContent).join("")
+    }
+    return this._textContent
+  }
+
+  set textContent(value) {
+    this.children = []
+    this._textContent = String(value)
   }
 
   get id() {
@@ -405,13 +418,13 @@ test("controls are absent before mount and created on mount without voice traffi
   assert.ok(button)
   assert.equal(button.tagName, "BUTTON")
   assert.equal(button.getAttribute("type"), "button")
+  assert.equal(button.getAttribute("aria-label"), "Play summary")
+  assert.equal(button.getAttribute("title"), "Play summary")
   assert.equal(button.textContent, "Play summary")
   assert.equal(button.disabled, false)
-  assert.equal(button.style.minWidth, "44px")
-  assert.equal(button.style.minHeight, "44px")
   assert.match(button.className, /focus-visible:outline/)
-  assert.match(button.className, /min-h-11/)
-  assert.match(button.className, /min-w-11/)
+  assert.match(button.className, /h-6/)
+  assert.match(button.className, /w-6/)
 
   const description = api.description()
   assert.ok(description)

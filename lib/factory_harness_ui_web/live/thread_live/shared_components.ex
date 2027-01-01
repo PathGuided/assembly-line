@@ -146,35 +146,103 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SharedComponents do
 
   attr :message, :map, required: true
   attr :reactions, :list, default: []
-  attr :can_write, :boolean, default: false
+  attr :can_write, :boolean, default: true
   attr :user_id, :string, default: nil
+  attr :linked?, :boolean, default: false
+  attr :picker_open?, :boolean, default: false
 
   def reactions(assigns) do
+    effective_user_id = assigns.user_id || "local"
+    emojis = FactoryHarnessUi.Sync.Events.emojis()
+
+    grouped =
+      assigns.reactions
+      |> Enum.group_by(& &1.emoji)
+      |> Enum.map(fn {emoji, entries} ->
+        %{
+          emoji: emoji,
+          entries: entries,
+          count: length(entries),
+          active?: Enum.any?(entries, &(&1.actor_user_id == effective_user_id))
+        }
+      end)
+      |> Enum.sort_by(& &1.emoji)
+
+    assigns =
+      assigns
+      |> assign(:grouped, grouped)
+      |> assign(:quick_emojis, if(assigns.linked?, do: emojis, else: emojis ++ ["🚀", "✅"]))
+
     ~H"""
-    <div class="mt-1.5 flex flex-wrap gap-1" aria-label="Message reactions">
-      <%= for emoji <- FactoryHarnessUi.Sync.Events.emojis() do %>
-        <% entries = Enum.filter(@reactions, &(&1.emoji == emoji)) %>
-        <% active = Enum.any?(entries, &(&1.actor_user_id == @user_id)) %>
+    <div
+      :if={@grouped != [] or @picker_open?}
+      class="mt-1.5 flex flex-wrap items-center gap-1.5"
+      aria-label="Message reactions"
+    >
+      <button
+        :for={item <- @grouped}
+        type="button"
+        disabled={not @can_write}
+        phx-click="toggle_reaction"
+        phx-value-message={@message.id}
+        phx-value-emoji={item.emoji}
+        aria-label={"React #{item.emoji}"}
+        aria-pressed={to_string(item.active?)}
+        title={Enum.map_join(item.entries, ", ", & &1.actor_name)}
+        class={[
+          "inline-flex h-6 cursor-pointer items-center justify-center gap-1 rounded-pill border px-2 text-[11.5px] font-medium transition-colors disabled:cursor-default",
+          item.active? && "border-pine-border bg-pine-bg text-pine-fg",
+          !item.active? && "border-border bg-white text-muted hover:border-border-strong hover:bg-canvas"
+        ]}
+      >
+        <span>{item.emoji}</span>
+        <span class="tabular-nums">{item.count}</span>
+      </button>
+
+      <button
+        :if={@can_write}
+        type="button"
+        phx-click="toggle_reaction_picker"
+        phx-value-message={@message.id}
+        aria-label="Add reaction"
+        title="Add reaction"
+        class="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-pill border border-border/80 bg-white text-muted transition-colors hover:border-border-strong hover:bg-canvas hover:text-ink"
+      >
+        <svg
+          class="h-3.5 w-3.5 shrink-0"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M13.5 8.6A5.6 5.6 0 1 1 7.4 2.5" />
+          <path d="M5.6 9.5a2.8 2.8 0 0 0 4.5 0" />
+          <circle cx="6" cy="6.8" r="0.6" fill="currentColor" />
+          <circle cx="9.7" cy="6.8" r="0.6" fill="currentColor" />
+          <path d="M12.2 2v3.6M10.4 3.8H14" />
+        </svg>
+      </button>
+
+      <div
+        :if={@picker_open? and @can_write}
+        id={"reaction-picker-#{@message.id}"}
+        class="inline-flex items-center gap-0.5 rounded-pill border border-border bg-white px-1.5 py-0.5 shadow-[0_2px_8px_rgba(19,32,48,0.1)]"
+      >
         <button
-          :if={@can_write or entries != []}
+          :for={emoji <- Enum.uniq(@quick_emojis)}
           type="button"
-          disabled={not @can_write}
-          phx-click="toggle_shared_reaction"
+          phx-click="toggle_reaction"
           phx-value-message={@message.id}
           phx-value-emoji={emoji}
           aria-label={"React #{emoji}"}
-          aria-pressed={to_string(active)}
-          title={Enum.map_join(entries, ", ", & &1.actor_name)}
-          class={[
-            "inline-flex min-h-8 min-w-8 items-center justify-center gap-1 rounded-pill border px-1.5 text-xs",
-            active && "border-pine-border bg-pine-bg text-pine-fg",
-            !active && "border-border text-muted hover:bg-surface",
-            entries == [] && "opacity-0 focus:opacity-100 group-hover/message:opacity-100"
-          ]}
+          class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-pill text-[13px] hover:bg-pine-bg"
         >
-          {emoji}<span :if={entries != []}>{length(entries)}</span>
+          {emoji}
         </button>
-      <% end %>
+      </div>
     </div>
     """
   end

@@ -3696,30 +3696,28 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     <section
       id="spec-not-ready-card"
       aria-label="Generate a spec before running"
-      class="mt-2 max-w-[640px] overflow-hidden rounded-panel border border-border-strong bg-white"
+      class="mt-1 border-l-[3px] border-border-strong bg-canvas/50 py-2.5 pl-4 pr-3.5"
     >
-      <div class="border-b border-border bg-surface px-4 py-2 text-[13px] font-semibold text-ink">
+      <div class="text-[12px] font-semibold uppercase tracking-wide text-muted">
         Spec required before running Factory Harness
       </div>
-      <div class="px-4 py-3.5">
-        <p class="text-[14.5px] leading-[1.5] text-ink-2">
-          A description isn't a runnable spec yet. Use
-          <b class="font-semibold text-ink">Write spec</b>
-          or <b class="font-semibold text-ink">Fast spec</b>
-          (or edit <code class="font-mono text-[12.5px] text-ink">spec.md</code>) first.
-        </p>
-        <p class="mt-1.5 text-[13px] leading-[1.45] text-muted">
-          Write spec runs Scout &amp; propose → Critic → Write spec (best for real features). Fast spec writes
-          <code class="font-mono text-[12px]">spec.md</code> in one pass for small tasks.
-        </p>
-      </div>
-      <div class="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3">
+      <p class="mt-1 max-w-[82ch] text-[14px] leading-[1.5] text-ink-2">
+        A description isn't a runnable spec yet. Use
+        <b class="font-semibold text-ink">Write spec</b>
+        or <b class="font-semibold text-ink">Fast spec</b>
+        (or edit <code class="font-mono text-[12.5px] text-ink">spec.md</code>) first.
+      </p>
+      <p class="mt-1 max-w-[82ch] text-[12.5px] leading-[1.45] text-muted">
+        Write spec runs Scout &amp; propose → Critic → Write spec (best for real features). Fast spec writes
+        <code class="font-mono text-[12px]">spec.md</code> in one pass for small tasks.
+      </p>
+      <div class="mt-2.5 flex flex-wrap items-center gap-2">
         <button
           type="button"
           phx-click="launch_spec_plan"
           phx-value-mode="full"
           class={[
-            "inline-flex h-10 items-center justify-center rounded-control px-4 text-[14px] font-semibold",
+            "inline-flex h-8 items-center justify-center rounded-control px-3.5 text-[13px] font-semibold",
             @primary_cta == :thread_write_spec && "bg-cta text-white hover:bg-cta-hover",
             @primary_cta != :thread_write_spec &&
               "border border-border-strong bg-white text-ink hover:bg-surface"
@@ -3731,14 +3729,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           type="button"
           phx-click="launch_spec_plan"
           phx-value-mode="fast"
-          class="inline-flex h-10 items-center justify-center rounded-control border border-border-strong bg-white px-4 text-[14px] font-semibold text-ink hover:border-input-border hover:bg-surface"
+          class="inline-flex h-8 items-center justify-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-semibold text-ink hover:border-input-border hover:bg-surface"
         >
           Fast spec
         </button>
         <button
           type="button"
           phx-click="create_starter_spec"
-          class="inline-flex h-10 items-center justify-center gap-1.5 rounded-control px-3 text-[13.5px] font-medium text-ink-2 hover:bg-surface"
+          class="inline-flex h-8 items-center justify-center gap-1.5 rounded-control px-2.5 text-[13px] font-medium text-ink-2 hover:bg-surface"
         >
           <.edit_icon /> Create spec.md manually
         </button>
@@ -3747,7 +3745,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           type="button"
           disabled
           aria-describedby="run-spec-gate"
-          class="inline-flex h-10 cursor-not-allowed items-center justify-center gap-1.5 whitespace-nowrap rounded-control border border-border bg-surface px-3.5 text-[13.5px] font-semibold text-muted"
+          class="inline-flex h-8 cursor-not-allowed items-center justify-center gap-1.5 whitespace-nowrap rounded-control border border-border bg-surface px-3 text-[13px] font-semibold text-muted"
         >
           Run spec
         </button>
@@ -3821,9 +3819,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     <section
       id={"spec-lifecycle-#{@message.id}"}
       aria-label={"#{@title} progress"}
-      class="mt-2 max-w-[640px] overflow-hidden rounded-panel border border-border-strong bg-white text-[14px]"
+      class="mt-2 border-l-[3px] border-pine bg-canvas/45 pl-4 pr-3.5 py-2.5 text-[14px]"
     >
-      <div class="flex flex-wrap items-center justify-between gap-2 bg-surface px-4 py-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-2">
         <div class="flex flex-wrap items-center gap-2">
           <h4 class="text-[14.5px] font-semibold text-ink">
             {@title}
@@ -4117,94 +4115,93 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         type="button"
         phx-click="open_file"
         phx-value-filename="spec.md"
-        class="mt-2 flex w-full max-w-[640px] items-center gap-2.5 rounded-control border border-pine-border bg-pine-bg px-3.5 py-2 text-left text-pine-fg"
+        class="mt-1.5 flex w-full cursor-pointer items-center gap-2.5 border-l-[3px] border-pine bg-pine-bg/65 py-2 pl-4 pr-3 text-left text-pine-fg"
       >
         <.file_icon />
-        <span class="min-w-0 truncate font-display text-[16.5px] text-ink">{@summary.title}</span>
-        <span class="ml-auto shrink-0 text-[13px] font-medium">
+        <span class="min-w-0 truncate font-display text-[15.5px] font-semibold text-ink">{@summary.title}</span>
+        <span class="ml-auto shrink-0 text-[12.5px] font-medium">
           {if @sidebar_mode == :file_edit, do: "Editing on the right", else: "Open on the right"}
         </span>
       </button>
     <% else %>
       <article
         aria-label={"Spec: #{@summary.title}"}
-        class="mt-2.5 max-w-[640px] overflow-hidden rounded-panel border border-border-strong bg-white"
+        class="mt-2 border-l-[3px] border-border-strong pl-4 py-0.5"
       >
-        <div class="flex items-center gap-2 border-b border-border bg-surface px-4 py-2 text-[13px] text-muted">
-          <.file_icon />
-          <b class="font-semibold text-ink-2">spec.md</b>
-          <span class="ml-auto flex items-center gap-1.5">
-            <.pin_icon /> Pinned to thread
-          </span>
-        </div>
-
-        <div class="px-4 py-3.5">
-          <h4 class="font-display text-[22px] leading-tight tracking-[-0.015em] text-ink">
-            {@summary.title}
-          </h4>
-          <div :if={@summary.summary} class="mt-1.5 text-[14.5px] text-ink-2">
-            <Markdown.markdown content={@summary.summary} />
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 text-[12.5px] text-muted">
+            <span class="text-pine-fg"><.file_icon /></span>
+            <b class="font-mono font-semibold text-ink">spec.md</b>
+            <span class="inline-flex items-center gap-1 rounded-pill bg-pine-bg px-2 py-0.5 text-[11px] font-semibold text-pine-fg">
+              <.pin_icon /> Pinned to thread
+            </span>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button
+              :if={@can_run?}
+              type="button"
+              phx-click="run_spec"
+              class={[
+                "inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-control px-3 text-[12.5px] font-semibold",
+                @primary_cta == :spec_card_run && "bg-cta text-white hover:bg-cta-hover",
+                @primary_cta != :spec_card_run &&
+                  "border border-border-strong bg-white text-ink hover:border-input-border hover:bg-surface"
+              ]}
+            >
+              Run spec
+            </button>
+            <button
+              type="button"
+              phx-click="open_file"
+              phx-value-filename="spec.md"
+              class="inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink hover:border-input-border hover:bg-surface"
+            >
+              Open spec
+            </button>
+            <button
+              type="button"
+              phx-click="edit_file"
+              phx-value-filename="spec.md"
+              class="inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-control px-2.5 text-[12.5px] font-medium text-ink-2 hover:bg-surface"
+            >
+              <.edit_icon /> Edit file
+            </button>
           </div>
         </div>
 
-        <ol :if={@summary.requirements != []} class="text-[14px] leading-[1.5]">
+        <h4 class="mt-1.5 font-display text-[17px] font-semibold leading-snug tracking-[-0.015em] text-ink">
+          {@summary.title}
+        </h4>
+        <div :if={@summary.summary} class="mt-1 max-w-[82ch] text-[14px] leading-[1.5] text-ink-2">
+          <Markdown.markdown content={@summary.summary} />
+        </div>
+
+        <ol :if={@summary.requirements != []} class="mt-2 divide-y divide-border/70 border-t border-border/70 text-[13.5px] leading-[1.5]">
           <li
             :for={req <- @summary.requirements}
-            class="flex items-start gap-2 border-t border-border px-4 py-2"
+            class="flex items-start gap-2.5 py-1.5"
           >
-            <span class="w-14 shrink-0 font-mono text-[12.5px] leading-[1.6] text-pine">
+            <span class="w-14 shrink-0 font-mono text-[12px] leading-[1.6] text-pine">
               {req.id}
             </span>
-            <div class="min-w-0 flex-1 text-ink">
+            <div class="min-w-0 max-w-[78ch] flex-1 text-ink-2">
               <Markdown.markdown content={req.text} />
             </div>
           </li>
         </ol>
-
-        <div class="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3">
-          <button
-            :if={@can_run?}
-            type="button"
-            phx-click="run_spec"
-            class={[
-              "inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-control px-4 text-[14px] font-semibold",
-              @primary_cta == :spec_card_run && "bg-cta text-white hover:bg-cta-hover",
-              @primary_cta != :spec_card_run &&
-                "border border-border-strong bg-white text-ink hover:border-input-border hover:bg-surface"
-            ]}
-          >
-            Run spec
-          </button>
-          <button
-            type="button"
-            phx-click="open_file"
-            phx-value-filename="spec.md"
-            class="inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-control border border-border-strong bg-white px-4 text-[14px] font-semibold text-ink hover:border-input-border hover:bg-surface"
-          >
-            Open spec
-          </button>
-          <button
-            type="button"
-            phx-click="edit_file"
-            phx-value-filename="spec.md"
-            class="inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-control px-3 text-[14px] font-medium text-ink-2 hover:bg-surface"
-          >
-            <.edit_icon /> Edit file
-          </button>
-        </div>
       </article>
 
       <div
         :for={extra <- @other_files}
-        class="mt-2 flex max-w-[640px] items-center gap-2.5 rounded-control border border-border bg-canvas px-3.5 py-2 text-[13.5px]"
+        class="mt-1.5 flex items-center gap-2.5 border-l-[3px] border-border bg-canvas/55 py-1.5 pl-4 pr-3 text-[13px]"
       >
         <span class="text-muted"><.file_icon /></span>
-        <span class="font-mono text-[13px] font-medium text-ink">{extra.name}</span>
+        <span class="font-mono text-[12.5px] font-medium text-ink">{extra.name}</span>
         <button
           type="button"
           phx-click="open_file"
           phx-value-filename={extra.name}
-          class="ml-auto font-semibold text-pine underline-offset-4 hover:text-pine-hover hover:underline"
+          class="ml-auto cursor-pointer font-semibold text-pine underline-offset-4 hover:text-pine-hover hover:underline"
         >
           Open or edit
         </button>
@@ -4227,6 +4224,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :planner_active?, :boolean, default: false
   attr :sidebar_mode, :atom, default: nil
   attr :sidebar_file, :string, default: nil
+  attr :sidebar_message_id, :integer, default: nil
   attr :primary_cta, :atom, required: true
   attr :pr_form_open, :boolean, default: false
   attr :verification_pr_form_open, :boolean, default: false
@@ -4238,8 +4236,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :latest_verification_id, :integer, default: nil
   attr :verification_active?, :boolean, default: false
   attr :shared_reactions, :list, default: []
+  attr :linked?, :boolean, default: false
   attr :shared_user_id, :string, default: nil
-  attr :shared_can_write, :boolean, default: false
+  attr :shared_can_write, :boolean, default: true
+  attr :reaction_picker_open?, :boolean, default: false
+  attr :thread_replies, :list, default: []
   attr :own_comment, :boolean, default: false
   attr :editing_message_id, :integer, default: nil
   attr :editing_message_body, :string, default: ""
@@ -4247,15 +4248,87 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :now, :any, default: nil
 
   def message_item(assigns) do
+    assigns =
+      assigns
+      |> assign(:reactions, Helpers.message_reactions(assigns.message, assigns.shared_reactions))
+      |> assign(
+        :thread_open?,
+        assigns.sidebar_mode == :message_thread and
+          assigns.sidebar_message_id == assigns.message.id
+      )
+
     ~H"""
-    <li id={"message-#{@message.id}"} class="group/message flex gap-3 px-6 py-2.5">
+    <li
+      id={"message-#{@message.id}"}
+      class="group/message relative flex gap-3 px-6 py-2 transition-colors hover:bg-canvas/75"
+    >
+      <!-- Slack Floating Top-Right Action Pill Toolbar -->
+      <div
+        :if={is_nil(@message.deleted_at) and @editing_message_id != @message.id}
+        class="pointer-events-auto absolute -top-3 right-6 z-10 flex items-center gap-0.5 rounded-[8px] border border-border bg-white p-0.5 opacity-0 shadow-[0_2px_8px_rgba(19,32,48,0.08)] transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100"
+      >
+        <button
+          :if={@shared_can_write}
+          type="button"
+          phx-click="toggle_reaction_picker"
+          phx-value-message={@message.id}
+          title="Add reaction"
+          aria-label="Add reaction"
+          class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-muted hover:bg-canvas hover:text-ink"
+        >
+          <.smile_plus_icon />
+        </button>
+        <button
+          type="button"
+          phx-click="open_message_thread"
+          phx-value-id={@message.id}
+          title="Reply in thread"
+          class="flex h-7 cursor-pointer items-center gap-1 rounded-[6px] px-2 text-[11.5px] font-medium text-ink-2 hover:bg-canvas hover:text-pine-fg"
+        >
+          <.thread_reply_icon />
+          <span>Reply</span>
+        </button>
+        <button
+          :if={@own_comment}
+          type="button"
+          phx-click="ask_ai_reply"
+          phx-value-id={@message.id}
+          title="Ask AI to reply"
+          class="flex h-7 cursor-pointer items-center gap-1 rounded-[6px] px-2 text-[11.5px] font-medium text-pine-fg hover:bg-pine-bg"
+        >
+          <span>Ask AI</span>
+        </button>
+        <button
+          :if={@own_comment}
+          type="button"
+          phx-click="start_edit_message"
+          phx-value-id={@message.id}
+          title="Edit message"
+          aria-label="Edit message"
+          class="flex h-7 cursor-pointer items-center rounded-[6px] px-2 text-[11.5px] font-medium text-muted hover:bg-canvas hover:text-ink"
+        >
+          Edit
+        </button>
+        <button
+          :if={@own_comment}
+          type="button"
+          phx-click="soft_delete_message"
+          phx-value-id={@message.id}
+          title="Delete message"
+          aria-label="Delete message"
+          class="flex h-7 cursor-pointer items-center rounded-[6px] px-2 text-[11.5px] font-medium text-error-fg hover:bg-error-bg"
+        >
+          Delete
+        </button>
+      </div>
+
       <.avatar_badge role={@message.role} author={@message.author} />
-      <div class="min-w-0 max-w-[760px] flex-1">
-        <h3 class="flex flex-wrap items-center gap-2 text-[14.5px] font-semibold text-ink">
+      <div class="min-w-0 flex-1">
+        <h3 class="flex flex-wrap items-center gap-2 text-[14px] font-semibold text-ink">
           <span>{@message.author}</span>
           <span
             :if={@message.role != "user"}
-            class="rounded-badge bg-surface px-1.5 text-[12px] font-medium leading-5 text-muted"
+            class="rounded-badge bg-pine-bg px-1.5 font-mono text-[10.5px] font-medium leading-5 text-pine-fg"
           >
             {role_badge_label(@message.role, @message.kind, @thread)}
           </span>
@@ -4265,44 +4338,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           >
             @{@message.metadata["summoned_alias"]} · Second opinion
           </span>
-          <time class="text-[12.5px] font-normal tabular-nums text-muted">
+          <time class="text-[11.5px] font-normal tabular-nums text-muted">
             {Helpers.format_time(@message.inserted_at)}
           </time>
           <span
             :if={@message.edited_at != nil and is_nil(@message.deleted_at)}
-            class="text-[12px] font-normal text-muted"
+            class="text-[11.5px] font-normal text-muted"
           >
             (edited)
           </span>
-          <span
-            :if={@own_comment and is_nil(@message.deleted_at) and @editing_message_id != @message.id}
-            class="ml-auto flex items-center gap-1 opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100"
-          >
-            <button
-              type="button"
-              phx-click="ask_ai_reply"
-              phx-value-id={@message.id}
-              class="rounded-control px-1.5 py-0.5 text-[12px] font-medium text-pine hover:bg-pine-bg"
-            >
-              Ask AI to reply
-            </button>
-            <button
-              type="button"
-              phx-click="start_edit_message"
-              phx-value-id={@message.id}
-              class="rounded-control px-1.5 py-0.5 text-[12px] font-medium text-muted hover:bg-surface hover:text-ink"
-            >
-              Edit
-            </button>
-            <button
-              type="button"
-              phx-click="soft_delete_message"
-              phx-value-id={@message.id}
-              class="rounded-control px-1.5 py-0.5 text-[12px] font-medium text-error-fg hover:bg-error-bg"
-            >
-              Delete
-            </button>
-          </span>
+          <.readback :if={@message.kind == "chat" and is_nil(@message.deleted_at)} message={@message} />
         </h3>
 
         <%= if @message.deleted_at != nil do %>
@@ -4417,7 +4462,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 <% plan = @latest_run && @verifications_by_run_id[@latest_run.id] %>
                 <div
                   id={"action-proposal-#{@message.id}"}
-                  class="mt-1.5 max-w-[640px] rounded-panel border border-pine-border bg-canvas p-3.5"
+                  class="mt-2 border-l-[3px] border-pine bg-canvas/55 py-2.5 pl-4 pr-3.5"
                 >
                   <div class="flex flex-wrap items-center justify-between gap-2">
                     <span class="font-mono text-[11.5px] font-semibold uppercase tracking-wide text-pine-fg">
@@ -4541,7 +4586,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               <% "error" -> %>
                 <div
                   role="alert"
-                  class="mt-1.5 max-w-[640px] rounded-control border border-error-border bg-error-bg px-3.5 py-2.5 text-[14px] text-error-fg"
+                  class="mt-1.5 border-l-[3px] border-error-fg bg-error-bg/70 py-2 pl-4 pr-3.5 text-[14px] text-error-fg"
                 >
                   {@message.body}
                 </div>
@@ -4566,7 +4611,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 <% end %>
               <% _ -> %>
                 <%= if @message.kind == "chat" do %>
-                  <div class="mt-0.5 text-[14.5px] leading-[1.5] text-ink-2">
+                  <div class="mt-0.5 max-w-[84ch] text-[14px] leading-[1.55] text-ink-2">
                     <RunThreadComponents.chat_body message={@message} />
                   </div>
                   <% refs =
@@ -4619,19 +4664,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                   </div>
                   <div
                     :if={(@message.metadata || %{})["router_disposition"] == "stay_quiet"}
-                    class="mt-1.5 flex items-center gap-2 text-[12px] text-muted"
+                    class="mt-1 flex items-center gap-2 text-[11.5px] text-muted"
                   >
-                    <span>AI stayed quiet ({@message.metadata["router_reason"] || "comment/discussion"}).</span>
+                    <span>Context noted</span>
+                    <span aria-hidden="true">·</span>
                     <button
                       type="button"
                       phx-click="ask_ai_reply"
                       phx-value-id={@message.id}
-                      class="font-semibold text-pine hover:underline"
+                      class="cursor-pointer font-medium text-ink-2 hover:text-pine-fg hover:underline"
                     >
-                      Ask AI to reply
+                      Ask AI to weigh in
                     </button>
                   </div>
-                  <.readback message={@message} />
                   <.link
                     :if={
                       is_map(@message.metadata) and @message.metadata["event"] == "handoff" and
@@ -4704,12 +4749,44 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           </div>
         </div>
         <FactoryHarnessUiWeb.ThreadLive.SharedComponents.reactions
-          :if={@shared_user_id && is_nil(@message.deleted_at)}
+          :if={is_nil(@message.deleted_at)}
           message={@message}
-          reactions={@shared_reactions}
+          reactions={@reactions}
+          linked?={@linked?}
           user_id={@shared_user_id}
           can_write={@shared_can_write}
+          picker_open?={@reaction_picker_open?}
         />
+        <button
+          :if={@thread_replies != []}
+          id={"message-thread-bar-#{@message.id}"}
+          type="button"
+          phx-click="open_message_thread"
+          phx-value-id={@message.id}
+          class={[
+            "mt-1.5 -ml-2 inline-flex cursor-pointer items-center gap-2 rounded-[6px] px-2 py-1 text-[12px] transition-colors",
+            @thread_open? && "bg-pine-bg text-pine-fg",
+            !@thread_open? && "text-pine-fg hover:bg-canvas"
+          ]}
+        >
+          <span class="flex -space-x-1">
+            <span
+              :for={reply <- Enum.take(@thread_replies, 2)}
+              class="flex h-5 w-5 items-center justify-center rounded-[5px] border border-border bg-white font-mono text-[9.5px] font-semibold text-ink-2"
+            >
+              {Helpers.monogram(reply.author)}
+            </span>
+          </span>
+          <span class="font-semibold">
+            {length(@thread_replies)} {if length(@thread_replies) == 1, do: "reply", else: "replies"}
+          </span>
+          <span class="text-muted">
+            Last reply {Helpers.format_time(List.last(@thread_replies).inserted_at)}
+          </span>
+          <span class="text-[11.5px] font-medium">
+            {if @thread_open?, do: "Viewing ←", else: "View thread →"}
+          </span>
+        </button>
       </div>
     </li>
     """
@@ -4722,26 +4799,26 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     assigns = assign(assigns, :summary, Helpers.readback_summary(assigns.message))
 
     ~H"""
-    <div
+    <span
       :if={@summary}
       id={"readback-#{@message.id}"}
       phx-hook="Readback"
       phx-update="ignore"
       data-summary={@summary}
       data-summary-graphemes={String.length(@summary)}
-      class="mt-1.5"
+      class="inline-flex items-center"
     >
-    </div>
+    </span>
     """
   end
 
   defp avatar_badge(assigns) do
     classes =
       case assigns.role do
-        "user" -> "bg-surface-2 text-ink-2"
-        "planner" -> "border border-border-strong bg-white text-ink"
+        "user" -> "border border-pine-border bg-pine-bg text-pine-fg"
+        "planner" -> "bg-pine text-white"
         "reviewer" -> "bg-pine text-white"
-        _ -> "bg-ink text-white"
+        _ -> "border border-border bg-surface text-ink-2"
       end
 
     assigns = assign(assigns, :classes, classes)
@@ -4750,7 +4827,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     <span
       aria-hidden="true"
       class={[
-        "mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-control font-mono text-[12px] font-semibold",
+        "mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] font-display text-[11.5px] font-semibold",
         @classes
       ]}
     >
@@ -4792,24 +4869,28 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       |> assign(:pending?, pending?)
 
     ~H"""
-    <div class="mt-1">
-      <p class="text-[16px] font-semibold leading-snug text-ink">{@data.headline}</p>
-      <div :if={@data.situation} class="mt-1 text-[14.5px] leading-[1.5] text-ink-2">
+    <div class="mt-1.5 border-l-[3px] border-waypoint pl-4 py-0.5">
+      <div class="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-caution-fg">
+        <span class="h-1.5 w-1.5 rounded-full bg-waypoint" aria-hidden="true"></span>
+        <span>Builder needs a decision</span>
+      </div>
+      <p class="mt-0.5 font-display text-[15.5px] font-semibold leading-snug text-ink">{@data.headline}</p>
+      <div :if={@data.situation} class="mt-1 max-w-[80ch] text-[13.5px] leading-[1.5] text-ink-2">
         <Markdown.markdown content={@data.situation} />
       </div>
 
       <%= cond do %>
         <% @data.answered? -> %>
-          <div class="mt-2.5 inline-flex items-center gap-2 rounded-control border border-pine-border bg-pine-bg px-3 py-1.5 text-[13.5px] font-medium text-pine-fg">
+          <div class="mt-2 inline-flex items-center gap-2 rounded-control border border-pine-border bg-pine-bg px-3 py-1.5 text-[13px] font-medium text-pine-fg">
             <.check_icon />
             <span>Answered: {@data.answer_summary || "Submitted"}</span>
           </div>
         <% not @pending? -> %>
-          <p class="mt-1.5 text-[13px] text-muted">No longer pending</p>
+          <p class="mt-1.5 text-[12.5px] text-muted">No longer pending</p>
         <% not @pane? and not is_nil(@thread) -> %>
           <.link
             patch={"/workspaces/#{@thread.workspace_id}/threads/#{@thread.id}?run=#{@message.metadata["run_id"]}"}
-            class="mt-2 inline-flex h-9 items-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-semibold text-ink hover:bg-surface"
+            class="mt-2 inline-flex h-8 items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-surface"
           >
             Open Run Thread →
           </.link>
@@ -4817,65 +4898,63 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           <form
             id={"decision-form-#{@message.id}"}
             phx-submit="submit_decision"
-            class="mt-2.5 overflow-hidden rounded-panel border border-border-strong bg-white text-[14px]"
+            class="mt-2.5 max-w-[780px] text-[14px]"
           >
             <input type="hidden" name="decision[message_id]" value={@message.id} />
             <input type="hidden" name="decision[request_id]" value={@data.request_id} />
 
-            <fieldset>
+            <fieldset class="space-y-2 border-0 p-0">
               <legend class="sr-only">{@data.headline}</legend>
-              <table :if={@data.alternatives != []} class="w-full border-collapse leading-[1.4]">
-                <thead class="bg-surface text-left text-[12.5px] text-muted">
-                  <tr>
-                    <th scope="col" class="w-[44%] py-2 pl-4 pr-3 font-medium">Option</th>
-                    <th scope="col" class="px-3 py-2 font-medium">Impact / details</th>
-                    <th scope="col" class="px-3 py-2 font-medium">Reversible</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr
-                    :for={alt <- @data.alternatives}
-                    class={[
-                      "border-t border-border",
-                      alt.recommended? && "bg-pine-bg/60"
-                    ]}
-                  >
-                    <th
-                      scope="row"
-                      class="py-2.5 pl-4 pr-3 text-left align-top font-semibold text-ink"
-                    >
-                      <label class="flex cursor-pointer gap-2.5">
-                        <input
-                          type="radio"
-                          name="decision[choice]"
-                          value={alt.index}
-                          checked={@data.default_choice == alt.index}
-                          class="mt-[3px] h-4 w-4 shrink-0 accent-pine"
-                        />
-                        <span>
-                          {alt.label}
-                          <span
-                            :if={alt.recommended?}
-                            class="block text-[12.5px] font-medium text-pine-fg"
-                          >
-                            Recommended
-                          </span>
-                        </span>
-                      </label>
-                    </th>
-                    <td class="px-3 py-2.5 align-top text-ink-2">{alt.detail}</td>
-                    <td class={[
-                      "px-3 py-2.5 align-top",
-                      alt.reversible == "No" && "font-medium text-error-fg",
-                      alt.reversible != "No" && "text-ink-2"
-                    ]}>
-                      {alt.reversible}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
 
-              <div class="border-t border-border bg-canvas px-4 py-2.5">
+              <div :if={@data.alternatives != []} class="space-y-2">
+                <label
+                  :for={alt <- @data.alternatives}
+                  class="group flex w-full cursor-pointer items-start gap-2.5 rounded-[10px] border border-border bg-white px-3.5 py-2.5 text-left transition-all hover:border-border-strong hover:bg-canvas/70 has-[:checked]:border-pine-border has-[:checked]:bg-pine-bg/70"
+                >
+                  <input
+                    type="radio"
+                    name="decision[choice]"
+                    value={alt.index}
+                    checked={@data.default_choice == alt.index}
+                    class="peer sr-only"
+                  />
+                  <span
+                    aria-hidden="true"
+                    class="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 border-border-strong bg-white transition-colors group-hover:border-muted peer-checked:border-pine peer-checked:bg-pine"
+                  >
+                    <span class="h-1.5 w-1.5 rounded-full bg-white"></span>
+                  </span>
+                  <span class="min-w-0 flex-1">
+                    <span class="flex flex-wrap items-center gap-1.5">
+                      <span class="text-[13.5px] font-semibold leading-snug text-ink">{alt.label}</span>
+                      <span
+                        :if={alt.recommended?}
+                        class="rounded-pill bg-pine-bg px-2 py-0.5 text-[10.5px] font-semibold text-pine-fg ring-1 ring-pine-border/70"
+                      >
+                        Recommended
+                      </span>
+                      <span
+                        :if={is_binary(alt.reversible) and alt.reversible != ""}
+                        class={[
+                          "rounded-badge px-1.5 py-0.5 font-mono text-[10.5px]",
+                          alt.reversible == "No" && "bg-caution-bg font-medium text-caution-fg",
+                          alt.reversible != "No" && "bg-canvas text-muted"
+                        ]}
+                      >
+                        {if alt.reversible == "No", do: "Not reversible", else: "Reversible: #{alt.reversible}"}
+                      </span>
+                    </span>
+                    <span
+                      :if={is_binary(alt.detail) and alt.detail != ""}
+                      class="mt-0.5 block text-[12.5px] leading-[1.45] text-ink-2"
+                    >
+                      {alt.detail}
+                    </span>
+                  </span>
+                </label>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2 pt-0.5">
                 <label for={"decision-note-#{@message.id}"} class="sr-only">
                   Optional note with your decision
                 </label>
@@ -4883,16 +4962,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                   id={"decision-note-#{@message.id}"}
                   name="decision[text]"
                   type="text"
-                  placeholder="Optional note or custom instruction..."
-                  class="h-9 w-full rounded-control border border-input-border bg-white px-3 text-[13.5px] text-ink placeholder:text-sublabel focus:border-pine focus:outline-none"
+                  placeholder="Optional note or custom instruction…"
+                  class="h-8 min-w-[200px] flex-1 rounded-control border border-input-border bg-white px-3 text-[13px] text-ink placeholder:text-sublabel focus:border-pine focus:outline-none"
                 />
-              </div>
-
-              <div class="flex flex-wrap items-center gap-3 border-t border-border px-4 py-3">
                 <button
                   type="submit"
                   class={[
-                    "inline-flex h-10 items-center justify-center rounded-control px-4 text-[14px] font-semibold",
+                    "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-control px-3.5 text-[13px] font-semibold",
                     @primary_cta == :decision_answer && "bg-cta text-white hover:bg-cta-hover",
                     @primary_cta != :decision_answer &&
                       "border border-border-strong bg-white text-ink hover:bg-surface"
@@ -4900,10 +4976,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 >
                   Send answer
                 </button>
-                <p class="text-[13px] text-muted">
-                  Your choice is sent immediately to the waiting Factory Harness run.
-                </p>
               </div>
+              <p class="text-[12px] text-muted">
+                Your choice is sent immediately to the waiting Factory Harness run.
+              </p>
             </fieldset>
           </form>
       <% end %>
@@ -5003,17 +5079,27 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
 
       <section
         aria-label={"Run result for #{@thread.slug}"}
-        class="mt-2.5 overflow-hidden rounded-panel border border-border-strong bg-white text-[14px]"
+        class={[
+          "mt-2 border-l-[3px] pl-4 py-0.5 text-[14px]",
+          @data.blocked_or_incomplete? && "border-waypoint",
+          !@data.blocked_or_incomplete? && "border-pine"
+        ]}
       >
-        <div class="flex flex-wrap items-center justify-between gap-2 bg-surface px-4 py-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-2">
           <div>
-            <h4 class="text-[15px] font-semibold text-ink">
-              Run {@data.outcome_label} · {Helpers.format_cost(@data.cost_usd)}
-              <span :if={@message.metadata["run_id"]} class="ml-1 text-[12px] font-medium text-muted">
+            <h4 class="flex flex-wrap items-center gap-2 font-display text-[15px] font-semibold text-ink">
+              <span>Run {@data.outcome_label} · {Helpers.format_cost(@data.cost_usd)}</span>
+              <span class={[
+                "rounded-pill px-2 py-0.5 font-mono text-[11px] font-semibold",
+                @review_pill.class
+              ]}>
+                {@review_pill.label}
+              </span>
+              <span :if={@message.metadata["run_id"]} class="font-sans text-[11.5px] font-normal text-muted">
                 Also posted to channel
               </span>
             </h4>
-            <p class="text-[13px] text-muted">
+            <p class="mt-0.5 font-mono text-[12px] text-muted">
               {Helpers.repo_basename(@thread.repo_path)}
               <span :if={@data.files != []}>
                 · {length(@data.files)} changed {if length(@data.files) == 1,
@@ -5028,18 +5114,60 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               </span>
             </p>
           </div>
-          <span class={[
-            "rounded-badge px-2 py-0.5 font-mono text-[12px] font-semibold",
-            @review_pill.class
-          ]}>
-            {@review_pill.label}
-          </span>
+          <div :if={not (@pr_form_open and @can_open_pr_form?)} class="flex flex-wrap items-center gap-1.5">
+            <button
+              :if={@can_publish_finished?}
+              type="button"
+              phx-click="start_open_pr"
+              phx-value-run_id={@run_id}
+              phx-value-result_id={@message.id}
+              class={[
+                "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control px-3 text-[12.5px] font-semibold",
+                @primary_cta == :open_pr && "bg-cta text-white hover:bg-cta-hover",
+                @primary_cta != :open_pr &&
+                  "border border-border-strong bg-white text-ink hover:bg-surface"
+              ]}
+            >
+              <.pr_icon /> Open pull request
+            </button>
+            <button
+              :if={@can_publish_blocked?}
+              type="button"
+              phx-click="start_open_pr"
+              phx-value-run_id={@run_id}
+              phx-value-result_id={@message.id}
+              phx-value-allow_blocked="true"
+              class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-surface"
+            >
+              <.pr_icon /> Open PR anyway
+            </button>
+            <button
+              :if={@can_plan_verification?}
+              id={"plan-verification-btn-#{@run_id}"}
+              type="button"
+              phx-click="plan_verification"
+              phx-value-run_id={@run_id}
+              disabled={@verification_active?}
+              class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-surface disabled:opacity-50"
+            >
+              Plan verification
+            </button>
+            <button
+              type="button"
+              phx-click="open_diff"
+              phx-value-run_id={@run_id}
+              disabled={is_nil(@run_id)}
+              class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-surface"
+            >
+              View diff
+            </button>
+          </div>
         </div>
 
         <div
           :if={@data.blocked_or_incomplete?}
           id={"result-blocked-callout-#{@message.id}"}
-          class="border-t border-border bg-caution-bg/70 px-4 py-2.5 text-[13.5px] text-ink"
+          class="mb-2 bg-caution-bg/65 px-3.5 py-2.5 text-[13.5px] text-ink"
         >
           <p class="font-semibold text-caution-fg">
             Why it stopped ({@data.outcome_label})
@@ -5065,37 +5193,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           </p>
         </div>
 
-        <div
-          :if={@card_checkout != nil}
-          class="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-border bg-canvas px-4 py-2 font-mono text-[12px] text-ink-2"
-        >
-          <span class="rounded-badge bg-surface-2 px-1.5 py-0.5 text-[11.5px] font-semibold text-ink">
-            {Helpers.isolation_label(@card_checkout.isolation)}
-          </span>
-          <span :if={@card_checkout.branch || @card_checkout.start_commit} class="text-ink">
-            {@card_checkout.branch || "HEAD"}
-            <span :if={@card_checkout.start_commit} class="text-muted">
-              @ {@card_checkout.start_commit}
-            </span>
-          </span>
-          <span :if={@card_checkout.target_pr_branch} class="text-muted">
-            → <span class="text-pine-fg">{@card_checkout.target_pr_branch}</span>
-          </span>
-          <span
-            :if={is_binary(@card_checkout.checkout_dir) and @card_checkout.checkout_dir != ""}
-            title={@card_checkout.checkout_dir}
-            class="ml-auto max-w-[240px] select-all truncate text-[11.5px] text-muted"
-          >
-            {@card_checkout.checkout_dir}
-          </span>
-        </div>
-
-        <ul :if={@data.findings != []} class="divide-y divide-border border-t border-border">
+        <ul :if={@data.findings != []} class="divide-y divide-border/70 border-t border-border/70">
           <li
             :for={f <- @data.findings}
-            class="flex items-start gap-2.5 bg-caution-bg/60 px-4 py-2 text-[13.5px]"
+            class="flex items-start gap-2.5 bg-caution-bg/50 px-3 py-2 text-[13px]"
           >
-            <span class="shrink-0 font-mono text-[12px] font-semibold uppercase text-caution-fg">
+            <span class="shrink-0 font-mono text-[11.5px] font-semibold uppercase text-caution-fg">
               {f.severity}
             </span>
             <div class="min-w-0 flex-1 text-ink">
@@ -5107,7 +5210,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           </li>
         </ul>
 
-        <ul :if={@data.files != []} class="divide-y divide-border border-t border-border">
+        <ul :if={@data.files != []} class="divide-y divide-border/70 border-t border-b border-border/70">
           <li :for={file <- @data.files}>
             <button
               type="button"
@@ -5115,7 +5218,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               phx-value-run_id={@run_id}
               disabled={is_nil(@run_id)}
               phx-value-path={file.path}
-              class="flex w-full items-center justify-between gap-2 px-4 py-2 text-left text-[13.5px] hover:bg-canvas"
+              class="flex w-full cursor-pointer items-center justify-between gap-2 py-1.5 text-left text-[13px] hover:bg-canvas/70"
             >
               <span class="truncate font-mono text-[12.5px] font-medium text-pine hover:underline">
                 {file.path}
@@ -5128,141 +5231,89 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           </li>
         </ul>
 
-        <%= if @pr_form_open and @can_open_pr_form? do %>
-          <form
-            id="open-pr-form"
-            phx-change="pr_form_change"
-            phx-submit="confirm_open_pr"
-            class="space-y-3 border-t border-border bg-canvas p-4"
+        <form
+          :if={@pr_form_open and @can_open_pr_form?}
+          id="open-pr-form"
+          phx-change="pr_form_change"
+          phx-submit="confirm_open_pr"
+          class="mt-2.5 space-y-3 bg-canvas/70 p-3.5"
+        >
+          <div
+            :if={@pr_form["allow_blocked"] == true}
+            role="status"
+            class="border-l-[3px] border-waypoint bg-caution-bg px-3 py-2 text-[13px] text-caution-fg"
           >
-            <div
-              :if={@pr_form["allow_blocked"] == true}
-              role="status"
-              class="rounded-control border border-caution-border bg-caution-bg px-3 py-2 text-[13px] text-caution-fg"
-            >
-              Opening a pull request from a blocked run {if not @data.reviewed,
-                do: " (not reviewed yet)",
-                else: ""}. Verify the diff before merging.
-            </div>
-            <div>
-              <input type="hidden" name="pr[run_id]" value={@run_id} />
-              <input type="hidden" name="pr[result_id]" value={@message.id} />
-              <input
-                type="hidden"
-                name="pr[allow_blocked]"
-                value={if @pr_form["allow_blocked"] == true, do: "true", else: "false"}
-              />
-              <div class="flex items-center justify-between gap-2">
-                <label for="pr-title-input" class="block text-[13px] font-semibold text-ink">
-                  Pull request title
-                </label>
-                <button
-                  id="draft-pr-copy-btn"
-                  type="button"
-                  phx-click="draft_pr_copy"
-                  disabled={@drafting_pr_copy?}
-                  class="inline-flex h-7 items-center gap-1 rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-medium text-ink-2 hover:bg-surface disabled:cursor-wait"
-                >
-                  {if @drafting_pr_copy?,
-                    do: "Drafting with #{@utility_model_label}…",
-                    else: "Draft with #{@utility_model_label}"}
-                </button>
-              </div>
-              <input
-                id="pr-title-input"
-                name="pr[title]"
-                type="text"
-                required
-                value={@pr_form["title"]}
-                class="mt-1 h-10 w-full rounded-control border border-input-border bg-white px-3 text-[14px] text-ink focus:border-pine focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label for="pr-body-input" class="block text-[13px] font-semibold text-ink">
-                Description
-              </label>
-              <textarea
-                id="pr-body-input"
-                name="pr[body]"
-                rows="4"
-                class="mt-1 block w-full rounded-control border border-input-border bg-white px-3 py-2 font-mono text-[12.5px] leading-[1.5] text-ink focus:border-pine focus:outline-none"
-              >{@pr_form["body"]}</textarea>
-            </div>
-
-            <div class="flex flex-wrap items-center gap-2 pt-1">
-              <button
-                type="submit"
-                class={[
-                  "inline-flex h-10 items-center gap-2 rounded-control px-4 text-[14px] font-semibold",
-                  @primary_cta == :confirm_open_pr && "bg-cta text-white hover:bg-cta-hover",
-                  @primary_cta != :confirm_open_pr &&
-                    "border border-border-strong bg-white text-ink hover:bg-surface"
-                ]}
-              >
-                <.pr_icon /> Create pull request
-              </button>
-              <button
-                type="button"
-                phx-click="cancel_open_pr"
-                class="inline-flex h-10 items-center rounded-control border border-border-strong bg-white px-3.5 text-[14px] font-semibold text-ink hover:bg-surface"
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-        <% else %>
-          <div class="space-y-2.5 border-t border-border px-4 py-3">
-            <div class="flex flex-wrap items-center gap-2">
-              <button
-                :if={@can_publish_finished?}
-                type="button"
-                phx-click="start_open_pr"
-                phx-value-run_id={@run_id}
-                phx-value-result_id={@message.id}
-                class={[
-                  "inline-flex h-10 items-center gap-2 rounded-control px-4 text-[14px] font-semibold",
-                  @primary_cta == :open_pr && "bg-cta text-white hover:bg-cta-hover",
-                  @primary_cta != :open_pr &&
-                    "border border-border-strong bg-white text-ink hover:bg-surface"
-                ]}
-              >
-                <.pr_icon /> Open pull request
-              </button>
-              <button
-                :if={@can_publish_blocked?}
-                type="button"
-                phx-click="start_open_pr"
-                phx-value-run_id={@run_id}
-                phx-value-result_id={@message.id}
-                phx-value-allow_blocked="true"
-                class="inline-flex h-10 items-center gap-2 rounded-control border border-border-strong bg-white px-3.5 text-[14px] font-semibold text-ink hover:bg-surface"
-              >
-                <.pr_icon /> Open PR anyway
-              </button>
-              <button
-                :if={@can_plan_verification?}
-                id={"plan-verification-btn-#{@run_id}"}
-                type="button"
-                phx-click="plan_verification"
-                phx-value-run_id={@run_id}
-                disabled={@verification_active?}
-                class="inline-flex h-10 items-center rounded-control border border-border-strong bg-white px-3.5 text-[14px] font-semibold text-ink hover:bg-surface disabled:opacity-50"
-              >
-                Plan verification
-              </button>
-              <button
-                type="button"
-                phx-click="open_diff"
-                phx-value-run_id={@run_id}
-                disabled={is_nil(@run_id)}
-                class="inline-flex h-10 items-center rounded-control border border-border-strong bg-white px-3.5 text-[14px] font-semibold text-ink hover:bg-surface"
-              >
-                View diff
-              </button>
-            </div>
+            Opening a pull request from a blocked run {if not @data.reviewed,
+              do: " (not reviewed yet)",
+              else: ""}. Verify the diff before merging.
           </div>
-        <% end %>
+          <div>
+            <input type="hidden" name="pr[run_id]" value={@run_id} />
+            <input type="hidden" name="pr[result_id]" value={@message.id} />
+            <input
+              type="hidden"
+              name="pr[allow_blocked]"
+              value={if @pr_form["allow_blocked"] == true, do: "true", else: "false"}
+            />
+            <div class="flex items-center justify-between gap-2">
+              <label for="pr-title-input" class="block text-[13px] font-semibold text-ink">
+                Pull request title
+              </label>
+              <button
+                id="draft-pr-copy-btn"
+                type="button"
+                phx-click="draft_pr_copy"
+                disabled={@drafting_pr_copy?}
+                class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-medium text-ink-2 hover:bg-surface disabled:cursor-wait"
+              >
+                {if @drafting_pr_copy?,
+                  do: "Drafting with #{@utility_model_label}…",
+                  else: "Draft with #{@utility_model_label}"}
+              </button>
+            </div>
+            <input
+              id="pr-title-input"
+              name="pr[title]"
+              type="text"
+              required
+              value={@pr_form["title"]}
+              class="mt-1 h-9 w-full rounded-control border border-input-border bg-white px-3 text-[13.5px] text-ink focus:border-pine focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label for="pr-body-input" class="block text-[13px] font-semibold text-ink">
+              Description
+            </label>
+            <textarea
+              id="pr-body-input"
+              name="pr[body]"
+              rows="4"
+              class="mt-1 block w-full rounded-control border border-input-border bg-white px-3 py-2 font-mono text-[12.5px] leading-[1.5] text-ink focus:border-pine focus:outline-none"
+            >{@pr_form["body"]}</textarea>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="submit"
+              class={[
+                "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control px-3.5 text-[13px] font-semibold",
+                @primary_cta == :confirm_open_pr && "bg-cta text-white hover:bg-cta-hover",
+                @primary_cta != :confirm_open_pr &&
+                  "border border-border-strong bg-white text-ink hover:bg-surface"
+              ]}
+            >
+              <.pr_icon /> Create pull request
+            </button>
+            <button
+              type="button"
+              phx-click="cancel_open_pr"
+              class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-semibold text-ink hover:bg-surface"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
       </section>
     </div>
     """
@@ -5307,12 +5358,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           end
         }
         class={[
-          "mt-2.5 max-w-[640px] overflow-hidden rounded-panel border bg-white text-[14px]",
+          "mt-2 border-l-[3px] bg-canvas/50 py-2.5 pl-4 pr-3.5 text-[14px]",
           @pr_state == :closed && "border-border-strong",
-          @pr_state != :closed && "border-pine-border"
+          @pr_state != :closed && "border-pine"
         ]}
       >
-        <div class="flex flex-wrap items-center gap-3 px-4 py-3">
+        <div class="flex flex-wrap items-center gap-3">
           <span class={[
             @pr_state == :closed && "text-muted",
             @pr_state != :closed && "text-pine"
@@ -5686,10 +5737,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       |> assign(:has_attachments?, has_attachments?)
 
     ~H"""
-    <div class="shrink-0 bg-white px-5 pb-4 pt-1">
+    <div class="shrink-0 bg-white px-6 pb-4 pt-1">
       <div
         data-composer-root="true"
-        class="relative mx-auto grid max-w-[760px] grid-cols-[auto_minmax(0,1fr)] rounded-[12px] border border-border-strong bg-white shadow-[0_1px_3px_rgba(19,32,48,0.04)] transition-all focus-within:border-pine focus-within:ring-2 focus-within:ring-pine/15"
+        class="relative grid w-full grid-cols-[auto_minmax(0,1fr)] rounded-[12px] border border-border-strong bg-white shadow-[0_1px_3px_rgba(19,32,48,0.04)] transition-all focus-within:border-pine focus-within:ring-2 focus-within:ring-pine/15"
       >
         <form
           id="thread-composer-form"
@@ -5890,6 +5941,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :workspace, :map, default: nil
   attr :shared_doc, :map, default: nil
   attr :verification_active?, :boolean, default: false
+  attr :sidebar_message_id, :integer, default: nil
+  attr :thread_reply_body, :string, default: ""
+  attr :thread_reply_broadcast, :boolean, default: false
 
   def right_sidebar(assigns) do
     grant =
@@ -5977,6 +6031,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             verification_active?={@verification_active?}
             primary_cta={@primary_cta}
           />
+        <% @sidebar_mode == :message_thread -> %>
+          <.message_thread_pane
+            thread={@thread}
+            messages={@messages}
+            parent_message_id={@sidebar_message_id}
+            reply_body={@thread_reply_body}
+            reply_broadcast={@thread_reply_broadcast}
+          />
         <% @sidebar_mode == :run_thread -> %>
           <RunThreadComponents.run_thread_pane
             :if={@run}
@@ -6017,7 +6079,188 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   defp sidebar_aria_label(:design_preview, _), do: "Design artifact preview"
   defp sidebar_aria_label(:diff, _), do: "Diff viewer"
   defp sidebar_aria_label(:verification_plan, _), do: "Verification plan drawer"
+  defp sidebar_aria_label(:message_thread, _), do: "Message Thread"
   defp sidebar_aria_label(:run_thread, _), do: "Run Thread"
+
+  attr :thread, :map, required: true
+  attr :messages, :list, default: []
+  attr :parent_message_id, :integer, default: nil
+  attr :reply_body, :string, default: ""
+  attr :reply_broadcast, :boolean, default: false
+
+  defp message_thread_pane(assigns) do
+    parent = Enum.find(assigns.messages, &(&1.id == assigns.parent_message_id))
+    replies = Helpers.message_thread_replies(assigns.messages, assigns.parent_message_id)
+    {prefix, name} = Helpers.display_thread_parts(assigns.thread)
+
+    assigns =
+      assigns
+      |> assign(:parent, parent)
+      |> assign(:replies, replies)
+      |> assign(:channel_label, "##{prefix}#{name}")
+
+    ~H"""
+    <section
+      id="message-thread-pane"
+      aria-label="Message Thread"
+      class="flex min-h-0 flex-1 flex-col bg-white"
+    >
+      <header class="flex h-[52px] shrink-0 items-center justify-between border-b border-border px-4">
+        <div class="flex min-w-0 items-center gap-2">
+          <h2 class="font-display text-[15px] font-semibold text-ink">Thread</h2>
+          <span class="truncate font-mono text-[11.5px] text-muted">{@channel_label}</span>
+        </div>
+        <button
+          type="button"
+          phx-click="close_sidebar"
+          aria-label="Close thread"
+          class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-canvas hover:text-ink"
+        >
+          <.close_icon />
+        </button>
+      </header>
+
+      <div class="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        <%= if @parent do %>
+          <div class="flex items-start gap-2.5 pb-3">
+            <.avatar_badge role={@parent.role} author={@parent.author} />
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2">
+                <span class="text-[13.5px] font-semibold text-ink">{@parent.author}</span>
+                <time class="text-[11px] tabular-nums text-muted">
+                  {Helpers.format_time(@parent.inserted_at)}
+                </time>
+              </div>
+              <%= if @parent.deleted_at do %>
+                <p class="mt-1 text-[13px] italic text-muted">Message deleted.</p>
+              <% else %>
+                <div class="mt-0.5 text-[13.5px] leading-[1.5] text-ink-2">
+                  <RunThreadComponents.chat_body message={@parent} />
+                </div>
+              <% end %>
+            </div>
+          </div>
+
+          <div class="my-2 flex items-center gap-2.5">
+            <span class="text-[11px] font-semibold text-muted">
+              {length(@replies)} {if length(@replies) == 1, do: "reply", else: "replies"}
+            </span>
+            <div class="h-px flex-1 bg-border"></div>
+          </div>
+
+          <ol :if={@replies != []} id="message-thread-replies" class="space-y-3 py-1">
+            <li :for={reply <- @replies} id={"thread-reply-#{reply.id}"} class="group/reply flex items-start gap-2.5">
+              <.avatar_badge role={reply.role} author={reply.author} />
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-2">
+                  <span class="text-[13.5px] font-semibold text-ink">{reply.author}</span>
+                  <time class="text-[11px] tabular-nums text-muted">
+                    {Helpers.format_time(reply.inserted_at)}
+                  </time>
+                  <.readback :if={reply.kind == "chat"} message={reply} />
+                  <button
+                    :if={reply.role == "user"}
+                    type="button"
+                    phx-click="ask_ai_reply"
+                    phx-value-id={reply.id}
+                    class="ml-auto cursor-pointer rounded px-1.5 py-0.5 text-[11px] font-medium text-pine-fg opacity-0 hover:bg-pine-bg group-hover/reply:opacity-100 focus:opacity-100"
+                  >
+                    Ask AI
+                  </button>
+                </div>
+                <div class="mt-0.5 text-[13.5px] leading-[1.5] text-ink-2">
+                  <RunThreadComponents.chat_body message={reply} />
+                </div>
+              </div>
+            </li>
+          </ol>
+
+          <p :if={@replies == [] and is_nil(@parent.deleted_at)} class="py-3 text-[12.5px] text-muted">
+            Start a focused thread on this message — teammates and the channel model share full context.
+          </p>
+        <% else %>
+          <p class="py-4 text-[13px] text-muted">This message is no longer available.</p>
+        <% end %>
+      </div>
+
+      <form
+        :if={@parent && is_nil(@parent.deleted_at)}
+        id="message-thread-reply-form"
+        phx-change="thread_reply_change"
+        phx-submit="send_thread_reply"
+        class="shrink-0 border-t border-border bg-white p-3"
+      >
+        <input type="hidden" name="reply[parent_id]" value={@parent.id} />
+        <div class="rounded-[10px] border border-border-strong bg-white transition-all focus-within:border-pine focus-within:ring-2 focus-within:ring-pine/15">
+          <label for="message-thread-reply-input" class="sr-only">Reply in thread</label>
+          <textarea
+            id="message-thread-reply-input"
+            name="reply[body]"
+            rows="2"
+            placeholder="Reply in thread… (@ tag model or teammate)"
+            class="block w-full resize-none border-0 bg-transparent px-3 pt-2.5 pb-1.5 text-[13px] leading-[1.45] text-ink placeholder:text-muted/80 outline-none"
+          >{@reply_body}</textarea>
+          <div class="flex h-9 items-center justify-between gap-2 border-t border-border/70 px-2.5">
+            <label class="inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] text-muted">
+              <input
+                type="checkbox"
+                name="reply[broadcast]"
+                value="true"
+                checked={@reply_broadcast}
+                class="h-3.5 w-3.5 rounded border-border-strong accent-pine"
+              />
+              <span>Also send to {@channel_label}</span>
+            </label>
+            <button
+              type="submit"
+              class="inline-flex h-7 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-canvas"
+            >
+              Reply
+            </button>
+          </div>
+        </div>
+      </form>
+    </section>
+    """
+  end
+
+  defp smile_plus_icon(assigns) do
+    ~H"""
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.5"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M13.5 8.6A5.6 5.6 0 1 1 7.4 2.5" />
+      <path d="M5.6 9.5a2.8 2.8 0 0 0 4.5 0" />
+      <circle cx="6" cy="6.8" r="0.6" fill="currentColor" />
+      <circle cx="9.7" cy="6.8" r="0.6" fill="currentColor" />
+      <path d="M12.2 2v3.6M10.4 3.8H14" />
+    </svg>
+    """
+  end
+
+  defp thread_reply_icon(assigns) do
+    ~H"""
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M2.8 4.2A1.7 1.7 0 0 1 4.5 2.5h7A1.7 1.7 0 0 1 13.2 4.2v5.3a1.7 1.7 0 0 1-1.7 1.7H6.6L3.4 13.5v-2.3H4.5a1.7 1.7 0 0 1-1.7-1.7Z" />
+    </svg>
+    """
+  end
 
   defp sidebar_file(assigns) do
     dirty? = assigns.writable? and (assigns.new? or assigns.content != assigns.saved_content)

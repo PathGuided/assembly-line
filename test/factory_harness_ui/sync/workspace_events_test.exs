@@ -149,8 +149,10 @@ defmodule FactoryHarnessUi.WorkspaceEventsTest do
     assert Workspaces.get_workspace(workspace.id).last_workspace_seq == 2
   end
 
+  # mix test --only message_links test/factory_harness_ui/sync/workspace_events_test.exs
+  @tag :message_links
   @tag :tmp_dir
-  test "seeding existing history retains the message links to the run and verification", %{
+  test "seeding history remaps reply, run and verification links to peer IDs", %{
     tmp_dir: scratch
   } do
     alice = actor("Alice")
@@ -169,12 +171,20 @@ defmodule FactoryHarnessUi.WorkspaceEventsTest do
     assert {:ok, verification} =
              Threads.create_verification(thread, %{run_id: run.id, status: "safe"})
 
-    assert {:ok, _} =
+    assert {:ok, parent} =
              Threads.create_message(thread, %{
                role: "builder",
                author: "Builder",
                body: "Verified work",
                metadata: %{"run_id" => run.id, "verification_id" => verification.id}
+             })
+
+    assert {:ok, _} =
+             Threads.create_message(thread, %{
+               role: "user",
+               author: "Alice",
+               body: "Follow-up",
+               metadata: %{"reply_to_message_id" => parent.id, "also_send_to_channel" => false}
              })
 
     original =
@@ -203,10 +213,18 @@ defmodule FactoryHarnessUi.WorkspaceEventsTest do
     Ecto.Migrator.run(Repo, :up, all: true, dynamic_repo: peer, log: false)
 
     in_repo(peer, fn ->
+      # A peer with prior activity assigns a different local ID to the parent.
+      {:ok, local} = Workspaces.create_workspace(%{name: "Other", repo_paths: ["/local/c"]})
+      {:ok, other} = Threads.create_thread(local, %{title: "Unrelated"})
+      {:ok, _} = Threads.create_message(other, %{role: "user", author: "Bob", body: "Earlier"})
+
       workspace = linked("Peer", cloud, bob, "/local/b")
       assert :ok = Events.project(workspace, history, manifest(alice), 1)
       assert [replica] = Threads.list_threads(workspace.id)
-      assert [message] = Threads.list_messages(replica.id)
+      assert [message, reply] = Threads.list_messages(replica.id)
+      refute message.id == parent.id
+      assert reply.metadata == %{"reply_to_message_id" => message.id, "also_send_to_channel" => false}
+
       assert %{id: run_id} = Threads.get_run(message.metadata["run_id"])
 
       assert %{id: verification_id} =
