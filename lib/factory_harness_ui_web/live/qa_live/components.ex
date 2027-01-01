@@ -599,6 +599,7 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
   attr :workspace, :map, required: true
   attr :writable?, :boolean, default: true
   attr :sites, :list, required: true
+  attr :modal_open?, :boolean, default: false
 
   def sites_view(assigns) do
     ~H"""
@@ -624,7 +625,11 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
           <button
             type="button"
             phx-click="open_site_modal"
-            class="inline-flex h-9 cursor-pointer items-center rounded-control bg-cta px-4 text-[13px] font-semibold text-white hover:bg-cta-hover"
+            class={[
+              "inline-flex h-9 cursor-pointer items-center rounded-control px-4 text-[13px] font-semibold",
+              !@modal_open? && "bg-cta text-white hover:bg-cta-hover",
+              @modal_open? && "border border-border-strong bg-white text-ink hover:bg-surface"
+            ]}
           >
             Register first site
           </button>

@@ -173,6 +173,15 @@ defmodule FactoryHarnessUiWeb.QaLiveTest do
   end
 
   describe "QaLive Suites & Triage tab, SVG pins, and Spec/Epic handoffs" do
+    test "a direct link to a missing run carries an error through the redirect", %{
+      conn: conn,
+      ws: ws
+    } do
+      conn = get(conn, ~p"/workspaces/#{ws.id}/qa/runs/999")
+      assert redirected_to(conn) == ~p"/workspaces/#{ws.id}/qa"
+      assert is_binary(Phoenix.Flash.get(conn.assigns.flash, :error))
+    end
+
     # mix test test/factory_harness_ui_web/live/qa_live_test.exs --only qa_screen_binding
     @tag :qa_screen_binding
     test "creating a suite binds the scenario to its screen and retains other coverage",
@@ -408,8 +417,17 @@ defmodule FactoryHarnessUiWeb.QaLiveTest do
       refute has_element?(view, "#flash-group")
       assert has_element?(view, "nav[aria-label='Workspaces'] a[href='/models']")
       assert has_element?(view, "nav[aria-label='Workspaces'] a[href='/accounts']")
-      assert has_element?(view, "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/qa']")
-      assert has_element?(view, "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/journeys']")
+
+      assert has_element?(
+               view,
+               "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/qa']"
+             )
+
+      assert has_element?(
+               view,
+               "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/journeys']"
+             )
+
       assert_single_h1_and_cta(html)
 
       # Empty sites state

@@ -47,7 +47,7 @@ defmodule FactoryHarnessUiWeb.QaLive do
           writable?: DocBridge.writable?(workspace),
           page_title: "QA Workbench · #{workspace.name}",
           notice: nil,
-          error: nil,
+          error: Phoenix.Flash.get(socket.assigns.flash, :error),
           active_tab: :suites,
           repo_options: unique_repo_names(workspace),
           sites: [],
@@ -476,17 +476,31 @@ defmodule FactoryHarnessUiWeb.QaLive do
             {:cont, socket}
           else
             {:halt,
-             set_error(socket,
+             deny_write(socket,
                "This workspace is read-only. Enable writes in workspace settings to modify QA."
              )}
           end
 
         nil ->
-          {:halt, set_error(socket, "Workspace not found.")}
+          {:halt, deny_write(socket, "Workspace not found.")}
       end
     else
       {:cont, socket}
     end
+  end
+
+  defp deny_write(socket, message) do
+    socket
+    |> assign(
+      writable?: false,
+      modal: nil,
+      modal_error: nil,
+      auth_site: nil,
+      auth_json_input: "",
+      site_form: default_site_form(),
+      suite_form: default_suite_form()
+    )
+    |> set_error(message)
   end
 
   defp reload_all(socket) do
@@ -513,9 +527,15 @@ defmodule FactoryHarnessUiWeb.QaLive do
       bind_selection(socket, run.suite_id, run, scenario_param)
     else
       _ ->
-        socket
-        |> set_error( "QA run was not found in this workspace.")
-        |> push_patch(to: ~p"/workspaces/#{socket.assigns.workspace.id}/qa")
+        # A direct request redirects before the LiveView connects. Only flash survives
+        # that redirect, while a connected patch keeps the inline notice on this socket.
+        message = "QA run was not found in this workspace."
+        socket =
+          if connected?(socket),
+            do: set_error(socket, message),
+            else: put_flash(socket, :error, message)
+
+        push_patch(socket, to: ~p"/workspaces/#{socket.assigns.workspace.id}/qa")
     end
   end
 
@@ -775,15 +795,15 @@ defmodule FactoryHarnessUiWeb.QaLive do
         aria-label="Workspaces"
         class="flex w-[52px] shrink-0 flex-col items-center justify-between border-r border-border bg-surface py-3"
       >
-        <div class="flex flex-col items-center gap-2">
+        <div class="flex min-h-0 w-full flex-col items-center gap-2 overflow-y-auto pb-2">
           <.link
             navigate={~p"/"}
             title="Home"
-            class="mb-1 flex h-8 w-8 items-center justify-center rounded-[9px]"
+            class="mb-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px]"
           >
             <.pal_brand_mark />
           </.link>
-          <div :for={ws <- @workspaces} class="relative flex items-center justify-center">
+          <div :for={ws <- @workspaces} class="relative flex shrink-0 items-center justify-center">
             <span
               :if={ws.id == @workspace.id}
               class="absolute -left-[10px] h-4 w-[3px] rounded-r-full bg-pine"
@@ -804,7 +824,7 @@ defmodule FactoryHarnessUiWeb.QaLive do
             </.link>
           </div>
         </div>
-        <div class="flex flex-col items-center gap-1.5">
+        <div class="flex shrink-0 flex-col items-center gap-1.5">
           <.link
             navigate={~p"/models"}
             title="Models"
@@ -1027,6 +1047,7 @@ defmodule FactoryHarnessUiWeb.QaLive do
                 workspace={@workspace}
                 writable?={@writable?}
                 sites={@sites}
+                modal_open?={not is_nil(@modal)}
               />
             </div>
           </div>
