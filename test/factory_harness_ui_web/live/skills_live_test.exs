@@ -31,7 +31,9 @@ defmodule FactoryHarnessUiWeb.SkillsLiveTest do
   test "catalog lists built-in skills, creates a new workspace skill, validates live, manages secrets and files, diffs, promotes, and deletes",
        %{conn: conn, workspace: ws, repo_app: repo_app} do
     {:ok, view, html} = live(conn, ~p"/workspaces/#{ws.id}/skills")
-    assert html =~ "Skills Studio"
+    assert html =~ "Create new skill"
+    assert html =~ "Remix existing skill"
+    refute html =~ "flash-group"
     refute html =~ ~r/\sstyle=/
 
     # Built-in skills appear
@@ -65,6 +67,8 @@ defmodule FactoryHarnessUiWeb.SkillsLiveTest do
     assert render(view) =~ "Configured (run_env)"
 
     # Live frontmatter validation blocks Save on invalid draft
+    view |> element("#skill-tab-edit") |> render_click()
+
     view
     |> form("#skill-editor-form", %{
       "content" => "---\nname: wrong-slug\ndescription: oops\n---\n"
@@ -106,6 +110,7 @@ defmodule FactoryHarnessUiWeb.SkillsLiveTest do
 
     # Simulate external disk change on SKILL.md -> CAS conflict message on Save
     view |> element("button[phx-click='select_file'][phx-value-rel='SKILL.md']") |> render_click()
+    view |> element("#skill-tab-edit") |> render_click()
     {:ok, on_disk} = Skills.detail(ws, :workspace, "release-audit")
     File.write!(on_disk.source_path, on_disk.content <> "\n<!-- external edit -->\n")
 
@@ -167,6 +172,7 @@ defmodule FactoryHarnessUiWeb.SkillsLiveTest do
     original = Skills.starter_template("release", "Release")
     {:ok, skill} = Skills.create(ws, :workspace, "release", original)
     {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/skills/workspace/release")
+    view |> element("#skill-tab-edit") |> render_click()
     view |> form("#skill-editor-form", %{"content" => original <> "change"}) |> render_change()
 
     ws
@@ -191,6 +197,7 @@ defmodule FactoryHarnessUiWeb.SkillsLiveTest do
     original = Skills.starter_template("release", "Release")
     {:ok, skill} = Skills.create(ws, :workspace, "release", original)
     {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/skills/workspace/release")
+    view |> element("#skill-tab-edit") |> render_click()
     draft = original <> "draft"
     view |> form("#skill-editor-form", %{"content" => draft}) |> render_change()
 
@@ -222,6 +229,7 @@ defmodule FactoryHarnessUiWeb.SkillsLiveTest do
     view |> element("#open-promote-modal-btn") |> render_click()
     view |> form("#promote-skill-form", %{"repo" => "My App"}) |> render_submit()
     assert_patch(view, "/workspaces/#{ws.id}/skills/repo%3AMy%20App/release")
+    view |> element("#skill-tab-edit") |> render_click()
     view |> form("#skill-editor-form", %{"content" => original <> "edit"}) |> render_change()
     view |> element("#save-skill-btn") |> render_click()
     assert File.read!(Path.join(repo, ".agents/skills/release/SKILL.md")) == original <> "edit"
@@ -273,5 +281,83 @@ defmodule FactoryHarnessUiWeb.SkillsLiveTest do
   test "workspace rail links to Skills Studio", %{conn: conn, workspace: ws} do
     {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}")
     assert has_element?(view, "#rail-skills")
+  end
+
+  test "prompt-first hero creates a skill, remixes a built-in skill, and toggles the studio drawer",
+       %{conn: conn, workspace: ws} do
+    prev_complete = Application.get_env(:factory_harness_ui, :skills_authoring_complete_fn)
+
+    on_exit(fn ->
+      if prev_complete,
+        do:
+          Application.put_env(:factory_harness_ui, :skills_authoring_complete_fn, prev_complete),
+        else: Application.delete_env(:factory_harness_ui, :skills_authoring_complete_fn)
+    end)
+
+    Application.put_env(:factory_harness_ui, :skills_authoring_complete_fn, fn _ws,
+                                                                               _sys,
+                                                                               prompt,
+                                                                               _opts ->
+      slug =
+        case Regex.run(~r/bundle slug `([a-z0-9-]+)`/, prompt) do
+          [_, found] -> found
+          _ -> "custom-skill"
+        end
+
+      {:ok,
+       %{
+         model: "stub/prompt-hero",
+         content:
+           "---\nname: #{slug}\ndescription: Prompt generated skill for #{slug}\n---\n\n# #{slug}\n\n- Follow prompt instructions.\n"
+       }}
+    end)
+
+    {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}/skills")
+
+    # 1. Prompt-first Create from Hero
+    view
+    |> form("#skills-hero-form", %{
+      "prompt" => "Audit Ecto migrations for table lock safety"
+    })
+    |> render_submit()
+
+    assert_patch(view, "/workspaces/#{ws.id}/skills/workspace/audit-ecto-migrations-table")
+    assert has_element?(view, "#skill-markdown-preview")
+    assert has_element?(view, "#skill-assistant-drawer")
+    assert render(view) =~ "Prompt generated skill for audit-ecto-migrations-table"
+
+    # Toggle right-hand AI Diff & Files drawer closed and open
+    view |> element("#close-drawer-btn") |> render_click()
+    refute has_element?(view, "#skill-assistant-drawer")
+    view |> element("#toggle-drawer-btn") |> render_click()
+    assert has_element?(view, "#skill-assistant-drawer")
+
+    # 2. Return to catalog, click Remix on a built-in skill, submit remix prompt
+    {:ok, cat_view, _html} = live(conn, ~p"/workspaces/#{ws.id}/skills")
+    cat_view |> element("#remix-skill-builtin-journey-map") |> render_click()
+    assert has_element?(cat_view, "#hero-remix-selector")
+
+    cat_view
+    |> form("#skills-hero-form", %{
+      "base" => "builtin|journey-map",
+      "prompt" => "Focus strictly on checkout seams and Stripe webhooks"
+    })
+    |> render_submit()
+
+    assert_patch(cat_view, "/workspaces/#{ws.id}/skills/workspace/journey-map")
+    assert render(cat_view) =~ "Prompt generated skill for journey-map"
+
+    # 3. Built-in Fork & Remix directly from the Workbench sticky refine bar
+    {:ok, builtin_view, html} = live(conn, ~p"/workspaces/#{ws.id}/skills/builtin/journey-map")
+    refute html =~ ~r/\sstyle=/
+    assert render(builtin_view) =~ "Fork &amp; Remix →"
+
+    builtin_view
+    |> form("#ai-author-form", %{"prompt" => "Add mobile viewport checks"})
+    |> render_submit()
+
+    assert_patch(builtin_view, "/workspaces/#{ws.id}/skills/workspace/journey-map-2")
+    assert has_element?(builtin_view, "#ai-candidate-diff")
+    assert has_element?(builtin_view, "#apply-ai-candidate-btn")
   end
 end

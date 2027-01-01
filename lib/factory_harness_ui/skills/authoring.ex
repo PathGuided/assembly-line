@@ -112,6 +112,54 @@ defmodule FactoryHarnessUi.Skills.Authoring do
   end
 
   @doc """
+  Revises a fork without losing invocation metadata omitted by the model.
+  """
+  def remix_draft(ws, source, slug, instruction) do
+    # Leave malformed headers in place so revise_draft checks the original
+    # secrets field before sending anything to the model.
+    base = if source.document, do: Frontmatter.rename(source, slug), else: source.content
+
+    with {:ok, candidate} <- revise_draft(ws, slug, base, instruction),
+         {:ok, content} <- retain_metadata(source, candidate) do
+      cond do
+        content == candidate.content ->
+          {:ok, candidate}
+
+        byte_size(content) > @max_content_bytes ->
+          {:error, :file_too_large}
+
+        true ->
+          with {:ok, doc} <- Frontmatter.validate_document(slug, content) do
+            {:ok,
+             %{
+               candidate
+               | content: content,
+                 document: doc,
+                 diff: Skills.diff_lines(base, content)
+             }}
+          end
+      end
+    end
+  end
+
+  defp retain_metadata(source, %{document: doc, content: content}) do
+    content =
+      if source.argument_hint && is_nil(doc.argument_hint) do
+        String.replace_prefix(content, "---\n", "---\nargument-hint: #{source.argument_hint}\n")
+      else
+        content
+      end
+
+    secrets = Enum.uniq(doc.declared_secrets ++ source.declared_secrets)
+
+    if secrets == doc.declared_secrets do
+      {:ok, content}
+    else
+      Frontmatter.upsert_declared_secrets(doc.name, content, secrets)
+    end
+  end
+
+  @doc """
   Repairs frontmatter validation errors in `invalid_content` for `slug`, feeding
   exact 1-based validator diagnostics to the model and validating the output.
   """

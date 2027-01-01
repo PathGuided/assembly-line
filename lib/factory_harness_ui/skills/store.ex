@@ -380,23 +380,53 @@ defmodule FactoryHarnessUi.Skills.Store do
           {:ok, map()} | {:error, term()}
   def fork_builtin(%Workspace{} = ws, builtin_slug, target_slug \\ nil)
       when is_binary(builtin_slug) do
-    slug = target_slug || builtin_slug
+    fork_skill(ws, :builtin, builtin_slug, target_slug)
+  end
+
+  @doc """
+  Forks any skill (`:builtin`, `{:repo, name}`, or `:workspace`) into `:workspace`
+  scope under `target_slug`, preserving frontmatter metadata and supporting bundle files.
+  Pass `:content` and the source `:expected_sha256` to publish a revision with the files
+  in one rename, provided the source document still matches.
+  """
+  @spec fork_skill(Workspace.t(), scope(), String.t(), String.t() | nil, keyword()) ::
+          {:ok, map()} | {:error, term()}
+  def fork_skill(%Workspace{} = ws, source_scope, source_slug, target_slug \\ nil, opts \\ [])
+      when is_binary(source_slug) do
+    slug = target_slug || source_slug
 
     with :ok <- ensure_writable(ws),
-         true <- Frontmatter.valid_slug?(builtin_slug) and Frontmatter.valid_slug?(slug),
-         {:ok, src} <- detail(ws, :builtin, builtin_slug),
-         normalized_content = normalize_forked_skill(src.content, slug),
-         {:ok, created} <- create(ws, :workspace, slug, normalized_content) do
-      bundle_dir = Path.dirname(created.source_path)
+         true <- Frontmatter.valid_slug?(source_slug) and Frontmatter.valid_slug?(slug),
+         {:ok, src} <- detail(ws, source_scope, source_slug),
+         :ok <- check_fork_source(src, opts[:expected_sha256]),
+         content = opts[:content] || normalize_forked_skill(src, slug),
+         {:ok, _} <- Frontmatter.validate_document(slug, content),
+         :ok <- check_fork_size(src, content),
+         {:ok, root} <- scope_root(ws, :workspace, true) do
+      LibraryFiles.lock({__MODULE__, root, slug}, fn ->
+        dest = Path.join(root, slug)
 
-      case copy_supporting_files(ws, src, bundle_dir) do
-        :ok -> detail(ws, :workspace, slug)
-        err -> err
-      end
+        case File.lstat(dest) do
+          {:error, :enoent} -> copy_bundle(ws, %{src | content: content}, :workspace, dest, :new)
+          {:ok, _} -> {:error, :already_exists}
+          error -> error
+        end
+      end)
     else
       false -> {:error, :invalid_slug}
       error -> error
     end
+  end
+
+  defp check_fork_source(_, nil), do: :ok
+  defp check_fork_source(%{sha256: sha}, sha), do: :ok
+  defp check_fork_source(_, _), do: {:error, :conflict}
+
+  defp check_fork_size(_src, content) when byte_size(content) > @max_skill_md_bytes,
+    do: {:error, :file_too_large}
+
+  defp check_fork_size(src, content) do
+    check_caps(src.files_count, src.total_bytes - byte_size(src.content) + byte_size(content))
   end
 
   @doc """
@@ -499,7 +529,7 @@ defmodule FactoryHarnessUi.Skills.Store do
       # Keep the originals available for recovery if the filesystem also
       # refused to restore a previous version.
       unless result == {:error, :rollback_failed}, do: File.rm_rf(scratch)
-      with :ok <- result, do: detail(ws, scope, src.slug)
+      with :ok <- result, do: detail(ws, scope, Path.basename(dest_dir))
     end
   end
 
@@ -572,7 +602,9 @@ defmodule FactoryHarnessUi.Skills.Store do
     end)
   end
 
-  defp normalize_forked_skill(content, slug) do
+  defp normalize_forked_skill(%{document: %{}} = src, slug), do: Frontmatter.rename(src, slug)
+
+  defp normalize_forked_skill(%{content: content}, slug) do
     clean = content |> String.replace("\r\n", "\n") |> String.replace("\r", "\n")
 
     case Frontmatter.validate_document(slug, clean) do

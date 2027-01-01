@@ -30,6 +30,12 @@ defmodule FactoryHarnessUi.Skills do
   defdelegate delete_file(workspace, scope, slug, rel_path, expected_sha256), to: Store
   defdelegate delete_skill(workspace, scope, slug, expected_skill_sha256), to: Store
   defdelegate fork_builtin(workspace, builtin_slug, target_slug \\ nil), to: Store
+
+  defdelegate fork_skill(workspace, source_scope, source_slug, target_slug \\ nil, opts \\ []),
+    to: Store
+
+  defdelegate remix_draft(workspace, source, target_slug, instruction), to: Authoring
+  defdelegate suffixed_slug(slug, number), to: Frontmatter
   defdelegate promote_to_repo(workspace, slug, repo_name, opts \\ []), to: Store
   defdelegate diff_lines(saved, draft), to: Store
 

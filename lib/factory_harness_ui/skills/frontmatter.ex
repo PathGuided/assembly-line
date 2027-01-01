@@ -59,6 +59,20 @@ defmodule FactoryHarnessUi.Skills.Frontmatter do
 
   def valid_slug?(_), do: false
 
+  def suffixed_slug(slug, number) do
+    suffix = "-#{number}"
+
+    prefix =
+      slug |> String.slice(0, @max_slug_len - byte_size(suffix)) |> String.trim_trailing("-")
+
+    prefix <> suffix
+  end
+
+  # Only change the name field of a validated document, preserving the body byte for byte.
+  def rename(%{content: content, document: %{name: name}}, target) do
+    String.replace(content, "\nname: #{name}\n", "\nname: #{target}\n", global: false)
+  end
+
   @doc """
   Validates candidate `SKILL.md` bytes for `slug`. Pure — performs no I/O.
   """

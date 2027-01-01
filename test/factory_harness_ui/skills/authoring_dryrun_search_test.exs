@@ -64,6 +64,106 @@ defmodule FactoryHarnessUi.Skills.AuthoringDryRunSearchTest do
              Skills.fix_validation_errors(ws, skill.slug, crlf, opts)
   end
 
+  # mix test test/factory_harness_ui/skills/authoring_dryrun_search_test.exs --only skill_remix
+  @tag :skill_remix
+  test "catalog remix keeps invalid source secret assignments local", %{
+    conn: conn,
+    workspace: ws,
+    skill: skill
+  } do
+    {:ok, source} = Skills.create(ws, {:repo, "app"}, skill.slug, skill.content)
+
+    File.write!(
+      source.source_path,
+      String.replace(skill.content, "RELEASE_AUDIT_KEY", "RELEASE_AUDIT_KEY=fixture")
+    )
+
+    owner = self()
+
+    Application.put_env(:factory_harness_ui, :skills_authoring_complete_fn, fn _, _, _, _ ->
+      send(owner, :called_model)
+      {:error, :unexpected_request}
+    end)
+
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/skills")
+    render_click(view, "set_hero_mode", %{"mode" => "remix"})
+
+    render_submit(view, "submit_prompt_hero", %{
+      "base" => "repo:app|release-check",
+      "prompt" => "Shorten"
+    })
+
+    refute_received :called_model
+  end
+
+  @tag :skill_remix
+  test "catalog remix keeps omitted metadata and files under a unique valid slug", %{
+    conn: conn,
+    workspace: ws
+  } do
+    slug = String.duplicate("a", 61) <> "-bc"
+    target = String.duplicate("a", 61) <> "-3"
+
+    original =
+      Skills.starter_template(slug, "Release",
+        argument_hint: "<version>",
+        secrets: ["RELEASE_KEY"]
+      )
+
+    {:ok, _} = Skills.create(ws, :workspace, slug, original)
+    {:ok, _} = Skills.put_file(ws, :workspace, slug, "templates/example.md", "template")
+    taken = String.duplicate("a", 61) <> "-2"
+    {:ok, _} = Skills.create(ws, :workspace, taken, Skills.starter_template(taken, "Taken"))
+
+    Application.put_env(:factory_harness_ui, :skills_authoring_complete_fn, fn _, _, _, _ ->
+      {:ok, %{model: "stub", content: Skills.starter_template(target, "Revised")}}
+    end)
+
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/skills")
+    render_click(view, "set_hero_mode", %{"mode" => "remix"})
+
+    render_submit(view, "submit_prompt_hero", %{
+      "base" => "workspace|#{slug}",
+      "prompt" => "Shorten"
+    })
+
+    assert_patch(view, "/workspaces/#{ws.id}/skills/workspace/#{target}")
+
+    assert {:ok,
+            %{
+              description: "Revised",
+              argument_hint: "<version>",
+              declared_secrets: ["RELEASE_KEY"]
+            }} =
+             Skills.detail(ws, :workspace, target)
+
+    assert {:ok, %{content: "template"}} =
+             Skills.read_file(ws, :workspace, target, "templates/example.md")
+
+    assert {:ok, %{content: ^original}} = Skills.detail(ws, :workspace, slug)
+  end
+
+  @tag :skill_remix
+  test "built-in remix stops when workspace bindings change during or before generation", %{
+    conn: conn,
+    workspace: ws
+  } do
+    owner = self()
+
+    Application.put_env(:factory_harness_ui, :skills_authoring_complete_fn, fn _, _, _, _ ->
+      send(owner, :called_model)
+      ws |> Ecto.Changeset.change(repo_paths: []) |> FactoryHarnessUi.Repo.update!()
+      {:ok, %{model: "stub", content: Skills.starter_template("journey-map", "Revised")}}
+    end)
+
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/skills/builtin/journey-map")
+    render_submit(view, "run_ai_revise", %{"prompt" => "Shorten"})
+    assert_received :called_model
+    assert {:error, _} = Skills.detail(ws, :workspace, "journey-map")
+    render_submit(view, "run_ai_revise", %{"prompt" => "Retry"})
+    refute_received :called_model
+  end
+
   # mix test test/factory_harness_ui/skills/authoring_dryrun_search_test.exs --only preview_reads
   @tag :preview_reads
   test "dry-run sends only permitted text and clips at a UTF-8 boundary", %{
@@ -319,6 +419,8 @@ defmodule FactoryHarnessUi.Skills.AuthoringDryRunSearchTest do
     refute has_element?(view, "#skill-dirty-badge")
 
     # Introduce invalid frontmatter -> Fix with AI generates valid repair candidate
+    view |> element("#skill-tab-edit") |> render_click()
+
     view
     |> form("#skill-editor-form", %{"content" => "---\nname: bad\ndescription: oops\n---\n"})
     |> render_change()
