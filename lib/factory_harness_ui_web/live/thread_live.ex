@@ -1055,6 +1055,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                     systems={@design_systems}
                     system={@design_system}
                     expanded={@design_stage}
+                    audit={@design_audit}
+                    readiness_open?={@design_readiness}
                     undo={@design_undo}
                     design_path_input={@design_path_input}
                     editing_design_path?={@editing_design_path?}
@@ -1122,11 +1124,64 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                   revision_id={@design_revision}
                   refresh={@design_refresh}
                 />
-                <div class={[
-                  @design_stage && "studio-chat",
-                  !@design_stage && "contents",
-                  @design_readiness && @design_stage && "studio-covered"
-                ]}>
+                <div class={if @design_stage, do: "studio-right-rail", else: "contents"}>
+                  <div :if={@design_stage} class="studio-rail-tabs" role="tablist" aria-label="Studio panel">
+                    <div class="studio-rail-tab-group">
+                      <button
+                        type="button"
+                        class="studio-rail-tab"
+                        phx-click="studio_right_tab"
+                        phx-value-tab="chat"
+                        aria-pressed={to_string(!@design_readiness)}
+                      >
+                        Chat
+                      </button>
+                      <button
+                        :if={@design_audit}
+                        type="button"
+                        class="studio-rail-tab"
+                        phx-click="studio_right_tab"
+                        phx-value-tab="readiness"
+                        aria-pressed={to_string(@design_readiness)}
+                      >
+                        <span>Readiness</span>
+                        <span
+                          :if={@design_audit.drift_count > 0}
+                          class="inline-flex items-center gap-1 font-mono text-[10.5px] text-caution-fg"
+                        >
+                          <span class="h-1.5 w-1.5 rounded-full bg-caution-fg" aria-hidden="true"></span>
+                          {@design_audit.drift_count}
+                        </span>
+                      </button>
+                    </div>
+                    <span
+                      :if={@design_system}
+                      class="self-center truncate font-mono text-[10.5px] text-muted"
+                      title={@design_system.name}
+                    >
+                      {@design_system.name}
+                    </span>
+                  </div>
+
+                  <div
+                    :if={@design_error}
+                    role="alert"
+                    class="flex items-center justify-between gap-2 border-l-[3px] border-l-error bg-error-bg/75 px-3.5 py-2 text-[12px] font-medium text-error-fg"
+                  >
+                    <span>{@design_error}</span>
+                    <button
+                      type="button"
+                      phx-click="studio_dismiss_error"
+                      class="shrink-0 cursor-pointer text-[11px] font-semibold underline"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+
+                  <div
+                    :if={!(@design_stage && @design_readiness)}
+                    class={if @design_stage, do: "studio-chat", else: "contents"}
+                  >
                   <SharedComponents.attachments
                     :if={
                       (@active_workspace.sync_mode == "linked" and @cloud_account) &&
@@ -1464,14 +1519,25 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                       design_chips={@design_chips}
                     />
                   <% end %>
+                  </div>
+                  <DesignStudio.readiness
+                    :if={@design_stage && @design_readiness && @design_audit}
+                    audit={@design_audit}
+                    theme={@design_theme}
+                    undo={@design_undo}
+                    journey_impact={@design_journey_impact}
+                    workspace_id={@active_workspace && @active_workspace.id}
+                    in_rail?={true}
+                  />
                 </div>
                 <DesignStudio.readiness
-                  :if={@design_readiness && @design_audit}
+                  :if={!@design_stage && @design_readiness && @design_audit}
                   audit={@design_audit}
                   theme={@design_theme}
                   undo={@design_undo}
                   journey_impact={@design_journey_impact}
                   workspace_id={@active_workspace && @active_workspace.id}
+                  in_rail?={false}
                 />
               </div>
           <% end %>

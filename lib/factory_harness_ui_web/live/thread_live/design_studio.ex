@@ -1,7 +1,6 @@
 defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
   @moduledoc "Thread-level design context, composer attachments and handoff actions."
   use FactoryHarnessUiWeb, :html
-  import Phoenix.LiveView, only: [put_flash: 3]
   alias FactoryHarnessUi.{DesignArtifacts, DesignSystems, Threads}
   alias FactoryHarnessUi.Design.{Handoff, JourneyBridge, Revisions, UrlIntake}
   alias FactoryHarnessUiWeb.DesignTools
@@ -19,7 +18,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
       design_journey_impact: nil,
       design_theme: nil,
       design_width: 1440,
-      design_undo: nil
+      design_undo: nil,
+      design_error: nil
     )
   end
 
@@ -99,14 +99,26 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
   def event(_, _, %{assigns: %{design_package: nil}} = socket), do: socket
 
   def event("expand", _, socket) do
-    socket |> reload() |> assign(design_stage: !socket.assigns.design_stage, sidebar_mode: nil)
+    socket
+    |> reload()
+    |> assign(design_stage: !socket.assigns.design_stage, sidebar_mode: nil, design_error: nil)
   end
 
-  def event("reload", _, socket), do: socket |> reload() |> update(:design_refresh, &(&1 + 1))
+  def event("reload", _, socket),
+    do: socket |> reload() |> assign(:design_error, nil) |> update(:design_refresh, &(&1 + 1))
+
   def event("observe", _, socket), do: reload(socket)
 
   def event("readiness", _, socket),
-    do: assign(socket, :design_readiness, !socket.assigns.design_readiness)
+    do: assign(socket, design_readiness: !socket.assigns.design_readiness, design_error: nil)
+
+  def event("right_tab", %{"tab" => "chat"}, socket),
+    do: assign(socket, design_readiness: false, design_error: nil)
+
+  def event("right_tab", %{"tab" => "readiness"}, socket),
+    do: assign(socket, design_readiness: true, design_error: nil)
+
+  def event("dismiss_error", _, socket), do: assign(socket, :design_error, nil)
 
   def event("create", _, %{assigns: a} = socket) do
     with nil <- a.active_thread.design_package_path,
@@ -121,11 +133,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
         active_thread: t,
         design_path_input: path,
         editing_design_path?: false,
-        design_stage: true
+        design_stage: true,
+        design_error: nil
       )
       |> reload()
     else
-      _ -> put_flash(socket, :error, "Could not create a package. Check the workspace directory.")
+      _ -> assign(socket, :design_error, "Could not create a package. Check the workspace directory.")
     end
   end
 
@@ -134,9 +147,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
 
     with true <- raw == "" || !is_nil(system),
          {:ok, thread} <- DesignSystems.bind_thread(a.active_thread, system && system.id) do
-      socket |> assign(:active_thread, thread) |> reload() |> update(:design_refresh, &(&1 + 1))
+      socket
+      |> assign(active_thread: thread, design_error: nil)
+      |> reload()
+      |> update(:design_refresh, &(&1 + 1))
     else
-      _ -> put_flash(socket, :error, "Choose a system from this workspace.")
+      _ -> assign(socket, :design_error, "Choose a system from this workspace.")
     end
   end
 
@@ -150,12 +166,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
       {:ok, [_ | _] = revisions} ->
         ref = make_ref()
         Process.send_after(self(), {:expire_snap, ref}, 8_000)
-        socket |> reload() |> assign(:design_undo, {ref, revisions})
+        socket |> reload() |> assign(design_undo: {ref, revisions}, design_error: nil)
 
       _ ->
-        put_flash(
+        assign(
           socket,
-          :error,
+          :design_error,
           "Could not snap these screens. Reload the package to check for changes."
         )
     end
@@ -164,10 +180,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
   def event("undo", _, %{assigns: %{design_undo: {_, revisions}} = a} = socket) do
     case Handoff.undo_batch_snap(a.active_workspace.id, a.design_package.path, revisions) do
       {:ok, _} ->
-        socket |> reload() |> assign(:design_undo, nil)
+        socket |> reload() |> assign(design_undo: nil, design_error: nil)
 
       _ ->
-        put_flash(socket, :error, "The screens changed again. Reload and review their history.")
+        assign(socket, :design_error, "The screens changed again. Reload and review their history.")
     end
   end
 
@@ -195,10 +211,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
         socket
 
       length(chips) >= 24 ->
-        put_flash(socket, :error, "Remove an attachment before adding another.")
+        assign(socket, :design_error, "Remove an attachment before adding another.")
 
       true ->
-        assign(socket, :design_chips, chips ++ [chip])
+        assign(socket, design_chips: chips ++ [chip], design_error: nil)
     end
   end
 
@@ -208,8 +224,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
   def status(assigns) do
     ~H"""
     <div :if={@audit} class="studio-row">
-      <strong>{Handoff.status(@audit)}</strong>
-      <button :if={@audit.snappable_count > 0} type="button" phx-click="studio_snap">Snap before handoff</button>
+      <strong class="text-ink">{Handoff.status(@audit)}</strong>
+      <button :if={@audit.snappable_count > 0} type="button" phx-click="studio_snap">
+        Snap before handoff
+      </button>
       <.undo undo={@undo} />
     </div>
     """
@@ -217,9 +235,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
 
   def undo(assigns) do
     ~H"""
-    <button :if={@undo} type="button" phx-click="studio_undo">{if elem(@undo, 0),
-      do: "Undo batch snap",
-      else: "Undo"}</button>
+    <button :if={@undo} type="button" phx-click="studio_undo">
+      {if elem(@undo, 0), do: "Undo batch snap", else: "Undo"}
+    </button>
     """
   end
 
@@ -228,6 +246,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
   attr :undo, :any, default: nil
   attr :journey_impact, :map, default: nil
   attr :workspace_id, :integer, default: nil
+  attr :in_rail?, :boolean, default: false
 
   def readiness(assigns) do
     ~H"""
@@ -238,12 +257,23 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
       role="dialog"
       aria-label="Handoff readiness"
     >
-      <div class="studio-row">
-        <h2 class="text-base font-semibold">Handoff readiness</h2>
-        <button phx-click="studio_readiness">Close</button>
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <h2 class="text-[14.5px] font-semibold text-ink">Handoff readiness</h2>
+          <p class="mt-0.5 text-[12px] text-muted">
+            {Handoff.status(@audit)} · You can hand off any design.
+          </p>
+        </div>
+        <button
+          :if={!@in_rail?}
+          type="button"
+          phx-click="studio_readiness"
+          class="inline-flex h-7 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[11.5px] font-semibold text-ink-2 hover:bg-canvas"
+        >
+          Close
+        </button>
       </div>
-      <strong>{Handoff.status(@audit)}</strong>
-      <p>Review differences before creating a spec or epic. You can hand off any design.</p>
+
       <section
         :if={
           @journey_impact &&
@@ -252,7 +282,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
                @journey_impact.surface_bindings != %{})
         }
         id="handoff-journey-impact"
-        class="rounded-control border border-pine-border bg-pine-bg/40 p-3 text-[12.5px] space-y-1.5"
+        class="border-l-[3px] border-l-pine bg-pine-bg/55 px-3 py-2.5 text-[12px] space-y-1.5"
       >
         <p class="font-semibold text-pine-fg">
           Journey &amp; Seam Impact · {length(@journey_impact.affected_journeys)}
@@ -268,33 +298,72 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
           <.link
             :for={jid <- @journey_impact.affected_journeys}
             navigate={if @workspace_id, do: "/workspaces/#{@workspace_id}/journeys/#{jid}", else: "#"}
-            class="rounded-pill border border-pine-border bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-pine-fg hover:bg-pine hover:text-white"
+            class="rounded-pill border border-pine-border bg-white px-2 py-0.5 font-mono text-[10.5px] font-semibold text-pine-fg hover:bg-pine hover:text-white"
           >
             {jid}
           </.link>
         </div>
       </section>
-      <div class="flex flex-wrap gap-1">
-        <code
-          :for={key <- Map.keys(@theme.light) |> Enum.sort()}
-          class="rounded bg-pine-bg p-1 text-xs text-pine-fg"
-        >{key}</code>
+
+      <div :if={@audit.snappable_count > 0 || @undo} class="flex flex-wrap items-center gap-2">
+        <button
+          :if={@audit.snappable_count > 0}
+          type="button"
+          phx-click="studio_snap"
+          class="inline-flex h-8 cursor-pointer items-center rounded-control border border-pine-border bg-pine-bg px-3 text-[12px] font-semibold text-pine-fg hover:bg-pine hover:text-white"
+        >
+          Snap all screens to @theme
+        </button>
+        <button
+          :if={@undo}
+          type="button"
+          phx-click="studio_undo"
+          class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12px] font-semibold text-ink-2 hover:bg-canvas"
+        >
+          {if elem(@undo, 0), do: "Undo batch snap", else: "Undo"}
+        </button>
       </div>
-      <div class="studio-row">
-        <button :if={@audit.snappable_count > 0} phx-click="studio_snap">Snap all screens to @theme</button>
-        <.undo undo={@undo} />
+
+      <div :if={map_size(@theme.light) > 0} class="space-y-1.5">
+        <div class="font-mono text-[10px] font-semibold uppercase tracking-wide text-muted">
+          Active @theme Tokens ({map_size(@theme.light)})
+        </div>
+        <div class="flex flex-wrap gap-1">
+          <code
+            :for={key <- Map.keys(@theme.light) |> Enum.sort()}
+            class="rounded bg-canvas px-1.5 py-0.5 font-mono text-[10.5px] text-pine-fg ring-1 ring-border"
+          >{key}</code>
+        </div>
       </div>
-      <section :for={s <- @audit.screens} class="border-b border-border pb-3">
-        <h3 class="font-semibold">{s.title}</h3>
-        <%= if s.audit do %>
-          <span :if={s.audit.drift_count == 0}>Clean</span>
-          <p :for={issue <- s.audit.issues}>
-            {issue.summary} <code>{Enum.join(issue.samples, ", ")}</code>
-          </p>
-        <% else %>
-          Could not read screen. Reload the package.
-        <% end %>
-      </section>
+
+      <div class="space-y-2">
+        <div class="font-mono text-[10px] font-semibold uppercase tracking-wide text-muted">
+          Screen Audit ({length(@audit.screens)})
+        </div>
+        <section
+          :for={s <- @audit.screens}
+          class={[
+            "border-l-[3px] bg-canvas/75 px-3 py-2 text-[12px]",
+            s.audit && s.audit.drift_count == 0 && "border-l-pine",
+            (!s.audit || s.audit.drift_count > 0) && "border-l-caution-border"
+          ]}
+        >
+          <h3 class="font-semibold text-ink">{s.title}</h3>
+          <%= if s.audit do %>
+            <span :if={s.audit.drift_count == 0} class="text-[11.5px] font-medium text-pine-fg">
+              Clean · 0 drift findings
+            </span>
+            <p :for={issue <- s.audit.issues} class="mt-1 text-ink-2">
+              {issue.summary}
+              <code class="ml-1 font-mono text-[11px] text-ink">
+                {Enum.join(issue.samples, ", ")}
+              </code>
+            </p>
+          <% else %>
+            <p class="mt-1 text-error-fg">Could not read screen. Reload the package.</p>
+          <% end %>
+        </section>
+      </div>
     </aside>
     """
   end
