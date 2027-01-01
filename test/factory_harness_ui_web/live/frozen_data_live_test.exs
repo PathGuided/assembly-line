@@ -4,6 +4,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
   import Phoenix.LiveViewTest
 
   alias FactoryHarnessUi.{FrozenData, Journeys, Repo, Runtime, Threads, Workspaces}
+  alias FactoryHarnessUiWeb.FrozenDataLive
 
   @stub_cli %{exec: "/usr/bin/env", prefix_args: ["verification-plan"]}
 
@@ -198,7 +199,10 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
         ])
 
       socket =
-        Phoenix.Component.assign(%Phoenix.LiveView.Socket{},
+        Phoenix.Component.assign(
+          %Phoenix.LiveView.Socket{
+            assigns: %{__changed__: %{}, flash: %{"info" => "Checksums passed"}}
+          },
           live_action: :show,
           workspace: ws,
           selected_revision: first,
@@ -214,6 +218,79 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
       assert is_nil(changed.assigns.checksum_report)
       assert is_nil(changed.assigns.dry_boot_report)
       assert is_nil(changed.assigns.last_booted_run)
+      assert changed.assigns.flash == %{}
+    end
+
+    # mix test --only frozen_usage test/factory_harness_ui_web/live/frozen_data_live_test.exs
+    @tag :frozen_usage
+    test "the inspector selects the usage recipe ahead of validation evidence", %{ws: ws} do
+      {:ok, rev} =
+        FrozenData.publish_revision(ws, %{"id" => "orders", "description" => "Orders"}, [
+          %{
+            path: "evidence/validation.md",
+            role: "evidence",
+            format: "markdown",
+            bytes: "Passed"
+          },
+          %{path: "recipe/USAGE.md", role: "recipe", format: "markdown", bytes: "Instructions"}
+        ])
+
+      socket =
+        Phoenix.Component.assign(%Phoenix.LiveView.Socket{}, live_action: :show, workspace: ws)
+
+      {:noreply, detail} = FrozenDataLive.handle_params(%{"dataset_id" => rev.id}, "", socket)
+      assert detail.assigns.selected_doc.path == "recipe/USAGE.md"
+    end
+
+    # mix test --only frozen_boot_integrity test/factory_harness_ui_web/live/frozen_data_live_test.exs
+    @tag :frozen_boot_integrity
+    test "refused boots refresh integrity state in the catalog and inspector",
+         %{ws: ws, tmp_root: tmp_root} do
+      rev = publish_sample_sqlite!(ws, tmp_root, "orders")
+      {:ok, %{status: :verified}} = FrozenData.verify_payload_checksums(ws, rev.id, rev.revision)
+
+      socket = %Phoenix.LiveView.Socket{
+        assigns: %{
+          __changed__: %{},
+          flash: %{},
+          live_action: :index,
+          workspace: ws,
+          query: "",
+          selected_revision: nil
+        }
+      }
+
+      {:noreply, catalog} = FrozenDataLive.handle_params(%{}, "", socket)
+      assert [%{verification_status: "verified"}] = catalog.assigns.datasets
+
+      detail = Phoenix.Component.assign(catalog, :live_action, :show)
+      {:noreply, detail} = FrozenDataLive.handle_params(%{"dataset_id" => rev.id}, "", detail)
+
+      detail =
+        Phoenix.Component.assign(detail,
+          checksum_report: %{status: :verified},
+          dry_boot_report: %{boot: :ok}
+        )
+
+      payload = Path.join(rev.dir, "payload/app.sqlite")
+      File.write!(payload, "changed")
+
+      {:noreply, catalog} =
+        FrozenDataLive.handle_event("boot_catalog_db", %{"ref" => rev.ref}, catalog)
+
+      assert [%{verification_status: "tampered"}] = catalog.assigns.datasets
+
+      File.rm!(payload)
+      {:noreply, detail} = FrozenDataLive.handle_event("boot_temp_db", %{}, detail)
+      assert detail.assigns.selected_revision.verification_status == "incomplete"
+      assert is_nil(detail.assigns.checksum_report)
+      assert is_nil(detail.assigns.dry_boot_report)
+      assert Map.has_key?(detail.assigns.flash, "error")
+      assert FrozenData.list_active_runs(ws.id) == []
+
+      returning = Phoenix.Component.assign(detail, :live_action, :index)
+      {:noreply, catalog} = FrozenDataLive.handle_params(%{}, "", returning)
+      assert catalog.assigns.flash == %{}
     end
 
     test "links external custom folder and refuses folder inside repository", %{

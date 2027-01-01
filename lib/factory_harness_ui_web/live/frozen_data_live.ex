@@ -44,8 +44,6 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
           workspaces: Workspaces.list_workspaces(),
           writable?: DocBridge.writable?(workspace),
           page_title: "Frozen Data · #{workspace.name}",
-          notice: Phoenix.Flash.get(socket.assigns.flash, :info),
-          error: Phoenix.Flash.get(socket.assigns.flash, :error),
           # Catalog & Prompt-to-Freeze Hero state
           freeze_brief: "",
           query: "",
@@ -90,15 +88,13 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
       _index ->
         {:noreply,
          socket
+         |> reset_revision_state()
          |> assign(
            dataset: nil,
            selected_revision: nil,
            selected_doc_path: nil,
            selected_doc: nil,
            doc_error: nil,
-           checksum_report: nil,
-           dry_boot_report: nil,
-           last_booted_run: nil,
            modal: nil,
            modal_error: nil,
            page_title: "Frozen Data · #{socket.assigns.workspace.name}"
@@ -132,7 +128,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
 
   @impl true
   def handle_event("dismiss_notice", _params, socket) do
-    {:noreply, socket |> assign(notice: nil, error: nil) |> clear_flash()}
+    {:noreply, clear_flash(socket)}
   end
 
   # --- Catalog Events -----------------------------------------------------
@@ -229,7 +225,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
          |> set_notice("Booted ephemeral #{run.engine} database (##{run.id}) for #{ref}.")}
 
       {:error, reason} ->
-        {:noreply, set_error(socket, format_error(reason))}
+        {:noreply, boot_error(socket, reason)}
     end
   end
 
@@ -452,7 +448,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
              |> set_notice("Booted ephemeral #{run.engine} database (##{run.id}) for #{ref}.")}
 
           {:error, reason} ->
-            {:noreply, set_error(socket, format_error(reason))}
+            {:noreply, boot_error(socket, reason)}
         end
 
       _ ->
@@ -462,16 +458,33 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
 
   # --- Helpers ------------------------------------------------------------
 
-  defp set_notice(socket, msg) do
-    socket
-    |> assign(notice: msg, error: nil)
-    |> put_flash(:info, msg)
+  defp boot_error(socket, reason) when reason in [:tampered, :incomplete] do
+    # Verification writes a receipt before a lease exists to broadcast an update.
+    socket = reload_workspace_data(socket)
+
+    socket =
+      case socket.assigns.selected_revision do
+        nil ->
+          socket
+
+        %{id: id, revision: rev} ->
+          socket
+          |> assign(checksum_report: nil, dry_boot_report: nil)
+          |> load_dataset(id, rev)
+      end
+
+    set_error(socket, format_error(reason))
   end
 
-  defp set_error(socket, msg) do
-    socket
-    |> assign(error: msg, notice: nil)
-    |> put_flash(:error, msg)
+  defp boot_error(socket, reason), do: set_error(socket, format_error(reason))
+
+  defp set_notice(socket, msg), do: socket |> clear_flash() |> put_flash(:info, msg)
+  defp set_error(socket, msg), do: socket |> clear_flash() |> put_flash(:error, msg)
+
+  defp reset_revision_state(socket) do
+    # Keep incoming redirect messages on initial navigation.
+    socket = if socket.assigns[:selected_revision], do: clear_flash(socket), else: socket
+    assign(socket, checksum_report: nil, dry_boot_report: nil, last_booted_run: nil)
   end
 
   defp check_write_access(event, _params, socket) do
@@ -542,12 +555,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
       previous = Map.get(socket.assigns, :selected_revision)
       same_dir? = previous != nil and previous.dir == selected.dir
 
-      socket =
-        if same_dir? do
-          socket
-        else
-          assign(socket, checksum_report: nil, dry_boot_report: nil, last_booted_run: nil)
-        end
+      socket = if same_dir?, do: socket, else: reset_revision_state(socket)
 
       default_tab =
         cond do
@@ -603,8 +611,9 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
 
   defp select_revision(_, _, _), do: {:error, :invalid_revision}
 
-  defp load_first_usage_doc(socket, %{id: id, revision: rev, usage_docs: [first | _]}) do
-    load_usage_doc(socket, id, rev, first["path"])
+  defp load_first_usage_doc(socket, %{id: id, revision: rev, usage_docs: [first | _] = docs}) do
+    doc = Enum.find(docs, first, &(&1["path"] == "recipe/USAGE.md"))
+    load_usage_doc(socket, id, rev, doc["path"])
   end
 
   defp load_first_usage_doc(socket, _rev) do
@@ -699,6 +708,8 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
       assigns
       |> assign(:detail?, detail?)
       |> assign(:is_default?, is_default?)
+      |> assign(:notice, Phoenix.Flash.get(assigns.flash, :info))
+      |> assign(:error, Phoenix.Flash.get(assigns.flash, :error))
 
     ~H"""
     <div
