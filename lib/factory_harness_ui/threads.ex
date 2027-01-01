@@ -41,17 +41,21 @@ defmodule FactoryHarnessUi.Threads do
   end
 
   def broadcast_thread_updated({thread_id, workspace_id}) do
-    defer_broadcast(fn ->
-      Phoenix.PubSub.broadcast(@pubsub, thread_topic(thread_id), {:thread_updated, thread_id})
+    broadcast_thread_updated(thread_id, workspace_id, nil)
+  end
 
-      Phoenix.PubSub.broadcast(
-        @pubsub,
+  defp broadcast_thread_updated(thread_id, workspace_id, exclude) do
+    defer_broadcast(fn ->
+      broadcast_except(exclude, thread_topic(thread_id), {:thread_updated, thread_id})
+
+      broadcast_except(
+        exclude,
         workspace_topic(workspace_id),
         {:thread_updated, thread_id}
       )
 
-      Phoenix.PubSub.broadcast(
-        @pubsub,
+      broadcast_except(
+        exclude,
         "workspace_activity",
         {:workspace_activity, workspace_id, thread_id}
       )
@@ -60,6 +64,11 @@ defmodule FactoryHarnessUi.Threads do
       :ok
     end)
   end
+
+  defp broadcast_except(nil, topic, event), do: Phoenix.PubSub.broadcast(@pubsub, topic, event)
+
+  defp broadcast_except(pid, topic, event),
+    do: Phoenix.PubSub.broadcast_from(@pubsub, pid, topic, event)
 
   @deferred_broadcasts_key :factory_harness_deferred_broadcasts
 
@@ -244,12 +253,13 @@ defmodule FactoryHarnessUi.Threads do
   end
 
   @doc """
-  Lists active non-archived threads across all workspaces for Global Activity
-  triage, preloaded with `:workspace`.
+  Lists active Global Activity threads in the current account's workspaces.
   """
-  def list_all_active_threads do
+  def list_all_active_threads(workspaces \\ Workspaces.list_workspaces()) do
+    workspace_ids = Enum.map(workspaces, & &1.id)
+
     from(t in Thread,
-      where: is_nil(t.archived_at) and t.thread_type != "general",
+      where: t.workspace_id in ^workspace_ids and is_nil(t.archived_at) and t.thread_type != "general",
       preload: [:workspace],
       order_by: [desc: t.updated_at, desc: t.id]
     )
@@ -1166,7 +1176,17 @@ defmodule FactoryHarnessUi.Threads do
     |> Enum.reject(&(String.trim(&1.body || "") == ""))
   end
 
-  def create_message(%Thread{} = thread, attrs) when is_map(attrs) do
+  def create_message(%Thread{} = thread, attrs), do: create_message(thread, attrs, [])
+
+  def create_message(thread_id, attrs) when is_integer(thread_id) or is_binary(thread_id) do
+    thread_id
+    |> get_thread!()
+    |> create_message(attrs)
+  end
+
+  def create_message(%Thread{} = thread, attrs, opts) when is_map(attrs) do
+    exclude = Keyword.get(opts, :exclude)
+
     attrs =
       attrs
       |> stringify_keys()
@@ -1176,22 +1196,16 @@ defmodule FactoryHarnessUi.Threads do
       touch_thread(thread.id)
 
       defer_broadcast(fn ->
-        Phoenix.PubSub.broadcast(
-          @pubsub,
+        broadcast_except(
+          exclude,
           thread_topic(thread.id),
           {:message_created, thread.id, message}
         )
       end)
 
-      broadcast_thread_updated(thread)
+      broadcast_thread_updated(thread.id, thread.workspace_id, exclude)
       {:ok, message}
     end
-  end
-
-  def create_message(thread_id, attrs) when is_integer(thread_id) or is_binary(thread_id) do
-    thread_id
-    |> get_thread!()
-    |> create_message(attrs)
   end
 
   def update_message(%Message{} = message, attrs) when is_map(attrs) do
