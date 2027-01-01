@@ -22,6 +22,7 @@ import "phoenix_html"
 import {DesignCanvas} from "./design_canvas.js"
 import DesignSwatches from "./design_swatches.js"
 import {DesignPreviewFrame, DesignTools} from "./design_preview_frame.js"
+import {JourneyGraph} from "./journey_graph.js"
 // Establish Phoenix Socket and LiveView configuration.
 import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
@@ -197,7 +198,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
   params: {_csrf_token: csrfToken},
   hooks: {
     ...colocatedHooks,
-    DesignCanvas, DesignSwatches, DesignPreviewFrame, DesignTools,
+    DesignCanvas, DesignSwatches, DesignPreviewFrame, DesignTools, JourneyGraph,
     PaneResizer,
     WorkspaceFile,
     WorkspaceGuard,
