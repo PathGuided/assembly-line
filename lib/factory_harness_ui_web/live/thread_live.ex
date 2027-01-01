@@ -258,6 +258,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:preferred_models, ModelPreferences.list())
       |> assign(:models_search, "")
       |> assign(:models_filter, "all")
+      |> assign(:accounts_selected_id, "key:openrouter")
+      |> assign(:accounts_filter, "all")
+      |> assign(:accounts_scan, :idle)
       |> assign(:models_tab, "roles")
       |> assign(:models_picker_role, nil)
       |> assign(:models_picker_search, "")
@@ -296,6 +299,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     previous_workspace_id = socket.assigns.active_workspace && socket.assigns.active_workspace.id
     workspaces = Workspaces.list_workspaces()
     accounts_route? = socket.assigns.live_action == :accounts
+
+    socket =
+      if accounts_route? and params["connection"] == "cloud" do
+        assign(socket,
+          accounts_selected_id: "cloud:account",
+          accounts_filter: "all",
+          editing_credential_provider: nil,
+          credential_error: nil
+        )
+      else
+        socket
+      end
+
     models_route? = socket.assigns.live_action == :models
     epics_route? = socket.assigns.live_action == :epics
     epic_route? = socket.assigns.live_action == :epic
@@ -744,6 +760,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             cloud_account={@cloud_account}
             cloud_workspaces={@workspaces}
             cloud_busy={@cloud_busy}
+            selected_id={@accounts_selected_id}
+            filter={@accounts_filter}
+            has_workspace={false}
+            scan={@accounts_scan}
             back_label="Back to setup"
             model_catalog={@model_catalog}
           />
@@ -849,6 +869,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 cloud_account={@cloud_account}
                 cloud_workspaces={@workspaces}
                 cloud_busy={@cloud_busy}
+                selected_id={@accounts_selected_id}
+                filter={@accounts_filter}
+                has_workspace={@active_workspace != nil}
+                scan={@accounts_scan}
                 back_label="Back"
                 model_catalog={@model_catalog}
               />
@@ -1873,7 +1897,48 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply,
      socket
      |> refresh_local_accounts()
-     |> put_flash(:info, "Rescanned local CLIs and credentials")}
+     |> clear_flash(:info)
+     |> assign(:accounts_scan, [:github_user, :credential_statuses])}
+  end
+
+  def handle_event("select_account_connection", %{"id" => id}, socket) when is_binary(id) do
+    keep_editing? =
+      socket.assigns.editing_credential_provider != nil and
+        id == "key:#{socket.assigns.editing_credential_provider}"
+
+    socket =
+      socket
+      |> assign(:accounts_selected_id, id)
+
+    socket =
+      if keep_editing? do
+        socket
+      else
+        socket
+        |> assign(:editing_credential_provider, nil)
+        |> assign(:credential_error, nil)
+      end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("set_accounts_filter", %{"filter" => filter}, socket)
+      when filter in ~w(all connected needs_setup) do
+    editing = socket.assigns.editing_credential_provider
+
+    keep_editing? =
+      Enum.any?(socket.assigns.credential_statuses, fn status ->
+        status.provider == editing and
+          (filter == "all" or status.connected == (filter == "connected"))
+      end)
+
+    socket = assign(socket, :accounts_filter, filter)
+
+    if keep_editing? do
+      {:noreply, socket}
+    else
+      {:noreply, assign(socket, editing_credential_provider: nil, credential_error: nil)}
+    end
   end
 
   def handle_event("edit_credential", %{"provider" => provider_str}, socket) do
@@ -1881,6 +1946,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       {:ok, provider} ->
         {:noreply,
          socket
+         |> assign(:accounts_selected_id, "key:#{provider}")
          |> assign(:editing_credential_provider, provider)
          |> assign(:credential_error, nil)}
 
@@ -1970,13 +2036,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   def handle_event("sign_out_pathguided", _, socket) do
     {:noreply,
      socket
-     |> assign(:cloud_busy, true)
+     |> assign(:cloud_busy, :sign_out)
      |> start_async(:pathguided_sign_out, &CloudAuth.sign_out/0)}
   end
 
   def handle_event("refresh_pathguided", _, socket) do
     {:noreply,
-     socket |> assign(:cloud_busy, true) |> start_async(:pathguided_refresh, &CloudAuth.reload/0)}
+     socket
+     |> assign(:cloud_busy, :refresh)
+     |> start_async(:pathguided_refresh, &CloudAuth.reload/0)}
   end
 
   def handle_event("link_cloud_workspace", %{"local_id" => local, "cloud_id" => cloud}, socket) do
@@ -8559,6 +8627,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     catalog = ModelCatalog.snapshot()
 
     socket
+    |> assign(:accounts_scan, :idle)
     |> assign(:planning_clis, LocalEnv.planning_clis(env_opts))
     |> assign(:storage_description, Credentials.storage_description(c_opts))
     |> assign(:model_catalog, catalog)
@@ -8740,12 +8809,32 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
   def handle_async(name, {:ok, result}, socket)
       when name in [:github_user, :credential_statuses] do
-    {:noreply, assign(socket, name, result)}
+    socket = assign(socket, name, result)
+
+    case socket.assigns.accounts_scan do
+      pending when is_list(pending) ->
+        case List.delete(pending, name) do
+          [] ->
+            {:noreply,
+             socket
+             |> assign(:accounts_scan, :done)
+             |> put_flash(:info, "Rescanned local CLIs and credentials")}
+
+          remaining ->
+            {:noreply, assign(socket, :accounts_scan, remaining)}
+        end
+
+      _ ->
+        {:noreply, socket}
+    end
   end
 
   def handle_async(name, {:exit, _reason}, socket)
       when name in [:github_user, :credential_statuses] do
-    {:noreply, put_flash(socket, :error, "Could not check local accounts. Try Rescan CLIs.")}
+    {:noreply,
+     socket
+     |> assign(:accounts_scan, :idle)
+     |> put_flash(:error, "Could not check local accounts. Try Rescan CLIs.")}
   end
 
   def handle_async({:search, workspace_id, token}, result, socket) do

@@ -25,12 +25,12 @@ defmodule FactoryHarnessUiWeb.CloudAuthController do
       when is_binary(code) and is_binary(state) do
     case CloudAuth.complete(code, state) do
       :ok ->
-        redirect(conn, to: ~p"/accounts")
+        redirect(conn, to: ~p"/accounts?connection=cloud")
 
       _ ->
         conn
         |> put_flash(:error, "Start a new PathGuided sign-in.")
-        |> redirect(to: ~p"/accounts")
+        |> redirect(to: ~p"/accounts?connection=cloud")
     end
   end
 

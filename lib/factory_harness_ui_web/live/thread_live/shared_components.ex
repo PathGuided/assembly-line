@@ -4,7 +4,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SharedComponents do
 
   attr :account, :map, default: nil
   attr :workspaces, :list, default: []
-  attr :busy, :boolean, default: false
+  attr :busy, :atom, default: false
 
   def account(assigns) do
     linked = MapSet.new(assigns.workspaces, & &1.cloud_workspace_id)
@@ -15,19 +15,23 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SharedComponents do
     assigns = assign(assigns, :available_workspaces, available)
 
     ~H"""
-    <section aria-labelledby="pathguided-account-heading" class="space-y-3">
-      <div class="flex flex-wrap items-start justify-between gap-3">
+    <section aria-labelledby="pathguided-account-heading" class="space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 id="pathguided-account-heading" class="text-[15px] font-semibold text-ink">
-            PathGuided account
-          </h2>
-          <p :if={@account} class="mt-1 text-sm text-muted">{@account["user"]["name"]}</p>
+          <h3 id="pathguided-account-heading" class="text-[14px] font-semibold text-ink">
+            {if @account, do: @account["user"]["name"], else: "Not signed in"}
+          </h3>
+          <p class="mt-0.5 text-[12.5px] text-muted">
+            {if @account,
+              do: "Connected to PathGuided Cloud for shared workspaces and team sync.",
+              else: "Sign in to link local workspaces with shared PathGuided workspaces."}
+          </p>
         </div>
         <form :if={is_nil(@account)} action={~p"/auth/pathguided"} method="post">
           <input type="hidden" name="_csrf_token" value={Plug.CSRFProtection.get_csrf_token()} />
           <button
             type="submit"
-            class="min-h-11 rounded-control border border-border-strong px-3 text-sm font-semibold hover:bg-surface"
+            class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3.5 text-[12.5px] font-semibold text-ink hover:bg-surface-2"
           >
             Sign in
           </button>
@@ -36,77 +40,102 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SharedComponents do
           <button
             type="button"
             phx-click="refresh_pathguided"
-            disabled={@busy}
-            class="min-h-11 rounded-control border border-border-strong px-3 text-sm font-semibold hover:bg-surface"
+            disabled={@busy != false}
+            class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border bg-white px-3 text-[12px] font-semibold text-ink hover:bg-surface-2 disabled:opacity-60"
           >
-            Refresh workspaces
+            {if @busy == :refresh, do: "Refreshing…", else: "Refresh workspaces"}
           </button>
           <button
             type="button"
             phx-click="sign_out_pathguided"
-            disabled={@busy}
-            class="min-h-11 rounded-control border border-border-strong px-3 text-sm font-semibold hover:bg-surface"
+            disabled={@busy != false}
+            class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border bg-white px-3 text-[12px] font-semibold text-ink-2 hover:bg-surface-2 disabled:opacity-60"
           >
-            Sign out
+            {if @busy == :sign_out, do: "Signing out…", else: "Sign out"}
           </button>
         </div>
       </div>
-      <ul :if={@account && @account["orgs"] != []} class="space-y-1 text-sm">
-        <li :for={org <- @account["orgs"]} class="flex flex-wrap items-baseline gap-2">
-          <span class="font-medium text-ink">{org["name"]}</span>
-          <span class="text-muted">{if org["subscription_status"] == "active",
-            do: "Active subscription",
-            else: "Subscription inactive"}</span>
-        </li>
-      </ul>
-      <p :if={@account && @account["workspaces"] == []} class="text-sm text-muted">
+
+      <div
+        :if={@account && @account["orgs"] != []}
+        class="border-l-[3px] border-l-pine bg-pine-bg/45 px-4 py-3 text-[13px]"
+      >
+        <div class="text-[11px] font-semibold uppercase tracking-wide text-pine-fg">
+          Organizations
+        </div>
+        <ul class="mt-1.5 space-y-1">
+          <li
+            :for={org <- @account["orgs"]}
+            class="flex flex-wrap items-baseline justify-between gap-2"
+          >
+            <span class="font-semibold text-ink">{org["name"]}</span>
+            <span class="text-[12px] text-muted">
+              {if org["subscription_status"] == "active",
+                do: "Active subscription",
+                else: "Subscription inactive"}
+            </span>
+          </li>
+        </ul>
+      </div>
+
+      <p :if={@account && @account["workspaces"] == []} class="text-[13px] text-muted">
         No shared workspaces are available for this account.
       </p>
+
       <form
         :if={
           @account && @available_workspaces != [] &&
             Enum.any?(@workspaces, &(&1.sync_mode == "local"))
         }
+        id="link-cloud-workspace-form"
         phx-submit="link_cloud_workspace"
-        class="max-w-xl space-y-3 rounded-control border border-border p-4"
+        class="space-y-3 border-t border-border pt-4"
       >
-        <div>
-          <label for="local-cloud-workspace" class="block text-sm font-medium text-ink">Local workspace</label>
-          <select
-            id="local-cloud-workspace"
-            name="local_id"
-            required
-            class="mt-1 min-h-11 w-full rounded-control border border-border-strong px-2 text-sm"
-          >
-            <option value="">Select a local workspace</option>
-            <option
-              :for={workspace <- Enum.filter(@workspaces, &(&1.sync_mode == "local"))}
-              value={workspace.id}
+        <div class="text-[13px] font-semibold text-ink">Link a local workspace</div>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label for="local-cloud-workspace" class="block text-[12px] font-semibold text-ink">
+              Local workspace
+            </label>
+            <select
+              id="local-cloud-workspace"
+              name="local_id"
+              required
+              class="mt-1 h-9 w-full rounded-control border border-border-strong bg-white px-2.5 text-[13px] text-ink"
             >
-              {workspace.name}
-            </option>
-          </select>
+              <option value="">Select a local workspace</option>
+              <option
+                :for={workspace <- Enum.filter(@workspaces, &(&1.sync_mode == "local"))}
+                value={workspace.id}
+              >
+                {workspace.name}
+              </option>
+            </select>
+          </div>
+          <div>
+            <label for="shared-cloud-workspace" class="block text-[12px] font-semibold text-ink">
+              PathGuided workspace
+            </label>
+            <select
+              id="shared-cloud-workspace"
+              name="cloud_id"
+              required
+              class="mt-1 h-9 w-full rounded-control border border-border-strong bg-white px-2.5 text-[13px] text-ink"
+            >
+              <option value="">Select a shared workspace</option>
+              <option :for={workspace <- @available_workspaces} value={workspace["id"]}>
+                {workspace["name"]}
+              </option>
+            </select>
+          </div>
         </div>
-        <div>
-          <label for="shared-cloud-workspace" class="block text-sm font-medium text-ink">PathGuided workspace</label>
-          <select
-            id="shared-cloud-workspace"
-            name="cloud_id"
-            required
-            class="mt-1 min-h-11 w-full rounded-control border border-border-strong px-2 text-sm"
-          >
-            <option value="">Select a shared workspace</option>
-            <option :for={workspace <- @available_workspaces} value={workspace["id"]}>
-              {workspace["name"]}
-            </option>
-          </select>
-        </div>
-        <p class="text-sm text-muted">
+        <p class="text-[12.5px] text-muted">
           Linking shares this workspace’s existing threads and messages. Match each shared repository to a local checkout by Git origin.
         </p>
         <button
           type="submit"
-          class="min-h-11 rounded-control bg-pine px-3 text-sm font-semibold text-white hover:bg-pine-hover"
+          phx-disable-with="Linking…"
+          class="inline-flex h-8 cursor-pointer items-center rounded-control bg-pine px-3.5 text-[12.5px] font-semibold text-white hover:bg-pine-hover disabled:opacity-60"
         >
           Link workspace
         </button>

@@ -943,11 +943,12 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
     assert :error = Credentials.get_key(:subq, cred_opts)
 
     # 6. Rescan works cleanly
+    stub_account_catalog()
     view
     |> element("button", "Rescan CLIs")
     |> render_click()
 
-    assert render(view) =~ "Rescanned local CLIs and credentials"
+    assert render_async(view) =~ "Rescanned local CLIs and credentials"
   end
 
   test "new thread form offers Write spec (full) and Fast spec (fast) modes", %{conn: conn} do
