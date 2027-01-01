@@ -46,15 +46,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunnerImagesComponent do
   @impl true
   def render(assigns) do
     ~H"""
-    <section id={@id} class="space-y-3" aria-labelledby="runner-images-heading">
-      <h2 id="runner-images-heading" class="text-[15px] font-semibold text-ink">Runner images</h2>
-      <form phx-change="select_org" phx-target={@myself} class="max-w-xl">
-        <label for="runner-image-org" class="block text-sm font-medium text-ink">Organization</label>
+    <section id={@id} class="space-y-4 text-[13px]" aria-labelledby="runner-images-heading">
+      <h3 id="runner-images-heading" class="sr-only">Runner images</h3>
+      <form id="runner-images-org-form" phx-change="select_org" phx-target={@myself}>
+        <label for="runner-image-org" class="block text-[12px] font-semibold text-ink">
+          Organization
+        </label>
         <select
           id="runner-image-org"
           name="org_id"
           disabled={@state in [:building, :loading]}
-          class="mt-1 min-h-11 w-full rounded-control border border-border-strong px-2 text-sm"
+          class="mt-1 h-9 w-full rounded-control border border-border-strong bg-white px-2.5 text-[13px] text-ink"
         >
           <option :for={org <- @organizations} value={org["id"]} selected={org["id"] == @org_id}>
             {org["name"]}
@@ -63,44 +65,49 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunnerImagesComponent do
       </form>
       <form
         :if={@checkouts != []}
+        id="runner-images-publish-form"
         phx-submit="publish_image"
         phx-target={@myself}
-        class="max-w-xl space-y-3"
+        class="space-y-3 border-t border-border pt-4"
       >
         <div>
-          <label for="runner-image-checkout" class="block text-sm font-medium text-ink">Local checkout</label>
+          <label for="runner-image-checkout" class="block text-[12px] font-semibold text-ink">
+            Local checkout
+          </label>
           <select
             id="runner-image-checkout"
             name="checkout"
             required
             disabled={@state in [:building, :loading]}
-            class="mt-1 min-h-11 w-full rounded-control border border-border-strong px-2 text-sm"
+            class="mt-1 h-9 w-full rounded-control border border-border-strong bg-white px-2.5 text-[13px] text-ink"
           >
             <option value="">Select a checkout</option>
             <option :for={entry <- @checkouts} value={entry.path}>{entry.label}</option>
           </select>
         </div>
-        <p class="text-sm text-muted">Podman builds the checkout’s Containerfile or Dockerfile.</p>
+        <p class="text-[12.5px] text-muted">
+          Podman builds the checkout’s Containerfile or Dockerfile.
+        </p>
         <div class="flex flex-wrap items-center gap-2">
           <button
             type="submit"
             disabled={@state in [:building, :loading]}
-            class="min-h-11 rounded-control bg-pine px-3 text-sm font-semibold text-white hover:bg-pine-hover disabled:opacity-60"
+            class="inline-flex h-8 cursor-pointer items-center rounded-control bg-pine px-3.5 text-[12.5px] font-semibold text-white hover:bg-pine-hover disabled:opacity-60"
           >
-            Build and upload
+            {if @state == :building, do: "Building & uploading…", else: "Build and upload"}
           </button>
           <button
             type="button"
             phx-click="refresh_images"
             phx-target={@myself}
             disabled={@state in [:building, :loading]}
-            class="min-h-11 rounded-control border border-border-strong px-3 text-sm font-semibold hover:bg-surface"
+            class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-surface-2 disabled:opacity-60"
           >
-            Refresh images
+            {if @state == :loading, do: "Refreshing…", else: "Refresh images"}
           </button>
         </div>
       </form>
-      <p :if={@checkouts == []} class="text-sm text-muted">
+      <p :if={@checkouts == []} class="text-[13px] text-muted">
         Add a local checkout to a workspace to build an image.
       </p>
       <button
@@ -109,28 +116,38 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunnerImagesComponent do
         phx-click="refresh_images"
         phx-target={@myself}
         disabled={@state == :loading}
-        class="min-h-11 rounded-control border border-border-strong px-3 text-sm font-semibold hover:bg-surface"
+        class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-surface-2 disabled:opacity-60"
       >
         Refresh images
       </button>
-      <p :if={@state == :building} class="text-sm text-muted" role="status">
+      <p :if={@state == :building} class="text-[12.5px] text-muted" role="status">
         Building and uploading image…
       </p>
-      <p :if={@state == :loading} class="text-sm text-muted" role="status">Loading images…</p>
-      <p :if={@error} class="text-sm text-error-fg" role="alert">{@error}</p>
-      <p :if={@state == :loaded and @images == []} class="text-sm text-muted">No uploaded images.</p>
-      <ul :if={@images != []} class="divide-y divide-border rounded-control border border-border">
-        <li
+      <p :if={@state == :loading} class="text-[12.5px] text-muted" role="status">Loading images…</p>
+      <p
+        :if={@error}
+        class="border-l-[3px] border-l-error bg-error-bg/75 px-3 py-2 text-[12.5px] font-medium text-error-fg"
+        role="alert"
+      >
+        {@error}
+      </p>
+      <p :if={@state == :loaded and @images == []} class="text-[12.5px] text-muted">
+        No uploaded images.
+      </p>
+      <div :if={@images != []} class="divide-y divide-border border-t border-border">
+        <div
           :for={image <- @images}
-          class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"
+          class="flex flex-wrap items-center justify-between gap-2 py-2.5 text-[13px]"
         >
-          <span class="font-medium text-ink">{image["name"]}</span>
-          <span class="text-muted">{state_label(image)}</span>
-          <code :if={image["image_ref"]} class="basis-full break-all text-xs text-muted">
+          <span class="font-semibold text-ink">{image["name"]}</span>
+          <span class="rounded-badge bg-pine-bg px-2 py-0.5 text-[11px] font-semibold text-pine-fg">
+            {state_label(image)}
+          </span>
+          <code :if={image["image_ref"]} class="basis-full break-all font-mono text-[11.5px] text-muted">
             {image["image_ref"]}
           </code>
-        </li>
-      </ul>
+        </div>
+      </div>
     </section>
     """
   end

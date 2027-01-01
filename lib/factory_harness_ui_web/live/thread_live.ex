@@ -258,6 +258,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:preferred_models, ModelPreferences.list())
       |> assign(:models_search, "")
       |> assign(:models_filter, "all")
+      |> assign(:accounts_selected_id, "key:openrouter")
+      |> assign(:accounts_filter, "all")
+      |> assign(:accounts_last_rescanned_at, nil)
       |> assign(:models_tab, "roles")
       |> assign(:models_picker_role, nil)
       |> assign(:models_picker_search, "")
@@ -744,6 +747,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             cloud_account={@cloud_account}
             cloud_workspaces={@workspaces}
             cloud_busy={@cloud_busy}
+            selected_id={@accounts_selected_id}
+            filter={@accounts_filter}
+            has_workspace={false}
+            last_rescanned_at={@accounts_last_rescanned_at}
             back_label="Back to setup"
             model_catalog={@model_catalog}
           />
@@ -849,6 +856,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 cloud_account={@cloud_account}
                 cloud_workspaces={@workspaces}
                 cloud_busy={@cloud_busy}
+                selected_id={@accounts_selected_id}
+                filter={@accounts_filter}
+                has_workspace={@active_workspace != nil}
+                last_rescanned_at={@accounts_last_rescanned_at}
                 back_label="Back"
                 model_catalog={@model_catalog}
               />
@@ -1873,7 +1884,34 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply,
      socket
      |> refresh_local_accounts()
+     |> assign(:accounts_last_rescanned_at, DateTime.utc_now())
      |> put_flash(:info, "Rescanned local CLIs and credentials")}
+  end
+
+  def handle_event("select_account_connection", %{"id" => id}, socket) when is_binary(id) do
+    keep_editing? =
+      socket.assigns.editing_credential_provider != nil and
+        id == "key:#{socket.assigns.editing_credential_provider}"
+
+    socket =
+      socket
+      |> assign(:accounts_selected_id, id)
+
+    socket =
+      if keep_editing? do
+        socket
+      else
+        socket
+        |> assign(:editing_credential_provider, nil)
+        |> assign(:credential_error, nil)
+      end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("set_accounts_filter", %{"filter" => filter}, socket)
+      when filter in ~w(all connected needs_setup) do
+    {:noreply, assign(socket, :accounts_filter, filter)}
   end
 
   def handle_event("edit_credential", %{"provider" => provider_str}, socket) do
@@ -1881,6 +1919,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       {:ok, provider} ->
         {:noreply,
          socket
+         |> assign(:accounts_selected_id, "key:#{provider}")
          |> assign(:editing_credential_provider, provider)
          |> assign(:credential_error, nil)}
 
