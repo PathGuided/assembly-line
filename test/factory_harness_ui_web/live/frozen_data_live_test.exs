@@ -95,6 +95,8 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
 
       {:ok, view, html} = live(conn, ~p"/workspaces/#{ws.id}/frozen-data")
       refute html =~ ~r/\sstyle=/i
+      refute html =~ "flash-group"
+      assert has_element?(view, "#frozen-prompt-hero")
       assert html =~ "orders-seed"
       assert html =~ rev.revision
 
@@ -111,16 +113,29 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
 
       assert has_element?(view, "#frozen-card-orders-seed")
 
-      # Navigate into detail view
+      # Navigate into detail view (opens Usage & Accounts first when usage_docs exist)
       {:ok, detail_view, detail_html} =
         live(conn, ~p"/workspaces/#{ws.id}/frozen-data/orders-seed?revision=#{rev.revision}")
 
       refute detail_html =~ ~r/\sstyle=/i
+      refute detail_html =~ "flash-group"
       assert detail_html =~ rev.ref
-      assert has_element?(detail_view, "#frozen-tab-lineage")
+      assert has_element?(detail_view, "#frozen-usage-doc-body")
+      assert has_element?(detail_view, "#frozen-integrity-drawer")
+      assert detail_html =~ "inspect seeded items"
       assert detail_html =~ "2026-05-01"
 
+      # Toggle Integrity & Boot drawer closed and open
+      detail_view |> element("#close-drawer-btn") |> render_click()
+      refute has_element?(detail_view, "#frozen-integrity-drawer")
+      detail_view |> element("#toggle-drawer-btn") |> render_click()
+      assert has_element?(detail_view, "#frozen-integrity-drawer")
+
       # Switch across tabs
+      detail_view |> element("#frozen-tab-btn-lineage") |> render_click()
+      assert has_element?(detail_view, "#frozen-tab-lineage")
+      assert render(detail_view) =~ "2026-05-01"
+
       detail_view |> element("#frozen-tab-btn-revisions") |> render_click()
       assert has_element?(detail_view, "#frozen-tab-revisions")
       assert has_element?(detail_view, "#revision-row-#{rev.revision}")
@@ -328,6 +343,53 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
       html = view |> element("#boot-temp-db-btn") |> render_click()
       assert html =~ "read-only"
       assert FrozenData.list_active_runs(ws.id) == []
+    end
+
+    test "Prompt-to-Freeze hero forwards custom brief into Research thread and Catalog supports 1-click Boot DB",
+         %{conn: conn, ws: ws, tmp_root: tmp_root} do
+      prev_runtime = Application.get_env(:factory_harness_ui, :runtime_module)
+      prev_pid = Application.get_env(:factory_harness_ui, :frozen_live_test_pid)
+      Application.put_env(:factory_harness_ui, :runtime_module, StubPlannerRuntime)
+      Application.put_env(:factory_harness_ui, :frozen_live_test_pid, self())
+
+      on_exit(fn ->
+        if prev_runtime == nil,
+          do: Application.delete_env(:factory_harness_ui, :runtime_module),
+          else: Application.put_env(:factory_harness_ui, :runtime_module, prev_runtime)
+
+        if prev_pid == nil,
+          do: Application.delete_env(:factory_harness_ui, :frozen_live_test_pid),
+          else: Application.put_env(:factory_harness_ui, :frozen_live_test_pid, prev_pid)
+      end)
+
+      _rev = publish_sample_sqlite!(ws, tmp_root, "checkout-qa")
+      {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}/frozen-data")
+
+      # 1-click Boot DB directly from catalog row
+      view |> element("#boot-catalog-db-checkout-qa") |> render_click()
+      assert has_element?(view, "#frozen-active-runs")
+      [active_run] = FrozenData.list_active_runs(ws.id)
+      view |> element("#stop-frozen-run-#{active_run.id}") |> render_click()
+      assert FrozenData.list_active_runs(ws.id) == []
+
+      # Enter tailored brief in Prompt-to-Freeze hero and submit
+      brief = "Seed 12 accounts with 3 past-due Stripe invoices"
+
+      view
+      |> form("#frozen-hero-form", %{"brief" => brief})
+      |> render_change()
+
+      assert {:error, {:live_redirect, %{to: redirect_to}}} =
+               view |> element("#freeze-new-dataset-btn") |> render_click()
+
+      assert redirect_to =~ ~r|^/workspaces/#{ws.id}/threads/\d+$|
+      [thread] = Threads.list_threads(ws.id)
+      assert thread.title =~ "Seed 12 accounts"
+      [msg | _] = Threads.list_messages(thread.id)
+      assert msg.body =~ brief
+      assert msg.body =~ "/frozen-data-create"
+      assert_received {:run_planner, _tid, prompt, [mode: :research]}
+      assert prompt =~ brief
     end
   end
 
