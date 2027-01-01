@@ -19,7 +19,12 @@ defmodule FactoryHarnessUi.FrozenData.RuntimeTest do
   end
 
   test "sqlite_clone boots an isolated clone, refuses tampered data, exposes replay env, and cleans up on release and owner crash",
-       %{workspace: ws} do
+       %{workspace: ws, root: root} do
+    source = Path.join(root, "orders.sqlite")
+    {:ok, db} = Exqlite.Sqlite3.open(source)
+    :ok = Exqlite.Sqlite3.execute(db, "CREATE TABLE orders(id INTEGER)")
+    :ok = Exqlite.Sqlite3.close(db)
+
     {:ok, rev} =
       FrozenData.publish_revision(
         ws,
@@ -33,7 +38,7 @@ defmodule FactoryHarnessUi.FrozenData.RuntimeTest do
             path: "payload/orders.sqlite",
             role: "data",
             format: "sqlite",
-            bytes: "SQLite format 3\0" <> String.duplicate("A", 512)
+            source_path: source
           }
         ]
       )
@@ -48,7 +53,9 @@ defmodule FactoryHarnessUi.FrozenData.RuntimeTest do
     assert lease.env["TIMEZONE"] == "America/New_York"
     assert lease.env["FROZEN_DATASET_REF"] == rev.ref
     assert File.regular?(lease.env["DATABASE_PATH"])
-    assert length(FrozenData.list_active_runs(ws)) == 1
+    assert {:ok, _} = FactoryHarnessUi.Runtime.Reconciler.reconcile_orphaned_runs()
+    assert [lease.run] == FrozenData.list_active_runs(ws)
+    assert {:error, :active_frozen_runs} = Workspaces.delete_workspace(ws)
 
     # Release removes temp directory and marks stopped
     assert {:ok, stopped} = FrozenData.release_run(lease.run.id)
@@ -93,8 +100,29 @@ defmodule FactoryHarnessUi.FrozenData.RuntimeTest do
     assert {:error, :tampered} = FrozenData.prepare_run(ws, rev.ref)
   end
 
-  test "podman engine binds strictly to 127.0.0.1, mounts :ro, redacts password from SQLite, restores SQL, and cleans up on boot reconciliation",
-       %{workspace: ws} do
+  # mix test --only invalid_clone test/factory_harness_ui/frozen_data/runtime_test.exs
+  @tag :invalid_clone
+  test "dry boot rejects a checksummed but unreadable SQLite schema", %{workspace: ws} do
+    {:ok, rev} =
+      FrozenData.publish_revision(
+        ws,
+        %{"id" => "broken", "description" => "Unreadable database"},
+        [
+          %{
+            path: "db.sqlite",
+            role: "data",
+            format: "sqlite",
+            bytes: "SQLite format 3\0" <> String.duplicate("A", 512)
+          }
+        ]
+      )
+
+    assert {:error, :invalid_sqlite} = FrozenData.verify_revision(ws, rev.id, rev.revision)
+    assert [%Run{status: "failed", work_dir: dir}] = Repo.all(Run)
+    refute File.exists?(dir)
+  end
+
+  defp postgres_revision(ws) do
     {:ok, rev} =
       FrozenData.publish_revision(
         ws,
@@ -113,17 +141,127 @@ defmodule FactoryHarnessUi.FrozenData.RuntimeTest do
         ]
       )
 
+    rev
+  end
+
+  # mix test --only failed_restore test/factory_harness_ui/frozen_data/runtime_test.exs
+  @tag :failed_restore
+  test "restore errors keep private rows out of history and remove the recorded container", %{
+    workspace: ws
+  } do
+    rev = postgres_revision(ws)
     parent = self()
 
-    stub_podman = fn "podman", args, _opts ->
+    stub = fn
+      "podman", ["run" | _] = args, _ ->
+        [starting] = FrozenData.list_active_runs(ws)
+        send(parent, {:starting, starting.container_id, args})
+        {"cid", 0}
+
+      "podman", ["exec", _, "pg_isready" | _], _ ->
+        {"", 0}
+
+      "podman", ["exec", _, "psql" | _], _ ->
+        {"invalid input: private fixture row", 1}
+
+      "podman", ["rm", "-f", "--ignore", name], _ ->
+        send(parent, {:removed, name})
+        {"", 0}
+    end
+
+    assert {:error, {:command_failed, :restore, 1}} =
+             FrozenData.prepare_run(ws, rev.ref, port: 55432, cmd_fun: stub)
+
+    assert_received {:starting, name, args}
+    assert is_binary(name) and name in args
+    assert_received {:removed, ^name}
+    assert [%Run{status: "failed", error_message: error}] = Repo.all(Run)
+    refute error =~ "private fixture row"
+  end
+
+  # mix test --only interrupted_boot test/factory_harness_ui/frozen_data/runtime_test.exs
+  @tag :interrupted_boot
+  test "boot reconciliation removes a container after an interrupted startup", %{workspace: ws} do
+    rev = postgres_revision(ws)
+
+    launch = fn "podman", ["run", "-d", "--rm", "--name", name | _], _ ->
+      exit({:interrupted, name})
+    end
+
+    assert {:interrupted, name} =
+             catch_exit(
+               FrozenData.prepare_run(ws, rev.ref,
+                 port: 55432,
+                 monitor_owner: false,
+                 cmd_fun: launch
+               )
+             )
+
+    assert [%Run{status: "starting", container_id: ^name}] = FrozenData.list_active_runs(ws)
+    remove = fn "podman", ["rm", "-f", "--ignore", ^name], _ -> {"", 0} end
+
+    assert {:stop, :normal, _} =
+             FactoryHarnessUi.Runtime.Reconciler.handle_continue(
+               :reconcile_on_boot,
+               cmd_fun: remove,
+               sync_prs_on_boot: false
+             )
+
+    assert FrozenData.list_active_runs(ws) == []
+  end
+
+  # mix test --only cleanup_retry test/factory_harness_ui/frozen_data/runtime_test.exs
+  @tag :cleanup_retry
+  test "dry boot reports failed cleanup and the next sweep retries before TTL", %{workspace: ws} do
+    rev = postgres_revision(ws)
+
+    unavailable = fn
+      "podman", ["run" | _], _ -> {"cid", 0}
+      "podman", ["exec" | _], _ -> {"", 0}
+      "podman", ["rm" | _], _ -> {"unavailable", 125}
+    end
+
+    assert {:error, :cleanup_failed} =
+             FrozenData.verify_revision(ws, rev.id, rev.revision,
+               port: 55432,
+               cmd_fun: unavailable
+             )
+
+    assert [%Run{status: "stopping", stopped_at: nil}] = FrozenData.list_active_runs(ws)
+    assert {:error, :active_frozen_runs} = Workspaces.delete_workspace(ws)
+
+    recovered = fn "podman", ["rm", "-f", "--ignore", "cid"], _ -> {"", 0} end
+
+    assert {:ok, %{cleaned: 1}} =
+             FrozenData.reconcile_orphans(only_expired: true, cmd_fun: recovered)
+
+    assert {:ok, _} = Workspaces.delete_workspace(ws)
+  end
+
+  test "podman engine binds strictly to 127.0.0.1, mounts :ro, redacts password from SQLite, restores SQL, and cleans up on boot reconciliation",
+       %{workspace: ws} do
+    rev = postgres_revision(ws)
+    parent = self()
+
+    stub_podman = fn "podman", args, opts ->
       send(parent, {:podman, args})
 
       case args do
-        ["run" | _] -> {"cid_pg_12345\n", 0}
-        ["exec", "cid_pg_12345", "pg_isready" | _] -> {"accepting connections\n", 0}
-        ["exec", "cid_pg_12345", "psql" | _] -> {"INSERT 0 1\n", 0}
-        ["rm", "-f", _] -> {"cid_pg_12345\n", 0}
-        _ -> {"unexpected", 1}
+        ["run" | _] ->
+          send(parent, {:env, opts[:env]})
+          {"cid_pg_12345\n", 0}
+
+        ["exec", "cid_pg_12345", "pg_isready" | _] ->
+          {"accepting connections\n", 0}
+
+        ["exec", "cid_pg_12345", "psql" | _] ->
+          {"INSERT 0 1\n", 0}
+
+        ["rm", "-f", "--ignore", _] ->
+          {"cid_pg_12345\n", 0}
+
+        _ ->
+          {"unexpected", 1}
       end
     end
 
@@ -140,17 +278,19 @@ defmodule FactoryHarnessUi.FrozenData.RuntimeTest do
     assert Enum.any?(run_args, &String.ends_with?(&1, ":/frozen:ro"))
     assert "docker.io/library/postgres:16-alpine" in run_args
 
-    assert_received {:podman, ["exec", "cid_pg_12345", "pg_isready" | _]}
+    assert_received {:podman, ["exec", "cid_pg_12345", "pg_isready", "-h", "127.0.0.1" | _]}
     assert_received {:podman, ["exec", "cid_pg_12345", "psql" | _]}
 
     [password] = lease.redact
+    assert_received {:env, [{"POSTGRES_PASSWORD", ^password}]}
+    refute Enum.any?(run_args, &String.contains?(&1, password))
     assert lease.database_url =~ password
     refute lease.run.database_url_redacted =~ password
     assert lease.run.database_url_redacted == "postgres://postgres:***@127.0.0.1:55432/app"
 
     # Reconciler cleans up orphaned active containers cleanly
     assert {:ok, %{cleaned: 1}} = FrozenData.reconcile_orphans(cmd_fun: stub_podman)
-    assert_received {:podman, ["rm", "-f", "cid_pg_12345"]}
+    assert_received {:podman, ["rm", "-f", "--ignore", "cid_pg_12345"]}
     assert Repo.get!(Run, lease.run.id).status == "stopped"
 
     # verify_revision runs checksum + dry-boot + immediate release
@@ -193,5 +333,15 @@ defmodule FactoryHarnessUi.FrozenData.RuntimeTest do
     assert {:error, :read_only} = FrozenData.prepare_run(readonly_ws, rev.ref)
     assert {:error, :read_only} = FrozenData.configure_root(readonly_ws, ext_root)
     assert {:error, :read_only} = FrozenData.set_default_dataset(readonly_ws, rev.ref)
+
+    assert {:error, :read_only} = FrozenData.prepare_run(ws, rev.ref)
+    assert {:error, :read_only} = FrozenData.configure_root(ws, nil)
+    assert {:error, :read_only} = FrozenData.set_default_dataset(ws, nil)
+    {:ok, other} = Workspaces.create_workspace(%{name: "Other", repo_paths: [repo_app]})
+
+    assert {:ok, _} =
+             FrozenData.verify_payload_checksums(ws, rev.id, rev.revision, workspace: other)
+
+    refute File.exists?(Path.join(rev.dir, "verification.json"))
   end
 end

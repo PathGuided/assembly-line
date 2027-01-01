@@ -727,8 +727,9 @@ defmodule FactoryHarnessUi.FrozenData.Store do
     if separate_from_repos?(ws, root), do: :ok, else: {:error, :forbidden}
   end
 
-  defp separate_from_repos?(%Workspace{repo_paths: repos}, canonical_root)
-       when is_list(repos) do
+  @doc false
+  def separate_from_repos?(%Workspace{repo_paths: repos}, canonical_root)
+      when is_list(repos) do
     Enum.all?(repos, fn repo ->
       case DesignArtifacts.canonical_dir(repo) do
         {:ok, target} ->
@@ -741,7 +742,7 @@ defmodule FactoryHarnessUi.FrozenData.Store do
     end)
   end
 
-  defp separate_from_repos?(_, _), do: true
+  def separate_from_repos?(_, _), do: true
 
   defp summarize_dataset(%{id: id, revisions: [latest | _] = revs}) do
     %{
@@ -840,7 +841,8 @@ defmodule FactoryHarnessUi.FrozenData.Store do
     end)
   end
 
-  defp writable_workspace(%Workspace{id: id}) do
+  @doc false
+  def writable_workspace(%Workspace{id: id}) do
     case Workspaces.get_workspace(id) do
       %Workspace{} = current ->
         if DocBridge.writable?(current), do: {:ok, current}, else: {:error, :read_only}

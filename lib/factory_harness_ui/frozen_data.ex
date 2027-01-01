@@ -9,7 +9,6 @@ defmodule FactoryHarnessUi.FrozenData do
 
   alias FactoryHarnessUi.{DesignArtifacts, Repo, Workspaces}
   alias FactoryHarnessUi.FrozenData.{Canonical, Runtime, Settings, Store}
-  alias FactoryHarnessUi.Sync.DocBridge
   alias FactoryHarnessUi.Workspaces.Workspace
 
   defdelegate dataset_id?(value), to: Canonical
@@ -53,45 +52,39 @@ defmodule FactoryHarnessUi.FrozenData do
   @spec configure_root(Workspace.t(), String.t() | nil) ::
           {:ok, Settings.t()} | {:error, term()}
   def configure_root(%Workspace{} = ws, nil) do
-    if not DocBridge.writable?(ws),
-      do: {:error, :read_only},
-      else: upsert_settings(ws.id, %{root_path: nil})
+    with {:ok, current} <- Store.writable_workspace(ws) do
+      upsert_settings(current.id, %{root_path: nil})
+    end
   end
 
   def configure_root(%Workspace{} = ws, ""), do: configure_root(ws, nil)
 
   def configure_root(%Workspace{} = ws, path) when is_binary(path) do
-    if not DocBridge.writable?(ws) do
-      {:error, :read_only}
+    with {:ok, current} <- Store.writable_workspace(ws),
+         {:ok, canonical} <- DesignArtifacts.canonical_dir(String.trim(path)),
+         true <- Store.separate_from_repos?(current, canonical) do
+      upsert_settings(current.id, %{root_path: canonical})
     else
-      with {:ok, canonical} <- DesignArtifacts.canonical_dir(String.trim(path)),
-           true <- separate_from_repos?(ws, canonical) do
-        upsert_settings(ws.id, %{root_path: canonical})
-      else
-        false -> {:error, :inside_repository}
-        err -> err
-      end
+      false -> {:error, :inside_repository}
+      err -> err
     end
   end
 
   @spec set_default_dataset(Workspace.t(), String.t() | nil) ::
           {:ok, Settings.t()} | {:error, term()}
   def set_default_dataset(%Workspace{} = ws, nil) do
-    if not DocBridge.writable?(ws),
-      do: {:error, :read_only},
-      else: upsert_settings(ws.id, %{default_dataset_ref: nil})
+    with {:ok, current} <- Store.writable_workspace(ws) do
+      upsert_settings(current.id, %{default_dataset_ref: nil})
+    end
   end
 
   def set_default_dataset(%Workspace{} = ws, ""), do: set_default_dataset(ws, nil)
 
   def set_default_dataset(%Workspace{} = ws, ref) when is_binary(ref) do
-    if not DocBridge.writable?(ws) do
-      {:error, :read_only}
-    else
-      with {:ok, %{dataset_id: id, revision: rev}} <- Canonical.parse_ref(ref),
-           {:ok, _} <- get_revision(ws, id, rev) do
-        upsert_settings(ws.id, %{default_dataset_ref: Canonical.format_ref(id, rev)})
-      end
+    with {:ok, current} <- Store.writable_workspace(ws),
+         {:ok, %{dataset_id: id, revision: rev}} <- Canonical.parse_ref(ref),
+         {:ok, _} <- get_revision(current, id, rev) do
+      upsert_settings(current.id, %{default_dataset_ref: Canonical.format_ref(id, rev)})
     end
   end
 
@@ -109,22 +102,6 @@ defmodule FactoryHarnessUi.FrozenData do
         err
     end
   end
-
-  defp separate_from_repos?(%Workspace{repo_paths: repos}, canonical_root)
-       when is_list(repos) do
-    Enum.all?(repos, fn repo ->
-      case DesignArtifacts.canonical_dir(repo) do
-        {:ok, target} ->
-          not DesignArtifacts.inside_repo?(canonical_root, [target]) and
-            not DesignArtifacts.inside_repo?(target, [canonical_root])
-
-        _ ->
-          true
-      end
-    end)
-  end
-
-  defp separate_from_repos?(_, _), do: true
 
   # --- Catalog & Verification ---------------------------------------------
 
@@ -170,13 +147,8 @@ defmodule FactoryHarnessUi.FrozenData do
           {:ok, map()} | {:error, term()}
   def verify_payload_checksums(ws_or_id, dataset_id, revision, opts \\ []) do
     with {:ok, root} <- root_dir(ws_or_id, opts) do
-      opts =
-        case ws_or_id do
-          %Workspace{} = ws -> Keyword.put_new(opts, :workspace, ws)
-          _ -> opts
-        end
-
-      Store.verify_payload_checksums(root, dataset_id, revision, opts)
+      workspace = if is_struct(ws_or_id, Workspace), do: ws_or_id
+      Store.verify_payload_checksums(root, dataset_id, revision, workspace: workspace)
     end
   end
 

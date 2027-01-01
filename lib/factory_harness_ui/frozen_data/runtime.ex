@@ -23,15 +23,15 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
   import Ecto.Query
   require Logger
 
-  alias FactoryHarnessUi.{DesignArtifacts, FrozenData, Repo, SpecFiles, Workspaces}
+  alias FactoryHarnessUi.{FrozenData, Repo, SpecFiles, Workspaces}
   alias FactoryHarnessUi.FrozenData.{Canonical, Run, Store}
-  alias FactoryHarnessUi.Sync.DocBridge
+  alias FactoryHarnessUi.Design.LibraryFiles
   alias FactoryHarnessUi.Workspaces.Workspace
 
   @sweep_interval :timer.seconds(60)
   @default_ttl_seconds 1_800
   @max_ttl_seconds 14_400
-  @pg_ready_attempts 30
+  @pg_ready_attempts 300
   @stream_chunk_bytes 65_536
 
   # --- Public API ---------------------------------------------------------
@@ -65,10 +65,8 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
            }}
           | {:error, term()}
   def prepare_run(%Workspace{} = ws, dataset_ref, opts \\ []) when is_binary(dataset_ref) do
-    if not DocBridge.writable?(ws) do
-      {:error, :read_only}
-    else
-      do_prepare_run(ws, dataset_ref, opts)
+    with {:ok, current} <- Store.writable_workspace(ws) do
+      do_prepare_run(current, dataset_ref, opts)
     end
   end
 
@@ -82,6 +80,14 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
   def release_run(%Run{id: id}, opts), do: release_run(id, opts)
 
   def release_run(run_id, opts) when is_integer(run_id) and run_id > 0 do
+    LibraryFiles.lock({__MODULE__, run_id}, fn ->
+      do_release(run_id, opts)
+    end)
+  end
+
+  def release_run(_, _), do: {:error, :invalid_id}
+
+  defp do_release(run_id, opts) do
     case Repo.get(Run, run_id) do
       nil ->
         {:error, :not_found}
@@ -92,40 +98,37 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
       %Run{} = run ->
         cmd_fun = Keyword.get(opts, :cmd_fun, &System.cmd/3)
         reason = Keyword.get(opts, :reason)
-        cleanup_resources(run, cmd_fun)
-        untrack_run(run.id)
-
-        now = DateTime.utc_now() |> DateTime.truncate(:second)
-
-        attrs =
-          %{status: "stopped", stopped_at: now}
-          |> then(fn m ->
-            if is_binary(reason), do: Map.put(m, :error_message, reason), else: m
-          end)
-
-        case run |> Run.changeset(attrs) |> Repo.update() do
-          {:ok, updated} ->
-            Workspaces.broadcast(
-              updated.workspace_id,
-              {:frozen_data_updated, updated.workspace_id}
-            )
-
-            {:ok, updated}
-
-          err ->
-            err
-        end
+        finish_run(run, cmd_fun, "stopped", reason)
     end
   end
 
-  def release_run(_, _), do: {:error, :invalid_id}
+  defp finish_run(run, cmd_fun, status, reason) do
+    result = cleanup_resources(run, cmd_fun)
+
+    attrs =
+      if result == :ok do
+        %{
+          status: status,
+          stopped_at: DateTime.truncate(DateTime.utc_now(), :second),
+          error_message: reason
+        }
+      else
+        %{status: "stopping", error_message: "Cleanup failed. Will retry."}
+      end
+
+    with {:ok, updated} <- run |> Run.changeset(attrs) |> Repo.update() do
+      untrack_run(run.id)
+      Workspaces.broadcast(updated.workspace_id, {:frozen_data_updated, updated.workspace_id})
+      if result == :ok, do: {:ok, updated}, else: {:error, :cleanup_failed}
+    end
+  end
 
   @spec list_active_runs(Workspace.t() | pos_integer()) :: [Run.t()]
   def list_active_runs(%Workspace{id: id}), do: list_active_runs(id)
 
   def list_active_runs(workspace_id) when is_integer(workspace_id) and workspace_id > 0 do
     from(r in Run,
-      where: r.workspace_id == ^workspace_id and r.status in ["starting", "ready"],
+      where: r.workspace_id == ^workspace_id and r.status in ["starting", "ready", "stopping"],
       order_by: [desc: r.inserted_at]
     )
     |> Repo.all()
@@ -159,8 +162,8 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
             |> Keyword.put(:monitor_owner, false)
             |> Keyword.put(:ttl_seconds, 120)
 
-          with {:ok, %{run: run}} <- prepare_run(ws, ref, boot_opts) do
-            _ = release_run(run.id, Keyword.take(opts, [:cmd_fun]))
+          with {:ok, %{run: run}} <- prepare_run(ws, ref, boot_opts),
+               {:ok, _} <- release_run(run.id, Keyword.take(opts, [:cmd_fun])) do
             {:ok, %{checksum: :verified, boot: :ok, engine: run.engine}}
           end
       end
@@ -171,7 +174,7 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
   end
 
   @doc """
-  Cleans up orphaned `starting`/`ready` runs left behind after a restart or expired TTL.
+  Cleans up active leases on restart and retries pending removals on every sweep.
   Called by `FactoryHarnessUi.Runtime.Reconciler` on boot and periodically by `Runtime`.
   """
   @spec reconcile_orphans(keyword()) :: {:ok, %{cleaned: non_neg_integer()}}
@@ -184,11 +187,12 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
       if only_expired? do
         from(r in Run,
           where:
-            r.status in ["starting", "ready"] and not is_nil(r.expires_at) and
-              r.expires_at <= ^now
+            r.status == "stopping" or
+              (r.status in ["starting", "ready"] and not is_nil(r.expires_at) and
+                 r.expires_at <= ^now)
         )
       else
-        from(r in Run, where: r.status in ["starting", "ready"])
+        from(r in Run, where: r.status in ["starting", "ready", "stopping"])
       end
 
     runs = Repo.all(query)
@@ -196,7 +200,8 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
 
     cleaned =
       Enum.count(runs, fn run ->
-        match?({:ok, _}, release_run(run.id, cmd_fun: cmd_fun, reason: reason))
+        message = if run.status == "stopping", do: "Cleanup retried.", else: reason
+        match?({:ok, _}, release_run(run.id, cmd_fun: cmd_fun, reason: message))
       end)
 
     {:ok, %{cleaned: cleaned}}
@@ -211,12 +216,12 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
   end
 
   @impl true
-  def handle_call({:track, run_id, owner_pid}, _from, state) when is_pid(owner_pid) do
+  def handle_call({:track, run_id, owner_pid, cmd_fun}, _from, state) when is_pid(owner_pid) do
     ref = Process.monitor(owner_pid)
 
     next = %{
       state
-      | monitors: Map.put(state.monitors, ref, run_id),
+      | monitors: Map.put(state.monitors, ref, {run_id, cmd_fun}),
         run_refs: Map.put(state.run_refs, run_id, ref)
     }
 
@@ -243,11 +248,11 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
       {nil, _} ->
         {:noreply, state}
 
-      {run_id, monitors} ->
+      {{run_id, cmd_fun}, monitors} ->
         run_refs = Map.delete(state.run_refs, run_id)
 
         Task.start(fn ->
-          _ = release_run(run_id, reason: "Owner process exited.")
+          _ = release_run(run_id, reason: "Owner process exited.", cmd_fun: cmd_fun)
         end)
 
         {:noreply, %{state | monitors: monitors, run_refs: run_refs}}
@@ -286,7 +291,9 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
          {:ok, entry} <- Store.get_revision(root, id, rev),
          %{} = data_file <- primary_data_file(entry) || {:error, :no_data_payload},
          {:ok, data_path, _meta} <- Store.resolve_data_file(root, id, rev, data_file["path"]),
-         {:ok, engine} <- engine_for_format(data_file["format"]) do
+         {:ok, engine} <- engine_for_format(data_file["format"]),
+         :ok <- check_engine(engine, cmd_fun),
+         {:ok, _} <- Store.writable_workspace(ws) do
       now = DateTime.utc_now() |> DateTime.truncate(:second)
       expires_at = DateTime.add(now, ttl, :second)
 
@@ -298,6 +305,11 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
                revision: rev,
                format: data_file["format"],
                engine: engine,
+               container_id: if(engine == "podman", do: "pal-frozen-#{Ecto.UUID.generate()}"),
+               work_dir:
+                 if(engine == "sqlite_clone",
+                   do: Path.join(runs_root_dir(ws.id), "run-#{Ecto.UUID.generate()}")
+                 ),
                owner_kind: owner_kind,
                owner_id: owner_id,
                status: "starting",
@@ -305,63 +317,65 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
                expires_at: expires_at
              })
              |> Repo.insert() do
-        boot_result =
-          case engine do
-            "sqlite_clone" ->
-              boot_sqlite_clone(ws, run, data_path)
-
-            "podman" ->
-              boot_podman_postgres(run, entry, data_file, data_path, cmd_fun, opts)
-          end
-
-        case boot_result do
-          {:ok, boot} ->
-            {:ok, ready_run} =
-              run
-              |> Run.changeset(%{
-                status: "ready",
-                container_id: boot[:container_id],
-                work_dir: boot[:work_dir],
-                host_port: boot[:host_port],
-                database_url_redacted: boot.database_url_redacted
-              })
-              |> Repo.update()
-
+        # The row already identifies the resource if startup is interrupted.
+        # Serialize creation with explicit stops, owner exit and the TTL sweep.
+        LibraryFiles.lock({__MODULE__, run.id}, fn ->
+          if match?(%Run{status: "starting"}, Repo.get(Run, run.id)) do
             if Keyword.get(opts, :monitor_owner, true) do
-              track_run(ready_run.id, Keyword.get(opts, :owner_pid, self()))
+              track_run(run.id, Keyword.get(opts, :owner_pid, self()), cmd_fun)
             end
 
-            Workspaces.broadcast(ws.id, {:frozen_data_updated, ws.id})
-
-            env =
-              boot.env
-              |> Map.put("FROZEN_DATASET_REF", entry.ref)
-              |> merge_replay_params(entry.parameters)
-
-            {:ok,
-             %{
-               run: ready_run,
-               ref: entry.ref,
-               database_url: boot.database_url,
-               env: env,
-               redact: boot.redact,
-               parameters: entry.parameters
-             }}
-
-          {:error, reason} ->
-            _ =
-              run
-              |> Run.changeset(%{
-                status: "failed",
-                stopped_at: DateTime.utc_now() |> DateTime.truncate(:second),
-                error_message: inspect(reason)
-              })
-              |> Repo.update()
-
-            {:error, reason}
-        end
+            start_lease(run, entry, data_file, data_path, cmd_fun, opts)
+          else
+            {:error, :cancelled}
+          end
+        end)
       end
     end
+  end
+
+  defp start_lease(run, entry, data_file, data_path, cmd_fun, opts) do
+    result =
+      case run.engine do
+        "sqlite_clone" -> boot_sqlite_clone(run, data_path)
+        "podman" -> boot_podman_postgres(run, entry, data_file, data_path, cmd_fun, opts)
+      end
+
+    with {:ok, boot} <- result,
+         {:ok, ready_run} <- mark_ready(run, boot) do
+      Workspaces.broadcast(run.workspace_id, {:frozen_data_updated, run.workspace_id})
+
+      env =
+        boot.env
+        |> Map.put("FROZEN_DATASET_REF", entry.ref)
+        |> merge_replay_params(entry.parameters)
+
+      {:ok,
+       %{
+         run: ready_run,
+         ref: entry.ref,
+         database_url: boot.database_url,
+         env: env,
+         redact: boot.redact,
+         parameters: entry.parameters
+       }}
+    else
+      {:error, reason} ->
+        with {:ok, _} <- finish_run(run, cmd_fun, "failed", inspect(reason)) do
+          {:error, reason}
+        end
+    end
+  end
+
+  defp mark_ready(run, boot) do
+    run
+    |> Run.changeset(%{
+      status: "ready",
+      container_id: boot[:container_id],
+      host_port: boot[:host_port],
+      database_url_redacted: boot.database_url_redacted
+    })
+    |> Repo.update()
   end
 
   defp verify_or_fail(root, id, rev, ws) do
@@ -372,34 +386,42 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
     end
   end
 
-  defp boot_sqlite_clone(ws, run, source_path) do
-    runs_root = runs_root_dir(ws.id)
-    work_dir = Path.join(runs_root, "run-#{run.id}-#{short_uuid()}")
-    dest = Path.join(work_dir, "fixture.sqlite")
+  defp boot_sqlite_clone(run, source_path) do
+    dest = Path.join(run.work_dir, "fixture.sqlite")
 
-    with :ok <- File.mkdir_p(runs_root),
-         :ok <- File.chmod(runs_root, 0o700),
-         {:ok, canonical_runs} <- DesignArtifacts.canonical_dir(runs_root),
-         :ok <- File.mkdir(work_dir),
-         :ok <- File.chmod(work_dir, 0o700),
-         {:ok, canonical_work} <- DesignArtifacts.canonical_dir(work_dir),
-         true <- String.starts_with?(canonical_work, canonical_runs <> "/"),
+    with {:ok, root} <- LibraryFiles.directory(runs_store(run.workspace_id), true),
+         :ok <- File.chmod(root, 0o700),
+         :ok <- File.mkdir(run.work_dir),
+         :ok <- File.chmod(run.work_dir, 0o700),
          :ok <- stream_copy_exclusive(source_path, dest),
-         :ok <- File.chmod(dest, 0o600) do
+         :ok <- File.chmod(dest, 0o600),
+         :ok <- check_sqlite(dest) do
       url = "sqlite://#{dest}"
 
       {:ok,
        %{
-         work_dir: canonical_work,
          database_url: url,
          database_url_redacted: url,
          env: %{"DATABASE_PATH" => dest, "DATABASE_URL" => url},
          redact: []
        }}
-    else
-      err ->
-        File.rm_rf(work_dir)
-        if is_tuple(err), do: err, else: {:error, :sqlite_boot_failed}
+    end
+  end
+
+  defp check_sqlite(path) do
+    case Exqlite.Sqlite3.open(path, mode: :readonly) do
+      {:ok, conn} ->
+        try do
+          case Exqlite.Sqlite3.execute(conn, "SELECT count(*) FROM sqlite_schema") do
+            :ok -> :ok
+            _ -> {:error, :invalid_sqlite}
+          end
+        after
+          Exqlite.Sqlite3.close(conn)
+        end
+
+      _ ->
+        {:error, :invalid_sqlite}
     end
   end
 
@@ -413,7 +435,7 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
     else
       with {:ok, port} <- allocate_loopback_port(Keyword.get(opts, :port)) do
         password = :crypto.strong_rand_bytes(24) |> Base.url_encode64(padding: false)
-        container_name = "pal-frozen-#{run.id}-#{short_uuid()}"
+        container_name = run.container_id
         payload_dir = Path.dirname(data_path)
         payload_name = Path.basename(data_path)
         image = "docker.io/library/postgres:#{major}-alpine"
@@ -433,13 +455,13 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
           "-e",
           "POSTGRES_DB=app",
           "-e",
-          "POSTGRES_PASSWORD=#{password}",
+          "POSTGRES_PASSWORD",
           "-v",
           "#{payload_dir}:/frozen:ro",
           image
         ]
 
-        with {out, 0} <- safe_cmd(cmd_fun, "podman", run_args),
+        with {:ok, out} <- podman(cmd_fun, :run, run_args, env: [{"POSTGRES_PASSWORD", password}]),
              container_id = first_nonempty_line(out) || container_name,
              :ok <-
                wait_pg_ready(
@@ -467,10 +489,6 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
              },
              redact: [password]
            }}
-        else
-          err ->
-            _ = safe_cmd(cmd_fun, "podman", ["rm", "-f", container_name])
-            normalize_cmd_error(err)
         end
       end
     end
@@ -480,8 +498,19 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
     do: {:error, :postgres_not_ready}
 
   defp wait_pg_ready(cmd_fun, cid, attempts) do
-    case safe_cmd(cmd_fun, "podman", ["exec", cid, "pg_isready", "-U", "postgres", "-d", "app"]) do
-      {_, 0} ->
+    # The image starts a socket-only server during initdb.
+    case podman(cmd_fun, :readiness, [
+           "exec",
+           cid,
+           "pg_isready",
+           "-h",
+           "127.0.0.1",
+           "-U",
+           "postgres",
+           "-d",
+           "app"
+         ]) do
+      {:ok, _} ->
         :ok
 
       _ ->
@@ -505,10 +534,7 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
       "/frozen/#{filename}"
     ]
 
-    case safe_cmd(cmd_fun, "podman", args) do
-      {_, 0} -> :ok
-      err -> normalize_cmd_error(err)
-    end
+    with {:ok, _} <- podman(cmd_fun, :restore, args), do: :ok
   end
 
   defp restore_pg_payload(cmd_fun, cid, "postgresql-dump", filename) do
@@ -525,32 +551,26 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
       "/frozen/#{filename}"
     ]
 
-    case safe_cmd(cmd_fun, "podman", args) do
-      {_, 0} -> :ok
-      err -> normalize_cmd_error(err)
-    end
+    with {:ok, _} <- podman(cmd_fun, :restore, args), do: :ok
   end
 
   defp cleanup_resources(%Run{engine: "podman", container_id: cid}, cmd_fun)
        when is_binary(cid) and cid != "" do
-    _ = safe_cmd(cmd_fun, "podman", ["rm", "-f", cid])
-    :ok
+    with {:ok, _} <- podman(cmd_fun, :remove, ["rm", "-f", "--ignore", cid]), do: :ok
   end
 
-  defp cleanup_resources(%Run{engine: "sqlite_clone", workspace_id: ws_id, work_dir: work_dir}, _)
-       when is_binary(work_dir) and work_dir != "" do
-    runs_root = runs_root_dir(ws_id)
-
-    with {:ok, canonical_root} <- DesignArtifacts.canonical_dir(runs_root),
-         {:ok, canonical_work} <- DesignArtifacts.canonical_dir(work_dir),
-         true <- String.starts_with?(canonical_work, canonical_root <> "/") do
-      File.rm_rf(canonical_work)
+  defp cleanup_resources(%Run{engine: "sqlite_clone", workspace_id: id, work_dir: dir}, _)
+       when is_binary(dir) do
+    with {:ok, root} <- LibraryFiles.directory(runs_store(id), true),
+         true <- Path.dirname(dir) == root and String.starts_with?(Path.basename(dir), "run-"),
+         {:ok, _} <- File.rm_rf(dir) do
+      :ok
+    else
+      _ -> {:error, :cleanup_failed}
     end
-
-    :ok
   end
 
-  defp cleanup_resources(_, _), do: :ok
+  defp cleanup_resources(_, _), do: {:error, :missing_resource}
 
   # --- Helpers ------------------------------------------------------------
 
@@ -562,6 +582,15 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
 
   defp primary_data_file(_), do: nil
 
+  # Do not create a lease that can never be removed on SQLite-only installations.
+  defp check_engine("podman", cmd_fun) do
+    if cmd_fun == (&System.cmd/3) and is_nil(System.find_executable("podman")),
+      do: {:error, :podman_unavailable},
+      else: :ok
+  end
+
+  defp check_engine(_, _), do: :ok
+
   defp engine_for_format("sqlite"), do: {:ok, "sqlite_clone"}
   defp engine_for_format(fmt) when fmt in ~w(postgresql-sql postgresql-dump), do: {:ok, "podman"}
   defp engine_for_format(_), do: {:error, :unsupported_format}
@@ -571,13 +600,13 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
     Store.resolve_root(ws.id, custom)
   end
 
+  defp runs_store(workspace_id) do
+    {SpecFiles.state_dir(), ["workspaces", Integer.to_string(workspace_id), "frozen_runs"]}
+  end
+
   defp runs_root_dir(workspace_id) do
-    Path.join([
-      SpecFiles.state_dir(),
-      "workspaces",
-      Integer.to_string(workspace_id),
-      "frozen_runs"
-    ])
+    {root, dirs} = runs_store(workspace_id)
+    Path.join([root | dirs])
   end
 
   defp allocate_loopback_port(port) when is_integer(port) and port in 1024..65535, do: {:ok, port}
@@ -643,19 +672,16 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
     end
   end
 
-  defp safe_cmd(cmd_fun, cmd, args) do
-    cmd_fun.(cmd, args, stderr_to_stdout: true)
+  # Diagnostics can contain credentials and SQL rows. Keep only the stage and exit code.
+  defp podman(cmd_fun, stage, args, opts \\ []) do
+    case cmd_fun.("podman", args, [stderr_to_stdout: true] ++ opts) do
+      {output, 0} -> {:ok, output}
+      {_, code} when is_integer(code) -> {:error, {:command_failed, stage, code}}
+      _ -> {:error, {:command_failed, stage}}
+    end
   rescue
-    e in ErlangError -> {:error, e.original}
-    e -> {:error, Exception.message(e)}
+    _ -> {:error, {:command_failed, stage}}
   end
-
-  defp normalize_cmd_error({:error, _} = err), do: err
-
-  defp normalize_cmd_error({out, code}),
-    do: {:error, {:command_failed, code, String.slice(to_string(out), 0, 200)}}
-
-  defp normalize_cmd_error(other), do: {:error, other}
 
   defp first_nonempty_line(out) when is_binary(out) do
     out
@@ -669,19 +695,15 @@ defmodule FactoryHarnessUi.FrozenData.Runtime do
 
   defp first_nonempty_line(_), do: nil
 
-  defp short_uuid do
-    Ecto.UUID.generate() |> String.split("-") |> hd()
-  end
-
-  defp track_run(run_id, owner_pid) when is_pid(owner_pid) do
+  defp track_run(run_id, owner_pid, cmd_fun) when is_pid(owner_pid) do
     if Process.whereis(__MODULE__) do
-      GenServer.call(__MODULE__, {:track, run_id, owner_pid})
+      GenServer.call(__MODULE__, {:track, run_id, owner_pid, cmd_fun})
     else
       :ok
     end
   end
 
-  defp track_run(_, _), do: :ok
+  defp track_run(_, _, _), do: :ok
 
   defp untrack_run(run_id) do
     if Process.whereis(__MODULE__) do

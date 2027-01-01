@@ -415,7 +415,13 @@ defmodule FactoryHarnessUi.Workspaces do
   end
 
   def delete_workspace(%Workspace{} = workspace) do
-    Repo.delete(workspace)
+    # A cascade would discard the only handles for cleaning up live databases.
+    Repo.transact(fn ->
+      case FactoryHarnessUi.FrozenData.list_active_runs(workspace) do
+        [] -> Repo.delete(workspace)
+        _ -> {:error, :active_frozen_runs}
+      end
+    end)
   end
 
   def change_workspace(%Workspace{} = workspace, attrs \\ %{}) do
