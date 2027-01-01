@@ -13,7 +13,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
   attr :todo_content, :string, required: true
   attr :todo_tab, :string, default: "checklist"
   attr :todo_ai_open, :boolean, default: false
-  attr :todo_completed_open, :boolean, default: false
+  attr :todo_ai_error, :string, default: nil
+  attr :todo_completed_open, :boolean, default: nil
   attr :todo_status_label, :string, default: nil
   attr :todo_ai_prompt, :string, default: ""
   attr :todo_ai_proposal, :map, default: nil
@@ -25,7 +26,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
     open_items = Enum.reject(items, & &1.checked?)
     done_items = Enum.filter(items, & &1.checked?)
     open_groups = group_todo_sections(open_items)
-    completed_visible? = assigns.todo_completed_open or open_items == []
+
+    completed_visible? =
+      if is_nil(assigns.todo_completed_open),
+        do: open_items == [],
+        else: assigns.todo_completed_open
 
     proposal_diff =
       case assigns.todo_ai_proposal do
@@ -173,6 +178,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
             Hide
           </button>
         </div>
+        <p :if={@todo_ai_error} role="alert" class="mt-2 text-[12px] text-error-fg">
+          {@todo_ai_error}
+        </p>
         <div class="mt-2 flex flex-wrap gap-1.5">
           <button
             type="button"
@@ -373,6 +381,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
               id="todo-completed-toggle"
               type="button"
               phx-click="toggle_todo_completed"
+              phx-value-open={to_string(not @completed_visible?)}
               aria-expanded={to_string(@completed_visible?)}
               class="flex w-full cursor-pointer items-center justify-between border-b border-border/75 bg-canvas/35 px-4 py-2 text-[11.5px] font-semibold uppercase tracking-wide text-muted hover:bg-canvas"
             >
@@ -511,18 +520,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
   end
 
   defp group_todo_sections(items) do
-    Enum.reduce(items, [], fn item, acc ->
-      label = item.section
-
-      case acc do
-        [{^label, existing} | rest] ->
-          [{label, existing ++ [item]} | rest]
-
-        _ ->
-          [{label, [item]} | acc]
-      end
-    end)
-    |> Enum.reverse()
+    items
+    |> Enum.chunk_by(& &1.section)
+    |> Enum.map(fn [first | _] = group -> {first.section, group} end)
   end
 
   attr :workspace, :map, required: true

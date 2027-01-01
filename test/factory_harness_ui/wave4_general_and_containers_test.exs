@@ -187,52 +187,141 @@ defmodule FactoryHarnessUi.Wave4GeneralAndContainersTest do
       assert WorkspaceDocs.read_todo(workspace) =~ "Audit SQLite WAL checkpoints"
     end
 
-    test "groups open items by section, collapses completed items, inserts quick-add into Next up, and runs Organize presets",
-         %{conn: conn, workspace: workspace} do
-      initial = """
-      # Workspace Plan & Todo
+    test "quick-add targets the real Next up section before a nested heading", %{
+      conn: conn,
+      workspace: ws
+    } do
+      original = """
+      # Plan
+      ```md
+      ## Next up
+      - [ ] Sample
+      ```
 
       ## Next up
       - [ ] Ship reconnect banner
 
-      ## Backlog
+      ### Later
       - [ ] Export workspace cost CSV
 
       ## Completed
-      - [x] Eliminate floating toasts
+      - [x] Close the issue
       """
 
-      {:ok, _} = WorkspaceDocs.write_todo(workspace, initial)
+      {:ok, _} = WorkspaceDocs.write_todo(ws, original)
+      {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/general")
 
-      {:ok, view, html} = live(conn, ~p"/workspaces/#{workspace.id}/general")
-      assert html =~ "2 open · 1 done"
-      assert html =~ "Next up · 1"
-      assert html =~ "Backlog · 1"
-      assert html =~ "Completed · 1"
-
-      # Completed items start collapsed until toggled open
-      refute has_element?(view, "#workspace-todo-completed-list")
-      view |> element("#todo-completed-toggle") |> render_click()
-      assert has_element?(view, "#workspace-todo-completed-list")
-      assert render(view) =~ "Eliminate floating toasts"
-
-      # Quick-add inserts cleanly under Next up
       view
-      |> form("#workspace-todo-quick-add-form", %{"text" => "Add keyboard shortcut modal"})
+      |> form("#workspace-todo-quick-add-form", %{"text" => "Review shortcuts"})
       |> render_submit()
 
-      updated = WorkspaceDocs.read_todo(workspace)
-      items = WorkspaceDocs.parse_todo_items(updated)
-      added = Enum.find(items, &(&1.text == "Add keyboard shortcut modal"))
-      assert added.section == "Next up"
-      assert render(view) =~ "Next up · 2"
+      updated = WorkspaceDocs.read_todo(ws)
+      assert updated == String.replace(original, "banner\n", "banner\n- [ ] Review shortcuts\n")
 
-      # Single-composer focus: no bottom AI form until Organize is opened, then 1-click preset stages a diff
-      refute has_element?(view, "#workspace-todo-ai-form")
+      assert [
+               %{section: "Next up"},
+               %{section: "Next up", text: "Review shortcuts"},
+               %{section: "Later"},
+               %{section: "Completed", checked?: true}
+             ] =
+               WorkspaceDocs.parse_todo_items(updated)
+    end
+
+    test "repeated additions at the end of Next up keep a single newline between tasks" do
+      updated =
+        "## Next up\n"
+        |> WorkspaceDocs.append_todo_item("One")
+        |> WorkspaceDocs.append_todo_item("Two")
+
+      assert updated == "## Next up\n- [ ] One\n- [ ] Two\n"
+    end
+
+    test "promotion preserves CRLF and quick-add respects headings after a bare LF", %{workspace: ws} do
+      {:ok, _} = WorkspaceDocs.write_todo(ws, "## Next up\r\n- [ ] A\r\n### Later\r\n- [ ] B\r\n")
+      {:ok, linked} = WorkspaceDocs.link_todo_item(ws, 1, "a")
+      assert linked == "## Next up\r\n- [ ] A (#a)\r\n### Later\r\n- [ ] B\r\n"
+
+      mixed = String.replace(linked, "(#a)\r\n", "(#a)\n")
+      assert WorkspaceDocs.append_todo_item(mixed, "C") ==
+               "## Next up\r\n- [ ] A (#a)\n- [ ] C\r\n### Later\r\n- [ ] B\r\n"
+    end
+
+    test "a completed-only list can be hidden, reopened and toggled back to active", %{
+      conn: conn,
+      workspace: ws
+    } do
+      {:ok, _} = WorkspaceDocs.write_todo(ws, "- [x] Review notes\n")
+      {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/general")
+      row = "#todo-item-0 button[phx-click=toggle_workspace_todo_item]"
+      assert has_element?(view, row)
+      view |> element("#todo-completed-toggle") |> render_click()
+      refute has_element?(view, row)
+      view |> element("#todo-completed-toggle") |> render_click()
+      view |> element(row) |> render_click()
+      assert WorkspaceDocs.read_todo(ws) == "- [ ] Review notes\n"
+    end
+
+    test "a preset stages a model edit for explicit apply and undo", %{
+      conn: conn,
+      workspace: ws,
+      tmp: tmp
+    } do
+      original = "- [x] Ship #login\n- [ ] Review notes\n"
+      archived = "- [ ] Review notes\n\n## Completed\n- [x] Ship #login\n"
+
+      {:ok, ws} =
+        Workspaces.update_workspace(ws, %{default_conversation: "deepseek:deepseek-chat"})
+
+      {:ok, _} = WorkspaceDocs.write_todo(ws, original)
+
+      http = fn _, _, payload ->
+        assert List.last(payload["messages"])["content"] =~ "Move completed tasks"
+        {:ok, 200, %{"choices" => [%{"message" => %{"content" => archived}}]}}
+      end
+
+      for {key, fixture} <- [
+            credential_store: {:local_file, Path.join(tmp, "test.json")},
+            utility_http_fun: http
+          ] do
+        previous = Application.fetch_env(:factory_harness_ui, key)
+        Application.put_env(:factory_harness_ui, key, fixture)
+
+        on_exit(fn ->
+          case previous do
+            {:ok, value} -> Application.put_env(:factory_harness_ui, key, value)
+            :error -> Application.delete_env(:factory_harness_ui, key)
+          end
+        end)
+      end
+
+      {:ok, :local_file} = FactoryHarnessUi.Credentials.put_key(:deepseek, "fixture-only")
+      {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/general")
       view |> element("#todo-organize-toggle") |> render_click()
-      assert has_element?(view, "#workspace-todo-ai-form")
-      view |> element("#todo-ai-organizer-drawer button", "Group by priority") |> render_click()
-      assert has_element?(view, "#todo-ai-proposal-card")
+      view |> element("[phx-value-preset=archive]") |> render_click()
+      assert WorkspaceDocs.read_todo(ws) == original
+      view |> element("[phx-click=apply_todo_ai_proposal]") |> render_click()
+      assert WorkspaceDocs.read_todo(ws) == archived
+      view |> element("[phx-click=undo_workspace_todo]") |> render_click()
+      assert WorkspaceDocs.read_todo(ws) == original
+    end
+
+    test "unavailable organizer presets never stage instructions as tasks", %{
+      conn: conn,
+      workspace: ws
+    } do
+      original = "- [ ] Review notes\n- [x] Close the issue\n"
+      {:ok, _} = WorkspaceDocs.write_todo(ws, original)
+      {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/general")
+      view |> element("#todo-organize-toggle") |> render_click()
+
+      for preset <- ~w(group archive tighten) do
+        view
+        |> element("#todo-ai-organizer-drawer button[phx-value-preset=#{preset}]")
+        |> render_click()
+
+        render_click(view, "apply_todo_ai_proposal")
+        assert WorkspaceDocs.read_todo(ws) == original
+      end
     end
   end
 

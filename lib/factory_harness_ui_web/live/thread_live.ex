@@ -1381,6 +1381,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           todo_content={@workspace_todo_content}
           todo_tab={@workspace_todo_tab}
           todo_ai_open={@workspace_todo_ai_open}
+          todo_ai_error={@workspace_todo_ai_error}
           todo_completed_open={@workspace_todo_completed_open}
           todo_status_label={@workspace_todo_status_label}
           todo_ai_prompt={@workspace_todo_ai_prompt}
@@ -3723,12 +3724,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   def handle_event("toggle_todo_ai_drawer", _params, socket) do
-    {:noreply, assign(socket, :workspace_todo_ai_open, not socket.assigns.workspace_todo_ai_open)}
+    {:noreply,
+     assign(socket,
+       workspace_todo_ai_open: not socket.assigns.workspace_todo_ai_open,
+       workspace_todo_ai_error: nil
+     )}
   end
 
-  def handle_event("toggle_todo_completed", _params, socket) do
-    {:noreply,
-     assign(socket, :workspace_todo_completed_open, not socket.assigns.workspace_todo_completed_open)}
+  def handle_event("toggle_todo_completed", %{"open" => open}, socket) do
+    {:noreply, assign(socket, :workspace_todo_completed_open, open == "true")}
   end
 
   def handle_event(event, params, socket)
@@ -5424,7 +5428,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       workspace_todo_content: "",
       workspace_todo_tab: "checklist",
       workspace_todo_ai_open: false,
-      workspace_todo_completed_open: false,
+      workspace_todo_completed_open: nil,
+      workspace_todo_ai_error: nil,
       workspace_todo_status_label: nil,
       workspace_todo_ai_prompt: "",
       workspace_todo_ai_proposal: nil,
@@ -5463,6 +5468,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   defp set_todo(socket, content) do
     assign(socket,
       workspace_todo_content: content,
+      workspace_todo_status_label: nil,
+      workspace_todo_ai_error: nil,
       workspace_todo_ai_proposal: nil,
       workspace_todo_undo: nil
     )
@@ -5495,7 +5502,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
            ) do
       socket |> set_todo(updated) |> assign(:workspace_todo_status_label, "Saved")
     else
-      error -> document_error(socket, error)
+      error -> todo_error(socket, error)
     end
   end
 
@@ -5516,16 +5523,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   defp todo_event("ai_edit_workspace_todo", %{"instruction" => instruction}, socket, ws) do
-    with text when text != "" <- String.trim(instruction),
-         {:ok, proposal} <- WorkspaceDocs.ai_edit_todo(ws, text) do
-      assign(socket,
-        workspace_todo_ai_prompt: "",
-        workspace_todo_ai_open: false,
-        workspace_todo_ai_proposal: proposal
-      )
-    else
-      _ -> socket
-    end
+    propose_todo(socket, ws, String.trim(instruction), append_on_error: true)
   end
 
   defp todo_event("ai_preset_workspace_todo", %{"preset" => preset}, socket, ws) do
@@ -5544,7 +5542,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           ""
       end
 
-    todo_event("ai_edit_workspace_todo", %{"instruction" => instruction}, socket, ws)
+    propose_todo(socket, ws, instruction, append_on_error: false)
   end
 
   defp todo_event("apply_todo_ai_proposal", _, socket, ws) do
@@ -5559,7 +5557,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             |> put_flash(:info, "Applied AI update to todo.md")
 
           error ->
-            document_error(socket, error)
+            todo_error(socket, error)
         end
 
       _ ->
@@ -5578,7 +5576,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             |> put_flash(:info, "Reverted todo.md update")
 
           error ->
-            document_error(socket, error)
+            todo_error(socket, error)
         end
 
       _ ->
@@ -5608,11 +5606,37 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> refresh_workspace_threads()
       |> put_flash(:info, "Created spec ##{thread.slug}")
     else
-      error -> document_error(socket, error)
+      error -> todo_error(socket, error)
     end
   end
 
   defp todo_event(_, _, socket, _), do: socket
+
+  defp todo_error(socket, error) do
+    socket |> assign(:workspace_todo_status_label, nil) |> document_error(error)
+  end
+
+  defp propose_todo(socket, _ws, "", _opts), do: socket
+
+  defp propose_todo(socket, ws, instruction, opts) do
+    case WorkspaceDocs.ai_edit_todo(ws, instruction, opts) do
+      {:ok, proposal} ->
+        assign(socket,
+          workspace_todo_ai_prompt: "",
+          workspace_todo_ai_open: false,
+          workspace_todo_ai_error: nil,
+          workspace_todo_ai_proposal: proposal
+        )
+
+      {:error, _} ->
+        assign(socket,
+          workspace_todo_ai_error:
+            "The organizer couldn't update this list. Try again or edit Markdown.",
+          workspace_todo_status_label: nil,
+          workspace_todo_ai_proposal: nil
+        )
+    end
+  end
 
   defp promote_item(ws, attrs, line, content) do
     Threads.defer_broadcasts(fn ->
@@ -5642,7 +5666,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         |> put_flash(:info, "Saved workspace todo.md")
 
       error ->
-        document_error(socket, error)
+        todo_error(socket, error)
     end
   end
 

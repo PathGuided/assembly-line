@@ -60,40 +60,38 @@ defmodule FactoryHarnessUi.WorkspaceDocs do
     save(workspace, todo_path(workspace, opts), :todo, content, opts)
   end
 
-  @doc "Parses GFM task list items from `todo.md` with line numbers, section headings, and linked `#thread` slugs."
+  @doc "Parses checklist items with their original line numbers, sections and linked thread slugs."
   def parse_todo_items(markdown) when is_binary(markdown) do
     {items, _section} =
       markdown
       |> String.split("\n")
-      |> Enum.with_index()
-      |> Enum.reduce({[], nil}, fn {line, idx}, {acc, section} ->
-        cond do
-          match = Regex.run(~r/^\s*\#{2,3}\s+(.+)$/, line) ->
-            [_, heading] = match
-            {acc, String.trim(heading)}
+      |> todo_lines()
+      |> Enum.reduce({[], nil}, fn
+        {{:heading, level, title}, _}, {items, _} ->
+          {items, if(level == 1, do: nil, else: title)}
 
-          match = Regex.run(~r/^\s*-\s+\[([ xX])\]\s+(.+)$/, line) ->
-            [_, mark, text] = match
+        {line, idx}, {items, section} ->
+          case Regex.run(~r/^\s*-\s+\[([ xX])\]\s+(.+)$/, line) do
+            [_, mark, text] ->
+              linked_slug =
+                case Regex.run(~r/#([a-z0-9][a-z0-9-]*)/, text) do
+                  [_, slug] -> slug
+                  _ -> nil
+                end
 
-            linked_slug =
-              case Regex.run(~r/#([a-z0-9][a-z0-9-]*)/, text) do
-                [_, slug] -> slug
-                _ -> nil
-              end
+              item = %{
+                line_index: idx,
+                section: section,
+                checked?: mark in ["x", "X"],
+                text: String.trim(text),
+                linked_slug: linked_slug
+              }
 
-            item = %{
-              line_index: idx,
-              section: section,
-              checked?: String.downcase(mark) == "x",
-              text: String.trim(text),
-              linked_slug: linked_slug
-            }
+              {[item | items], section}
 
-            {[item | acc], section}
-
-          true ->
-            {acc, section}
-        end
+            nil ->
+              {items, section}
+          end
       end)
 
     Enum.reverse(items)
@@ -101,58 +99,69 @@ defmodule FactoryHarnessUi.WorkspaceDocs do
 
   def parse_todo_items(_), do: []
 
-  @doc """
-  Inserts a new unchecked item under `## Next up` when that heading exists,
-  or appends it cleanly at the end of `todo.md`.
-  """
+  # Keep section detection and quick-add on the same source lines. Examples
+  # inside a Markdown fence must not become editable tasks or insertion points.
+  defp todo_lines(lines) do
+    lines
+    |> Stream.with_index()
+    |> Stream.transform(nil, fn {line, idx}, fence ->
+      cond do
+        fence ->
+          closing = String.trim(line)
+
+          closed? =
+            String.starts_with?(closing, fence) and
+              String.trim(closing, String.first(fence)) == ""
+
+          {[], if(closed?, do: nil, else: fence)}
+
+        match = Regex.run(~r/^ {0,3}(`{3,}|~{3,})/, line) ->
+          {[], List.last(match)}
+
+        match = Regex.run(~r/^\s*(\#{1,6})[ \t]+(.+)$/, line) ->
+          [_, hashes, title] = match
+          {[{{:heading, byte_size(hashes), String.trim(title)}, idx}], nil}
+
+        true ->
+          {[{line, idx}], nil}
+      end
+    end)
+  end
+
+  @doc "Adds a task to Next up, or appends it when that section is absent."
   def append_todo_item(markdown, item_text)
       when is_binary(markdown) and is_binary(item_text) do
-    new_line = "- [ ] " <> String.trim(item_text)
-    lines = String.split(markdown, "\n")
+    newline = if String.contains?(markdown, "\r\n"), do: "\r\n", else: "\n"
+    # Keep the original CR on each line, even in a document with mixed endings.
+    content =
+      if markdown == "" or String.ends_with?(markdown, "\n"),
+        do: markdown,
+        else: markdown <> newline
 
-    next_up_idx =
-      Enum.find_index(lines, fn line ->
-        Regex.match?(~r/^\s*##\s+next\s+up\s*$/i, line)
+    lines = String.split(content, "\n")
+
+    section_end =
+      lines
+      |> todo_lines()
+      |> Stream.drop_while(fn
+        {{:heading, 2, title}, _} -> not Regex.match?(~r/^next\s+up$/i, title)
+        _ -> true
+      end)
+      |> Stream.drop(1)
+      |> Enum.find_value(length(lines), fn
+        {{:heading, _, _}, idx} -> idx
+        _ -> nil
       end)
 
-    case next_up_idx do
-      nil ->
-        prefix =
-          if markdown == "" or String.ends_with?(markdown, "\n"),
-            do: markdown,
-            else: markdown <> "\n"
+    trailing_blanks =
+      lines
+      |> Enum.take(section_end)
+      |> Enum.reverse()
+      |> Enum.take_while(&(String.trim(&1) == ""))
+      |> length()
 
-        prefix <> new_line <> "\n"
-
-      idx ->
-        rest = Enum.drop(lines, idx + 1)
-
-        offset =
-          Enum.find_index(rest, fn line ->
-            Regex.match?(~r/^\s*##?\s+/, line)
-          end)
-
-        insert_at =
-          case offset do
-            nil ->
-              length(lines)
-
-            rel ->
-              # Insert right before any blank lines preceding the next heading
-              section_end = idx + 1 + rel
-
-              Enum.reduce_while((section_end - 1)..(idx + 1)//-1, section_end, fn pos, acc ->
-                if String.trim(Enum.at(lines, pos, "")) == "", do: {:cont, pos}, else: {:halt, acc}
-              end)
-          end
-
-        updated =
-          lines
-          |> List.insert_at(insert_at, new_line)
-          |> Enum.join("\n")
-
-        if String.ends_with?(updated, "\n"), do: updated, else: updated <> "\n"
-    end
+    task = "- [ ] " <> String.trim(item_text) <> String.trim_trailing(newline, "\n")
+    lines |> List.insert_at(section_end - trailing_blanks, task) |> Enum.join("\n")
   end
 
   @doc "Computes concise added/removed diff rows between previous and proposed `todo.md` contents."
@@ -224,7 +233,12 @@ defmodule FactoryHarnessUi.WorkspaceDocs do
         tag = "##{slug}"
 
         updated_line =
-          if String.contains?(line, tag), do: line, else: "#{String.trim_trailing(line)} (#{tag})"
+          if String.contains?(line, tag) do
+            line
+          else
+            cr = if String.ends_with?(line, "\r"), do: "\r", else: ""
+            "#{String.trim_trailing(line)} (#{tag})#{cr}"
+          end
 
         updated = lines |> List.replace_at(line_index, updated_line) |> Enum.join("\n")
         write_todo(workspace, updated, opts)
@@ -233,10 +247,12 @@ defmodule FactoryHarnessUi.WorkspaceDocs do
 
   @doc """
   Uses the workspace Conversation model to propose an updated `todo.md` from a
-  natural-language instruction (falling back cleanly to appending a new task item when offline).
+  natural-language instruction. Free-text requests can fall back to adding a task.
+  Presets disable that fallback because their instructions are not tasks.
   """
   def ai_edit_todo(%Workspace{} = workspace, instruction, opts \\ [])
       when is_binary(instruction) do
+    {append_on_error?, opts} = Keyword.pop(opts, :append_on_error, true)
     previous = read_todo(workspace, opts)
     model = Keyword.get(opts, :model) || Workspaces.effective_conversation_model(workspace)
 
@@ -260,6 +276,9 @@ defmodule FactoryHarnessUi.WorkspaceDocs do
       {:ok, %{content: proposed, model: used_model}} ->
         cleaned = strip_fences(proposed)
         {:ok, %{previous: previous, proposed: cleaned, model: used_model}}
+
+      {:error, _} = error when not append_on_error? ->
+        error
 
       {:error, _} ->
         fallback = String.trim_trailing(previous) <> "\n- [ ] #{String.trim(instruction)}\n"
