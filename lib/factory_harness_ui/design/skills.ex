@@ -70,6 +70,8 @@ defmodule FactoryHarnessUi.Design.Skills do
     stores = [
       {FactoryHarnessUi.SpecFiles.state_dir(),
        ["workspaces", to_string(thread.workspace_id), "design-skills"]},
+      {FactoryHarnessUi.SpecFiles.state_dir(),
+       ["workspaces", to_string(thread.workspace_id), "skills"]},
       {thread.repo_path, [".agents", "skills"]},
       {System.user_home!(), [".agents", "skills"]}
     ]
