@@ -695,8 +695,8 @@ defmodule FactoryHarnessUiWeb.DesignTools do
                 phx-target={@myself}
                 phx-submit="tool_copy"
               >
-                <div class="dt-sec-title">Edited text</div>
-                <textarea name="text" rows="2" class="w-full">{@copy["text"]}</textarea>
+                <label class="dt-sec-title block" for={"#{@id}-text"}>Edited text</label>
+                <textarea id={"#{@id}-text"} name="text" rows="2" class="w-full">{@copy["text"]}</textarea>
                 <div class="dt-inline">
                   <button type="submit" class="dt-btn-primary">Save text</button>
                   <button type="button" phx-target={@myself} phx-click="tool_cancel">Cancel</button>
@@ -750,7 +750,7 @@ defmodule FactoryHarnessUiWeb.DesignTools do
               </div>
 
               <div class="space-y-2">
-                <div class="dt-sec-title">Tailwind Classes</div>
+                <label class="dt-sec-title block" for={"#{@id}-utility"}>Tailwind Classes</label>
                 <div class="dt-inline">
                   <button
                     :if={@siblings != []}
@@ -773,15 +773,15 @@ defmodule FactoryHarnessUiWeb.DesignTools do
                   >{class} ×</button>
                 </div>
                 <form class="dt-inline" phx-submit="tool_class" phx-target={@myself}>
-                  <input name="token" maxlength="64" size="14" required placeholder="Add utility…" class="flex-1" />
+                  <input id={"#{@id}-utility"} name="token" maxlength="64" size="14" required placeholder="Add utility…" class="flex-1" />
                   <button type="submit">Add class</button>
                 </form>
               </div>
 
               <form :if={@fonts != []} class="space-y-1.5" phx-submit="tool_class" phx-target={@myself}>
-                <div class="dt-sec-title">Brand Font</div>
+                <label class="dt-sec-title block" for={"#{@id}-font"}>Brand Font</label>
                 <div class="dt-inline">
-                  <select name="token" class="flex-1">
+                  <select id={"#{@id}-font"} name="token" class="flex-1">
                     <option :for={font <- @fonts} value={font.class}>{font.name}</option>
                   </select>
                   <button type="submit">Apply font</button>
@@ -789,9 +789,9 @@ defmodule FactoryHarnessUiWeb.DesignTools do
               </form>
 
               <form class="space-y-1.5" phx-submit="tool_link" phx-target={@myself}>
-                <div class="dt-sec-title">Flow Destination</div>
+                <label class="dt-sec-title block" for={"#{@id}-destination"}>Flow Destination</label>
                 <div class="dt-inline">
-                  <select name="screen" class="flex-1">
+                  <select id={"#{@id}-destination"} name="screen" class="flex-1">
                     <option value="">Remove link</option>
                     <option value="__back__">Previous screen</option>
                     <option :for={s <- @package.screens} :if={s.id != @screen.id} value={s.id}>

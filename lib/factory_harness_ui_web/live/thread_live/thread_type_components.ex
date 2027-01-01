@@ -808,14 +808,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
             ]}
           >
             <span
-              :if={@audit.drift_count > 0}
+              :if={@audit.unavailable > 0 || @audit.drift_count > 0}
               class="h-1.5 w-1.5 rounded-full bg-caution-fg"
               aria-hidden="true"
             ></span>
             <span>
-              {if @audit.drift_count > 0,
-                do: "Readiness · #{@audit.drift_count} drift",
-                else: "Readiness · Clean"}
+              {cond do
+                @audit.unavailable > 0 -> "Readiness · Incomplete"
+                @audit.screens == [] -> "Readiness · No screens"
+                @audit.drift_count > 0 -> "Readiness · #{@audit.drift_count} drift"
+                true -> "Readiness · Clean"
+              end}
             </span>
           </button>
 

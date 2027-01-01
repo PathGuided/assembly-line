@@ -1179,7 +1179,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                   </div>
 
                   <div
-                    :if={!(@design_stage && @design_readiness)}
+                    id="thread-chat-pane"
+                    hidden={@design_stage && @design_readiness}
                     class={if @design_stage, do: "studio-chat", else: "contents"}
                   >
                   <SharedComponents.attachments

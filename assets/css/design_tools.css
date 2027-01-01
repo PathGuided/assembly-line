@@ -131,8 +131,8 @@
 }
 
 .studio-has-inspector .dt-dock {
-  left: calc((100% - 304px) / 2);
-  max-width: calc(100% - 324px);
+  left: calc((100% - var(--inspector-width)) / 2);
+  max-width: calc(100% - var(--inspector-width) - 20px);
 }
 
 .dt-dock button {
@@ -191,7 +191,7 @@
 }
 
 .studio-has-inspector .dt-floating-bar {
-  right: 320px;
+  right: calc(var(--inspector-width) + 16px);
 }
 
 /* Structured Vertical Right-Edge Visual Edit Inspector */
@@ -200,7 +200,7 @@
   top: 80px;
   right: 0;
   bottom: 0;
-  width: min(304px, 92%);
+  width: var(--inspector-width);
   z-index: 15;
   display: flex;
   flex-direction: column;
@@ -470,10 +470,4 @@
   background: var(--color-canvas);
   font-family: var(--font-mono);
   font-size: 11px;
-}
-
-@media (max-width: 1140px) {
-  .studio-has-inspector .dt-dock {
-    left: 50%;
-  }
 }
