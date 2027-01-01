@@ -159,6 +159,48 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
       refute has_element?(detail_view, "#frozen-active-runs")
     end
 
+    # mix test --only frozen_pin test/factory_harness_ui_web/live/frozen_data_live_test.exs
+    @tag :frozen_pin
+    test "a missing pinned revision returns to the catalog instead of selecting latest",
+         %{conn: conn, ws: ws, tmp_root: tmp_root} do
+      publish_sample_sqlite!(ws, tmp_root, "orders")
+
+      assert {:error, {:live_redirect, %{to: target}}} =
+               live(conn, ~p"/workspaces/#{ws.id}/frozen-data/orders?revision=0000000000000000")
+
+      assert target == ~p"/workspaces/#{ws.id}/frozen-data"
+    end
+
+    # mix test --only frozen_selection test/factory_harness_ui_web/live/frozen_data_live_test.exs
+    @tag :frozen_selection
+    test "changing revision drops the previous verification and lease state",
+         %{ws: ws, tmp_root: tmp_root} do
+      first = publish_sample_sqlite!(ws, tmp_root, "orders")
+
+      {:ok, second} =
+        FrozenData.publish_revision(ws, %{"id" => "orders", "description" => "New revision"}, [
+          %{path: "recipe/USAGE.md", role: "recipe", format: "markdown", bytes: "New recipe"}
+        ])
+
+      socket =
+        Phoenix.Component.assign(%Phoenix.LiveView.Socket{},
+          live_action: :show,
+          workspace: ws,
+          selected_revision: first,
+          detail_tab: :files,
+          checksum_report: %{status: :verified},
+          dry_boot_report: %{boot: :ok},
+          last_booted_run: %{id: 1}
+        )
+
+      params = %{"dataset_id" => first.id, "revision" => second.revision}
+      {:noreply, changed} = FactoryHarnessUiWeb.FrozenDataLive.handle_params(params, "", socket)
+      assert changed.assigns.selected_revision.ref == second.ref
+      assert is_nil(changed.assigns.checksum_report)
+      assert is_nil(changed.assigns.dry_boot_report)
+      assert is_nil(changed.assigns.last_booted_run)
+    end
+
     test "links external custom folder and refuses folder inside repository", %{
       conn: conn,
       ws: ws,
@@ -235,6 +277,35 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
       assert tid == thread.id
     end
 
+    defmodule UnavailablePlanner do
+      def run_planner(_, _, _), do: {:error, :unavailable}
+    end
+
+    # mix test --only frozen_launch test/factory_harness_ui_web/live/frozen_data_live_test.exs
+    @tag :frozen_launch
+    test "a failed planner start keeps the user in the catalog and preserves the prompt",
+         %{ws: ws} do
+      previous = Application.fetch_env(:factory_harness_ui, :runtime_module)
+      Application.put_env(:factory_harness_ui, :runtime_module, UnavailablePlanner)
+
+      on_exit(fn ->
+        case previous do
+          :error -> Application.delete_env(:factory_harness_ui, :runtime_module)
+          {:ok, value} -> Application.put_env(:factory_harness_ui, :runtime_module, value)
+        end
+      end)
+
+      socket = %Phoenix.LiveView.Socket{assigns: %{__changed__: %{}, workspace: ws, flash: %{}}}
+
+      {:noreply, result} =
+        FactoryHarnessUiWeb.FrozenDataLive.handle_event("freeze_new_dataset", %{}, socket)
+
+      assert is_nil(result.redirected)
+      assert Map.has_key?(result.assigns.flash, "error")
+      [thread] = Threads.list_threads(ws.id)
+      assert [%{role: "user"}] = Threads.list_messages(thread.id)
+    end
+
     test "enforces fresh read-only workspace check on mutation after mount", %{
       conn: conn,
       ws: ws,
@@ -273,6 +344,13 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
     end
 
     defp setup_verification!(ws, tmp_root, repo_dir) do
+      # Generate local test keys before installing the gate-only command stub.
+      {:ok, _} =
+        FactoryHarnessUi.VerificationKeys.ensure_keypair(
+          state_dir: tmp_root,
+          verification_plan_cli: Path.join(tmp_root, "absent-cli")
+        )
+
       sha = init_git_repo!(repo_dir)
       {:ok, thread} = Threads.create_thread(ws, %{title: "Frozen verify", repo_path: repo_dir})
 
@@ -302,7 +380,8 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
             "phase" => "merge",
             "required" => true,
             "title" => "DB integration test",
-            "command" => "mix test"
+            "command" => "mix test",
+            "artifact" => "result.json"
           }
         ]
       }
@@ -363,6 +442,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
       assert {:ok, _} =
                Runtime.run_verification(thread, ver,
                  cli: @stub_cli,
+                 state_dir: tmp_root,
                  cmd_fun: cmd_fun
                )
 
@@ -379,6 +459,83 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
       assert finished.verdict_json["frozen_dataset_ref"] == rev.ref
 
       # Ephemeral DB lease was automatically cleaned up
+      assert FrozenData.list_active_runs(ws.id) == []
+    end
+
+    # mix test --only frozen_redaction test/factory_harness_ui_web/live/frozen_data_live_test.exs
+    @tag :frozen_redaction
+    test "redacts PostgreSQL credentials in evidence, verdicts and truncated output",
+         %{ws: ws, tmp_root: tmp_root, repo_dir: repo_dir} do
+      {:ok, rev} =
+        FrozenData.publish_revision(
+          ws,
+          %{
+            "id" => "orders-pg",
+            "description" => "Orders for PostgreSQL",
+            "requirements" => %{"postgres" => %{"major" => 16}}
+          },
+          [
+            %{
+              path: "payload/seed.sql",
+              role: "data",
+              format: "postgresql-sql",
+              bytes: "SELECT 1;"
+            }
+          ]
+        )
+
+      {thread, ver} = setup_verification!(ws, tmp_root, repo_dir)
+      test_pid = self()
+      artifact = Path.join(Path.dirname(ver.plan_path), "result.json")
+
+      podman = fn
+        "podman", ["run" | _], _ -> {"cid", 0}
+        "podman", ["exec" | _], _ -> {"", 0}
+        "podman", ["rm" | _], _ -> {"", 0}
+      end
+
+      cmd_fun = fn
+        _, ["verification-plan", "run" | _], opts ->
+          password = Map.fetch!(Map.new(opts[:env]), "PGPASSWORD")
+          send(test_pid, {:fixture_password, password})
+          # The unredacted tail would start in the middle of the password.
+          File.write!(
+            artifact,
+            Jason.encode!(%{"stderr" => password <> String.duplicate("x", 1484)})
+          )
+
+          result = %{
+            "ok" => false,
+            "proof" => "connection failed: " <> password,
+            "evidence" => %{"details" => [password]}
+          }
+
+          {Jason.encode!(%{"results" => [result]}), 1}
+
+        _, ["verification-plan", "verdict" | _], _ ->
+          failure = File.read!(artifact) |> Jason.decode!() |> Map.fetch!("stderr")
+          {Jason.encode!(%{"verdict" => "UNSAFE", "blockers" => [%{"message" => failure}]}), 1}
+      end
+
+      assert {:ok, _} =
+               Runtime.run_verification(thread, ver,
+                 cli: @stub_cli,
+                 state_dir: tmp_root,
+                 cmd_fun: cmd_fun,
+                 frozen_dataset_ref: rev.ref,
+                 frozen_cmd_fun: podman
+               )
+
+      assert_receive {:fixture_password, password}, 5_000
+      wait_until(fn -> not Runtime.verification_active?(thread.id) end)
+      finished = Threads.get_verification!(ver.id)
+      assert finished.status == "unsafe"
+      [gate] = finished.verdict_json["gates"]
+      assert gate["proof"] == "connection failed: [REDACTED]"
+      assert gate["evidence"]["details"] == ["[REDACTED]"]
+      assert String.starts_with?(gate["output_tail"], "[REDACTED]")
+      refute Jason.encode!(finished.verdict_json) =~ password
+      refute finished.summary_markdown =~ password
       assert FrozenData.list_active_runs(ws.id) == []
     end
 
@@ -404,6 +561,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
       assert {:ok, _} =
                Runtime.run_verification(thread, ver,
                  cli: @stub_cli,
+                 state_dir: tmp_root,
                  cmd_fun: cmd_fun
                )
 

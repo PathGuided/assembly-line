@@ -634,6 +634,7 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
             base_ref = resolve_base_ref(run)
             spec_path = resolve_spec_path_if_ready(thread)
 
+            secrets = fixture_redact(fixture_lease)
             gate_opts = attach_fixture_opts(opts, fixture_lease)
 
             merge_gates =
@@ -711,7 +712,7 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
               |> maybe_append_flag("--base", base_ref)
               |> maybe_append_flag("--spec", spec_path)
 
-            case run_cli_json_any_exit(cli, verdict_args, opts) do
+            case run_cli_json_any_exit(cli, verdict_args, Keyword.put(opts, :redact, secrets)) do
               {:ok, verdict_map} ->
                 status = map_verdict_status(verdict_map["verdict"])
 
@@ -726,7 +727,7 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
 
                 refreshed_plan =
                   case read_json_file(verification.plan_path) do
-                    {:ok, p} -> p
+                    {:ok, p} -> redact_output(p, secrets)
                     _ -> plan_map
                   end
 
@@ -749,10 +750,7 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
                 finalize_error(
                   thread,
                   latest_verification,
-                  redact_text(
-                    format_cli_error("Failed to compute signed verdict", reason),
-                    fixture_redact(fixture_lease)
-                  )
+                  format_cli_error("Failed to compute signed verdict", reason)
                 )
             end
           after
@@ -784,7 +782,7 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
         output_tail =
           if ok?,
             do: nil,
-            else: redact_text(read_gate_artifact_tail(gate, plan_dir), redact_secrets)
+            else: read_gate_artifact_tail(gate, plan_dir, redact_secrets)
 
         evidence = result["evidence"] || (receipt && receipt["evidence"]) || gate["evidence"]
 
@@ -812,14 +810,11 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
         }
 
       {:error, reason} ->
-        redact_secrets = Keyword.get(opts, :redact, [])
-
         %{
           "status" => "failed",
           "exit_code" => 1,
           "duration_ms" => 0,
-          "proof" =>
-            redact_text(format_cli_error("Gate invocation failed", reason), redact_secrets),
+          "proof" => format_cli_error("Gate invocation failed", reason),
           "anomalies" => [],
           "signed" => false,
           "output_tail" => nil
@@ -827,7 +822,7 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
     end
   end
 
-  defp read_gate_artifact_tail(gate, plan_dir) do
+  defp read_gate_artifact_tail(gate, plan_dir, secrets) do
     artifact_rel =
       case gate["artifact"] do
         [first | _] when is_binary(first) -> first
@@ -846,6 +841,7 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
               [artifact["stderr"], artifact["stdout"]]
               |> Enum.filter(&(is_binary(&1) and String.trim(&1) != ""))
               |> Enum.join("\n")
+              |> redact_text(secrets)
               |> String.trim()
 
             if combined == "", do: nil, else: tail_bytes(combined, @max_failure_excerpt_bytes)
@@ -1158,17 +1154,17 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
 
   defp run_cli_json_any_exit(cli, args, opts) do
     cmd_fun = Keyword.get(opts, :cmd_fun, &default_cmd/3)
+    secrets = Keyword.get(opts, :redact, [])
     cmd_opts = build_cmd_opts(opts)
+    {output, code} = cmd_fun.(cli.exec, cli.prefix_args ++ args, cmd_opts)
 
-    case cmd_fun.(cli.exec, cli.prefix_args ++ args, cmd_opts) do
-      {output, code} when code in [0, 1, 2] ->
-        case parse_json_output(output) do
-          {:ok, decoded} -> {:ok, decoded}
-          {:error, _} -> {:error, {:cli_failed, code, String.trim(output)}}
-        end
-
-      {output, code} ->
-        {:error, {:cli_failed, code, String.trim(output)}}
+    # Scrub decoded fields before streaming gate updates or saving verdicts.
+    # For non-JSON failures, redact before format_cli_error truncates the message.
+    with true <- code in [0, 1, 2],
+         {:ok, decoded} <- parse_json_output(output) do
+      {:ok, redact_output(decoded, secrets)}
+    else
+      _ -> {:error, {:cli_failed, code, output |> redact_text(secrets) |> String.trim()}}
     end
   end
 
@@ -1258,7 +1254,18 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
   defp maybe_put_opt(opts, _key, nil), do: opts
   defp maybe_put_opt(opts, key, val), do: Keyword.put(opts, key, val)
 
-  defp redact_text(nil, _secrets), do: nil
+  defp redact_output(value, []), do: value
+  defp redact_output(value, secrets) when is_binary(value), do: redact_text(value, secrets)
+
+  defp redact_output(map, secrets) when is_map(map) do
+    Map.new(map, fn {key, value} -> {redact_text(key, secrets), redact_output(value, secrets)} end)
+  end
+
+  defp redact_output(list, secrets) when is_list(list),
+    do: Enum.map(list, &redact_output(&1, secrets))
+
+  defp redact_output(value, _secrets), do: value
+
   defp redact_text(text, []), do: text
 
   defp redact_text(text, secrets) when is_binary(text) and is_list(secrets) do

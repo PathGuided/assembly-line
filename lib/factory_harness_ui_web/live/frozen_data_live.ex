@@ -88,6 +88,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
            doc_error: nil,
            checksum_report: nil,
            dry_boot_report: nil,
+           last_booted_run: nil,
            modal: nil,
            modal_error: nil,
            page_title: "Frozen Data · #{socket.assigns.workspace.name}"
@@ -239,8 +240,19 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
              body: prompt
            }) do
       runtime = Application.get_env(:factory_harness_ui, :runtime_module, Runtime)
-      _ = maybe_start_research(runtime, thread, prompt)
-      {:noreply, push_navigate(socket, to: ~p"/workspaces/#{ws.id}/threads/#{thread.id}")}
+
+      case runtime.run_planner(thread, prompt, mode: :research) do
+        {:ok, _} ->
+          {:noreply, push_navigate(socket, to: ~p"/workspaces/#{ws.id}/threads/#{thread.id}")}
+
+        {:error, _} ->
+          {:noreply,
+           put_flash(
+             socket,
+             :error,
+             "Research did not start. Check your planner settings and retry in the new thread."
+           )}
+      end
     else
       {:error, reason} ->
         {:noreply,
@@ -418,6 +430,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
     settings = FrozenData.get_settings(ws.id)
     catalog = FrozenData.list_datasets(ws, search: socket.assigns.query)
     active_runs = FrozenData.list_active_runs(ws.id)
+    last_run = socket.assigns.last_booted_run
 
     resolved_root =
       case FrozenData.resolve_root(ws, settings && settings.root_path) do
@@ -433,43 +446,65 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
       datasets: catalog.items,
       diagnostics: catalog.diagnostics,
       capped?: catalog.capped?,
-      active_runs: active_runs
+      active_runs: active_runs,
+      last_booted_run: last_run && Enum.find(active_runs, &(&1.id == last_run.id))
     )
   end
 
   defp load_dataset(socket, dataset_id, requested_rev) do
     ws = socket.assigns.workspace
 
-    case FrozenData.get_dataset(ws, dataset_id) do
-      {:ok, dataset} ->
-        selected =
-          Enum.find(dataset.revisions, &(&1.revision == requested_rev)) ||
-            List.first(dataset.revisions)
+    with {:ok, dataset} <- FrozenData.get_dataset(ws, dataset_id),
+         {:ok, dataset, selected} <- select_revision(ws, dataset, requested_rev) do
+      previous = socket.assigns.selected_revision
 
-        socket =
+      socket =
+        if previous && previous.dir == selected.dir do
           socket
-          |> assign(
-            dataset: dataset,
-            selected_revision: selected,
-            page_title: "#{dataset.id} · Frozen Data · #{ws.name}",
-            selected_doc_path: nil,
-            selected_doc: nil,
-            doc_error: nil
-          )
-
-        if socket.assigns.detail_tab == :docs and selected != nil do
-          load_first_usage_doc(socket, selected)
         else
-          socket
+          assign(socket, checksum_report: nil, dry_boot_report: nil, last_booted_run: nil)
         end
 
+      socket =
+        assign(socket,
+          dataset: dataset,
+          selected_revision: selected,
+          page_title: "#{dataset.id} · Frozen Data · #{ws.name}",
+          selected_doc_path: nil,
+          selected_doc: nil,
+          doc_error: nil
+        )
+
+      if socket.assigns.detail_tab == :docs do
+        load_first_usage_doc(socket, selected)
+      else
+        socket
+      end
+    else
       {:error, _reason} ->
         socket
         |> assign(dataset: nil, selected_revision: nil)
-        |> put_flash(:error, "Frozen dataset #{dataset_id} was not found.")
-        |> push_patch(to: ~p"/workspaces/#{ws.id}/frozen-data")
+        |> put_flash(:error, "The requested frozen dataset or revision is unavailable.")
+        |> push_navigate(to: ~p"/workspaces/#{ws.id}/frozen-data")
     end
   end
+
+  defp select_revision(_ws, dataset, nil), do: {:ok, dataset, hd(dataset.revisions)}
+
+  defp select_revision(ws, dataset, revision) when is_binary(revision) do
+    case Enum.find(dataset.revisions, &(&1.revision == revision)) do
+      nil ->
+        # A Journey can pin a revision older than the catalog's latest 50.
+        with {:ok, pinned} <- FrozenData.get_revision(ws, dataset.id, revision) do
+          {:ok, %{dataset | revisions: dataset.revisions ++ [pinned]}, pinned}
+        end
+
+      selected ->
+        {:ok, dataset, selected}
+    end
+  end
+
+  defp select_revision(_, _, _), do: {:error, :invalid_revision}
 
   defp load_first_usage_doc(socket, %{id: id, revision: rev, usage_docs: [first | _]}) do
     load_usage_doc(socket, id, rev, first["path"])
@@ -510,16 +545,6 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
     3. Publish the immutable revision into this workspace's Frozen Data store (outside all Git repositories) and verify both its SHA-256 checksums and a dry-boot restore.
     """
     |> String.trim()
-  end
-
-  defp maybe_start_research(runtime, thread, prompt) do
-    if function_exported?(runtime, :run_planner, 3) do
-      runtime.run_planner(thread, prompt, mode: :research)
-    else
-      :ok
-    end
-  rescue
-    _ -> :ok
   end
 
   defp format_error(:read_only), do: "This workspace is read-only."
