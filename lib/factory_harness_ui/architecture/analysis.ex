@@ -16,7 +16,7 @@ defmodule FactoryHarnessUi.Architecture.Analysis do
   def run(c, source, consent, authorize, progress) do
     previous = Publication.current(c)
 
-    with {:ok, revision} <- Snapshot.tip(c, source) do
+    with {:ok, revision} <- snapshot_result(Snapshot.tip(c, source)) do
       revision = Map.put(revision, "consent", consent)
 
       if previous && Map.take(previous, Map.keys(revision)) == revision do
@@ -24,7 +24,7 @@ defmodule FactoryHarnessUi.Architecture.Analysis do
       else
         progress.(:mapping)
 
-        with {:ok, dir, files} <- Snapshot.files(c, source, revision) do
+        with {:ok, dir, files} <- snapshot_result(Snapshot.files(c, source, revision)) do
           context = %{
             checkout: c,
             dir: dir,
@@ -46,6 +46,10 @@ defmodule FactoryHarnessUi.Architecture.Analysis do
   catch
     {:analysis, reason} -> {:error, reason}
   end
+
+  # Only snapshot timeouts are safe to repeat on the maintenance poll.
+  defp snapshot_result({:error, :timeout}), do: {:error, :snapshot}
+  defp snapshot_result(result), do: result
 
   defp reconcile(ctx, previous, files) do
     old = Publication.manifest(previous)
@@ -313,7 +317,7 @@ defmodule FactoryHarnessUi.Architecture.Analysis do
             fail(:invalid_response)
 
           {:error, {:request_failed, detail}} ->
-            Logger.warning("Architecture analysis utility request failed: #{detail}")
+            Logger.warning("Architecture analysis utility request failed")
 
             if is_binary(detail) and String.contains?(String.downcase(detail), "timeout") do
               fail(:timeout)
@@ -321,8 +325,12 @@ defmodule FactoryHarnessUi.Architecture.Analysis do
               fail(:provider_unavailable)
             end
 
-          {:error, other} ->
-            Logger.warning("Architecture analysis utility call failed: #{inspect(other)}")
+          {:error, {:http_error, status, _}} when is_integer(status) ->
+            Logger.warning("Architecture analysis utility returned HTTP #{status}")
+            fail(:provider_unavailable)
+
+          {:error, _} ->
+            Logger.warning("Architecture analysis utility call failed")
             fail(:provider_unavailable)
         end
     end
@@ -361,9 +369,13 @@ defmodule FactoryHarnessUi.Architecture.Analysis do
 
     model = Workspaces.effective_utility_model(ws)
 
-    is_binary(requested) and requested not in ["", "none"] and
-      match?({:selectable, levels} when is_list(levels), Reasoning.support(:utility, model)) and
-      "none" in elem(Reasoning.support(:utility, model), 1)
+    case Reasoning.support(:utility, model) do
+      {:selectable, levels} ->
+        is_binary(requested) and requested not in ["", "none"] and "none" in levels
+
+      _ ->
+        false
+    end
   end
 
   defp fail(reason), do: throw({:analysis, reason})

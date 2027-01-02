@@ -136,12 +136,7 @@ defmodule FactoryHarnessUi.Architecture do
     :global.trans(
       {lock, self()},
       fn ->
-        with :ok <- confirmed_branch(checkout),
-             {:ok, files} <- WorkspaceFiles.entries(checkout),
-             %{id: _} = ws <- Workspaces.get_workspace(checkout.workspace_id),
-             sources when is_list(sources) <- modules(files)[name],
-             current = entry(checkout, name, sources, provider(ws)),
-             true <- selected[:consent] == current.consent do
+        with {:ok, ws, current, sources} <- approved_module(checkout, name, selected) do
           if current.status == :current do
             :ok
           else
@@ -277,6 +272,21 @@ defmodule FactoryHarnessUi.Architecture do
       else: {:error, :scope_changed}
   end
 
+  defp approved_module(checkout, name, selected) do
+    with :ok <- confirmed_branch(checkout),
+         true <-
+           Enum.any?(WorkspaceFiles.checkouts(checkout.workspace_id), &(&1.id == checkout.id)),
+         {:ok, files} <- WorkspaceFiles.entries(checkout),
+         %{id: _} = ws <- Workspaces.get_workspace(checkout.workspace_id),
+         sources when is_list(sources) <- modules(files)[name],
+         current = entry(checkout, name, sources, provider(ws)),
+         true <- selected[:consent] == current.consent do
+      {:ok, ws, current, sources}
+    else
+      _ -> {:error, :scope_changed}
+    end
+  end
+
   defp generate(checkout, ws, guide, sources) do
     # A cancelled process leaves a retryable marker and the previous guide.
     prior = Store.load(checkout, guide.id) || %{"fingerprint" => nil}
@@ -285,7 +295,7 @@ defmodule FactoryHarnessUi.Architecture do
     with :ok <- Store.save(checkout, guide.id, Map.put(prior, "failed", true)),
          {:ok, excerpts} <- excerpts(checkout, sources, guide.paths),
          :ok <- confirmed_branch(checkout),
-         {:ok, content, limits} <- complete(ws, guide.title, excerpts) do
+         {:ok, content, limits} <- complete(checkout, ws, guide, excerpts) do
       hashes = Map.new(excerpts, &{&1.path, %{"hash" => &1.hash, "stat" => &1.stat}})
 
       record = %{
@@ -341,7 +351,9 @@ defmodule FactoryHarnessUi.Architecture do
     end
   end
 
-  defp complete(ws, name, excerpts) do
+  defp complete(checkout, ws, guide, excerpts) do
+    name = guide.title
+
     prompt =
       Jason.encode!(%{module: name, files: Enum.map(excerpts, &Map.take(&1, [:path, :text]))})
 
@@ -357,12 +369,14 @@ defmodule FactoryHarnessUi.Architecture do
           case Reasoning.support(:utility, model) do
             {:selectable, levels} when is_binary(requested) and requested not in ["", "none"] ->
               if "none" in levels do
-                UtilityModel.complete(
-                  ws,
-                  @instructions,
-                  prompt,
-                  Keyword.put(opts, :reasoning, "none")
-                )
+                with {:ok, current_ws, _, _} <- approved_module(checkout, name, guide) do
+                  UtilityModel.complete(
+                    current_ws,
+                    @instructions,
+                    prompt,
+                    Keyword.put(opts, :reasoning, "none")
+                  )
+                end
               else
                 {:error, reason}
               end
@@ -383,6 +397,9 @@ defmodule FactoryHarnessUi.Architecture do
 
       {:ok, _} ->
         {:error, :invalid_guide}
+
+      {:error, :scope_changed} ->
+        {:error, :scope_changed}
 
       {:error, {:missing_api_key, _}} ->
         {:error, :missing_api_key}
