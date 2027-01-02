@@ -79,6 +79,10 @@ defmodule FactoryHarnessUiWeb.WorkspaceSidebarHook do
     {:halt, refresh_sidebar(socket)}
   end
 
+  defp handle_info({:thread_alert_cleared, _thread_id}, socket) do
+    {:halt, refresh_sidebar(socket)}
+  end
+
   defp handle_info({:thread_deleted, _thread_id}, socket) do
     {:halt, refresh_sidebar(socket)}
   end

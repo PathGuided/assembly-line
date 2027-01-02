@@ -61,9 +61,37 @@ defmodule FactoryHarnessUi.Sync.Events do
   def update(changeset), do: persist(:update, changeset)
   def delete(row), do: persist(:delete, change(row))
 
+  # A live run can still hold the thread from before another view dismissed it.
+  # Force the local reset even when the in-memory timestamp is already nil.
+  defp reset_alert_on_transition(%{data: %Thread{}, changes: %{status: _}} = changeset),
+    do:
+      changeset
+      |> force_change(:alert_cleared_at, nil)
+      |> put_change(:alert_revision, Ecto.UUID.generate())
+
+  defp reset_alert_on_transition(changeset), do: changeset
+
+  # An older runner may report a transition another writer already applied.
+  # Compare under the write lock so a duplicate preserves any intervening clear.
+  defp refresh_local_alert(%{data: %Thread{id: id}, changes: %{status: status}} = changeset) do
+    case Repo.get(Thread, id) do
+      %Thread{status: ^status} = current ->
+        changeset
+        |> put_change(:alert_cleared_at, current.alert_cleared_at)
+        |> put_change(:alert_revision, current.alert_revision)
+
+      _ ->
+        reset_alert_on_transition(changeset)
+    end
+  end
+
+  defp refresh_local_alert(changeset), do: changeset
+
   defp persist(action, changeset) do
     Repo.transact(
       fn ->
+        changeset = if action == :update, do: refresh_local_alert(changeset), else: changeset
+
         result =
           case workspace(changeset) do
             %Workspace{sync_mode: "linked"} = workspace ->
@@ -439,14 +467,7 @@ defmodule FactoryHarnessUi.Sync.Events do
 
         unless local_delete do
           attrs_local = projected_attrs(schema, attrs, current, workspace, id)
-          row = current || struct(schema, %{sync_id: id})
-
-          row =
-            if current,
-              do: Repo.update!(change(row, attrs_local)),
-              else: Repo.insert!(change(row, attrs_local))
-
-          invalidate_summary(row, attrs_local)
+          row = persist_projected_row(schema, id, current, attrs_local)
           Enum.each(Map.keys(attrs), &HLC.remember(workspace.id, id, [&1], entity_clocks[&1]))
           {schema, row}
         end
@@ -912,15 +933,28 @@ defmodule FactoryHarnessUi.Sync.Events do
       true ->
         attrs = Map.take(payload, winning)
         attrs = projected_attrs(schema, attrs, current, workspace, id)
-        row = current || struct(schema, %{sync_id: id})
-
-        row =
-          if current, do: Repo.update!(change(row, attrs)), else: Repo.insert!(change(row, attrs))
-
-        invalidate_summary(row, attrs)
+        row = persist_projected_row(schema, id, current, attrs)
         HLC.remember(workspace.id, id, winning, clock)
         {schema, row}
     end
+  end
+
+  defp persist_projected_row(schema, id, current, attrs) do
+    changeset = change(current || struct(schema, %{sync_id: id}), attrs)
+
+    row =
+      if current,
+        do: Repo.update!(reset_alert_on_transition(changeset)),
+        else: Repo.insert!(changeset)
+
+    # Both event and snapshot projection notify subscribers after commit.
+    if schema == Verification and get_change(changeset, :status) == "unsafe" do
+      from(t in Thread, where: t.id == ^row.thread_id)
+      |> Repo.update_all(set: [alert_cleared_at: nil, alert_revision: Ecto.UUID.generate()])
+    end
+
+    invalidate_summary(row, attrs)
+    row
   end
 
   defp attach_trace(

@@ -240,6 +240,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
     total_unread_count =
       Enum.count(assigns.activity_items, &MapSet.member?(assigns.unread_thread_ids, &1.id))
 
+    alerts = Enum.filter(scoped_items, &Helpers.needs_attention?/1)
+
     filtered? = assigns.filter != "all" or not is_nil(assigns.workspace_filter_id)
 
     assigns =
@@ -253,6 +255,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
       |> assign(:mobile_counts, mobile_counts)
       |> assign(:scope, List.first(scoped_items))
       |> assign(:total_unread_count, total_unread_count)
+      |> assign(:total_needs_count, length(alerts))
+      |> assign(:alert_keys, Enum.map_join(alerts, ",", &"#{&1.id}:#{&1.alert_revision}"))
       |> assign(:filtered?, filtered?)
 
     ~H"""
@@ -273,6 +277,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
           </div>
 
           <div class="flex shrink-0 items-center gap-2">
+            <button
+              :if={@total_needs_count > 0}
+              id="activity-clear-all-alerts-btn"
+              type="button"
+              phx-click="clear_all_activity_alerts"
+              phx-value-alerts={@alert_keys}
+              phx-disable-with="Clearing…"
+              class="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas disabled:opacity-60 md:h-8 md:min-h-0"
+            >
+              <.check_icon />
+              <span>Clear all alerts</span>
+            </button>
             <button
               :if={@total_unread_count > 0}
               id="activity-mark-all-read-btn"
@@ -517,6 +533,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
                 </div>
 
                 <div class="flex shrink-0 items-center gap-2">
+                  <button
+                    :if={sel_needs?}
+                    id="activity-clear-alert-btn"
+                    type="button"
+                    phx-click="clear_activity_alert"
+                    phx-value-revision={@selected.alert_revision}
+                    phx-value-id={@selected.id}
+                    phx-disable-with="Clearing…"
+                    class="inline-flex min-h-[36px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas disabled:opacity-60 md:h-8 md:min-h-0"
+                  >
+                    Clear alert
+                  </button>
                   <button
                     :if={sel_unread?}
                     id="activity-mark-read-btn"

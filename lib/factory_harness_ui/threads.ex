@@ -65,6 +65,26 @@ defmodule FactoryHarnessUi.Threads do
     end)
   end
 
+  defp broadcast_thread_alert_cleared(thread_id, workspace_id, exclude) do
+    defer_broadcast(fn ->
+      broadcast_except(exclude, thread_topic(thread_id), {:thread_alert_cleared, thread_id})
+
+      broadcast_except(
+        exclude,
+        workspace_topic(workspace_id),
+        {:thread_alert_cleared, thread_id}
+      )
+
+      broadcast_except(
+        exclude,
+        "workspace_activity",
+        {:workspace_alert_cleared, workspace_id, thread_id}
+      )
+
+      :ok
+    end)
+  end
+
   defp broadcast_except(nil, topic, event), do: Phoenix.PubSub.broadcast(@pubsub, topic, event)
 
   defp broadcast_except(pid, topic, event),
@@ -197,6 +217,127 @@ defmodule FactoryHarnessUi.Threads do
     |> Repo.update_all(set: [last_read_at: now])
 
     :ok
+  end
+
+  @doc """
+  Clears the current attention alert (`blocked`, `review`, `waiting_decision`,
+  or blocked-run banner) on a thread by stamping `alert_cleared_at` and
+  `last_read_at` locally without mutating thread status or run history.
+
+  Any subsequent status transition (for example starting or resuming a run, or
+  entering a new `blocked`/`review`/`waiting_decision` state) automatically
+  clears `alert_cleared_at` so fresh alerts still surface.
+  """
+  def clear_thread_alert(thread_or_id, opts \\ [])
+
+  def clear_thread_alert(nil, _opts), do: {:error, :not_found}
+
+  def clear_thread_alert(%Thread{id: id, workspace_id: workspace_id} = thread, opts) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+    exclude = Keyword.get(opts, :exclude)
+
+    query =
+      from t in Thread,
+        where:
+          t.id == ^id and t.alert_revision == ^thread.alert_revision and
+            t.status == ^thread.status and is_nil(t.alert_cleared_at)
+
+    case Repo.update_all(query, set: [alert_cleared_at: now, last_read_at: now]) do
+      {1, _} ->
+        broadcast_thread_alert_cleared(id, workspace_id, exclude)
+        {:ok, %{thread | alert_cleared_at: now, last_read_at: now}}
+
+      {0, _} ->
+        {:error, :stale_alert}
+    end
+  end
+
+  def clear_thread_alert(thread_id, opts) when is_integer(thread_id) or is_binary(thread_id) do
+    case get_thread(thread_id) do
+      %Thread{} = thread -> clear_thread_alert(thread, opts)
+      nil -> {:error, :not_found}
+    end
+  end
+
+  @doc """
+  Bulk-clears attention alerts on a list of thread IDs or `%Thread{}` structs.
+  """
+  def clear_thread_alerts(threads_or_ids, opts \\ [])
+
+  def clear_thread_alerts([], _opts), do: :ok
+
+  def clear_thread_alerts(threads_or_ids, opts) when is_list(threads_or_ids) do
+    {:ok, _} = clear_current_alerts(threads_or_ids, opts)
+    :ok
+  end
+
+  # Match the displayed revisions while holding the write lock. Another tab
+  # can clear an alert, or a new one can arrive, before the click is handled.
+  def clear_current_alerts(threads_or_ids, opts) do
+    expected =
+      for item <- threads_or_ids, into: %{} do
+        case item do
+          %Thread{} = thread -> {thread.id, thread.alert_revision}
+          id when is_integer(id) -> {id, :current}
+          _ -> {nil, nil}
+        end
+      end
+
+    ids = Map.keys(expected) -- [nil]
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    {:ok, affected} =
+      Repo.transact(
+        fn ->
+          affected =
+            from(t in Thread,
+              where:
+                t.id in ^ids and is_nil(t.alert_cleared_at) and
+                  is_nil(t.archived_at) and t.status in ["blocked", "review", "waiting_decision"],
+              select: {t.id, t.workspace_id, t.alert_revision}
+            )
+            |> Repo.all()
+            |> Enum.filter(fn {id, _, revision} -> expected[id] in [:current, revision] end)
+
+          affected_ids = Enum.map(affected, &elem(&1, 0))
+
+          if affected_ids != [] do
+            from(t in Thread, where: t.id in ^affected_ids)
+            |> Repo.update_all(set: [alert_cleared_at: now, last_read_at: now])
+          end
+
+          {:ok, affected}
+        end,
+        mode: :immediate
+      )
+
+    Enum.each(affected, fn {id, workspace_id, _} ->
+      broadcast_thread_alert_cleared(id, workspace_id, opts[:exclude])
+    end)
+
+    {:ok, Enum.map(affected, &elem(&1, 0))}
+  end
+
+  @doc """
+  Resets `alert_cleared_at` to `nil` when a new alertable event occurs on a
+  thread without changing its status (for example an `unsafe` verification).
+  """
+  def reset_thread_alert(nil), do: :ok
+
+  def reset_thread_alert(%Thread{id: id, workspace_id: workspace_id}) do
+    {count, _} =
+      from(t in Thread, where: t.id == ^id)
+      |> Repo.update_all(set: [alert_cleared_at: nil, alert_revision: Ecto.UUID.generate()])
+
+    if count > 0, do: broadcast_thread_updated(id, workspace_id, nil)
+    :ok
+  end
+
+  def reset_thread_alert(thread_id) when is_integer(thread_id) do
+    case get_thread(thread_id) do
+      %Thread{} = thread -> reset_thread_alert(thread)
+      nil -> :ok
+    end
   end
 
   @doc """

@@ -213,10 +213,11 @@ defmodule FactoryHarnessUi.Epics do
           (is_spec? and ver_status == "safe" and thread.status == "review") ->
         :pr_open
 
-      thread.status in ["blocked", "waiting_decision"] or
-        (is_spec? and run_status in ["blocked", "error"] and
-           thread.status not in ["merged", "pr_open"]) or
-          (is_spec? and ver_status == "unsafe" and thread.status not in ["merged", "pr_open"]) ->
+      is_nil(thread.alert_cleared_at) and
+          (thread.status in ["blocked", "waiting_decision"] or
+             (is_spec? and run_status in ["blocked", "error"] and
+                thread.status not in ["merged", "pr_open"]) or
+             (is_spec? and ver_status == "unsafe" and thread.status not in ["merged", "pr_open"])) ->
         :needs_you
 
       thread.status in ["working", "planning"] or live_active? ->
