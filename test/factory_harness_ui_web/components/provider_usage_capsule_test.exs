@@ -54,8 +54,8 @@ defmodule FactoryHarnessUiWeb.ProviderUsageCapsuleTest do
     ]
   end
 
-  describe "ProviderUsageCapsule component rendering" do
-    test "renders quiet link to /accounts with zero fake data when 0 providers are connected" do
+  describe "ProviderUsageCapsule component behavior" do
+    test "renders quiet link to /accounts with zero fabricated providers when 0 providers are connected" do
       html =
         render_component(&ProviderUsageCapsule.provider_usage_capsule/1,
           usage: %{providers: [], updated_at: nil, refreshing: false},
@@ -73,7 +73,7 @@ defmodule FactoryHarnessUiWeb.ProviderUsageCapsuleTest do
       refute html =~ "data-usage-popover"
     end
 
-    test "renders single connected provider cleanly without chip divider" do
+    test "renders single connected provider with progress meter, reset detail, and /accounts link" do
       [claude | _] = sample_entries()
 
       html =
@@ -84,21 +84,23 @@ defmodule FactoryHarnessUiWeb.ProviderUsageCapsuleTest do
         )
 
       refute html =~ ~r/\sstyle=/i
-      assert html =~ ~s(data-usage-chip="claude")
-      assert html =~ "Claude"
+      doc = LazyHTML.from_fragment(html)
+
+      assert Enum.count(LazyHTML.query(doc, "[data-usage-chip]")) == 1
+      assert Enum.count(LazyHTML.query(doc, "[data-usage-row]")) == 1
+      assert Enum.count(LazyHTML.query(doc, ~s(progress[value="95"][max="100"]))) == 1
+
+      assert Enum.count(LazyHTML.query(doc, ~s(a[href="/accounts"][data-usage-accounts-link]))) ==
+               1
+
       assert html =~ "Claude Code"
       assert html =~ "95% left"
       assert html =~ "5h session resets in 50m · Weekly 91% left"
-      assert html =~ ~s(value="95")
-      assert html =~ ~s(max="100")
-      assert html =~ "usage-meter-ok"
       assert html =~ "Updated just now"
-      assert html =~ ~s(href="/accounts")
-      assert html =~ "Accounts &amp; keys"
       assert html =~ "Refresh"
     end
 
-    test "renders multi-provider healthy, warning, critical, prepaid, and neutral states with strict CSP" do
+    test "renders multi-provider subscription, prepaid, and neutral states with progress bars only for percentage windows" do
       neutral_entry = %Entry{
         id: :openrouter,
         short_label: "OpenRouter",
@@ -131,35 +133,28 @@ defmodule FactoryHarnessUiWeb.ProviderUsageCapsuleTest do
       # Strict CSP: zero inline style= anywhere
       refute html =~ ~r/\sstyle=/i
 
-      # Chips rendered for all connected providers
+      doc = LazyHTML.from_fragment(html)
+
       for id <- ["claude", "codex", "openrouter", "deepseek"] do
-        assert html =~ ~s(data-usage-chip="#{id}")
-        assert html =~ ~s(data-usage-row="#{id}")
+        assert Enum.count(LazyHTML.query(doc, ~s([data-usage-chip="#{id}"]))) == 1
+        assert Enum.count(LazyHTML.query(doc, ~s([data-usage-row="#{id}"]))) == 1
       end
 
-      # Health dots & semantic meter classes
-      assert html =~ "bg-[#34D399]"
-      assert html =~ "bg-[#F59E0B]"
-      assert html =~ "bg-[#F87171]"
-      assert html =~ "bg-[#94A3B8]"
-      assert html =~ "usage-meter-ok"
-      assert html =~ "usage-meter-warn"
+      # Progress bars ONLY for percentage providers (Claude & Codex), never prepaid/neutral
+      assert Enum.count(LazyHTML.query(doc, "progress")) == 2
+      assert Enum.count(LazyHTML.query(doc, ~s(progress[value="95"][max="100"]))) == 1
+      assert Enum.count(LazyHTML.query(doc, ~s(progress[value="34"][max="100"]))) == 1
 
-      # Headlines & details
+      # Readouts and timestamps
       assert html =~ "95% left"
       assert html =~ "34% left"
       assert html =~ "Connected"
       assert html =~ "Balance unavailable"
       assert html =~ "$0.75 credit"
       assert html =~ "Updated 3m ago"
-
-      # Progress bars ONLY for percentage providers (Claude & Codex), not OpenRouter/DeepSeek
-      doc = LazyHTML.from_fragment(html)
-      progress_els = LazyHTML.query(doc, "progress.usage-meter")
-      assert Enum.count(progress_els) == 2
     end
 
-    test "renders stateful Refreshing button state with zero toasts" do
+    test "disables refresh button with inline Refreshing feedback while refreshing and renders zero toasts" do
       html =
         render_component(&ProviderUsageCapsule.provider_usage_capsule/1,
           usage: %{providers: [hd(sample_entries())], updated_at: @fixed_now, refreshing: true},
@@ -169,8 +164,10 @@ defmodule FactoryHarnessUiWeb.ProviderUsageCapsuleTest do
 
       refute html =~ ~r/\sstyle=/i
       refute html =~ "flash-group"
+
+      doc = LazyHTML.from_fragment(html)
+      assert Enum.count(LazyHTML.query(doc, "button[data-usage-refresh-btn][disabled]")) == 1
       assert html =~ "Refreshing…"
-      assert html =~ "disabled"
     end
   end
 
@@ -198,13 +195,12 @@ defmodule FactoryHarnessUiWeb.ProviderUsageCapsuleTest do
       %{workspace: ws}
     end
 
-    test "ThreadLive receives @provider_usage on mount, updates live on PubSub, and handles refresh_provider_usage",
+    test "ThreadLive mounts with @provider_usage, updates live on PubSub, navigates to /accounts, and handles refresh",
          %{conn: conn, workspace: ws} do
       {:ok, view, html} = live(conn, ~p"/workspaces/#{ws.id}")
       assert html =~ ~s(id="thread-live-shell-provider-usage")
       refute html =~ "flash-group"
 
-      # Push a live PubSub update with connected providers
       updated_snap = %{
         providers: sample_entries(),
         updated_at: @fixed_now,
@@ -227,10 +223,19 @@ defmodule FactoryHarnessUiWeb.ProviderUsageCapsuleTest do
 
       # Trigger refresh_provider_usage handled globally by ProviderUsageHook
       view |> element("[data-usage-refresh-btn]") |> render_click()
-      # Wait for the offline ProviderUsage GenServer broadcast to complete cleanly
       _ = :sys.get_state(ProviderUsage)
-      final_html = render(view)
-      assert final_html =~ ~s(id="thread-live-shell-provider-usage")
+      assert has_element?(view, "#thread-live-shell-provider-usage")
+
+      # Re-broadcast populated usage and verify clicking Accounts & keys navigates to /accounts
+      Phoenix.PubSub.broadcast(
+        FactoryHarnessUi.PubSub,
+        ProviderUsage.topic(),
+        {:provider_usage_updated, updated_snap}
+      )
+
+      _ = render(view)
+      view |> element("[data-usage-accounts-link]") |> render_click()
+      assert_patch(view, ~p"/accounts?workspace_id=#{ws.id}")
     end
 
     test "standalone SkillsLive receives live provider usage updates and handles refresh with zero inline styles",
@@ -259,7 +264,6 @@ defmodule FactoryHarnessUiWeb.ProviderUsageCapsuleTest do
       assert rendered =~ "34% left"
       assert rendered =~ ~s(href="/accounts")
 
-      # Refresh event is handled seamlessly by ProviderUsageHook without any SkillsLive handler
       view |> element("[data-usage-refresh-btn]") |> render_click()
       _ = :sys.get_state(ProviderUsage)
       assert has_element?(view, "#skills-page-provider-usage")

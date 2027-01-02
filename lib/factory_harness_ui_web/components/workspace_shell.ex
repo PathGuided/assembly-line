@@ -120,7 +120,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
       <!-- Right Shell: Top Command Bar + Inset Rounded Workspace Frame -->
       <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-chrome-rail md:pr-2 md:pb-2">
         <!-- Unified Responsive 48px Topbar (Compact Mobile Bar < 768px | Flush Command Bar >= 768px) -->
-        <header class="flex h-12 shrink-0 items-center justify-between gap-2 bg-chrome-rail px-2.5 text-chrome-ink md:gap-3.5 md:pl-0 md:pr-1">
+        <header class="flex h-12 min-w-0 shrink-0 items-center justify-between gap-2 bg-chrome-rail px-2.5 text-chrome-ink md:gap-3.5 md:pl-0 md:pr-1">
           <!-- Mobile-only Menu Toggle + PAL Mark + Workspace Title -->
           <div class="flex min-w-0 flex-1 items-center gap-2 md:hidden">
             <button
@@ -149,7 +149,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
             </span>
           </div>
 
-          <!-- Flush-Aligned Search Bar (Desktop 480px pill | Mobile 40px quick search icon) -->
+          <!-- Flush-Aligned Search Bar (Desktop shrinkable up to 480px | Mobile 40px quick search icon) -->
           <%= if @workspace do %>
             <%= if @on_open_search do %>
               <button
@@ -159,7 +159,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
                 aria-label={"Search #{@workspace_name}"}
                 aria-current={if @search_active?, do: "page", else: nil}
                 class={[
-                  "flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-[8px] transition-colors md:h-[29px] md:w-[480px] md:max-w-full md:justify-between md:rounded-[7px] md:px-3 md:text-[13px]",
+                  "flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-[8px] transition-colors md:h-[29px] md:min-w-0 md:w-auto md:flex-1 md:shrink md:max-w-[480px] md:justify-between md:gap-2 md:rounded-[7px] md:px-3 md:text-[13px]",
                   @search_active? && "bg-white/[0.22] text-white",
                   !@search_active? &&
                     "bg-white/10 text-chrome-ink hover:bg-white/[0.16] md:bg-white/[0.13] md:hover:bg-white/[0.19]"
@@ -171,14 +171,14 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
                 <span class="hidden truncate text-chrome-ink/90 md:inline">
                   Search {@workspace_name}…
                 </span>
-                <kbd class="hidden font-mono text-[10.5px] text-chrome-muted md:inline">⌘K</kbd>
+                <kbd class="hidden shrink-0 font-mono text-[10.5px] text-chrome-muted md:inline">⌘K</kbd>
               </button>
             <% else %>
               <.link
                 id="topbar-search-btn"
                 navigate={~p"/workspaces/#{@workspace.id}?view=search"}
                 aria-label={"Search #{@workspace_name}"}
-                class="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] bg-white/10 text-chrome-ink transition-colors hover:bg-white/[0.16] md:h-[29px] md:w-[480px] md:max-w-full md:justify-between md:rounded-[7px] md:bg-white/[0.13] md:px-3 md:text-[13px] md:hover:bg-white/[0.19]"
+                class="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] bg-white/10 text-chrome-ink transition-colors hover:bg-white/[0.16] md:h-[29px] md:min-w-0 md:w-auto md:flex-1 md:shrink md:max-w-[480px] md:justify-between md:gap-2 md:rounded-[7px] md:bg-white/[0.13] md:px-3 md:text-[13px] md:hover:bg-white/[0.19]"
               >
                 <span class="flex items-center md:hidden">
                   <.search_icon />
@@ -186,7 +186,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
                 <span class="hidden truncate text-chrome-ink/90 md:inline">
                   Search {@workspace_name}…
                 </span>
-                <kbd class="hidden font-mono text-[10.5px] text-chrome-muted md:inline">⌘K</kbd>
+                <kbd class="hidden shrink-0 font-mono text-[10.5px] text-chrome-muted md:inline">⌘K</kbd>
               </.link>
             <% end %>
           <% else %>

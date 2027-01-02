@@ -43,13 +43,14 @@ defmodule FactoryHarnessUi.ProviderUsageTest do
       codex_rpc_runner: fn _timeout -> :not_installed end
     ]
 
-    {:ok, pid} = ProviderUsage.start_link(Keyword.merge(defaults, opts))
+    merged = Keyword.merge(defaults, opts)
+    {:ok, pid} = ProviderUsage.start_link(merged)
 
     on_exit(fn ->
       if Process.alive?(pid), do: Process.exit(pid, :kill)
     end)
 
-    {pid, ctx.name}
+    {pid, Keyword.fetch!(merged, :name)}
   end
 
   describe "health classification thresholds" do
@@ -263,7 +264,73 @@ defmodule FactoryHarnessUi.ProviderUsageTest do
       assert claude.detail == "5h session resets in 45m · Weekly 60% left"
     end
 
-    test "degrades gracefully to Connected/neutral when OpenRouter /credits is refused (403)",
+    test "handles tightest model-scoped weekly limit both with and without a session window",
+         ctx do
+      reset = DateTime.add(@fixed_now, 2 * 86_400 + 3 * 3600, :second)
+
+      # Case 1: session == nil, only weekly_scoped limit present
+      http_no_session = fn _url, _headers, _timeout ->
+        {:ok, 200,
+         Jason.encode!(%{
+           "limits" => [
+             %{
+               "kind" => "weekly_scoped",
+               "scope" => %{"model" => %{"display_name" => "Opus"}},
+               "percent" => 82,
+               "resets_at" => DateTime.to_iso8601(reset)
+             }
+           ]
+         })}
+      end
+
+      {_pid, server1} =
+        start_usage(ctx,
+          name: :"#{ctx.name}_scoped_no_session",
+          http_get: http_no_session,
+          claude_creds_reader: fn ->
+            {:ok, %{"accessToken" => "sk-ant-oat01-token-scoped-1", "subscriptionType" => "max"}}
+          end
+        )
+
+      assert {:ok, %{providers: [claude1]}} = ProviderUsage.refresh(server1)
+      assert claude1.health == :low
+      assert claude1.percent_remaining == 18
+      assert claude1.headline == "18% left"
+      assert claude1.detail == "Weekly (Opus) resets in 2d 3h"
+
+      # Case 2: session map present AND weekly_scoped is tighter (< 50%)
+      http_with_session = fn _url, _headers, _timeout ->
+        {:ok, 200,
+         Jason.encode!(%{
+           "limits" => [
+             %{"kind" => "session", "percent" => 15, "resets_at" => nil},
+             %{
+               "kind" => "weekly_scoped",
+               "scope" => %{"model" => %{"display_name" => "Sonnet"}},
+               "percent" => 70,
+               "resets_at" => DateTime.to_iso8601(reset)
+             }
+           ]
+         })}
+      end
+
+      {_pid, server2} =
+        start_usage(ctx,
+          name: :"#{ctx.name}_scoped_with_session",
+          http_get: http_with_session,
+          claude_creds_reader: fn ->
+            {:ok, %{"accessToken" => "sk-ant-oat01-token-scoped-2", "subscriptionType" => "max"}}
+          end
+        )
+
+      assert {:ok, %{providers: [claude2]}} = ProviderUsage.refresh(server2)
+      assert claude2.health == :warn
+      assert claude2.percent_remaining == 30
+      assert claude2.headline == "30% left"
+      assert claude2.detail == "Session 85% left · Weekly (Sonnet) resets in 2d 3h"
+    end
+
+    test "does not mislabel OpenRouter key limit_remaining as prepaid credit when /credits fails",
          ctx do
       assert {:ok, :local_file} =
                Credentials.put_key(:openrouter, "sk-or-v1-restricted-key", ctx.credentials_opts)
@@ -272,7 +339,14 @@ defmodule FactoryHarnessUi.ProviderUsageTest do
         if String.ends_with?(url, "/credits") do
           {:ok, 403, ~s({"error":"forbidden"})}
         else
-          {:ok, 200, Jason.encode!(%{"data" => %{"usage_weekly" => 3.25}})}
+          {:ok, 200,
+           Jason.encode!(%{
+             "data" => %{
+               "usage_weekly" => 3.25,
+               "limit" => 50.0,
+               "limit_remaining" => 42.5
+             }
+           })}
         end
       end
 
@@ -283,6 +357,7 @@ defmodule FactoryHarnessUi.ProviderUsageTest do
       assert openrouter.health == :neutral
       assert openrouter.percent_remaining == nil
       assert openrouter.headline == "Connected"
+      refute openrouter.headline =~ "42.50"
       assert openrouter.detail == "$3.25 spent this week"
     end
 
@@ -385,6 +460,115 @@ defmodule FactoryHarnessUi.ProviderUsageTest do
       assert deepseek.percent_remaining == nil
       assert deepseek.headline == "Connected"
       assert deepseek.detail == "Balance unavailable"
+    end
+
+    test "does not stamp stale percentages or old reset strings as fresh after a failed refresh",
+         ctx do
+      step = :atomics.new(1, [])
+      :atomics.put(step, 1, 1)
+
+      session_reset = DateTime.add(@fixed_now, 50 * 60, :second)
+      later_now = DateTime.add(@fixed_now, 15 * 60, :second)
+
+      http_get = fn _url, _headers, _timeout ->
+        if :atomics.get(step, 1) == 1 do
+          {:ok, 200,
+           Jason.encode!(%{
+             "five_hour" => %{
+               "utilization" => 22,
+               "resets_at" => DateTime.to_iso8601(session_reset)
+             }
+           })}
+        else
+          {:ok, 429, ~s({"error":"rate_limited"})}
+        end
+      end
+
+      codex_rpc = fn _timeout ->
+        if :atomics.get(step, 1) == 1 do
+          {:ok,
+           %{
+             "rateLimits" => %{
+               "planType" => "pro",
+               "primary" => %{
+                 "windowDurationMins" => 300,
+                 "usedPercent" => 12,
+                 "resetsAt" => DateTime.to_unix(session_reset)
+               }
+             }
+           }}
+        else
+          {:error, :timeout}
+        end
+      end
+
+      {_pid, server} =
+        start_usage(ctx,
+          now_fun: fn -> if :atomics.get(step, 1) == 1, do: @fixed_now, else: later_now end,
+          http_get: http_get,
+          claude_creds_reader: fn ->
+            {:ok, %{"accessToken" => "sk-ant-oat01-token-refresh", "subscriptionType" => "max"}}
+          end,
+          codex_rpc_runner: codex_rpc
+        )
+
+      assert {:ok, snap1} = ProviderUsage.refresh(server)
+
+      assert [%{id: :claude, percent_remaining: 78}, %{id: :codex, percent_remaining: 88}] =
+               snap1.providers
+
+      # Second refresh fails for both Claude (429) and Codex (timeout)
+      :atomics.put(step, 1, 2)
+      assert {:ok, snap2} = ProviderUsage.refresh(server)
+      assert snap2.updated_at == later_now
+
+      [claude2, codex2] = snap2.providers
+      assert claude2.health == :neutral
+      assert claude2.percent_remaining == nil
+      assert claude2.headline == "Connected"
+      assert claude2.detail == "Usage temporarily rate-limited"
+
+      assert codex2.health == :neutral
+      assert codex2.percent_remaining == nil
+      assert codex2.headline == "Connected"
+      assert codex2.detail == "Usage check timed out"
+    end
+
+    test "bounds stalled credential/keychain lookups inside task timeout without retrying or blocking other providers",
+         ctx do
+      keychain_calls = :atomics.new(1, [])
+
+      stalled_cred_opts = [
+        credential_store: :keychain,
+        cmd_runner: fn _bin, _args, _opts ->
+          :atomics.add(keychain_calls, 1, 1)
+          Process.sleep(10_000)
+          {"", 1}
+        end,
+        get_env: fn _ -> nil end,
+        pi_auth_path: Path.join(ctx.tmp_dir, "missing_auth.json"),
+        pi_models_path: Path.join(ctx.tmp_dir, "missing_models.json")
+      ]
+
+      {_pid, server} =
+        start_usage(ctx,
+          timeout_ms: 120,
+          credentials_opts: stalled_cred_opts,
+          fetchers: %{
+            claude: fn ->
+              {:ok, %{windows: [%{name: "session", used_percent: 10, resets_at: nil}]}}
+            end
+          }
+        )
+
+      {elapsed_us, {:ok, snap}} = :timer.tc(fn -> ProviderUsage.refresh(server) end)
+      # Must finish promptly (stream_timeout = 120 + 750 = 870ms) and never hang for 10s
+      assert elapsed_us < 2_500_000
+      assert snap.refreshing == false
+      assert [%{id: :claude, percent_remaining: 90, headline: "90% left"}] = snap.providers
+
+      # At most 1 call per API provider (:openrouter and :deepseek), zero fallback retries outside the bounded task
+      assert :atomics.get(keychain_calls, 1) <= 2
     end
   end
 

@@ -505,12 +505,10 @@ defmodule FactoryHarnessUi.ProviderUsage do
   defp normalize_custom_result(_other, _id, _now), do: nil
 
   defp fallback_on_timeout(id, ctx, now) do
+    # Never perform credential/keychain I/O outside the bounded task; rely strictly on in-memory state.
     cond do
       Map.has_key?(ctx.fetchers, id) ->
         neutral_entry(id, "Usage check timed out", now)
-
-      id in [:openrouter, :deepseek] and api_key_configured?(id, ctx) ->
-        neutral_entry(id, "Balance unavailable", now)
 
       Map.has_key?(ctx.previous_by_id, id) ->
         neutral_entry(id, "Usage check timed out", now)
@@ -521,20 +519,12 @@ defmodule FactoryHarnessUi.ProviderUsage do
   end
 
   defp fallback_on_error(id, ctx, now) do
-    cond do
-      id in [:openrouter, :deepseek] and api_key_configured?(id, ctx) ->
-        neutral_entry(id, "Balance unavailable", now)
-
-      Map.has_key?(ctx.previous_by_id, id) ->
-        neutral_entry(id, "Usage unavailable", now)
-
-      true ->
-        nil
+    # Never retry credential/keychain I/O on error; rely strictly on in-memory state.
+    if Map.has_key?(ctx.previous_by_id, id) do
+      neutral_entry(id, "Usage unavailable", now)
+    else
+      nil
     end
-  end
-
-  defp api_key_configured?(id, ctx) do
-    match?({:ok, _secret, _source}, Credentials.get_secret(id, ctx.credentials_opts))
   end
 
   # --- Built-in provider fetchers ---
@@ -1018,21 +1008,30 @@ defmodule FactoryHarnessUi.ProviderUsage do
           {"accept", "application/json"}
         ]
 
-        results =
-          [@openrouter_key_url, @openrouter_credits_url]
-          |> Task.async_stream(
-            fn url -> ctx.http_get.(url, headers, ctx.timeout_ms) end,
-            timeout: ctx.timeout_ms + 500,
-            max_concurrency: 2,
-            on_timeout: :kill_task
-          )
-          |> Enum.map(fn
-            {:ok, res} -> res
-            {:exit, _} -> {:error, :timeout}
-          end)
+        try do
+          results =
+            [@openrouter_key_url, @openrouter_credits_url]
+            |> Task.async_stream(
+              fn url -> ctx.http_get.(url, headers, ctx.timeout_ms) end,
+              timeout: ctx.timeout_ms + 500,
+              max_concurrency: 2,
+              on_timeout: :kill_task
+            )
+            |> Enum.map(fn
+              {:ok, res} -> res
+              {:exit, _} -> {:error, :timeout}
+            end)
 
-        [key_res, credits_res] = results
-        build_openrouter_entry(key_res, credits_res, now)
+          [key_res, credits_res] = results
+          build_openrouter_entry(key_res, credits_res, now)
+        rescue
+          error ->
+            Logger.debug(
+              "ProviderUsage openrouter fetch error: #{sanitize_error(Exception.message(error))}"
+            )
+
+            neutral_entry(:openrouter, "Balance unavailable", now)
+        end
     end
   end
 
@@ -1052,26 +1051,27 @@ defmodule FactoryHarnessUi.ProviderUsage do
         neutral_entry(:openrouter, detail, now)
 
       true ->
+        # Only /api/v1/credits reports prepaid account balance; key limit_remaining is a key spending cap, not account credit.
         balance_usd =
-          cond do
-            is_map(credits_data) and is_number(credits_data["total_credits"]) and
-                is_number(credits_data["total_usage"]) ->
-              max(credits_data["total_credits"] - credits_data["total_usage"], 0.0) * 1.0
-
-            is_map(key_data) and is_number(key_data["limit_remaining"]) ->
-              max(key_data["limit_remaining"], 0.0) * 1.0
-
-            true ->
-              nil
+          if is_map(credits_data) and is_number(credits_data["total_credits"]) and
+               is_number(credits_data["total_usage"]) do
+            max(credits_data["total_credits"] - credits_data["total_usage"], 0.0) * 1.0
+          else
+            nil
           end
 
         weekly_spend = parse_number(key_data && key_data["usage_weekly"])
         monthly_spend = parse_number(key_data && key_data["usage_monthly"])
+        lifetime_spend = parse_number(key_data && key_data["usage"])
 
         build_prepaid_entry(
           :openrouter,
           balance_usd,
-          %{weekly_spend: weekly_spend, monthly_spend: monthly_spend},
+          %{
+            weekly_spend: weekly_spend,
+            monthly_spend: monthly_spend,
+            lifetime_spend: lifetime_spend
+          },
           now
         )
     end
@@ -1090,17 +1090,26 @@ defmodule FactoryHarnessUi.ProviderUsage do
           {"accept", "application/json"}
         ]
 
-        case ctx.http_get.(@deepseek_balance_url, headers, ctx.timeout_ms) do
-          {:ok, status, body} when status in 200..299 ->
-            case ensure_decoded_map(body) do
-              {:ok, decoded} -> build_deepseek_entry(decoded, now)
-              _ -> neutral_entry(:deepseek, "Balance unavailable", now)
-            end
+        try do
+          case ctx.http_get.(@deepseek_balance_url, headers, ctx.timeout_ms) do
+            {:ok, status, body} when status in 200..299 ->
+              case ensure_decoded_map(body) do
+                {:ok, decoded} -> build_deepseek_entry(decoded, now)
+                _ -> neutral_entry(:deepseek, "Balance unavailable", now)
+              end
 
-          {:ok, 401, _body} ->
-            neutral_entry(:deepseek, "API key rejected", now)
+            {:ok, 401, _body} ->
+              neutral_entry(:deepseek, "API key rejected", now)
 
-          _ ->
+            _ ->
+              neutral_entry(:deepseek, "Balance unavailable", now)
+          end
+        rescue
+          error ->
+            Logger.debug(
+              "ProviderUsage deepseek fetch error: #{sanitize_error(Exception.message(error))}"
+            )
+
             neutral_entry(:deepseek, "Balance unavailable", now)
         end
     end
@@ -1234,7 +1243,7 @@ defmodule FactoryHarnessUi.ProviderUsage do
         label = humanize_window_name(featured.name)
         primary_part = format_window_reset(label, featured.resets_at, now)
 
-        if session_win and session_win.name != featured.name do
+        if is_map(session_win) and session_win.name != featured.name do
           "Session #{session_win.remaining}% left · #{primary_part}"
         else
           primary_part
@@ -1289,11 +1298,13 @@ defmodule FactoryHarnessUi.ProviderUsage do
   defp build_prepaid_entry(id, nil, data, now) do
     weekly = Map.get(data, :weekly_spend)
     monthly = Map.get(data, :monthly_spend)
+    lifetime = Map.get(data, :lifetime_spend)
 
     detail =
       cond do
         is_number(weekly) -> "$#{format_usd(weekly)} spent this week"
         is_number(monthly) -> "$#{format_usd(monthly)} spent this month"
+        is_number(lifetime) -> "$#{format_usd(lifetime)} total spend"
         true -> "API key connected"
       end
 
@@ -1339,14 +1350,10 @@ defmodule FactoryHarnessUi.ProviderUsage do
     }
   end
 
-  defp reuse_or_neutral(id, ctx, fallback_detail, now) do
-    case Map.get(ctx.previous_by_id, id) do
-      %Entry{percent_remaining: pct} = prev when is_integer(pct) ->
-        prev
-
-      _ ->
-        neutral_entry(id, fallback_detail, now)
-    end
+  # Degrade cleanly to neutral on refresh failure rather than re-stamping stale percentages or
+  # stale relative reset strings with a fresh snapshot timestamp.
+  defp reuse_or_neutral(id, _ctx, fallback_detail, now) do
+    neutral_entry(id, fallback_detail, now)
   end
 
   defp format_plan_detail(plan, _fallback) when is_binary(plan) and plan != "" do
