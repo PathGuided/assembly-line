@@ -519,9 +519,9 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
       <%!-- Left/Center Editorial Main Column --%>
       <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-white">
         <%!-- Seam-Aligned Underline Tab Bar (Responsive Stack on < lg) --%>
-        <div class="flex shrink-0 flex-col border-b border-hairline bg-canvas/50 lg:h-[44px] lg:flex-row lg:items-center lg:justify-between lg:gap-4 lg:px-6">
+        <div class="flex shrink-0 flex-col border-b border-hairline bg-canvas/50 lg:h-[44px] lg:flex-row lg:items-center lg:justify-between lg:gap-3 lg:px-6">
           <div
-            class="no-scrollbar bookmarks-fade flex h-[44px] min-w-0 items-stretch gap-4 overflow-x-auto px-4 pr-8 lg:h-full lg:gap-5 lg:px-0"
+            class="no-scrollbar bookmarks-fade flex h-[44px] min-w-0 items-stretch gap-4 overflow-x-auto px-4 pr-8 lg:h-full lg:gap-4 lg:pl-0 lg:pr-5"
             role="tablist"
             aria-label="Skill views"
           >

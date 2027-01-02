@@ -142,14 +142,21 @@ const CopyCheckoutPath = {
 const ProviderUsageCapsule = {
   mounted() {
     this.isOpen = false
+    this.dismissed = false
 
     this.syncDom = () => {
       const trigger = this.el.querySelector("[data-usage-trigger]")
       if (this.isOpen) {
         this.el.dataset.open = "true"
+        this.dismissed = false
         delete this.el.dataset.dismissed
       } else {
         delete this.el.dataset.open
+        if (this.dismissed) {
+          this.el.dataset.dismissed = "true"
+        } else {
+          delete this.el.dataset.dismissed
+        }
       }
       if (trigger) {
         trigger.setAttribute("aria-expanded", this.isOpen ? "true" : "false")
@@ -158,7 +165,7 @@ const ProviderUsageCapsule = {
 
     this.close = ({dismiss = false} = {}) => {
       this.isOpen = false
-      if (dismiss) this.el.dataset.dismissed = "true"
+      if (dismiss) this.dismissed = true
       this.syncDom()
       if (this.el.contains(document.activeElement)) {
         document.activeElement.blur()
@@ -173,6 +180,7 @@ const ProviderUsageCapsule = {
           this.close({dismiss: true})
         } else {
           this.isOpen = true
+          this.dismissed = false
           this.syncDom()
         }
         return
@@ -195,13 +203,15 @@ const ProviderUsageCapsule = {
       }
     }
 
-    this.onMouseLeave = () => {
+    this.onPointerLeave = () => {
+      this.dismissed = false
       delete this.el.dataset.dismissed
     }
 
     document.addEventListener("click", this.onClick)
     window.addEventListener("keydown", this.onKeydown)
-    this.el.addEventListener("mouseleave", this.onMouseLeave)
+    this.el.addEventListener("mouseleave", this.onPointerLeave)
+    this.el.addEventListener("pointerleave", this.onPointerLeave)
     this.syncDom()
   },
 
@@ -212,7 +222,8 @@ const ProviderUsageCapsule = {
   destroyed() {
     document.removeEventListener("click", this.onClick)
     window.removeEventListener("keydown", this.onKeydown)
-    this.el.removeEventListener("mouseleave", this.onMouseLeave)
+    this.el.removeEventListener("mouseleave", this.onPointerLeave)
+    this.el.removeEventListener("pointerleave", this.onPointerLeave)
   },
 }
 

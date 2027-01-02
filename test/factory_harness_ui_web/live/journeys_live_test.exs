@@ -308,11 +308,32 @@ defmodule FactoryHarnessUiWeb.JourneysLiveTest do
        %{conn: conn, workspace: ws} do
     # Empty state: PAL shell + zero flash toasts + single h1 + single primary CTA
     {:ok, empty_view, empty_html} = live(conn, ~p"/workspaces/#{ws.id}/journeys")
-    assert has_element?(empty_view, "nav[aria-label='Workspaces'] a[href='/models']")
-    assert has_element?(empty_view, "nav[aria-label='Workspaces'] a[href='/accounts']")
-    assert has_element?(empty_view, "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/journeys']")
-    assert has_element?(empty_view, "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/design-systems']")
-    assert has_element?(empty_view, "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/qa']")
+
+    assert has_element?(
+             empty_view,
+             "nav[aria-label='Workspaces'] a[href='/models?workspace_id=#{ws.id}']"
+           )
+
+    assert has_element?(
+             empty_view,
+             "nav[aria-label='Workspaces'] a[href='/accounts?workspace_id=#{ws.id}']"
+           )
+
+    assert has_element?(
+             empty_view,
+             "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/journeys']"
+           )
+
+    assert has_element?(
+             empty_view,
+             "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/design-systems']"
+           )
+
+    assert has_element?(
+             empty_view,
+             "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/qa']"
+           )
+
     refute has_element?(empty_view, "#flash-group")
     assert_single_h1_and_cta(empty_html)
 

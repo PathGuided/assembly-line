@@ -604,7 +604,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
 
     ~H"""
     <header class="shrink-0 border-b border-border bg-white">
-      <div class="flex h-[52px] items-center justify-between gap-3 px-5">
+      <div class="flex h-[52px] items-center justify-between gap-2.5 px-4 sm:gap-3 sm:px-5">
         <div class="flex min-w-0 items-center gap-2">
           <Components.header_thread_title thread={@thread} />
           <%= cond do %>
@@ -621,7 +621,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
                 <span>Designing</span>
               </span>
             <% true -> %>
-              <span class="inline-flex h-5 shrink-0 items-center rounded-pill bg-surface px-2 text-[11.5px] font-medium text-muted">
+              <span class="hidden h-5 shrink-0 items-center rounded-pill bg-surface px-2 text-[11.5px] font-medium text-muted md:inline-flex">
                 Design studio
               </span>
           <% end %>
@@ -646,18 +646,20 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
             Restore channel
           </button>
 
-          <Components.header_checkout_popover
-            thread={@thread}
-            header_popover={@header_popover}
-            shared_linked?={@shared_linked?}
-            shared_people={@shared_people}
-            shared_status={@shared_status}
-            shared_queued={@shared_queued}
-            shared_policy={@shared_policy}
-          />
+          <div class={if @expanded, do: "hidden md:contents", else: "contents"}>
+            <Components.header_checkout_popover
+              thread={@thread}
+              header_popover={@header_popover}
+              shared_linked?={@shared_linked?}
+              shared_people={@shared_people}
+              shared_status={@shared_status}
+              shared_queued={@shared_queued}
+              shared_policy={@shared_policy}
+            />
+          </div>
 
           <div
-            class="relative shrink-0"
+            class={["relative shrink-0", @expanded && "hidden md:block"]}
             phx-click-away={if @handoff_open?, do: JS.push("close_header_popover"), else: nil}
           >
             <div class={[
@@ -740,7 +742,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
       <div
         role="group"
         aria-label="Pinned design package"
-        class="flex h-[40px] items-center justify-between gap-2 border-t border-border/80 bg-canvas/55 px-5"
+        class={[
+          "h-[40px] items-center justify-between gap-2 border-t border-border/80 bg-canvas/55 px-4 sm:px-5",
+          @expanded && "hidden md:flex",
+          not @expanded && "flex"
+        ]}
       >
         <div class="no-scrollbar bookmarks-fade flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-3">
           <span class="mr-0.5 shrink-0 text-muted" title="Pinned to channel"><.pin_icon /></span>
@@ -1062,7 +1068,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
             class="relative col-span-2 px-3.5 pt-2.5 pb-1.5"
           >
             <label for="thread-composer" class="sr-only">Message {@channel_display}</label>
-            <div id={"chat-composer-tiptap-mount-#{@thread.id}"} data-tiptap-mount phx-update="ignore"></div>
+            <div id={"chat-composer-tiptap-mount-#{@thread.id}"} data-tiptap-mount phx-update="ignore">
+            </div>
             <input id="thread-composer-entities" type="hidden" name="composer[entities]" value="[]" />
             <textarea
               id="thread-composer"
@@ -1966,7 +1973,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
                 {@source_type_label}: <b class="font-mono font-semibold">{@source_thread.slug}</b>
               </span>
             </div>
-            <h2 id="handoff-modal-title" class="font-display text-[18px] font-semibold leading-tight text-ink">
+            <h2
+              id="handoff-modal-title"
+              class="font-display text-[18px] font-semibold leading-tight text-ink"
+            >
               {if @target_design?,
                 do: "Create linked design thread",
                 else: "Create linked spec thread"}

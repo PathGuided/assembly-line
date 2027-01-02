@@ -132,14 +132,38 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLiveTest do
   } do
     {:ok, view, html} = live(conn, catalog)
 
-    # Native PAL 3-column shell links
-    assert has_element?(view, "nav[aria-label='Workspaces'] a[href='/models']")
-    assert has_element?(view, "nav[aria-label='Workspaces'] a[href='/accounts']")
-    assert has_element?(view, "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/general']")
-    assert has_element?(view, "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/epics']")
-    assert has_element?(view, "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/journeys']")
+    # Native PAL 3-column shell links (workspace-scoped settings/accounts)
+    assert has_element?(
+             view,
+             "nav[aria-label='Workspaces'] a[href='/models?workspace_id=#{ws.id}']"
+           )
+
+    assert has_element?(
+             view,
+             "nav[aria-label='Workspaces'] a[href='/accounts?workspace_id=#{ws.id}']"
+           )
+
+    assert has_element?(
+             view,
+             "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/general']"
+           )
+
+    assert has_element?(
+             view,
+             "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/epics']"
+           )
+
+    assert has_element?(
+             view,
+             "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/journeys']"
+           )
+
     assert has_element?(view, "aside[aria-label='Workspace navigation'] a[href='#{catalog}']")
-    assert has_element?(view, "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/environment']")
+
+    assert has_element?(
+             view,
+             "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/environment']"
+           )
 
     # Zero floating toast containers
     refute has_element?(view, "#flash-group")
@@ -151,7 +175,9 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLiveTest do
     assert_single_h1_and_cta(html)
 
     # Opening slide-over drawer shifts the sole primary CTA to the drawer submit button
-    drawer_html = view |> element("button[phx-click=add]:not([phx-value-source])") |> render_click()
+    drawer_html =
+      view |> element("button[phx-click=add]:not([phx-value-source])") |> render_click()
+
     assert has_element?(view, "#ds-editor #ds-form")
     assert_single_h1_and_cta(drawer_html)
   end
@@ -209,7 +235,9 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLiveTest do
     assert html =~ "HTML specimen"
     refute html =~ "1 HTML specimens"
     doc = LazyHTML.from_fragment(html)
-    assert length(Enum.to_list(LazyHTML.query(doc, "section[aria-label='Assignments'] form"))) == 2
+
+    assert length(Enum.to_list(LazyHTML.query(doc, "section[aria-label='Assignments'] form"))) ==
+             2
 
     # Inline assignment notice without floating toasts
     assigned_html = render_change(view, :assign, %{"repo" => "", "id" => to_string(system.id)})
