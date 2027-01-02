@@ -36,7 +36,15 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
   }
 
   alias FactoryHarnessUi.LocalSearch.Agent, as: SearchAgent
-  alias FactoryHarnessUi.Runtime.{EgressProxy, GitPr, InferenceLease, PlannerRunner, SandboxPolicy}
+
+  alias FactoryHarnessUi.Runtime.{
+    EgressProxy,
+    GitPr,
+    InferenceLease,
+    PlannerRunner,
+    SandboxPolicy
+  }
+
   alias FactoryHarnessUi.Threads.{Message, Run, Thread}
 
   @registry FactoryHarnessUi.RunRegistry
@@ -105,6 +113,7 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
     tool_start_names: [],
     tool_start_count: 0,
     tool_completed_count: 0,
+    queued_follow_ups: [],
     run_ended: false
   ]
 
@@ -249,6 +258,96 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
       error ->
         write_detached_command(run.run_dir, %{"type" => "abort"})
         error
+    end
+  end
+
+  @doc """
+  Enqueues a mid-turn follow-up message in `RunServer` state so it is held for
+  the next turn boundary, can be cancelled before delivery, or can be promoted
+  immediately via `"steer"`.
+  """
+  @spec enqueue_follow_up(integer(), integer(), term(), keyword()) ::
+          {:ok, map()} | {:error, term()}
+  def enqueue_follow_up(thread_id, run_id, body, opts \\ []) do
+    with :ok <- validate_builder_body(body),
+         {:ok, run} <- fetch_builder_run(thread_id, run_id),
+         :ok <- validate_builder_run_status(run) do
+      case lookup(thread_id) do
+        {:ok, pid} ->
+          try do
+            GenServer.call(pid, {:enqueue_follow_up, run_id, body, opts}, 5_000)
+          catch
+            :exit, {:timeout, _} -> {:error, :timeout}
+            :exit, _ -> {:error, :not_running}
+          end
+
+        :error ->
+          {:error, :not_running}
+      end
+    end
+  end
+
+  @doc """
+  Returns pending queued follow-up items tracked in `RunServer` for `thread_id`
+  (optionally scoped to `run_id`).
+  """
+  @spec queued_follow_ups(integer(), integer() | nil) :: [map()]
+  def queued_follow_ups(thread_id, run_id \\ nil) do
+    case lookup(thread_id) do
+      {:ok, pid} ->
+        try do
+          GenServer.call(pid, {:get_queued_follow_ups, run_id}, 2_000)
+        catch
+          :exit, _ -> []
+        end
+
+      :error ->
+        []
+    end
+  end
+
+  @doc """
+  Cancels a queued follow-up message before it is delivered to the harness.
+  """
+  @spec cancel_queued_follow_up(integer(), integer(), String.t() | integer()) ::
+          :ok | {:error, term()}
+  def cancel_queued_follow_up(thread_id, run_id, queue_id) do
+    case lookup(thread_id) do
+      {:ok, pid} ->
+        try do
+          GenServer.call(pid, {:cancel_queued_follow_up, run_id, to_string(queue_id)}, 5_000)
+        catch
+          :exit, {:timeout, _} -> {:error, :timeout}
+          :exit, _ -> {:error, :not_running}
+        end
+
+      :error ->
+        {:error, :not_running}
+    end
+  end
+
+  @doc """
+  Promotes a queued follow-up message to an immediate `"steer"` interrupt,
+  delivering it to the live harness and removing it from the pending queue.
+  """
+  @spec promote_queued_follow_up(integer(), integer(), String.t() | integer(), keyword()) ::
+          {:ok, Message.t()} | {:error, term()}
+  def promote_queued_follow_up(thread_id, run_id, queue_id, opts \\ []) do
+    case lookup(thread_id) do
+      {:ok, pid} ->
+        try do
+          GenServer.call(
+            pid,
+            {:promote_queued_follow_up, run_id, to_string(queue_id), opts},
+            5_000
+          )
+        catch
+          :exit, {:timeout, _} -> {:error, :timeout}
+          :exit, _ -> {:error, :not_running}
+        end
+
+      :error ->
+        {:error, :not_running}
     end
   end
 
@@ -655,6 +754,105 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
       {:reply, {:error, :not_running}, state}
     else
       {:reply, deliver_builder_message(state, mode, body, opts), state}
+    end
+  end
+
+  def handle_call({:get_queued_follow_ups, run_id}, _from, state) do
+    items =
+      if is_nil(run_id) or state.run.id == run_id do
+        state.queued_follow_ups
+      else
+        []
+      end
+
+    {:reply, items, state}
+  end
+
+  def handle_call(
+        {:enqueue_follow_up, _run_id, _body, _opts},
+        _from,
+        %{run_ended: true} = state
+      ) do
+    {:reply, {:error, :not_running}, state}
+  end
+
+  def handle_call({:enqueue_follow_up, run_id, body, opts}, _from, state) do
+    cond do
+      state.run.id != run_id ->
+        {:reply, {:error, :not_running}, state}
+
+      state.mode == :detached and fresh_run_dir_uninitialized?(state) ->
+        {:reply, {:error, :run_starting}, state}
+
+      state.mode == :detached and
+          (not detached_pid_alive?(state) or not File.dir?(state.run.run_dir)) ->
+        {:reply, {:error, :not_running}, state}
+
+      state.mode != :detached and not port_open?(state.port) ->
+        {:reply, {:error, :port_closed}, state}
+
+      true ->
+        text = body |> String.trim() |> redact_secret(state.key_pattern)
+
+        item = %{
+          id: "q-#{System.unique_integer([:positive, :monotonic])}",
+          run_id: state.run.id,
+          body: text,
+          author: Keyword.get(opts, :author) || "You",
+          queued_at: DateTime.utc_now()
+        }
+
+        state = %{state | queued_follow_ups: state.queued_follow_ups ++ [item]}
+        broadcast_queued_follow_ups(state)
+        {:reply, {:ok, item}, state}
+    end
+  end
+
+  def handle_call({:cancel_queued_follow_up, run_id, queue_id}, _from, state) do
+    if state.run.id != run_id do
+      {:reply, {:error, :not_running}, state}
+    else
+      case Enum.split_with(state.queued_follow_ups, &(to_string(&1.id) == queue_id)) do
+        {[], _} ->
+          {:reply, {:error, :not_found}, state}
+
+        {_removed, remaining} ->
+          state = %{state | queued_follow_ups: remaining}
+          broadcast_queued_follow_ups(state)
+          {:reply, :ok, state}
+      end
+    end
+  end
+
+  def handle_call(
+        {:promote_queued_follow_up, _run_id, _queue_id, _opts},
+        _from,
+        %{run_ended: true} = state
+      ) do
+    {:reply, {:error, :not_running}, state}
+  end
+
+  def handle_call({:promote_queued_follow_up, run_id, queue_id, opts}, _from, state) do
+    if state.run.id != run_id do
+      {:reply, {:error, :not_running}, state}
+    else
+      case Enum.split_with(state.queued_follow_ups, &(to_string(&1.id) == queue_id)) do
+        {[], _} ->
+          {:reply, {:error, :not_found}, state}
+
+        {[item | _], remaining} ->
+          deliver_opts = Keyword.put_new(opts, :author, item.author)
+
+          case deliver_builder_message(state, "steer", item.body, deliver_opts) do
+            {:ok, message} ->
+              state = %{state | queued_follow_ups: remaining}
+              broadcast_queued_follow_ups(state)
+              {:reply, {:ok, message}, state}
+
+            {:error, reason} ->
+              {:reply, {:error, reason}, state}
+          end
+      end
     end
   end
 
@@ -1762,7 +1960,8 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
           {String.to_charlist(name), String.to_charlist(Secret.expose(ws_secret))}
         end)
 
-      ws_secret_values = Enum.map(ws_run_secrets, fn {_name, ws_secret} -> Secret.expose(ws_secret) end)
+      ws_secret_values =
+        Enum.map(ws_run_secrets, fn {_name, ws_secret} -> Secret.expose(ws_secret) end)
 
       ws_allow_env_args =
         if supports_explicit_flag?(flags, "--allow-env") and ws_run_secrets != [] do
@@ -1775,7 +1974,9 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
         Enum.filter([secret | lease_secrets ++ ws_secret_values ++ search.secrets], &non_blank?/1)
 
       pattern = if secrets != [], do: :binary.compile_pattern(secrets)
-      {:ok, state, openrouter_env ++ formatted_custom ++ ws_secret_env ++ search.env, pattern, search.args ++ ws_allow_env_args}
+
+      {:ok, state, openrouter_env ++ formatted_custom ++ ws_secret_env ++ search.env, pattern,
+       search.args ++ ws_allow_env_args}
     end
   end
 
@@ -1860,7 +2061,12 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
     with {:ok, proxy_pid, egress_port} <- maybe_start_egress_proxy(policy, state.run.id, opts) do
       get_env = Keyword.get(opts, :get_env, &System.get_env/1)
       home = Keyword.get(opts, :home) || non_blank_or_nil(get_env.("HOME")) || System.user_home!()
-      creds_dir = RuntimeConfig.default_credentials_dir(Keyword.take(opts, [:credentials_dir, :home, :get_env]))
+
+      creds_dir =
+        RuntimeConfig.default_credentials_dir(
+          Keyword.take(opts, [:credentials_dir, :home, :get_env])
+        )
+
       git_common_dir = detect_git_common_dir(state.run.checkout_dir)
 
       ctx = %{
@@ -1879,7 +2085,12 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
         case backend do
           :seatbelt ->
             sb_path = Path.join(sandbox_dir, "sandbox.sb")
-            RuntimeConfig.atomic_write_private!(sb_path, SandboxPolicy.compile_seatbelt(policy, ctx))
+
+            RuntimeConfig.atomic_write_private!(
+              sb_path,
+              SandboxPolicy.compile_seatbelt(policy, ctx)
+            )
+
             {"seatbelt", ["--sandbox-profile", sb_path]}
 
           :bwrap ->
@@ -1942,7 +2153,11 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
     end
   end
 
-  defp maybe_start_egress_proxy(%SandboxPolicy{egress_mode: "proxy_allowlist"} = policy, run_id, opts) do
+  defp maybe_start_egress_proxy(
+         %SandboxPolicy{egress_mode: "proxy_allowlist"} = policy,
+         run_id,
+         opts
+       ) do
     proxy_opts =
       Keyword.take(opts, [:allowed_ports, :dns_resolver, :allow_private_ips_for_test])
       |> Keyword.put(:run_id, run_id)
@@ -2410,6 +2625,7 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
     state
     |> Map.put(:review_verdict, verdict)
     |> reset_tool_segment()
+    |> flush_next_queued_follow_up()
   end
 
   defp handle_event("decision_request", event, state) do
@@ -2493,7 +2709,7 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
 
     {:ok, thread} = decision_thread_status(state, "working")
     broadcast_workspace_update(thread)
-    %{state | run: run, thread: thread}
+    flush_next_queued_follow_up(%{state | run: run, thread: thread})
   end
 
   defp handle_event(type, event, state)
@@ -2635,9 +2851,21 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
       end)
     end
 
+    had_queued? = state.queued_follow_ups != []
+
+    state =
+      state
+      |> Map.merge(%{
+        run: run,
+        thread: thread,
+        last_event_seq: next_seq,
+        run_ended: true,
+        queued_follow_ups: []
+      })
+      |> reset_tool_segment()
+
+    if had_queued?, do: broadcast_queued_follow_ups(state)
     state
-    |> Map.merge(%{run: run, thread: thread, last_event_seq: next_seq, run_ended: true})
-    |> reset_tool_segment()
   end
 
   @doc false
@@ -3104,22 +3332,40 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
     text = extract_message_text(content)
     tool_calls = extract_tool_calls(content)
 
-    if text != "" do
-      {:ok, _} =
-        Threads.create_message(state.thread, %{
-          role: "builder",
-          author: builder_author(state.run.builder_model),
-          kind: "chat",
-          body: text,
-          metadata: %{
-            "run_id" => state.run.id,
-            "tool_calls" => tool_calls
-          }
-        })
+    state =
+      if text != "" do
+        {:ok, _} =
+          Threads.create_message(state.thread, %{
+            role: "builder",
+            author: builder_author(state.run.builder_model),
+            kind: "chat",
+            body: text,
+            metadata: %{
+              "run_id" => state.run.id,
+              "tool_calls" => tool_calls
+            }
+          })
 
-      reset_tool_segment(state)
-    else
-      state
+        reset_tool_segment(state)
+      else
+        state
+      end
+
+    if tool_calls == [], do: flush_next_queued_follow_up(state), else: state
+  end
+
+  defp flush_next_queued_follow_up(%{queued_follow_ups: []} = state), do: state
+  defp flush_next_queued_follow_up(%{run_ended: true} = state), do: state
+
+  defp flush_next_queued_follow_up(%{queued_follow_ups: [item | rest]} = state) do
+    case deliver_builder_message(state, "follow_up", item.body, author: item.author) do
+      {:ok, _message} ->
+        state = %{state | queued_follow_ups: rest}
+        broadcast_queued_follow_ups(state)
+        state
+
+      {:error, _reason} ->
+        state
     end
   end
 
@@ -3391,7 +3637,10 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
       })
 
     broadcast_workspace_update(thread)
-    %{state | run: run, thread: thread, run_ended: true}
+    had_queued? = state.queued_follow_ups != []
+    state = %{state | run: run, thread: thread, run_ended: true, queued_follow_ups: []}
+    if had_queued?, do: broadcast_queued_follow_ups(state)
+    state
   end
 
   defp format_stderr_summary([]), do: nil
@@ -3808,6 +4057,24 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
 
     :ok
   end
+
+  defp broadcast_queued_follow_ups(
+         %{thread: %Thread{id: thread_id}, run: %Run{id: run_id}} = state
+       ) do
+    items = state.queued_follow_ups
+
+    Threads.defer_broadcast(fn ->
+      Phoenix.PubSub.broadcast(
+        FactoryHarnessUi.PubSub,
+        "thread:#{thread_id}",
+        {:queued_follow_ups_updated, thread_id, run_id, items}
+      )
+    end)
+
+    :ok
+  end
+
+  defp broadcast_queued_follow_ups(_state), do: :ok
 
   defp format_budget(budget) when is_float(budget) do
     :erlang.float_to_binary(budget, [:compact, decimals: 2])

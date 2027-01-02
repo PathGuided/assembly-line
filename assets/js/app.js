@@ -215,6 +215,45 @@ const ProviderUsageCapsule = {
   },
 }
 
+const RunComposer = {
+  mounted() {
+    this.input = () =>
+      document.getElementById(this.el.dataset.inputId || "builder-composer-body")
+
+    this.onClick = event => {
+      const btn = event.target?.closest?.("[data-run-composer-trigger]")
+      if (!btn || !this.el.contains(btn)) return
+      event.preventDefault()
+      const token = btn.getAttribute("data-run-composer-trigger") || ""
+      const field = this.input()
+      if (!field) return
+      const cur = field.value || ""
+      const sep = cur.length > 0 && !/\s$/.test(cur) ? " " : ""
+      field.value = cur + sep + token
+      field.focus()
+      field.setSelectionRange(field.value.length, field.value.length)
+      field.dispatchEvent(new Event("input", {bubbles: true}))
+    }
+
+    this.onKeydown = event => {
+      const field = this.input()
+      if (!field || event.target !== field) return
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault()
+        const form = field.closest("form")
+        if (form) form.requestSubmit()
+      }
+    }
+
+    this.el.addEventListener("click", this.onClick)
+    this.el.addEventListener("keydown", this.onKeydown)
+  },
+  destroyed() {
+    this.el.removeEventListener("click", this.onClick)
+    this.el.removeEventListener("keydown", this.onKeydown)
+  },
+}
+
 const MessageScroller = {
   mounted() {
     this.handleEvent("scroll_to_message", ({id}) => this.scrollToMessage(id))
@@ -284,6 +323,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     DiscardDialog,
     MarkdownEditor,
     ChatComposer,
+    RunComposer,
     SearchInput,
     CopyCheckoutPath,
     ProviderUsageCapsule,

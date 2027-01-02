@@ -340,41 +340,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     """
   end
 
-  defp terminal_icon(assigns) do
-    ~H"""
-    <svg
-      class="h-3.5 w-3.5 shrink-0"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.6"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="2" y="3" width="12" height="10" rx="1.75" />
-      <path d="m4.8 6.5 2 1.8-2 1.8M8.5 10.1h2.7" />
-    </svg>
-    """
-  end
-
-  defp diff_icon(assigns) do
-    ~H"""
-    <svg
-      class="h-3.5 w-3.5 shrink-0"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.6"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M5 3.5v9M11 3.5v9M3 6h4M9 10h4M9 6h4" />
-    </svg>
-    """
-  end
-
   defp copy_icon(assigns) do
     ~H"""
     <svg
@@ -1425,6 +1390,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 <.link
                   patch={~p"/workspaces/#{@workspace.id}/threads/#{t.id}"}
                   aria-current={if current?, do: "page", else: nil}
+                  title={"##{prefix}#{name} · #{Helpers.status_label(t.status)}"}
+                  aria-label={"#{prefix}#{name} (#{Helpers.status_label(t.status)})"}
                   class={[
                     "flex h-[30px] items-center justify-between gap-2 rounded-[7px] px-2.5 text-[13px] transition-colors",
                     current? &&
@@ -1433,7 +1400,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                   ]}
                 >
                   <span class="truncate">
-                    <span class="mr-1 font-mono text-[12px] opacity-70">
+                    <span class="mr-1 font-mono text-[12px] opacity-70" aria-hidden="true">
                       {if t.status == "merged", do: "✓", else: "#"}
                     </span>
                     <span class="opacity-80">{prefix}</span>{name}
@@ -1498,9 +1465,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             type="button"
             phx-click="toggle_git_changes_panel"
             aria-expanded={to_string(@git_panel_open?)}
-            class="flex h-[34px] w-full cursor-pointer items-center justify-between gap-2 px-3 text-left text-[12.5px] font-semibold text-white transition-colors hover:bg-white/[0.06]"
+            class="flex h-[34px] w-full cursor-pointer items-center justify-between gap-1.5 px-2.5 text-left text-[12px] font-semibold text-white transition-colors hover:bg-white/[0.06]"
           >
-            <span class="flex min-w-0 items-center gap-1.5">
+            <span class="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
               <svg
                 class={[
                   "h-3.5 w-3.5 shrink-0 text-chrome-ink/80 transition-transform duration-200",
@@ -1514,21 +1481,23 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               >
                 <path d="M4.5 9.5 8 6l3.5 3.5" />
               </svg>
-              <span class="truncate">Git Changes</span>
+              <span class="shrink-0">Git Changes</span>
               <%= if @git_count > 0 do %>
-                <span class="font-mono text-[11px] font-semibold text-chrome-ink/85">
+                <span class="shrink-0 font-mono text-[11px] font-semibold text-chrome-ink/90">
                   · {@git_count}
                 </span>
               <% else %>
-                <span class="font-mono text-[11px] font-normal text-chrome-ink/80">Clean</span>
+                <span class="shrink-0 font-mono text-[11px] font-normal text-chrome-ink/80">
+                  Clean
+                </span>
               <% end %>
             </span>
             <span
               :if={@git_count > 0 and (@git_changes.total_add > 0 or @git_changes.total_del > 0)}
-              class="shrink-0 font-mono text-[11px] font-medium"
+              class="shrink-0 whitespace-nowrap font-mono text-[10.5px] font-medium"
             >
               <span class="text-[#6AD1A3]">+{@git_changes.total_add}</span>
-              <span :if={@git_changes.total_del > 0} class="ml-1 text-[#F08A7E]">
+              <span :if={@git_changes.total_del > 0} class="ml-0.5 text-[#F08A7E]">
                 −{@git_changes.total_del}
               </span>
             </span>
@@ -2251,9 +2220,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     assigns = assigns |> assign(:prefix, prefix) |> assign(:name, name)
 
     ~H"""
-    <h1 class="flex min-w-0 items-baseline gap-1 font-display text-[17px] font-semibold leading-tight tracking-[-0.015em] text-ink">
-      <span class="shrink-0 font-mono text-[14.5px] font-medium text-muted" aria-hidden="true">#</span>
-      <span class="truncate"><span :if={@prefix != ""} class="font-medium text-muted">{@prefix}</span>{@name}</span>
+    <h1 class="flex min-w-0 items-baseline gap-1 font-display text-[18px] font-bold leading-tight tracking-[-0.015em] text-ink">
+      <span class="shrink-0 font-mono text-[15px] font-medium text-muted" aria-hidden="true">#</span>
+      <span class="truncate"><span :if={@prefix != ""} class="font-semibold text-muted">{@prefix}</span>{@name}</span>
     </h1>
     """
   end
@@ -2319,16 +2288,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         aria-haspopup="dialog"
         title={@trigger_title}
         class={[
-          "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border px-2 font-mono text-[12px] transition-colors",
-          @open? && "border-pine-border bg-pine-bg text-pine-fg",
-          !@open? && "border-border bg-white text-ink-2 hover:bg-canvas hover:text-ink"
+          "inline-flex h-[30px] cursor-pointer items-center gap-1.5 rounded-[7px] px-2.5 text-[13px] font-medium transition-colors",
+          @open? && "bg-pine-bg text-pine-fg",
+          !@open? && "bg-transparent text-ink-2 hover:bg-canvas hover:text-ink"
         ]}
       >
         <.branch_icon />
-        <span class="hidden max-w-[140px] truncate @2xl:inline">
+        <span class="hidden max-w-[148px] truncate font-mono text-[12px] @2xl:inline">
           {@branch || @repo}
         </span>
-        <span class="hidden max-w-[110px] truncate @lg:inline @2xl:hidden">
+        <span class="hidden max-w-[110px] truncate font-mono text-[12px] @lg:inline @2xl:hidden">
           {@repo}
         </span>
         <.chevron_down_icon />
@@ -2500,9 +2469,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         aria-haspopup="dialog"
         title={"Thread lineage (#{@count})"}
         class={[
-          "inline-flex h-6 cursor-pointer items-center gap-1 whitespace-nowrap rounded-pill border px-2 text-[11.5px] font-medium transition-colors",
-          @open? && "border-pine-border bg-pine-bg text-pine-fg",
-          !@open? && "border-border bg-white text-ink-2 hover:bg-surface"
+          "inline-flex h-[36px] cursor-pointer items-center gap-1 whitespace-nowrap border-b-2 px-0.5 text-[12.5px] font-medium transition-colors",
+          @open? && "border-b-pine font-semibold text-ink",
+          !@open? && "border-b-transparent text-muted hover:text-ink"
         ]}
       >
         <.lineage_icon />
@@ -2628,9 +2597,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         aria-haspopup="menu"
         aria-label="More thread actions"
         class={[
-          "flex h-8 w-8 cursor-pointer items-center justify-center rounded-control border transition-colors",
-          @open? && "border-pine-border bg-pine-bg text-pine-fg",
-          !@open? && "border-border bg-white text-muted hover:bg-canvas hover:text-ink"
+          "flex h-[30px] w-[30px] cursor-pointer items-center justify-center rounded-[7px] transition-colors",
+          @open? && "bg-pine-bg text-pine-fg",
+          !@open? && "bg-transparent text-muted hover:bg-canvas hover:text-ink"
         ]}
       >
         <.dots_icon />
@@ -2835,9 +2804,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       |> assign(:verifier_badge, verifier_badge)
 
     ~H"""
-    <header class="shrink-0 border-b border-border bg-white">
-      <div class="flex h-[52px] items-center justify-between gap-3 px-5">
-        <div class="flex min-w-0 items-center gap-2">
+    <header class={[
+      "shrink-0 bg-white",
+      @general? && "border-b border-hairline"
+    ]}>
+      <div class="flex h-[52px] items-center justify-between gap-3 px-4 sm:px-6">
+        <div class="flex min-w-0 items-center gap-2.5">
           <.header_thread_title thread={@thread} />
 
           <%= cond do %>
@@ -2846,26 +2818,26 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             <% @thread.archived_at != nil -> %>
               <span
                 id="header-archived-pill"
-                class="inline-flex h-5 shrink-0 items-center rounded-pill bg-caution-bg px-2 text-[11.5px] font-semibold text-caution-fg"
+                class="inline-flex h-5 shrink-0 items-center rounded-pill bg-caution-bg px-2.5 text-[11.5px] font-semibold text-caution-fg"
               >
                 Archived
               </span>
             <% @thread.status == "merged" -> %>
               <span
                 id="header-pr-status-pill"
-                class="inline-flex h-5 shrink-0 items-center rounded-pill bg-pine-bg px-2 text-[11.5px] font-semibold text-pine-fg"
+                class="inline-flex h-5 shrink-0 items-center rounded-pill bg-pine-bg px-2.5 text-[11.5px] font-semibold text-pine-fg"
               >
                 {if @thread.pr_number, do: "Merged · PR ##{@thread.pr_number}", else: "Merged"}
               </span>
             <% @thread.status == "closed" -> %>
               <span
                 id="header-pr-status-pill"
-                class="inline-flex h-5 shrink-0 items-center rounded-pill bg-surface-2 px-2 text-[11.5px] font-medium text-muted"
+                class="inline-flex h-5 shrink-0 items-center rounded-pill bg-surface-2 px-2.5 text-[11.5px] font-medium text-muted"
               >
                 {if @thread.pr_number, do: "Closed · PR ##{@thread.pr_number}", else: "Closed"}
               </span>
             <% @thread.status == "working" and @run_active? -> %>
-              <span class="inline-flex h-5 shrink-0 items-center gap-1.5 rounded-pill bg-pine-bg px-2 text-[11.5px] font-semibold text-pine-fg">
+              <span class="inline-flex h-5 shrink-0 items-center gap-1.5 rounded-pill bg-pine-bg px-2.5 text-[11.5px] font-semibold text-pine-fg">
                 <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-pine"></span>
                 <span>Running</span>
                 <span :if={@cost_text} class="hidden font-mono font-normal @lg:inline">
@@ -2873,27 +2845,27 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 </span>
               </span>
             <% @thread.status == "planning" or @planner_active? -> %>
-              <span class="inline-flex h-5 shrink-0 items-center gap-1.5 rounded-pill bg-pine-bg px-2 text-[11.5px] font-semibold text-pine-fg">
+              <span class="inline-flex h-5 shrink-0 items-center gap-1.5 rounded-pill bg-pine-bg px-2.5 text-[11.5px] font-semibold text-pine-fg">
                 <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-pine"></span>
                 <span>Planning</span>
               </span>
             <% @thread.status in ["blocked", "waiting_decision"] -> %>
-              <span class="inline-flex h-5 shrink-0 items-center rounded-pill bg-caution-bg px-2 text-[11.5px] font-semibold text-caution-fg">
+              <span class="inline-flex h-5 shrink-0 items-center rounded-pill bg-caution-bg px-2.5 text-[11.5px] font-semibold text-caution-fg">
                 {if @thread.status == "waiting_decision", do: "Needs answer", else: "Blocked"}
               </span>
             <% @thread.status == "pr_open" -> %>
-              <span class="inline-flex h-5 shrink-0 items-center rounded-pill bg-pine-bg px-2 text-[11.5px] font-semibold text-pine-fg">
+              <span class="inline-flex h-5 shrink-0 items-center rounded-pill bg-pine-bg px-2.5 text-[11.5px] font-semibold text-pine-fg">
                 PR #{@thread.pr_number || "open"} open
               </span>
             <% @thread.status == "review" -> %>
-              <span class="inline-flex h-5 shrink-0 items-center gap-1 rounded-pill bg-pine-bg px-2 text-[11.5px] font-semibold text-pine-fg">
+              <span class="inline-flex h-5 shrink-0 items-center gap-1 rounded-pill bg-pine-bg px-2.5 text-[11.5px] font-semibold text-pine-fg">
                 <span>Ready to review</span>
                 <span :if={@cost_text} class="hidden font-mono font-normal @2xl:inline">
                   · {@cost_text}
                 </span>
               </span>
             <% true -> %>
-              <span class="hidden h-5 shrink-0 items-center rounded-pill bg-surface px-2 text-[11.5px] font-medium text-muted @md:inline-flex">
+              <span class="hidden h-5 shrink-0 items-center rounded-pill bg-canvas px-2.5 text-[11.5px] font-medium text-muted @md:inline-flex">
                 {Helpers.header_status_text(
                   @thread,
                   @latest_run,
@@ -2906,24 +2878,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           <% end %>
         </div>
 
-        <div class="relative flex shrink-0 items-center gap-1.5">
+        <div class="relative flex shrink-0 items-center gap-1">
           <.header_shared_avatars
             :if={@shared_linked?}
             people={@shared_people}
             status={@shared_status}
             queued={@shared_queued}
           />
-
-          <button
-            :if={@thread.archived_at != nil}
-            id="unarchive-thread-btn"
-            type="button"
-            phx-click="unarchive_thread"
-            phx-value-id={@thread.id}
-            class="inline-flex h-8 shrink-0 cursor-pointer items-center rounded-control border border-pine-border bg-pine-bg px-2.5 text-[12.5px] font-semibold text-pine-fg hover:underline"
-          >
-            Restore channel
-          </button>
 
           <.header_checkout_popover
             thread={@thread}
@@ -2938,6 +2899,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           />
 
           <button
+            :if={@thread.archived_at != nil}
+            id="unarchive-thread-btn"
+            type="button"
+            phx-click="unarchive_thread"
+            phx-value-id={@thread.id}
+            class="inline-flex h-[30px] shrink-0 cursor-pointer items-center rounded-[7px] border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink shadow-[0_1px_2px_rgba(19,32,48,0.04)] transition-colors hover:bg-canvas"
+          >
+            Restore channel
+          </button>
+
+          <button
             :if={
               not @general? and @spec_ready? and not @run_active? and not @planner_active? and
                 is_nil(@latest_run) and is_nil(@thread.archived_at) and
@@ -2946,7 +2918,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             id="header-run-spec-btn"
             type="button"
             phx-click="run_spec"
-            class="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-control border border-pine-border bg-pine-bg px-3 text-[12.5px] font-semibold text-pine-fg transition-colors hover:bg-pine-bg/80"
+            class="inline-flex h-[30px] shrink-0 cursor-pointer items-center gap-1.5 rounded-[7px] border border-pine-border bg-pine-bg px-3 text-[12.5px] font-semibold text-pine-fg transition-colors hover:bg-pine-bg/80"
           >
             <.play_icon />
             <span>Run spec</span>
@@ -2957,7 +2929,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             id="header-new-thread-btn"
             type="button"
             phx-click="start_new_thread"
-            class="inline-flex h-8 shrink-0 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[12.5px] font-semibold text-ink hover:bg-canvas"
+            class="inline-flex h-[30px] shrink-0 cursor-pointer items-center rounded-[7px] border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink shadow-[0_1px_2px_rgba(19,32,48,0.04)] hover:bg-canvas"
           >
             New thread
           </button>
@@ -2975,10 +2947,23 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         :if={not @general?}
         role="group"
         aria-label="Pinned to thread"
-        class="flex h-[40px] items-center justify-between gap-2 border-t border-border/80 bg-canvas/55 px-5"
+        class="flex h-[36px] items-stretch justify-between gap-2 border-b border-hairline bg-white px-4 sm:gap-3 sm:px-6"
       >
-        <div class="no-scrollbar bookmarks-fade flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-3">
-          <span class="mr-0.5 shrink-0 text-muted" title="Pinned to channel"><.pin_icon /></span>
+        <div class="no-scrollbar bookmarks-fade flex min-w-0 flex-1 items-stretch gap-3.5 overflow-x-auto pr-4 sm:gap-5 sm:pr-3">
+          <button
+            id="bookmark-messages-tab"
+            type="button"
+            phx-click="close_sidebar"
+            aria-pressed={to_string(is_nil(@sidebar_mode))}
+            class={[
+              "inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap border-b-2 text-[13px] transition-colors",
+              is_nil(@sidebar_mode) && "border-b-pine font-semibold text-ink",
+              not is_nil(@sidebar_mode) &&
+                "border-b-transparent font-medium text-muted hover:text-ink"
+            ]}
+          >
+            <span>Messages</span>
+          </button>
 
           <button
             :for={file <- @spec_files}
@@ -2989,14 +2974,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               to_string(@sidebar_mode in [:file_view, :file_edit] and @sidebar_file == file.name)
             }
             class={[
-              "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-control px-2 text-[12.5px] transition-colors",
+              "inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap border-b-2 text-[13px] transition-colors",
               (@sidebar_mode in [:file_view, :file_edit] and @sidebar_file == file.name) &&
-                "bg-pine-bg font-semibold text-pine-fg",
+                "border-b-pine font-semibold text-ink",
               not (@sidebar_mode in [:file_view, :file_edit] and @sidebar_file == file.name) &&
-                "font-medium text-ink-2 hover:bg-surface-2 hover:text-ink"
+                "border-b-transparent font-medium text-muted hover:text-ink"
             ]}
           >
-            <.file_icon />
             <span class="max-w-[180px] truncate">{file.name}</span>
           </button>
 
@@ -3004,10 +2988,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             :if={not @planner_active? and not Helpers.has_spec_file?(@spec_files)}
             type="button"
             phx-click="create_starter_spec"
-            class="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-control px-2 text-[12.5px] font-medium text-pine-fg hover:bg-pine-bg"
+            class="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap border-b-2 border-b-transparent text-[13px] font-medium text-pine-fg transition-colors hover:text-ink"
           >
-            <.plus_icon />
-            <span>Create spec.md</span>
+            <span>+ Create spec.md</span>
           </button>
 
           <button
@@ -3016,20 +2999,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             phx-click="open_diff"
             aria-pressed={to_string(@sidebar_mode == :diff)}
             class={[
-              "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-control px-2 text-[12.5px] transition-colors",
-              @sidebar_mode == :diff && "bg-pine-bg font-semibold text-pine-fg",
-              @sidebar_mode != :diff && "font-medium text-ink-2 hover:bg-surface-2 hover:text-ink"
+              "inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap border-b-2 text-[13px] transition-colors",
+              @sidebar_mode == :diff && "border-b-pine font-semibold text-ink",
+              @sidebar_mode != :diff && "border-b-transparent font-medium text-muted hover:text-ink"
             ]}
           >
-            <.diff_icon />
             <span>Changes</span>
             <span
               :if={@diff_data && @diff_data.files != []}
-              class={[
-                "shrink-0 rounded-badge px-1.5 font-mono text-[11px]",
-                @sidebar_mode == :diff && "bg-white text-pine-fg",
-                @sidebar_mode != :diff && "bg-white text-muted ring-1 ring-border"
-              ]}
+              class="shrink-0 font-mono text-[11px] text-muted"
             >
               {length(@diff_data.files)}
             </span>
@@ -3042,9 +3020,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 type="button"
                 phx-click="close_sidebar"
                 aria-pressed="true"
-                class="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-control bg-pine-bg px-2 text-[12.5px] font-semibold text-pine-fg transition-colors"
+                class="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap border-b-2 border-b-pine text-[13px] font-semibold text-ink transition-colors"
               >
-                <.terminal_icon />
+                <span
+                  :if={@run_active?}
+                  class="h-1.5 w-1.5 rounded-full bg-pine"
+                  aria-hidden="true"
+                ></span>
                 <span>Run #{@latest_run.id}</span>
                 <span
                   :if={@verifier_badge}
@@ -3057,9 +3039,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               <.link
                 id="header-run-stream-toggle"
                 patch={"/workspaces/#{@thread.workspace_id}/threads/#{@thread.id}?run=#{@latest_run.id}"}
-                class="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-control px-2 text-[12.5px] font-medium text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
+                class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 border-b-transparent text-[13px] font-medium text-muted transition-colors hover:text-ink"
               >
-                <.terminal_icon />
+                <span
+                  :if={@run_active?}
+                  class="h-1.5 w-1.5 rounded-full bg-pine"
+                  aria-hidden="true"
+                ></span>
                 <span>Run #{@latest_run.id}</span>
                 <span
                   :if={@verifier_badge}
@@ -3076,13 +3062,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             href={@thread.pr_url}
             target="_blank"
             rel="noopener noreferrer"
-            class={[
-              "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-control px-2 text-[12.5px] font-semibold hover:underline",
-              @thread.status == "closed" && "bg-surface-2 text-muted",
-              @thread.status != "closed" && "bg-pine-bg text-pine-fg"
-            ]}
+            class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 border-b-transparent text-[13px] font-medium text-muted transition-colors hover:text-ink"
           >
-            <.pr_icon />
             <span>
               PR #{@thread.pr_number || "open"}{cond do
                 @thread.status == "merged" -> " · Merged"
@@ -3095,13 +3076,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           <.link
             :if={@system}
             navigate={~p"/workspaces/#{@thread.workspace_id}/design-systems/#{@system.slug}"}
-            class="hidden h-7 shrink-0 items-center whitespace-nowrap rounded-control px-2 text-[12px] font-medium text-muted hover:bg-surface-2 hover:text-ink @2xl:inline-flex"
+            class="hidden shrink-0 items-center whitespace-nowrap border-b-2 border-b-transparent text-[12.5px] font-medium text-muted hover:text-ink @2xl:inline-flex"
           >
             System: {@system.name}
           </.link>
         </div>
 
-        <div class="relative flex shrink-0 items-center gap-1.5 border-l border-border/80 pl-2">
+        <div class="relative flex shrink-0 items-stretch gap-3">
           <.header_lineage_popover
             thread={@thread}
             source_thread={@source_thread}
@@ -3999,12 +3980,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     ~H"""
     <li
       id={"message-#{@message.id}"}
-      class="group/message relative flex gap-3 px-6 py-2 transition-colors hover:bg-canvas/75"
+      class="group/message relative flex gap-3.5 px-4 py-3 transition-colors hover:bg-canvas/75 sm:px-7"
     >
       <!-- Slack Floating Top-Right Action Pill Toolbar -->
       <div
         :if={is_nil(@message.deleted_at) and @editing_message_id != @message.id}
-        class="pointer-events-auto absolute -top-3 right-6 z-10 flex items-center gap-0.5 rounded-[8px] border border-border bg-white p-0.5 opacity-0 shadow-[0_2px_8px_rgba(19,32,48,0.08)] transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100"
+        class="pointer-events-auto absolute -top-3 right-6 z-10 flex items-center gap-0.5 rounded-[8px] border border-hairline-med bg-white p-0.5 opacity-0 shadow-[0_2px_8px_rgba(19,32,48,0.08)] transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100"
       >
         <button
           :if={@shared_can_write}
@@ -4063,21 +4044,21 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
 
       <.avatar_badge role={@message.role} author={@message.author} />
       <div class="min-w-0 flex-1">
-        <h3 class="flex flex-wrap items-center gap-2 text-[14px] font-semibold text-ink">
+        <h3 class="flex flex-wrap items-baseline gap-2 text-[15px] font-bold text-ink">
           <span>{@message.author}</span>
           <span
             :if={@message.role != "user"}
-            class="rounded-badge bg-pine-bg px-1.5 font-mono text-[10.5px] font-medium leading-5 text-pine-fg"
+            class="rounded-badge bg-pine-bg px-1.5 py-0.5 font-mono text-[10.5px] font-semibold leading-none text-pine-fg"
           >
             {role_badge_label(@message.role, @message.kind, @thread)}
           </span>
           <span
             :if={is_binary((@message.metadata || %{})["summoned_alias"])}
-            class="rounded-badge bg-ink px-1.5 font-mono text-[11px] font-medium leading-5 text-white"
+            class="rounded-badge bg-ink px-1.5 py-0.5 font-mono text-[10.5px] font-medium leading-none text-white"
           >
             @{@message.metadata["summoned_alias"]} · Second opinion
           </span>
-          <time class="text-[11.5px] font-normal tabular-nums text-muted">
+          <time class="text-[12px] font-normal tabular-nums text-muted">
             {Helpers.format_time(@message.inserted_at)}
           </time>
           <span
@@ -4364,7 +4345,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 <% end %>
               <% _ -> %>
                 <%= if @message.kind == "chat" do %>
-                  <div class="mt-0.5 max-w-[84ch] text-[14px] leading-[1.55] text-ink-2">
+                  <div class="mt-1 max-w-[720px] text-[15px] leading-[1.56] text-ink">
                     <RunThreadComponents.chat_body message={@message} />
                   </div>
                   <% refs =
@@ -4567,10 +4548,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   defp avatar_badge(assigns) do
     classes =
       case assigns.role do
-        "user" -> "border border-pine-border bg-pine-bg text-pine-fg"
-        "planner" -> "bg-pine text-white"
-        "reviewer" -> "bg-pine text-white"
-        _ -> "border border-border bg-surface text-ink-2"
+        "user" -> "bg-[#EBF0F4] text-[#243447]"
+        "planner" -> "bg-pine text-white shadow-[0_1px_4px_rgba(25,100,86,0.22)]"
+        "reviewer" -> "bg-pine text-white shadow-[0_1px_4px_rgba(25,100,86,0.22)]"
+        _ -> "bg-surface text-ink-2"
       end
 
     assigns = assign(assigns, :classes, classes)
@@ -4579,7 +4560,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     <span
       aria-hidden="true"
       class={[
-        "mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] font-display text-[11.5px] font-semibold",
+        "mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-[9px] font-display text-[12.5px] font-bold",
         @classes
       ]}
     >
@@ -5505,10 +5486,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       |> assign(:has_attachments?, has_attachments?)
 
     ~H"""
-    <div class="shrink-0 bg-white px-6 pb-4 pt-1">
+    <div class="shrink-0 bg-white px-4 pt-1.5 pb-4 sm:px-6">
       <div
         data-composer-root="true"
-        class="relative grid w-full grid-cols-[auto_minmax(0,1fr)] rounded-[12px] border border-border-strong bg-white shadow-[0_1px_3px_rgba(19,32,48,0.04)] transition-all focus-within:border-pine focus-within:ring-2 focus-within:ring-pine/15"
+        class="relative grid w-full grid-cols-[auto_minmax(0,1fr)] rounded-[12px] border border-hairline-med bg-white shadow-[0_2px_10px_rgba(19,32,48,0.05)] transition-all focus-within:border-pine/55 focus-within:shadow-[0_2px_12px_rgba(25,100,86,0.10)]"
       >
         <form
           id="thread-composer-form"
@@ -5519,7 +5500,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           <div
             :if={@has_attachments?}
             id="composer-attachments-strip"
-            class="col-span-2 flex flex-wrap items-center gap-1.5 rounded-t-[11px] border-b border-border/80 bg-canvas/70 px-3 py-2 text-[12px]"
+            class="col-span-2 flex flex-wrap items-center gap-1.5 rounded-t-[11px] border-b border-hairline bg-canvas/70 px-3 py-2 text-[12px]"
           >
             <span
               :for={entry <- (@chat_uploads && @chat_uploads.entries) || []}
@@ -5539,7 +5520,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             </span>
             <span
               :for={att <- @staged_attachments}
-              class="inline-flex h-6 items-center gap-1.5 rounded-badge border border-border-strong bg-white px-2 font-mono text-[11.5px] text-ink-2"
+              class="inline-flex h-6 items-center gap-1.5 rounded-badge border border-hairline-med bg-white px-2 font-mono text-[11.5px] text-ink-2"
             >
               <span class="max-w-[180px] truncate">{att.filename}</span>
               <button
@@ -5562,7 +5543,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             data-textarea-id="thread-composer"
             data-entities-id="thread-composer-entities"
             data-catalog={@composer_catalog_json}
-            class="relative col-span-2 px-3.5 pt-2.5 pb-1.5"
+            class="relative col-span-2 px-3.5 pt-3 pb-1"
           >
             <label for="thread-composer" class="sr-only">Message {@channel_display}</label>
             <div id={"chat-composer-tiptap-mount-#{@thread.id}"} data-tiptap-mount phx-update="ignore">
@@ -5573,14 +5554,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               name="composer[body]"
               rows="2"
               placeholder={"Message #{@channel_display}… (@ tag model or teammate, # channel, / skill)"}
-              class="block w-full resize-none border-0 bg-transparent text-[14px] leading-[1.5] text-ink placeholder:text-muted/80 outline-none"
+              class="block w-full resize-none border-0 bg-transparent text-[14.5px] leading-[1.5] text-ink placeholder:text-muted/80 outline-none"
             >{@composer_body}</textarea>
           </div>
 
-          <div class="flex h-[42px] items-center gap-0.5 border-t border-border/70 pr-2 pl-2.5 max-[440px]:col-span-2">
+          <div class="flex h-[40px] items-center gap-0.5 pb-1.5 pr-2 pl-2.5 max-[440px]:col-span-2">
             <label
               :if={@chat_uploads}
-              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] text-muted transition-colors hover:bg-canvas hover:text-ink"
               title="Attach files or screenshots"
               aria-label="Attach files or screenshots"
             >
@@ -5592,7 +5573,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               data-composer-trigger="@"
               title="Tag @model, @teammate, or @repo"
               aria-label="Mention"
-              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] text-muted transition-colors hover:bg-canvas hover:text-ink"
             >
               <.at_icon />
             </button>
@@ -5601,11 +5582,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               data-composer-trigger="/"
               title="Insert /skill command"
               aria-label="Slash skills"
-              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] text-muted transition-colors hover:bg-canvas hover:text-ink"
             >
               <.slash_icon />
             </button>
-            <span class="mx-1 h-4 w-px bg-border" aria-hidden="true"></span>
             <.dictation_control
               id={"dictation-thread-#{@thread.id}"}
               editor="thread-composer"
@@ -5614,7 +5594,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           </div>
         </form>
 
-        <div class="flex h-[42px] min-w-0 items-center justify-end gap-1.5 border-t border-border/70 pr-2.5 max-[440px]:col-span-2">
+        <div class="flex h-[40px] min-w-0 items-center justify-end gap-2 pb-1.5 pr-2.5 max-[440px]:col-span-2">
           <.composer_roles_control
             thread={@thread}
             workspace={@workspace}
@@ -5642,10 +5622,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             form="thread-composer-form"
             phx-disable-with="Sending…"
             class={[
-              "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-control px-3 text-[12.5px] font-semibold transition-colors disabled:cursor-wait disabled:opacity-60",
-              @primary_cta == :composer_send && "bg-cta text-white hover:bg-cta-hover",
+              "inline-flex h-[31px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[8px] px-3.5 text-[13px] font-semibold transition-colors disabled:cursor-wait disabled:opacity-60",
+              @primary_cta == :composer_send &&
+                "bg-cta text-white shadow-[0_1px_3px_rgba(25,100,86,0.25)] hover:bg-cta-hover",
               @primary_cta != :composer_send &&
-                "border border-border-strong bg-white text-ink hover:bg-canvas"
+                "border border-hairline-med bg-white text-ink shadow-[0_1px_2px_rgba(19,32,48,0.04)] hover:bg-canvas"
             ]}
           >
             <span>Send</span>
@@ -5689,8 +5670,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :drafting_pr_copy?, :boolean, default: false
   attr :utility_model_label, :string, default: "HY4.1 Flash"
   attr :builder_body, :string, default: ""
-  attr :builder_mode, :string, default: "steer"
+  attr :builder_mode, :string, default: "follow_up"
   attr :builder_error, :string, default: nil
+  attr :queued_follow_ups, :list, default: []
   attr :focus_on_open, :boolean, default: false
   attr :spec_files, :list, default: []
   attr :publish_new_note?, :boolean, default: false
@@ -5737,7 +5719,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     <aside
       id="right-sidebar"
       aria-label={sidebar_aria_label(@sidebar_mode, @sidebar_file)}
-      class="right-sidebar flex shrink-0 flex-col border-l border-border bg-white"
+      class="right-sidebar flex shrink-0 flex-col border-l border-hairline bg-white shadow-[-6px_0_18px_rgba(19,32,48,0.03)]"
     >
       <%= cond do %>
         <% @sidebar_mode in [:design_artifacts, :design_preview] -> %>
@@ -5839,6 +5821,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             builder_body={@builder_body}
             builder_mode={@builder_mode}
             builder_error={@builder_error}
+            queued_follow_ups={@queued_follow_ups}
             focus_on_open={@focus_on_open}
           />
         <% true -> %>

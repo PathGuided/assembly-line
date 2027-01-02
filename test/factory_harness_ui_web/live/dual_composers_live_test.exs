@@ -63,7 +63,7 @@ defmodule FactoryHarnessUiWeb.DualComposersLiveTest do
     assert has_element?(view, "#run-checkout-info")
   end
 
-  test "Sibling Live Builder Composer in Run Thread shows locked Builder badge and segmented Steer/Queue toggle",
+  test "Upgraded Run composer matches main composer tools and queues mid-turn follow-ups inside the dark terminal with Cancel and Send now (interrupt)",
        %{conn: conn, ws: ws, repo_dir: repo_dir} do
     {:ok, thread} =
       Threads.create_thread(ws, %{title: "Sandbox egress", repo_path: repo_dir, status: "working"})
@@ -77,10 +77,19 @@ defmodule FactoryHarnessUiWeb.DualComposersLiveTest do
 
     old_active = Application.get_env(:factory_harness_ui, :fake_active_threads)
     old_runtime = Application.get_env(:factory_harness_ui, :runtime_module)
-    Application.put_env(:factory_harness_ui, :runtime_module, FactoryHarnessUiWeb.ThreadLiveTest.FakeRuntime)
+
+    Application.put_env(
+      :factory_harness_ui,
+      :runtime_module,
+      FactoryHarnessUiWeb.ThreadLiveTest.FakeRuntime
+    )
+
     Application.put_env(:factory_harness_ui, :fake_active_threads, [thread.id])
+    Application.put_env(:factory_harness_ui, :fake_runtime_pid, self())
 
     on_exit(fn ->
+      Application.delete_env(:factory_harness_ui, :fake_runtime_pid)
+
       if old_runtime,
         do: Application.put_env(:factory_harness_ui, :runtime_module, old_runtime),
         else: Application.delete_env(:factory_harness_ui, :runtime_module)
@@ -93,23 +102,54 @@ defmodule FactoryHarnessUiWeb.DualComposersLiveTest do
     {:ok, view, html} =
       live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}?run=#{run.id}")
 
-    # Header hides Run spec while run is active
+    # Header hides Run spec while run is active and uses a crisp 16px SVG close X
     refute has_element?(view, "#header-run-spec-btn")
+    assert has_element?(view, "#run-thread-close svg[width='16'][height='16']")
 
-    # Builder composer uses segmented Steer / Queue radios and locked Builder badge
+    # Upgraded Run composer has +, @, / triggers, locked model badge, and Send button
     assert has_element?(view, "#builder-composer-form")
-    assert has_element?(view, "#builder-composer-form [role='radiogroup']")
-    assert html =~ "Builder"
-    assert html =~ "Steer"
-    assert html =~ "Queue"
-    assert html =~ "Steer "
+    assert has_element?(view, "#builder-composer-form button[data-run-composer-trigger='#']")
+    assert has_element?(view, "#builder-composer-form button[data-run-composer-trigger='@']")
+    assert has_element?(view, "#builder-composer-form button[data-run-composer-trigger='/']")
+    assert has_element?(view, "#run-builder-model-badge")
+    assert has_element?(view, "#builder-composer-send", "Send")
+    refute has_element?(view, "#run-terminal-queued-list")
+    assert html =~ "Send follow-up to "
 
-    # Switching to Queue updates the placeholder dynamically
+    # 1) Enqueue -> visible inside dark terminal stream -> Cancel removes it
     view
-    |> form("#builder-composer-form", builder: %{run_id: run.id, mode: "follow_up", body: ""})
-    |> render_change()
+    |> form("#builder-composer-form",
+      builder: %{run_id: run.id, body: "Verify empty cache fallback"}
+    )
+    |> render_submit()
 
-    assert render(view) =~ "Queue next instruction for "
+    assert has_element?(view, "#run-stream-#{run.id} #run-terminal-queued-list")
+    assert has_element?(view, "#run-terminal-queued-list", "queued · next turn")
+    assert has_element?(view, "#run-terminal-queued-list", "Verify empty cache fallback")
+    assert has_element?(view, "#run-terminal-queued-list button", "Send now (interrupt)")
+    assert has_element?(view, "#run-terminal-queued-list button", "Cancel")
+
+    view |> element("#run-terminal-queued-list button", "Cancel") |> render_click()
+    refute has_element?(view, "#run-terminal-queued-list")
+
+    # 2) Enqueue -> Send now (interrupt) promotes via steer and clears queue
+    view
+    |> form("#builder-composer-form",
+      builder: %{run_id: run.id, body: "Use strict JSON schema"}
+    )
+    |> render_submit()
+
+    assert has_element?(view, "#run-terminal-queued-list", "Use strict JSON schema")
+
+    view
+    |> element("#run-terminal-queued-list button", "Send now (interrupt)")
+    |> render_click()
+
+    assert_received {:fake_runtime,
+                     {:send_builder_message, tid, rid, "steer", "Use strict JSON schema", _opts}}
+
+    assert tid == thread.id and rid == run.id
+    refute has_element?(view, "#run-terminal-queued-list")
   end
 
   test "Design and Research threads share the unified Main Channel Composer with 2-role Channel Models popover",

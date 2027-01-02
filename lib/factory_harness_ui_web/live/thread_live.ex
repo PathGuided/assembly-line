@@ -241,8 +241,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:search_pending_rerun, false)
       |> assign(:pr_form_location, :channel)
       |> assign(:builder_body, "")
-      |> assign(:builder_mode, "steer")
+      |> assign(:builder_mode, "follow_up")
       |> assign(:builder_error, nil)
+      |> assign(:queued_follow_ups, [])
       |> assign(:now, DateTime.utc_now())
       |> assign(:editor_new?, false)
       |> assign(:editor_content, "")
@@ -841,8 +842,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       <% mobile_threads =
         @threads
         |> Enum.reject(&Helpers.general_thread?/1)
-        |> Enum.reject(&Helpers.finished_thread?/1)
-        |> Enum.take(12) %>
+        |> Enum.reject(&Helpers.finished_thread?/1) %>
+      <% mobile_finished_threads =
+        @threads
+        |> Enum.reject(&Helpers.general_thread?/1)
+        |> Enum.filter(&Helpers.finished_thread?/1) %>
+      <% close_mobile_drawer =
+        JS.add_class("hidden", to: "#thread-live-shell-mobile-drawer")
+        |> JS.set_attribute({"aria-expanded", "false"},
+          to: "#thread-live-shell-mobile-menu-btn"
+        ) %>
       <WorkspaceShell.workspace_shell
         id="thread-live-shell"
         hook="MessageScroller"
@@ -945,7 +954,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
               <div class="space-y-1">
                 <.link
                   patch={~p"/workspaces/#{@active_workspace.id}/general"}
-                  phx-click={JS.add_class("hidden", to: "#thread-live-shell-mobile-drawer")}
+                  phx-click={close_mobile_drawer}
                   class="flex min-h-[40px] items-center justify-between rounded-[8px] px-3 text-[14px] text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
                 >
                   <span><span class="mr-1.5 font-mono text-chrome-muted">#</span>general</span>
@@ -953,7 +962,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 </.link>
                 <.link
                   patch={~p"/workspaces/#{@active_workspace.id}/epics"}
-                  phx-click={JS.add_class("hidden", to: "#thread-live-shell-mobile-drawer")}
+                  phx-click={close_mobile_drawer}
                   class="flex min-h-[40px] items-center justify-between rounded-[8px] px-3 text-[14px] text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
                 >
                   <span>Epics</span>
@@ -964,6 +973,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                   phx-click={
                     JS.push("open_activity")
                     |> JS.add_class("hidden", to: "#thread-live-shell-mobile-drawer")
+                    |> JS.set_attribute({"aria-expanded", "false"},
+                      to: "#thread-live-shell-mobile-menu-btn"
+                    )
                   }
                   class="flex min-h-[40px] w-full cursor-pointer items-center justify-between rounded-[8px] px-3 text-left text-[14px] text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
                 >
@@ -980,13 +992,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
             <div :if={mobile_threads != []}>
               <div class="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wide text-chrome-muted">
-                Active threads
+                Active threads ({length(mobile_threads)})
               </div>
               <div class="space-y-1">
                 <.link
                   :for={t <- mobile_threads}
                   patch={~p"/workspaces/#{@active_workspace.id}/threads/#{t.id}"}
-                  phx-click={JS.add_class("hidden", to: "#thread-live-shell-mobile-drawer")}
+                  phx-click={close_mobile_drawer}
                   class={[
                     "flex min-h-[40px] items-center truncate rounded-[8px] px-3 text-[14px] transition-colors",
                     @active_thread && @active_thread.id == t.id && @view_mode == :thread &&
@@ -996,6 +1008,33 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                   ]}
                 >
                   <span class="mr-1.5 font-mono text-[12px] opacity-65">#</span>
+                  <span class="truncate">{t.slug || t.title}</span>
+                </.link>
+              </div>
+            </div>
+
+            <div :if={mobile_finished_threads != []}>
+              <div class="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wide text-chrome-muted">
+                Finished ({length(mobile_finished_threads)})
+              </div>
+              <div class="space-y-1">
+                <.link
+                  :for={t <- mobile_finished_threads}
+                  patch={~p"/workspaces/#{@active_workspace.id}/threads/#{t.id}"}
+                  phx-click={close_mobile_drawer}
+                  title={"#{t.slug || t.title} · #{Helpers.status_label(t.status)}"}
+                  aria-label={"#{t.slug || t.title} (#{Helpers.status_label(t.status)})"}
+                  class={[
+                    "flex min-h-[40px] items-center truncate rounded-[8px] px-3 text-[13.5px] transition-colors",
+                    @active_thread && @active_thread.id == t.id && @view_mode == :thread &&
+                      "bg-chrome-active-bg font-semibold text-chrome-active-fg",
+                    !(@active_thread && @active_thread.id == t.id && @view_mode == :thread) &&
+                      "text-chrome-muted hover:bg-white/[0.08] hover:text-white"
+                  ]}
+                >
+                  <span class="mr-1.5 font-mono text-[12px] opacity-70" aria-hidden="true">
+                    {if t.status == "merged", do: "✓", else: "#"}
+                  </span>
                   <span class="truncate">{t.slug || t.title}</span>
                 </.link>
               </div>
@@ -1377,34 +1416,36 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                         <li
                           :if={@thread_compaction != nil}
                           id="thread-compaction-banner"
-                          class="mx-6 my-2 rounded-control border border-border bg-canvas px-3.5 py-2 text-[12.5px] text-ink-2"
+                          class="px-4 py-2 sm:px-7"
                         >
-                          <details>
-                            <summary class="flex cursor-pointer items-center justify-between gap-2 font-medium text-ink">
-                              <span>
-                                Earlier {@thread_compaction.compacted_message_count} messages compacted · full history searchable via RAG
-                              </span>
-                              <span class="flex items-center gap-2">
-                                <span
-                                  :if={@thread_compaction.stale}
-                                  class="rounded-badge bg-caution-bg px-1.5 py-0.5 font-mono text-[11px] text-caution-fg"
-                                >
-                                  Refresh pending
+                          <details class="group">
+                            <summary class="flex cursor-pointer list-none items-center gap-3.5 [&::-webkit-details-marker]:hidden">
+                              <span class="h-px flex-1 bg-hairline" aria-hidden="true"></span>
+                              <span class="inline-flex h-7 items-center gap-2 rounded-pill border border-hairline bg-white px-3.5 text-[12px] text-muted shadow-[0_1px_4px_rgba(19,32,48,0.06)] transition-colors hover:border-hairline-med hover:text-ink">
+                                <span>
+                                  {@thread_compaction.compacted_message_count} earlier messages compacted
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span class="font-semibold text-pine-fg">
+                                  {if @thread_compaction.stale,
+                                    do: "Refresh pending",
+                                    else: "View summary"}
                                 </span>
                               </span>
+                              <span class="h-px flex-1 bg-hairline" aria-hidden="true"></span>
                             </summary>
-                            <div class="mt-2 border-t border-border pt-2">
+                            <div class="mt-2.5 max-w-[720px] border-l-[3px] border-l-pine bg-canvas/70 px-4 py-3 text-[13px] text-ink-2">
                               <div
                                 :if={!@thread_compaction.stale}
-                                class="whitespace-pre-wrap text-[13px] text-ink-2"
+                                class="whitespace-pre-wrap leading-[1.55]"
                               >
                                 {@thread_compaction.summary_markdown}
                               </div>
-                              <div class="mt-2 flex items-center justify-end">
+                              <div class="mt-2.5 flex items-center justify-end">
                                 <button
                                   type="button"
                                   phx-click="compact_thread_now"
-                                  class="rounded-control border border-border-strong bg-white px-2.5 py-1 text-[12px] font-medium text-ink-2 hover:bg-surface"
+                                  class="cursor-pointer font-semibold text-pine-fg hover:underline"
                                 >
                                   Refresh summary
                                 </button>
@@ -1420,16 +1461,21 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                                 12
                           }
                           id="thread-compact-trigger-banner"
-                          class="mx-6 my-2 flex items-center justify-between gap-2 rounded-control border border-border bg-canvas px-3.5 py-2 text-[12.5px] text-muted"
+                          class="flex items-center gap-3.5 px-4 py-2 sm:px-7"
                         >
-                          <span>{length(@messages)} messages in this thread — compact earlier context for faster conversation turns.</span>
-                          <button
-                            type="button"
-                            phx-click="compact_thread_now"
-                            class="shrink-0 rounded-control border border-border-strong bg-white px-2.5 py-1 text-[12px] font-medium text-ink hover:bg-surface"
-                          >
-                            Compact now
-                          </button>
+                          <span class="h-px flex-1 bg-hairline" aria-hidden="true"></span>
+                          <div class="inline-flex h-7 items-center gap-2 rounded-pill border border-hairline bg-white px-3.5 text-[12px] text-muted shadow-[0_1px_4px_rgba(19,32,48,0.06)]">
+                            <span>{length(@messages)} earlier messages</span>
+                            <span aria-hidden="true">·</span>
+                            <button
+                              type="button"
+                              phx-click="compact_thread_now"
+                              class="cursor-pointer bg-transparent p-0 text-[12px] font-semibold text-pine-fg hover:underline"
+                            >
+                              Compact context
+                            </button>
+                          </div>
+                          <span class="h-px flex-1 bg-hairline" aria-hidden="true"></span>
                         </li>
 
                         <% message_threads = Helpers.message_threads_by_parent(@messages) %>
@@ -1751,6 +1797,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           builder_body={@builder_body}
           builder_mode={@builder_mode}
           builder_error={@builder_error}
+          queued_follow_ups={@queued_follow_ups}
           spec_files={@spec_files}
           publish_new_note?={@new_shared_note_revision == @editor_revision}
           new_note_open?={@new_note_open?}
@@ -5035,7 +5082,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   def handle_event("send_builder_message", %{"builder" => params}, socket) do
     thread = socket.assigns.active_thread
     run_id = parse_int(params["run_id"])
-    mode = params["mode"] || "steer"
+    mode = params["mode"] || "follow_up"
     body = params["body"] || ""
 
     cond do
@@ -5044,6 +5091,62 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
       non_blank(body) == nil ->
         {:noreply, socket |> assign(:builder_body, body) |> assign(:builder_mode, mode)}
+
+      mode == "follow_up" ->
+        mod = runtime_mod()
+        author = current_user_author(socket)
+
+        result =
+          cond do
+            function_exported?(mod, :enqueue_follow_up, 4) ->
+              mod.enqueue_follow_up(thread.id, run_id, body, author: author)
+
+            function_exported?(mod, :send_builder_message, 5) ->
+              case mod.send_builder_message(thread.id, run_id, "follow_up", body, author: author) do
+                {:ok, msg} ->
+                  {:ok,
+                   %{
+                     id: "q-#{Map.get(msg, :id) || System.unique_integer([:positive])}",
+                     run_id: run_id,
+                     body: String.trim(body),
+                     author: author
+                   }}
+
+                {:error, reason} ->
+                  {:error, reason}
+              end
+
+            true ->
+              {:error, :not_running}
+          end
+
+        case result do
+          {:ok, item} ->
+            existing = socket.assigns.queued_follow_ups || []
+
+            queued =
+              if Enum.any?(existing, &(to_string(&1.id) == to_string(item.id))),
+                do: existing,
+                else: existing ++ [item]
+
+            socket =
+              socket
+              |> assign(:builder_body, "")
+              |> assign(:builder_mode, "follow_up")
+              |> assign(:builder_error, nil)
+              |> assign(:queued_follow_ups, queued)
+
+            {:noreply, socket}
+
+          {:error, reason} ->
+            socket =
+              socket
+              |> assign(:builder_body, body)
+              |> assign(:builder_mode, mode)
+              |> assign(:builder_error, format_runtime_error(reason))
+
+            {:noreply, socket}
+        end
 
       true ->
         mod = runtime_mod()
@@ -5062,7 +5165,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             socket =
               socket
               |> assign(:builder_body, "")
-              |> assign(:builder_mode, "steer")
+              |> assign(:builder_mode, "follow_up")
               |> assign(:builder_error, nil)
               |> load_thread_details(thread.id)
 
@@ -5077,6 +5180,112 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
             {:noreply, socket}
         end
+    end
+  end
+
+  def handle_event(
+        "promote_queued_follow_up",
+        %{"run_id" => run_id_param, "queue_id" => queue_id},
+        socket
+      ) do
+    thread = socket.assigns.active_thread
+    run_id = parse_int(run_id_param)
+    queue_id_str = to_string(queue_id)
+    mod = runtime_mod()
+    author = current_user_author(socket)
+
+    cond do
+      is_nil(thread) or is_nil(run_id) ->
+        {:noreply, socket}
+
+      String.starts_with?(queue_id_str, "msg-") ->
+        promote_db_queued_message(socket, thread, run_id, queue_id_str, mod, author)
+
+      function_exported?(mod, :promote_queued_follow_up, 4) ->
+        case mod.promote_queued_follow_up(thread.id, run_id, queue_id_str, author: author) do
+          {:ok, _msg} ->
+            remaining =
+              Enum.reject(
+                socket.assigns.queued_follow_ups || [],
+                &(to_string(&1.id) == queue_id_str)
+              )
+
+            {:noreply,
+             socket
+             |> assign(:queued_follow_ups, remaining)
+             |> assign(:builder_error, nil)
+             |> load_thread_details(thread.id)}
+
+          {:error, reason} ->
+            {:noreply, assign(socket, :builder_error, format_runtime_error(reason))}
+        end
+
+      true ->
+        case Enum.find(
+               socket.assigns.queued_follow_ups || [],
+               &(to_string(&1.id) == queue_id_str)
+             ) do
+          nil ->
+            {:noreply, socket}
+
+          item ->
+            result =
+              if function_exported?(mod, :send_builder_message, 5) do
+                mod.send_builder_message(thread.id, run_id, "steer", item.body, author: author)
+              else
+                {:error, :not_running}
+              end
+
+            case result do
+              {:ok, _msg} ->
+                remaining =
+                  Enum.reject(
+                    socket.assigns.queued_follow_ups || [],
+                    &(to_string(&1.id) == queue_id_str)
+                  )
+
+                {:noreply,
+                 socket
+                 |> assign(:queued_follow_ups, remaining)
+                 |> assign(:builder_error, nil)
+                 |> load_thread_details(thread.id)}
+
+              {:error, reason} ->
+                {:noreply, assign(socket, :builder_error, format_runtime_error(reason))}
+            end
+        end
+    end
+  end
+
+  def handle_event(
+        "cancel_queued_follow_up",
+        %{"run_id" => run_id_param, "queue_id" => queue_id},
+        socket
+      ) do
+    thread = socket.assigns.active_thread
+    run_id = parse_int(run_id_param)
+    queue_id_str = to_string(queue_id)
+    mod = runtime_mod()
+
+    cond do
+      is_nil(thread) or is_nil(run_id) ->
+        {:noreply, socket}
+
+      String.starts_with?(queue_id_str, "msg-") ->
+        cancel_db_queued_message(socket, thread, queue_id_str)
+
+      true ->
+        if function_exported?(mod, :cancel_queued_follow_up, 3) do
+          _ = mod.cancel_queued_follow_up(thread.id, run_id, queue_id_str)
+        end
+
+        remaining =
+          Enum.reject(
+            socket.assigns.queued_follow_ups || [],
+            &(to_string(&1.id) == queue_id_str)
+          )
+
+        {:noreply, assign(socket, :queued_follow_ups, remaining)}
     end
   end
 
@@ -7031,6 +7240,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     end
   end
 
+  def handle_info({:queued_follow_ups_updated, thread_id, run_id, items}, socket) do
+    if match?(%Thread{id: ^thread_id}, socket.assigns.active_thread) and
+         (is_nil(socket.assigns.sidebar_run_id) or socket.assigns.sidebar_run_id == run_id or
+            match?(%{id: ^run_id}, socket.assigns.latest_run)) do
+      {:noreply, assign(socket, :queued_follow_ups, items)}
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_info({event, thread_id}, socket)
       when event in [:thread_updated] do
     {:noreply, handle_thread_pubsub_update(socket, thread_id)}
@@ -8421,6 +8640,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:checkout_info, checkout_info)
       |> assign(:pr_form_open, pr_form_still_valid?)
       |> assign(:run_active?, run_active?)
+      |> assign(
+        :queued_follow_ups,
+        load_queued_follow_ups(
+          thread.id,
+          thread.messages,
+          socket.assigns.sidebar_run_id || (latest_run && latest_run.id),
+          run_active?,
+          socket.assigns.queued_follow_ups
+        )
+      )
       |> assign(:planner_active?, planner_active?)
       |> assign(:now, DateTime.utc_now())
       |> refresh_spec_files(thread)
@@ -8848,7 +9077,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
               s
               |> assign(:builder_body, "")
               |> assign(:builder_error, nil)
-              |> assign(:builder_mode, "steer")
+              |> assign(:builder_mode, "follow_up")
+              |> assign(
+                :queued_follow_ups,
+                load_queued_follow_ups(
+                  thread.id,
+                  s.assigns.messages,
+                  run.id,
+                  s.assigns.run_active?,
+                  []
+                )
+              )
               |> assign(:pr_form_open, false)
               |> assign(:pr_form_location, :channel)
               |> assign(:follow_up_form_open, false)
@@ -8887,6 +9126,106 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         else
           socket
         end
+    end
+  end
+
+  defp load_queued_follow_ups(_thread_id, _messages, nil, _run_active?, _existing), do: []
+
+  defp load_queued_follow_ups(thread_id, messages, run_id, run_active?, existing) do
+    mod = runtime_mod()
+
+    live_items =
+      if run_active? and function_exported?(mod, :queued_follow_ups, 2) do
+        mod.queued_follow_ups(thread_id, run_id)
+      else
+        []
+      end
+
+    db_items =
+      if(is_list(messages), do: messages, else: [])
+      |> Enum.filter(fn msg ->
+        is_map(msg.metadata) and
+          msg.metadata["run_id"] == run_id and
+          msg.metadata["delivery_mode"] == "follow_up" and
+          msg.metadata["delivery_state"] == "pending_queue" and
+          is_nil(msg.deleted_at)
+      end)
+      |> Enum.map(fn msg ->
+        %{
+          id: "msg-#{msg.id}",
+          run_id: run_id,
+          body: msg.body,
+          author: msg.author,
+          queued_at: msg.inserted_at
+        }
+      end)
+
+    cond do
+      live_items != [] ->
+        live_items
+
+      db_items != [] ->
+        db_items
+
+      run_active? and not function_exported?(mod, :queued_follow_ups, 2) ->
+        Enum.filter(existing || [], &(&1[:run_id] == run_id))
+
+      true ->
+        []
+    end
+  end
+
+  defp promote_db_queued_message(socket, thread, run_id, "msg-" <> id_str, mod, author) do
+    with {msg_id, ""} <- Integer.parse(id_str),
+         %{} = msg <- Enum.find(socket.assigns.messages, &(&1.id == msg_id)) do
+      _ =
+        if socket.assigns.run_active? and function_exported?(mod, :send_builder_message, 5) do
+          mod.send_builder_message(thread.id, run_id, "steer", msg.body, author: author)
+        else
+          :ok
+        end
+
+      meta =
+        (msg.metadata || %{})
+        |> Map.put("delivery_mode", "steer")
+        |> Map.put("delivery_state", "delivered")
+
+      _ = Threads.update_message(msg, %{metadata: meta})
+
+      remaining =
+        Enum.reject(
+          socket.assigns.queued_follow_ups || [],
+          &(to_string(&1.id) == "msg-#{msg_id}")
+        )
+
+      {:noreply,
+       socket
+       |> assign(:queued_follow_ups, remaining)
+       |> assign(:builder_error, nil)
+       |> load_thread_details(thread.id)}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  defp cancel_db_queued_message(socket, thread, "msg-" <> id_str) do
+    with {msg_id, ""} <- Integer.parse(id_str),
+         %{} = msg <- Enum.find(socket.assigns.messages, &(&1.id == msg_id)) do
+      meta = Map.put(msg.metadata || %{}, "delivery_state", "cancelled")
+      _ = Threads.update_message(msg, %{metadata: meta, deleted_at: DateTime.utc_now()})
+
+      remaining =
+        Enum.reject(
+          socket.assigns.queued_follow_ups || [],
+          &(to_string(&1.id) == "msg-#{msg_id}")
+        )
+
+      {:noreply,
+       socket
+       |> assign(:queued_follow_ups, remaining)
+       |> load_thread_details(thread.id)}
+    else
+      _ -> {:noreply, socket}
     end
   end
 

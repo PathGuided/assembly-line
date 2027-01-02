@@ -183,8 +183,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
   attr :drafting_pr_copy?, :boolean, default: false
   attr :utility_model_label, :string, default: "HY4.1 Flash"
   attr :builder_body, :string, default: ""
-  attr :builder_mode, :string, default: "steer"
+  attr :builder_mode, :string, default: "follow_up"
   attr :builder_error, :string, default: nil
+  attr :queued_follow_ups, :list, default: []
   attr :focus_on_open, :boolean, default: false
 
   attr :shared_trace, :list, default: []
@@ -192,7 +193,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
 
   def run_thread_pane(assigns) do
     now = assigns.now || DateTime.utc_now()
-    thread_messages = Helpers.run_thread_messages(assigns.messages, assigns.run)
+    all_thread_messages = Helpers.run_thread_messages(assigns.messages, assigns.run)
+
+    # Exclude pending_queue placeholder rows from the chronological stream;
+    # they render inside the dedicated in-terminal queued block at the bottom.
+    thread_messages =
+      Enum.reject(all_thread_messages, fn msg ->
+        is_map(msg.metadata) and msg.metadata["delivery_state"] == "pending_queue"
+      end)
+
     remote? = is_binary(assigns.run.owner_user_id) and is_nil(assigns.run.run_dir)
     remote_live? = remote? and assigns.run.status in ["starting", "working", "waiting_decision"]
 
@@ -202,6 +211,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
     label = Helpers.run_status_label(assigns.run, thread_messages, live?)
     strip = Helpers.step_strip(assigns.run, thread_messages, live?)
     elapsed = Helpers.run_elapsed_ms(assigns.run, thread_messages, live?, now)
+    tool_count = Helpers.run_tool_count(thread_messages)
     can_answer? = not remote? or (assigns.shared_control and assigns.run.allow_team_control)
 
     pending =
@@ -294,6 +304,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
       |> assign(:active_decision_id, active_decision_id)
       |> assign(:strip, strip)
       |> assign(:elapsed, elapsed)
+      |> assign(:tool_count, tool_count)
+      |> assign(
+        :visible_queued,
+        Enum.filter(assigns.queued_follow_ups || [], fn item ->
+          is_nil(item[:run_id]) or item[:run_id] == assigns.run.id
+        end)
+      )
       |> assign(:pending, pending)
       |> assign(:latest_run?, latest_run?)
       |> assign(:checkout, checkout)
@@ -319,29 +336,37 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
     <section
       id="run-thread-pane"
       aria-label={"Run ##{@run.id} thread"}
-      class="flex min-h-0 flex-1 flex-col"
+      class="flex min-h-0 flex-1 flex-col bg-white"
     >
-      <header class="shrink-0 space-y-2 border-b border-border px-4 py-3">
-        <div class="flex items-start justify-between gap-2">
-          <div class="min-w-0">
+      <header class="shrink-0 px-4 pt-3 pb-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex min-w-0 items-center gap-2">
+            <span
+              class={[
+                "h-2 w-2 shrink-0 rounded-full",
+                (@live? and @run.status == "working") && "bg-[#52D19A]",
+                @run.status == "finished" && "bg-pine",
+                @run.status == "error" && "bg-error-fg",
+                (@run.status not in ["finished", "error"] and
+                   not (@live? and @run.status == "working")) &&
+                  "bg-waypoint"
+              ]}
+              aria-hidden="true"
+            ></span>
             <h2
               id="run-thread-heading"
               tabindex="-1"
               phx-mounted={if @focus_on_open, do: JS.focus()}
-              class="text-[15px] font-semibold text-ink"
+              class="truncate font-display text-[15.5px] font-bold tracking-[-0.01em] text-ink outline-none focus:outline-none focus-visible:outline-none"
             >
-              Thread · Run #{@run.id}
+              Run #{@run.id} · {@status_label}
             </h2>
-            <p class="mt-0.5 truncate text-[12px] text-muted">
-              Builder {Helpers.short_model_name(@run.builder_model)}
-              <span :if={@builder_reasoning}>· {@builder_reasoning}</span>
-              <span> · Reviewer {@reviewer_model}</span>
-              <span :if={@reviewer_reasoning}>· {@reviewer_reasoning}</span>
-            </p>
-            <p :if={@checkout} class="mt-0.5 truncate font-mono text-[12px] text-ink-2">
-              {Helpers.isolation_label(@checkout.isolation)}
-              <span :if={@checkout.branch}> · {@checkout.branch}</span>
-            </p>
+            <span
+              :if={@run.owner_name}
+              class="hidden shrink-0 rounded-pill bg-canvas px-2 py-0.5 text-[11px] font-medium text-muted sm:inline"
+            >
+              {if @run.executor == "fly", do: "Cloud · Fly", else: "Local · " <> @run.owner_name}
+            </span>
           </div>
           <div class="flex shrink-0 items-center gap-1.5">
             <button
@@ -349,7 +374,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
               id="run-thread-abort"
               type="button"
               phx-click="stop_run"
-              class="inline-flex h-8 items-center rounded-control border border-error-border bg-white px-2.5 text-[12.5px] font-semibold text-error-fg hover:bg-error-bg"
+              class="inline-flex h-7 cursor-pointer items-center rounded-[7px] border border-error-border bg-white px-2.5 text-[12px] font-semibold text-error-fg hover:bg-error-bg"
             >
               Abort
             </button>
@@ -358,254 +383,322 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
               type="button"
               phx-click="close_run_thread"
               aria-label="Close Run Thread"
-              class="flex h-8 w-8 items-center justify-center rounded-control text-muted hover:bg-surface"
+              title="Close run panel"
+              class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] text-ink-2 transition-colors hover:bg-canvas hover:text-ink"
             >
-              ×
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </svg>
             </button>
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-ink-2">
-          <span>{@status_label}</span>
-          <span :if={@run.owner_name} class="rounded-pill bg-surface px-2 py-0.5 text-muted">
-            {if @run.executor == "fly", do: "Cloud · Fly", else: "Local · " <> @run.owner_name}
+        <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-muted">
+          <span class="truncate">
+            {@builder_model}<span :if={@builder_reasoning}> ({@builder_reasoning})</span>
+            → {@reviewer_model}<span :if={@reviewer_reasoning}> ({@reviewer_reasoning})</span>
           </span>
-          <span class="font-mono tabular-nums">{Helpers.run_cost_label(@run)}</span>
-          <span :if={@elapsed} class="font-mono tabular-nums">
-            {Helpers.format_duration_ms(@elapsed)}
+          <span :if={@tool_count > 0} aria-hidden="true">·</span>
+          <span :if={@tool_count > 0} class="tabular-nums">
+            {if @tool_count == 1, do: "1 step", else: "#{@tool_count} steps"}
+          </span>
+          <span :if={@elapsed} aria-hidden="true">·</span>
+          <span :if={@elapsed} class="tabular-nums">{Helpers.format_duration_ms(@elapsed)}</span>
+          <span :if={Helpers.run_cost_label(@run)} aria-hidden="true">·</span>
+          <span :if={Helpers.run_cost_label(@run)} class="tabular-nums">
+            {Helpers.run_cost_label(@run)}
           </span>
         </div>
       </header>
 
-      <%= if @strip do %>
-        <details
-          id={"run-step-strip-#{@run.id}"}
-          phx-mounted={JS.ignore_attributes("open")}
-          class="shrink-0 border-b border-border bg-canvas px-4 py-2 text-[13px]"
-        >
-          <summary class="cursor-pointer font-medium text-ink">
-            {@strip.text}
-            <span :if={@strip.parallel} class="ml-1 text-pine-fg">{@strip.parallel}</span>
-          </summary>
-          <ol class="mt-2 space-y-1">
-            <li
-              :for={entry <- Enum.sort_by(@run.steps_json || [], & &1["step"])}
-              class="flex items-center justify-between gap-2"
-            >
-              <span class="min-w-0 truncate text-ink-2">
-                {entry["step"]}. {entry["name"] || "Step #{entry["step"]}"}
-                <span :if={entry["subagent"]} class="text-muted">· {entry["subagent"]}</span>
-              </span>
-              <span class="shrink-0 font-mono text-[12px] text-muted">
-                {display_step_status(entry, @live?)} {step_duration(entry, @now)}
-              </span>
-            </li>
-          </ol>
-        </details>
-      <% else %>
-        <div
-          id={"run-activity-bar-#{@run.id}"}
-          class="shrink-0 border-b border-border bg-canvas px-4 py-2 text-[13px] text-ink-2"
-        >
-          {Helpers.run_activity_bar(@run, @thread_messages, @live?, @now)}
-        </div>
-      <% end %>
-
-      <div
-        id={"run-stream-#{@run.id}"}
-        phx-hook="RunStream"
-        data-run-id={@run.id}
-        class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-term-bg font-mono text-[13.5px] leading-[1.45] text-term-ink [color-scheme:dark] [&_[hidden]]:!hidden [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-1 [&_:focus-visible]:outline-term-blue motion-reduce:[&_*]:!animate-none motion-reduce:[&_*]:!transition-none"
+      <details
+        :if={@strip}
+        id={"run-step-strip-#{@run.id}"}
+        phx-mounted={JS.ignore_attributes("open")}
+        class="mx-3 mb-2 shrink-0 rounded-[8px] border border-hairline bg-canvas px-3 py-1.5 text-[12.5px]"
       >
+        <summary class="cursor-pointer font-medium text-ink">
+          {@strip.text}
+          <span :if={@strip.parallel} class="ml-1 text-pine-fg">{@strip.parallel}</span>
+        </summary>
+        <ol class="mt-2 space-y-1">
+          <li
+            :for={entry <- Enum.sort_by(@run.steps_json || [], & &1["step"])}
+            class="flex items-center justify-between gap-2"
+          >
+            <span class="min-w-0 truncate text-ink-2">
+              {entry["step"]}. {entry["name"] || "Step #{entry["step"]}"}
+              <span :if={entry["subagent"]} class="text-muted">· {entry["subagent"]}</span>
+            </span>
+            <span class="shrink-0 font-mono text-[11.5px] text-muted">
+              {display_step_status(entry, @live?)} {step_duration(entry, @now)}
+            </span>
+          </li>
+        </ol>
+      </details>
+
+      <div class="flex min-h-0 min-w-0 flex-1 flex-col px-3 pb-2.5">
         <div
-          class="flex flex-none flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-term-border bg-term-bar/80 px-3.5 py-1.5 text-[11.5px] leading-[1.45] text-term-muted"
-          data-rs-strip
+          id={"run-stream-#{@run.id}"}
+          phx-hook="RunStream"
+          data-run-id={@run.id}
+          class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] bg-term-bg font-mono text-[13.5px] leading-[1.45] text-term-ink shadow-[0_2px_12px_rgba(19,32,48,0.12)] [color-scheme:dark] [&_[hidden]]:!hidden [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-1 [&_:focus-visible]:outline-term-blue motion-reduce:[&_*]:!animate-none motion-reduce:[&_*]:!transition-none"
         >
           <div
-            class="flex flex-wrap items-center gap-1"
-            role="group"
-            aria-label="Filter stream entries"
+            class="flex flex-none flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-term-border bg-term-bar px-3 py-1.5 text-[11.5px] leading-[1.45] text-term-muted"
+            data-rs-strip
           >
-            <button
-              :for={
-                {key, label} <- [
-                  {"all", "All"},
-                  {"tools", "Tools"},
-                  {"diffs", "Diffs"},
-                  {"errors", "Errors"}
-                ]
-              }
-              type="button"
-              class={scope_btn_class()}
-              data-rs-scope-btn={key}
-              aria-pressed={if key == "all", do: "true", else: "false"}
+            <div
+              class="flex flex-wrap items-center gap-1"
+              role="group"
+              aria-label="Filter stream entries"
             >
-              <span>{label}</span>
-              <span
-                :if={key == "errors"}
-                class="font-semibold text-term-coral"
-                data-rs-error-count
-                hidden={@error_count == 0}
+              <button
+                :for={
+                  {key, label} <- [
+                    {"all", "All"},
+                    {"tools", "Tools"},
+                    {"diffs", "Diffs"},
+                    {"errors", "Errors"}
+                  ]
+                }
+                type="button"
+                class={scope_btn_class()}
+                data-rs-scope-btn={key}
+                aria-pressed={if key == "all", do: "true", else: "false"}
               >
-                {@error_count}
+                <span>{label}</span>
+                <span
+                  :if={key == "errors"}
+                  class="font-semibold text-term-coral"
+                  data-rs-error-count
+                  hidden={@error_count == 0}
+                >
+                  {@error_count}
+                </span>
+              </button>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span
+                :if={@checkout}
+                class="hidden text-[11px] text-term-faint sm:inline"
+                title={@checkout.branch || Helpers.isolation_label(@checkout.isolation)}
+              >
+                {Helpers.isolation_label(@checkout.isolation)}
               </span>
-            </button>
+              <label class="relative inline-flex w-[140px] max-w-full items-center">
+                <span class="sr-only select-none" data-rs-sr>Filter stream output</span>
+                <span
+                  class="pointer-events-none absolute left-2 select-none text-[11.5px] text-term-faint"
+                  aria-hidden="true"
+                >
+                  /
+                </span>
+                <input
+                  type="search"
+                  id={"run-stream-search-#{@run.id}"}
+                  class="h-6 w-[104px] max-w-full rounded-[5px] border border-term-border bg-term-bg pl-5 pr-2 text-[11.5px] leading-[1.2] text-term-ink outline-none transition-[width,border-color] duration-150 ease-out placeholder:text-term-faint focus:w-[140px] focus:border-term-blue focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-term-blue"
+                  placeholder="Filter…"
+                  aria-label="Filter stream output"
+                  autocomplete="off"
+                  data-rs-search
+                />
+              </label>
+              <button
+                type="button"
+                class={action_btn_class(:bulk)}
+                data-rs-bulk
+                disabled={@tree_count == 0}
+                aria-disabled={if @tree_count == 0, do: "true", else: "false"}
+                aria-pressed="false"
+                aria-label="Expand all tool trees"
+                title="Expand or collapse all tool outputs (Ctrl+O)"
+              >
+                <span data-rs-bulk-label>Tools</span>
+                <span class="text-[10.5px] leading-none text-term-faint">^O</span>
+              </button>
+              <button
+                type="button"
+                class={action_btn_class(:thinking)}
+                aria-pressed="false"
+                disabled
+                aria-disabled="true"
+                aria-describedby={"run-stream-thinking-#{@run.id}"}
+                title="Reasoning is unavailable"
+              >
+                <span>Thinking</span>
+                <span class="text-[10.5px] leading-none text-term-faint">^T</span>
+              </button>
+              <span id={"run-stream-thinking-#{@run.id}"} class="sr-only select-none" data-rs-sr>
+                Reasoning is unavailable, so Thinking is disabled.
+              </span>
+              <button
+                type="button"
+                class={action_btn_class(:follow)}
+                data-rs-follow
+                aria-pressed="true"
+                title="Lock scroll to live stream tail"
+              >
+                <span aria-hidden="true">↓</span>
+                <span>Follow</span>
+              </button>
+              <button
+                type="button"
+                class={action_btn_class(:default)}
+                data-rs-copy-log
+                title="Copy plain text transcript"
+              >
+                Copy log
+              </button>
+            </div>
           </div>
 
-          <div class="flex flex-wrap items-center gap-1.5">
-            <label class="relative inline-flex w-[160px] max-w-full items-center">
-              <span class="sr-only select-none" data-rs-sr>Filter stream output</span>
-              <span
-                class="pointer-events-none absolute left-2 select-none text-[11.5px] text-term-faint"
-                aria-hidden="true"
-              >
-                /
-              </span>
-              <input
-                type="search"
-                id={"run-stream-search-#{@run.id}"}
-                class="h-6 w-[112px] max-w-full rounded-[5px] border border-term-border bg-term-bg pl-5 pr-2 text-[11.5px] leading-[1.2] text-term-ink outline-none transition-[width,border-color] duration-150 ease-out placeholder:text-term-faint focus:w-[160px] focus:border-term-blue focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-term-blue"
-                placeholder="Filter…"
-                aria-label="Filter stream output"
-                autocomplete="off"
-                data-rs-search
-              />
-            </label>
-            <button
-              type="button"
-              class={action_btn_class(:bulk)}
-              data-rs-bulk
-              disabled={@tree_count == 0}
-              aria-disabled={if @tree_count == 0, do: "true", else: "false"}
-              aria-pressed="false"
-              aria-label="Expand all tool trees"
-              title="Expand or collapse all tool outputs (Ctrl+O)"
-            >
-              <span data-rs-bulk-label>Tools</span>
-              <span class="text-[10.5px] leading-none text-term-faint">^O</span>
-            </button>
-            <button
-              type="button"
-              class={action_btn_class(:thinking)}
-              aria-pressed="false"
-              disabled
-              aria-disabled="true"
-              aria-describedby={"run-stream-thinking-#{@run.id}"}
-              title="Reasoning is unavailable"
-            >
-              <span>Thinking</span>
-              <span class="text-[10.5px] leading-none text-term-faint">^T</span>
-            </button>
-            <span id={"run-stream-thinking-#{@run.id}"} class="sr-only select-none" data-rs-sr>
-              Reasoning is unavailable, so Thinking is disabled.
-            </span>
-            <button
-              type="button"
-              class={action_btn_class(:follow)}
-              data-rs-follow
-              aria-pressed="true"
-              title="Lock scroll to live stream tail"
-            >
-              <span aria-hidden="true">↓</span>
-              <span>Follow</span>
-            </button>
-            <button
-              type="button"
-              class={action_btn_class(:default)}
-              data-rs-copy-log
-              title="Copy plain text transcript"
-            >
-              Copy log
-            </button>
-          </div>
-        </div>
-
-        <div
-          class="@container min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-term-bg px-3.5 py-2.5 text-[13.5px] leading-[1.45] text-term-ink [overflow-wrap:anywhere] [scrollbar-color:#3b3f3b_transparent] [scrollbar-width:thin] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-term-blue"
-          role="log"
-          tabindex="0"
-          aria-label={"Run ##{@run.id} stream"}
-          data-rs-log
-        >
-          <ol
-            aria-label={"Run ##{@run.id} messages"}
-            class="m-0 flex list-none flex-col gap-1.5 p-0"
-            data-rs-list
+          <div
+            class="@container min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-term-bg px-3.5 py-2.5 text-[13.5px] leading-[1.45] text-term-ink [overflow-wrap:anywhere] [scrollbar-color:#3b3f3b_transparent] [scrollbar-width:thin] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-term-blue"
+            role="log"
+            tabindex="0"
+            aria-label={"Run ##{@run.id} stream"}
+            data-rs-log
           >
-            <li
-              :if={@thread_messages == []}
-              class="grid grid-cols-[20px_minmax(0,1fr)] items-baseline gap-x-2 px-2.5 py-2 text-[12.5px] leading-[1.45] text-term-dim"
-              data-rs-empty
+            <ol
+              aria-label={"Run ##{@run.id} messages"}
+              class="m-0 flex list-none flex-col gap-1.5 p-0"
+              data-rs-list
             >
-              <span class="inline-block min-w-0 select-none text-term-faint" aria-hidden="true">
-                ❯
-              </span>
-              <span>No replies yet</span>
-            </li>
-            <li
-              :for={item <- @stream_items}
-              id={"stream-thread-message-#{item.message.id}"}
-              class="flex min-w-0 flex-col gap-1"
-              data-rs-message
-              data-message-id={item.message.id}
-            >
-              <.stream_item
-                item={item}
-                run={@run}
-                latest_run={@latest_run}
-                active_decision_id={@active_decision_id}
-                primary_cta={@primary_cta}
-              />
-            </li>
-          </ol>
-          <details :if={@shared_trace != []} class="mt-2 text-xs text-term-muted" open>
-            <summary class="cursor-pointer">Shared execution trace</summary>
-            <ol class="mt-2 space-y-1">
               <li
-                :for={event <- @shared_trace}
-                id={"shared-run-event-#{@run.sync_id}-#{event["seq"]}"}
+                :if={@thread_messages == [] and @visible_queued == []}
+                class="grid grid-cols-[20px_minmax(0,1fr)] items-baseline gap-x-2 px-2.5 py-2 text-[12.5px] leading-[1.45] text-term-dim"
+                data-rs-empty
               >
-                <span class="text-term-faint">{event["seq"]}</span>
-                {event["type"]} {event["name"] || event["tool"]} {event["summary"] || event["text"] ||
-                  event["status"]}
+                <span class="inline-block min-w-0 select-none text-term-faint" aria-hidden="true">
+                  ❯
+                </span>
+                <span>No replies yet</span>
+              </li>
+              <li
+                :for={item <- @stream_items}
+                id={"stream-thread-message-#{item.message.id}"}
+                class="flex min-w-0 flex-col gap-1"
+                data-rs-message
+                data-message-id={item.message.id}
+              >
+                <.stream_item
+                  item={item}
+                  run={@run}
+                  latest_run={@latest_run}
+                  active_decision_id={@active_decision_id}
+                  primary_cta={@primary_cta}
+                />
               </li>
             </ol>
-          </details>
-          <div class="py-8 text-center text-[12.5px] text-term-dim" data-rs-no-match hidden>
-            <p class="m-0 mb-2">No stream entries match the current filter.</p>
+
+            <!-- Mid-turn Queued Follow-Up Messages inside the dark terminal stream -->
+            <div
+              :if={@visible_queued != []}
+              id="run-terminal-queued-list"
+              aria-label="Queued follow-up messages"
+              class="mt-3 flex flex-col gap-2"
+            >
+              <div
+                :for={queued <- @visible_queued}
+                id={"run-queued-item-#{queued.id}"}
+                data-rs-queued-item
+                class="flex flex-col gap-1.5 border-l-[3px] border-l-amber-400 bg-term-surface px-3 py-2.5"
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span class="font-mono font-medium text-term-amber">queued · next turn</span>
+                  <div class="flex items-center gap-3 font-sans text-[11.5px]">
+                    <button
+                      id={"queued-send-now-#{queued.id}"}
+                      type="button"
+                      phx-click="promote_queued_follow_up"
+                      phx-value-run_id={@run.id}
+                      phx-value-queue_id={queued.id}
+                      phx-disable-with="Interrupting…"
+                      class="cursor-pointer bg-transparent p-0 font-semibold text-term-coral hover:underline disabled:opacity-60"
+                    >
+                      Send now (interrupt)
+                    </button>
+                    <button
+                      id={"queued-cancel-#{queued.id}"}
+                      type="button"
+                      phx-click="cancel_queued_follow_up"
+                      phx-value-run_id={@run.id}
+                      phx-value-queue_id={queued.id}
+                      class="cursor-pointer bg-transparent p-0 font-medium text-term-muted hover:text-term-ink"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+                <p
+                  class="m-0 font-sans text-[13px] leading-[1.45] text-term-ink whitespace-pre-wrap [overflow-wrap:anywhere]"
+                  phx-no-format
+                >{queued.body}</p>
+              </div>
+            </div>
+
+            <details :if={@shared_trace != []} class="mt-2 text-xs text-term-muted" open>
+              <summary class="cursor-pointer">Shared execution trace</summary>
+              <ol class="mt-2 space-y-1">
+                <li
+                  :for={event <- @shared_trace}
+                  id={"shared-run-event-#{@run.sync_id}-#{event["seq"]}"}
+                >
+                  <span class="text-term-faint">{event["seq"]}</span>
+                  {event["type"]} {event["name"] || event["tool"]} {event["summary"] || event["text"] ||
+                    event["status"]}
+                </li>
+              </ol>
+            </details>
+            <div class="py-8 text-center text-[12.5px] text-term-dim" data-rs-no-match hidden>
+              <p class="m-0 mb-2">No stream entries match the current filter.</p>
+              <button
+                type="button"
+                class="cursor-pointer bg-transparent p-0 text-[12.5px] text-term-blue hover:underline"
+                data-rs-clear-filter
+              >
+                Clear filter
+              </button>
+            </div>
+          </div>
+
+          <div
+            class="flex flex-none justify-center border-t border-term-border bg-term-bg px-3.5 py-1.5"
+            data-rs-jump-dock
+            hidden
+          >
             <button
               type="button"
-              class="cursor-pointer bg-transparent p-0 text-[12.5px] text-term-blue hover:underline"
-              data-rs-clear-filter
+              class="inline-flex h-[26px] cursor-pointer items-center justify-center gap-1.5 rounded-pill border border-term-green/40 bg-term-add px-3 text-[11.5px] font-medium leading-none text-term-green hover:bg-term-hover"
+              data-rs-jump
             >
-              Clear filter
+              <span aria-hidden="true">↓</span>
+              <span>Jump to latest</span>
             </button>
           </div>
+          <span
+            class="flex-none bg-term-bg px-3.5 py-1.5 text-term-ink [overflow-wrap:anywhere] empty:p-0"
+            role="status"
+            aria-live="polite"
+            data-rs-announcer
+          ></span>
         </div>
-
-        <div
-          class="flex flex-none justify-center border-t border-term-border bg-term-bg px-3.5 py-1.5"
-          data-rs-jump-dock
-          hidden
-        >
-          <button
-            type="button"
-            class="inline-flex h-[26px] cursor-pointer items-center justify-center gap-1.5 rounded-pill border border-term-green/40 bg-term-add px-3 text-[11.5px] font-medium leading-none text-term-green hover:bg-term-hover"
-            data-rs-jump
-          >
-            <span aria-hidden="true">↓</span>
-            <span>Jump to latest</span>
-          </button>
-        </div>
-        <span
-          class="flex-none bg-term-bg px-3.5 py-1.5 text-term-ink [overflow-wrap:anywhere] empty:p-0"
-          role="status"
-          aria-live="polite"
-          data-rs-announcer
-        ></span>
       </div>
 
-      <footer class="shrink-0 border-t border-border bg-white px-4 py-3 text-[13px]">
+      <footer class="shrink-0 bg-white px-3 pt-1.5 pb-4 text-[13px]">
         <%= case @footer_kind do %>
           <% :shared -> %>
             <form
@@ -714,53 +807,102 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
     """
   end
 
-  # --- Sibling Live Builder Composer (Run Thread footer beneath untouched #1c1e1c stream) ---
+  # --- Sibling Live Builder Composer (Run Thread footer beneath softly inset #1c1e1c stream) ---
 
   attr :run, :map, required: true
   attr :model, :string, required: true
   attr :body, :string, default: ""
-  attr :mode, :string, default: "steer"
+  attr :mode, :string, default: "follow_up"
   attr :error, :string, default: nil
   attr :primary_cta, :atom, required: true
 
   def builder_composer(assigns) do
-    steer? = assigns.mode != "follow_up"
-    assigns = assign(assigns, :steer?, steer?)
-
     ~H"""
     <form
       id="builder-composer-form"
+      phx-hook="RunComposer"
+      data-input-id="builder-composer-body"
       phx-submit="send_builder_message"
       phx-change="builder_draft_change"
       class="space-y-1.5"
     >
       <input type="hidden" name="builder[run_id]" value={@run.id} />
-      <div class="rounded-[12px] border border-border-strong bg-white shadow-[0_1px_2px_rgba(19,32,48,0.04)] transition-all focus-within:border-pine focus-within:ring-2 focus-within:ring-pine/15">
-        <div class="px-3 pt-2.5 pb-1.5">
-          <label for="builder-composer-body" class="sr-only">Message Builder ({@model})</label>
+      <input type="hidden" name="builder[mode]" value={@mode} />
+      <div class="rounded-[12px] border border-hairline-med bg-white shadow-[0_2px_10px_rgba(19,32,48,0.05)] transition-all focus-within:border-pine/55 focus-within:shadow-[0_2px_12px_rgba(25,100,86,0.10)]">
+        <div class="px-3.5 pt-2.5 pb-1">
+          <label for="builder-composer-body" class="sr-only">
+            Send follow-up to build model ({@model})
+          </label>
           <textarea
             id="builder-composer-body"
             name="builder[body]"
             rows="2"
-            placeholder={
-              if @steer?,
-                do: "Steer #{@model} mid-turn…",
-                else: "Queue next instruction for #{@model}…"
-            }
+            placeholder={"Send follow-up to #{@model}…"}
             class="block w-full resize-none border-0 bg-transparent text-[13.5px] leading-[1.45] text-ink placeholder:text-muted/80 outline-none"
           >{@body}</textarea>
         </div>
 
-        <div class="flex h-[40px] items-center justify-between gap-2 border-t border-border/70 px-2.5">
-          <div class="flex min-w-0 items-center gap-1">
-            <span
-              class="inline-flex h-6 min-w-0 items-center gap-1.5 rounded-badge bg-canvas px-2 text-[11.5px] text-ink-2 ring-1 ring-border"
-              title="Locked to active run's Builder model"
+        <div class="flex items-center justify-between gap-2 px-2 pb-2 pt-1">
+          <div class="flex items-center gap-0.5">
+            <button
+              type="button"
+              data-run-composer-trigger="#"
+              title="Reference file or context"
+              aria-label="Attach or reference context"
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] text-muted transition-colors hover:bg-canvas hover:text-ink"
             >
-              <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-pine" aria-hidden="true"></span>
-              <span class="shrink-0 text-muted">Builder</span>
-              <span class="truncate font-semibold text-ink">{@model}</span>
-            </span>
+              <svg
+                class="h-3.5 w-3.5 shrink-0"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                aria-hidden="true"
+              >
+                <path d="M8 3.5v9M3.5 8h9" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              data-run-composer-trigger="@"
+              title="Mention file or symbol"
+              aria-label="Mention file or symbol"
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] text-muted transition-colors hover:bg-canvas hover:text-ink"
+            >
+              <svg
+                class="h-3.5 w-3.5 shrink-0"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="8" cy="8" r="2.5" />
+                <path d="M10.5 8v.75a1.75 1.75 0 0 0 3.5 0V8a6 6 0 1 0-2.4 4.8" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              data-run-composer-trigger="/"
+              title="Insert slash command"
+              aria-label="Slash command"
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] text-muted transition-colors hover:bg-canvas hover:text-ink"
+            >
+              <svg
+                class="h-3.5 w-3.5 shrink-0"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                aria-hidden="true"
+              >
+                <path d="M10.5 3 5.5 13" />
+              </svg>
+            </button>
             <.dictation_control
               id={"dictation-builder-#{@run.id}"}
               editor="builder-composer-body"
@@ -768,50 +910,24 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
             />
           </div>
 
-          <div class="flex shrink-0 items-center gap-1.5">
-            <div
-              role="radiogroup"
-              aria-label="Builder delivery mode"
-              class="inline-flex h-7 items-center rounded-control border border-border bg-canvas p-0.5 text-[11.5px]"
+          <div class="flex min-w-0 items-center gap-1.5">
+            <span
+              id="run-builder-model-badge"
+              class="max-w-[140px] truncate rounded-[5px] bg-canvas px-1.5 py-0.5 font-mono text-[10.5px] text-muted"
+              title={"Locked to active run's Builder model (#{@model})"}
             >
-              <label class={[
-                "inline-flex h-full cursor-pointer items-center rounded-[6px] px-2 font-medium transition-colors",
-                @steer? && "bg-white font-semibold text-ink shadow-2xs",
-                !@steer? && "text-muted hover:text-ink"
-              ]}>
-                <input
-                  type="radio"
-                  name="builder[mode]"
-                  value="steer"
-                  checked={@steer?}
-                  class="sr-only"
-                />
-                <span>Steer</span>
-              </label>
-              <label class={[
-                "inline-flex h-full cursor-pointer items-center rounded-[6px] px-2 font-medium transition-colors",
-                !@steer? && "bg-white font-semibold text-ink shadow-2xs",
-                @steer? && "text-muted hover:text-ink"
-              ]}>
-                <input
-                  type="radio"
-                  name="builder[mode]"
-                  value="follow_up"
-                  checked={!@steer?}
-                  class="sr-only"
-                />
-                <span>Queue</span>
-              </label>
-            </div>
-
+              {@model}
+            </span>
             <button
+              id="builder-composer-send"
               type="submit"
               phx-disable-with="Sending…"
               class={[
-                "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-control px-2.5 text-[12px] font-semibold transition-colors disabled:cursor-wait disabled:opacity-60",
-                @primary_cta == :builder_send && "bg-cta text-white hover:bg-cta-hover",
+                "inline-flex h-[29px] shrink-0 cursor-pointer items-center gap-1 rounded-[7px] px-3 text-[12.5px] font-semibold transition-colors disabled:cursor-wait disabled:opacity-60",
+                @primary_cta == :builder_send &&
+                  "bg-cta text-white shadow-[0_1px_3px_rgba(25,100,86,0.25)] hover:bg-cta-hover",
                 @primary_cta != :builder_send &&
-                  "border border-border-strong bg-white text-ink hover:bg-canvas"
+                  "border border-hairline-med bg-white text-ink shadow-[0_1px_2px_rgba(19,32,48,0.04)] hover:bg-canvas"
               ]}
             >
               <span>Send</span>
@@ -820,7 +936,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
         </div>
       </div>
 
-      <p :if={@error} id="builder-composer-error" role="alert" class="px-1 text-[12px] text-error-fg">
+      <p
+        :if={@error}
+        id="builder-composer-error"
+        role="alert"
+        class="border-l-[3px] border-l-error-fg bg-error-bg/70 px-3 py-1.5 text-[12px] font-medium text-error-fg"
+      >
         {@error}
       </p>
     </form>
@@ -849,34 +970,119 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
       assigns.run.status == "blocked" and not pr_open? and not assigns.run_active? and
         not assigns.planner_active? and not is_nil(assigns.latest_result_id) and files != []
 
-    assigns = assign(assigns, :can_open_pr_anyway?, can_open_pr_anyway?)
+    assigns =
+      assigns
+      |> assign(:can_open_pr_anyway?, can_open_pr_anyway?)
+      |> assign(:builder_model, Helpers.short_model_name(assigns.run.builder_model))
 
     ~H"""
     <div class="space-y-2">
-      <form id="resume-run-form" phx-submit="resume_run" class="space-y-2">
+      <form
+        id="resume-run-form"
+        phx-hook="RunComposer"
+        data-input-id="resume-run-message"
+        phx-submit="resume_run"
+        class="rounded-[12px] border border-hairline-med bg-white shadow-[0_2px_10px_rgba(19,32,48,0.05)] transition-all focus-within:border-pine/55 focus-within:shadow-[0_2px_12px_rgba(25,100,86,0.10)]"
+      >
         <input type="hidden" name="resume[run_id]" value={@run.id} />
         <input type="hidden" name="resume[result_id]" value={@latest_result_id} />
-        <label for="resume-run-message" class="block font-medium text-ink">Resume run</label>
-        <input
-          id="resume-run-message"
-          name="resume[message]"
-          type="text"
-          placeholder="Optional follow-up instruction before resuming..."
-          class="h-9 w-full rounded-control border border-input-border bg-white px-3 text-[13px] text-ink focus:border-pine focus:outline-none"
-        />
-        <button
-          type="submit"
-          phx-disable-with="Resuming…"
-          class={[
-            "inline-flex h-9 cursor-pointer items-center rounded-control px-3.5 text-[13px] font-semibold disabled:cursor-wait disabled:opacity-60",
-            @primary_cta in [:thread_resume_run, :resume_run] &&
-              "bg-cta text-white hover:bg-cta-hover",
-            @primary_cta not in [:thread_resume_run, :resume_run] &&
-              "border border-border-strong bg-white text-ink hover:bg-surface"
-          ]}
-        >
-          Resume run
-        </button>
+        <div class="px-3.5 pt-2.5 pb-1">
+          <label for="resume-run-message" class="sr-only">
+            Optional follow-up instruction before resuming
+          </label>
+          <input
+            id="resume-run-message"
+            name="resume[message]"
+            type="text"
+            placeholder="Optional follow-up instruction before resuming…"
+            class="block w-full border-0 bg-transparent text-[13.5px] leading-[1.45] text-ink placeholder:text-muted/80 outline-none"
+          />
+        </div>
+        <div class="flex items-center justify-between gap-2 px-2 pb-2 pt-1">
+          <div class="flex items-center gap-0.5">
+            <button
+              type="button"
+              data-run-composer-trigger="#"
+              title="Reference file or context"
+              aria-label="Attach or reference context"
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] text-muted transition-colors hover:bg-canvas hover:text-ink"
+            >
+              <svg
+                class="h-3.5 w-3.5 shrink-0"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                aria-hidden="true"
+              >
+                <path d="M8 3.5v9M3.5 8h9" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              data-run-composer-trigger="@"
+              title="Mention file or symbol"
+              aria-label="Mention file or symbol"
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] text-muted transition-colors hover:bg-canvas hover:text-ink"
+            >
+              <svg
+                class="h-3.5 w-3.5 shrink-0"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="8" cy="8" r="2.5" />
+                <path d="M10.5 8v.75a1.75 1.75 0 0 0 3.5 0V8a6 6 0 1 0-2.4 4.8" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              data-run-composer-trigger="/"
+              title="Insert slash command"
+              aria-label="Slash command"
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] text-muted transition-colors hover:bg-canvas hover:text-ink"
+            >
+              <svg
+                class="h-3.5 w-3.5 shrink-0"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                aria-hidden="true"
+              >
+                <path d="M10.5 3 5.5 13" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="flex min-w-0 items-center gap-1.5">
+            <span
+              class="max-w-[140px] truncate rounded-[5px] bg-canvas px-1.5 py-0.5 font-mono text-[10.5px] text-muted"
+              title={"Locked to run's Builder model (#{@builder_model})"}
+            >
+              {@builder_model}
+            </span>
+            <button
+              type="submit"
+              phx-disable-with="Resuming…"
+              class={[
+                "inline-flex h-[29px] shrink-0 cursor-pointer items-center rounded-[7px] px-3 text-[12.5px] font-semibold transition-colors disabled:cursor-wait disabled:opacity-60",
+                @primary_cta in [:thread_resume_run, :resume_run] &&
+                  "bg-cta text-white shadow-[0_1px_3px_rgba(25,100,86,0.25)] hover:bg-cta-hover",
+                @primary_cta not in [:thread_resume_run, :resume_run] &&
+                  "border border-hairline-med bg-white text-ink shadow-[0_1px_2px_rgba(19,32,48,0.04)] hover:bg-canvas"
+              ]}
+            >
+              Resume run
+            </button>
+          </div>
+        </div>
       </form>
       <button
         :if={@can_open_pr_anyway?}
@@ -886,7 +1092,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
         phx-value-result_id={@latest_result_id}
         phx-value-allow_blocked="true"
         phx-value-location="pane"
-        class="inline-flex h-9 items-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-semibold text-ink hover:bg-surface"
+        class="inline-flex h-8 cursor-pointer items-center rounded-[7px] border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-canvas"
       >
         Open PR anyway
       </button>
@@ -1354,7 +1560,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
         <% type when type in [:user_chat, :assistant_chat] -> %>
           <div
             class={[
-              "group grid min-w-0 grid-cols-[20px_minmax(0,1fr)_auto] items-baseline gap-x-2 px-2.5 text-[13.5px] tabular-nums @max-[15.999rem]:grid-cols-[20px_minmax(0,1fr)]",
+              "group grid min-w-0 grid-cols-[20px_minmax(0,1fr)_auto] items-baseline gap-x-2 px-2.5 text-[13.5px] tabular-nums @max-[26rem]:grid-cols-[20px_minmax(0,1fr)]",
               type == :user_chat &&
                 ["border-l-2 bg-term-surface py-1.5 font-medium", delivery_border_class(@msg)],
               type == :assistant_chat && "border-l-0 py-0.5 font-normal"
@@ -1393,7 +1599,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
                 </div>
               <% end %>
             </div>
-            <div class="flex select-none items-baseline justify-end gap-2 whitespace-nowrap text-[11.5px] text-term-dim @max-[15.999rem]:col-start-2 @max-[15.999rem]:row-start-2 @max-[15.999rem]:justify-self-start">
+            <div class="flex select-none items-baseline justify-end gap-2 whitespace-nowrap text-[11.5px] text-term-dim @max-[26rem]:col-start-2 @max-[26rem]:row-start-2 @max-[26rem]:mt-0.5 @max-[26rem]:justify-self-start">
               <button
                 :if={
                   (type == :user_chat and not blank_body?(@msg)) or
