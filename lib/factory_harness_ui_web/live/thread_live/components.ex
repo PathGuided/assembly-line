@@ -12,6 +12,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     Helpers,
     ModelComponents,
     PlannerThreadComponents,
+    ProactiveComponents,
     RunThreadComponents,
     ThreadTypeComponents,
     VerificationComponents
@@ -2850,6 +2851,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :shared_queued, :integer, default: 0
   attr :shared_policy, :map, default: %{}
   attr :system, :map, default: nil
+  attr :proactive_pending_count, :integer, default: 0
+  attr :proactive_enabled?, :boolean, default: false
 
   def thread_header(assigns) do
     has_pr? =
@@ -3109,6 +3112,28 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             class="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap border-b-2 border-b-transparent text-[12.5px] font-medium text-muted transition-colors hover:text-pine-fg"
           >
             <span>+ {std_file}</span>
+          </button>
+
+          <button
+            id="thread-proactive-toggle"
+            type="button"
+            phx-click="toggle_proactive_tray"
+            aria-pressed={to_string(@sidebar_mode == :proactive_tray)}
+            class={[
+              "inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap border-b-2 text-[12.5px] transition-colors",
+              @sidebar_mode == :proactive_tray && "border-b-pine font-semibold text-pine-fg",
+              @sidebar_mode != :proactive_tray &&
+                "border-b-transparent font-medium text-muted hover:text-ink"
+            ]}
+          >
+            <span>Scout</span>
+            <span
+              :if={@proactive_pending_count > 0}
+              id="thread-proactive-badge"
+              class="rounded-pill bg-pine-bg px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-pine-fg"
+            >
+              {@proactive_pending_count}
+            </span>
           </button>
 
           <button
@@ -6043,6 +6068,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :thread_reply_body, :string, default: ""
   attr :thread_reply_broadcast, :boolean, default: false
   attr :custom_emojis, :list, default: []
+  attr :proactive_config, :map, default: nil
+  attr :proactive_drafts, :list, default: []
+  attr :proactive_runs, :list, default: []
+  attr :proactive_running?, :boolean, default: false
   attr :profile_versions, :map, default: %{}
   attr :viewer_profile_id, :string, default: nil
 
@@ -6136,6 +6165,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             verification_active?={@verification_active?}
             primary_cta={@primary_cta}
           />
+        <% @sidebar_mode == :proactive_tray -> %>
+          <ProactiveComponents.proactive_tray_pane
+            thread={@thread}
+            config={@proactive_config || FactoryHarnessUi.Proactive.get_or_default_config(@thread.id)}
+            drafts={@proactive_drafts}
+            runs={@proactive_runs}
+            running?={@proactive_running?}
+            writable?={@document_writable?}
+          />
         <% @sidebar_mode == :message_thread -> %>
           <.message_thread_pane
             thread={@thread}
@@ -6203,6 +6241,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   defp sidebar_aria_label(:diff, _), do: "Diff viewer"
   defp sidebar_aria_label(:verification_plan, _), do: "Verification plan drawer"
   defp sidebar_aria_label(:message_thread, _), do: "Message Thread"
+  defp sidebar_aria_label(:proactive_tray, _), do: "Proactive Scout Review Tray"
   defp sidebar_aria_label(:planner_thread, _), do: "Planner Stream"
   defp sidebar_aria_label(:run_thread, _), do: "Run Thread"
 
