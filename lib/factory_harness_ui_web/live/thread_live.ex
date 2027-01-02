@@ -5195,11 +5195,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     author = current_user_author(socket)
 
     cond do
-      is_nil(thread) or is_nil(run_id) ->
+      is_nil(thread) or not pending_follow_up?(socket, run_id, queue_id_str) ->
         {:noreply, socket}
-
-      String.starts_with?(queue_id_str, "msg-") ->
-        promote_db_queued_message(socket, thread, run_id, queue_id_str, mod, author)
 
       function_exported?(mod, :promote_queued_follow_up, 4) ->
         case mod.promote_queued_follow_up(thread.id, run_id, queue_id_str, author: author) do
@@ -5268,11 +5265,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     mod = runtime_mod()
 
     cond do
-      is_nil(thread) or is_nil(run_id) ->
+      is_nil(thread) or not pending_follow_up?(socket, run_id, queue_id_str) ->
         {:noreply, socket}
-
-      String.starts_with?(queue_id_str, "msg-") ->
-        cancel_db_queued_message(socket, thread, queue_id_str)
 
       true ->
         if function_exported?(mod, :cancel_queued_follow_up, 3) do
@@ -8644,7 +8638,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         :queued_follow_ups,
         load_queued_follow_ups(
           thread.id,
-          thread.messages,
           socket.assigns.sidebar_run_id || (latest_run && latest_run.id),
           run_active?,
           socket.assigns.queued_follow_ups
@@ -9082,7 +9075,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 :queued_follow_ups,
                 load_queued_follow_ups(
                   thread.id,
-                  s.assigns.messages,
                   run.id,
                   s.assigns.run_active?,
                   []
@@ -9129,103 +9121,23 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     end
   end
 
-  defp load_queued_follow_ups(_thread_id, _messages, nil, _run_active?, _existing), do: []
+  defp pending_follow_up?(socket, run_id, queue_id) do
+    socket.assigns.run_active? and match?(%{id: ^run_id}, socket.assigns.latest_run) and
+      Enum.any?(socket.assigns.queued_follow_ups, fn item ->
+        item.run_id == run_id and to_string(item.id) == queue_id
+      end)
+  end
 
-  defp load_queued_follow_ups(thread_id, messages, run_id, run_active?, existing) do
+  defp load_queued_follow_ups(_thread_id, nil, _active?, _existing), do: []
+  defp load_queued_follow_ups(_thread_id, _run_id, false, _existing), do: []
+
+  defp load_queued_follow_ups(thread_id, run_id, true, existing) do
     mod = runtime_mod()
 
-    live_items =
-      if run_active? and function_exported?(mod, :queued_follow_ups, 2) do
-        mod.queued_follow_ups(thread_id, run_id)
-      else
-        []
-      end
-
-    db_items =
-      if(is_list(messages), do: messages, else: [])
-      |> Enum.filter(fn msg ->
-        is_map(msg.metadata) and
-          msg.metadata["run_id"] == run_id and
-          msg.metadata["delivery_mode"] == "follow_up" and
-          msg.metadata["delivery_state"] == "pending_queue" and
-          is_nil(msg.deleted_at)
-      end)
-      |> Enum.map(fn msg ->
-        %{
-          id: "msg-#{msg.id}",
-          run_id: run_id,
-          body: msg.body,
-          author: msg.author,
-          queued_at: msg.inserted_at
-        }
-      end)
-
-    cond do
-      live_items != [] ->
-        live_items
-
-      db_items != [] ->
-        db_items
-
-      run_active? and not function_exported?(mod, :queued_follow_ups, 2) ->
-        Enum.filter(existing || [], &(&1[:run_id] == run_id))
-
-      true ->
-        []
-    end
-  end
-
-  defp promote_db_queued_message(socket, thread, run_id, "msg-" <> id_str, mod, author) do
-    with {msg_id, ""} <- Integer.parse(id_str),
-         %{} = msg <- Enum.find(socket.assigns.messages, &(&1.id == msg_id)) do
-      _ =
-        if socket.assigns.run_active? and function_exported?(mod, :send_builder_message, 5) do
-          mod.send_builder_message(thread.id, run_id, "steer", msg.body, author: author)
-        else
-          :ok
-        end
-
-      meta =
-        (msg.metadata || %{})
-        |> Map.put("delivery_mode", "steer")
-        |> Map.put("delivery_state", "delivered")
-
-      _ = Threads.update_message(msg, %{metadata: meta})
-
-      remaining =
-        Enum.reject(
-          socket.assigns.queued_follow_ups || [],
-          &(to_string(&1.id) == "msg-#{msg_id}")
-        )
-
-      {:noreply,
-       socket
-       |> assign(:queued_follow_ups, remaining)
-       |> assign(:builder_error, nil)
-       |> load_thread_details(thread.id)}
+    if function_exported?(mod, :queued_follow_ups, 2) do
+      mod.queued_follow_ups(thread_id, run_id)
     else
-      _ -> {:noreply, socket}
-    end
-  end
-
-  defp cancel_db_queued_message(socket, thread, "msg-" <> id_str) do
-    with {msg_id, ""} <- Integer.parse(id_str),
-         %{} = msg <- Enum.find(socket.assigns.messages, &(&1.id == msg_id)) do
-      meta = Map.put(msg.metadata || %{}, "delivery_state", "cancelled")
-      _ = Threads.update_message(msg, %{metadata: meta, deleted_at: DateTime.utc_now()})
-
-      remaining =
-        Enum.reject(
-          socket.assigns.queued_follow_ups || [],
-          &(to_string(&1.id) == "msg-#{msg_id}")
-        )
-
-      {:noreply,
-       socket
-       |> assign(:queued_follow_ups, remaining)
-       |> load_thread_details(thread.id)}
-    else
-      _ -> {:noreply, socket}
+      Enum.filter(existing || [], &(&1[:run_id] == run_id))
     end
   end
 

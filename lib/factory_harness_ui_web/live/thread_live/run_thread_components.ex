@@ -193,14 +193,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
 
   def run_thread_pane(assigns) do
     now = assigns.now || DateTime.utc_now()
-    all_thread_messages = Helpers.run_thread_messages(assigns.messages, assigns.run)
-
-    # Exclude pending_queue placeholder rows from the chronological stream;
-    # they render inside the dedicated in-terminal queued block at the bottom.
-    thread_messages =
-      Enum.reject(all_thread_messages, fn msg ->
-        is_map(msg.metadata) and msg.metadata["delivery_state"] == "pending_queue"
-      end)
+    thread_messages = Helpers.run_thread_messages(assigns.messages, assigns.run)
 
     remote? = is_binary(assigns.run.owner_user_id) and is_nil(assigns.run.run_dir)
     remote_live? = remote? and assigns.run.status in ["starting", "working", "waiting_decision"]

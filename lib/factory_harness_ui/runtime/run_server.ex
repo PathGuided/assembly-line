@@ -2318,12 +2318,26 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
   end
 
   defp process_decoded_event(type, event, state) do
+    # A harness command cannot roll back with a failed event checkpoint.
+    # Keep the handoff outside both the transaction and the replay handler.
+    case persist_decoded_event(type, event, state) do
+      {:skipped, updated} ->
+        updated
+
+      {:committed, updated, redacted} ->
+        if updated.queued_follow_ups != [] and turn_boundary?(type, redacted),
+          do: flush_next_queued_follow_up(updated),
+          else: updated
+    end
+  end
+
+  defp persist_decoded_event(type, event, state) do
     # JSON escaping can hide literal values until after decoding.
     event = redact_decoded_event(event, state.key_pattern)
     seq = event["seq"]
 
     if is_integer(seq) and seq <= state.last_event_seq do
-      absorb_skipped_event_context(type, event, state)
+      {:skipped, absorb_skipped_event_context(type, event, state)}
     else
       # Diff collection runs Git and must stay outside the SQLite writer lock.
       apply_event = prepare_event(type, event, state)
@@ -2342,7 +2356,7 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
       {:ok, updated} = result
       if state.mode == :port && state.lease_ref, do: RunMirror.record_port_event(state.run, event)
       if updated.run_ended, do: remove_pid_file(updated.run.run_dir)
-      %{updated | event_failures: 0}
+      {:committed, %{updated | event_failures: 0}, event}
     end
   rescue
     _error ->
@@ -2625,7 +2639,6 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
     state
     |> Map.put(:review_verdict, verdict)
     |> reset_tool_segment()
-    |> flush_next_queued_follow_up()
   end
 
   defp handle_event("decision_request", event, state) do
@@ -2709,7 +2722,7 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
 
     {:ok, thread} = decision_thread_status(state, "working")
     broadcast_workspace_update(thread)
-    flush_next_queued_follow_up(%{state | run: run, thread: thread})
+    %{state | run: run, thread: thread}
   end
 
   defp handle_event(type, event, state)
@@ -2972,9 +2985,17 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
         updated
 
       {:error, _} ->
-        Logger.error("Could not record #{status} delivery for Builder message #{message.id}")
-        message
+        delivery_record_failed(message, status)
     end
+  rescue
+    _error in [Exqlite.Error, DBConnection.ConnectionError] ->
+      # A failed status write cannot undo a command already sent.
+      delivery_record_failed(message, status)
+  end
+
+  defp delivery_record_failed(message, status) do
+    Logger.error("Could not record #{status} delivery for Builder message #{message.id}")
+    message
   end
 
   defp write_builder_command(port, mode, text) do
@@ -3332,29 +3353,30 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
     text = extract_message_text(content)
     tool_calls = extract_tool_calls(content)
 
-    state =
-      if text != "" do
-        {:ok, _} =
-          Threads.create_message(state.thread, %{
-            role: "builder",
-            author: builder_author(state.run.builder_model),
-            kind: "chat",
-            body: text,
-            metadata: %{
-              "run_id" => state.run.id,
-              "tool_calls" => tool_calls
-            }
-          })
+    if text != "" do
+      {:ok, _} =
+        Threads.create_message(state.thread, %{
+          role: "builder",
+          author: builder_author(state.run.builder_model),
+          kind: "chat",
+          body: text,
+          metadata: %{
+            "run_id" => state.run.id,
+            "tool_calls" => tool_calls
+          }
+        })
 
-        reset_tool_segment(state)
-      else
-        state
-      end
-
-    if tool_calls == [], do: flush_next_queued_follow_up(state), else: state
+      reset_tool_segment(state)
+    else
+      state
+    end
   end
 
-  defp flush_next_queued_follow_up(%{queued_follow_ups: []} = state), do: state
+  defp turn_boundary?("message", %{"message" => %{"role" => "assistant"} = message}),
+    do: extract_tool_calls(message["content"]) == []
+
+  defp turn_boundary?(type, _event), do: type in ["review_end", "decision_answer"]
+
   defp flush_next_queued_follow_up(%{run_ended: true} = state), do: state
 
   defp flush_next_queued_follow_up(%{queued_follow_ups: [item | rest]} = state) do
@@ -3367,6 +3389,10 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
       {:error, _reason} ->
         state
     end
+  rescue
+    _error in [Exqlite.Error, DBConnection.ConnectionError] ->
+      Logger.warning("Could not save queued follow-up for run #{state.run.id} before delivery")
+      state
   end
 
   defp normalize_tool_name(value) when is_binary(value) do

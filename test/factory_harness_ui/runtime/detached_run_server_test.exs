@@ -93,6 +93,80 @@ defmodule FactoryHarnessUi.Runtime.DetachedRunServerTest do
     }
   end
 
+  # mix test test/factory_harness_ui/runtime/detached_run_server_test.exs --only queue_checkpoint
+  @tag :queue_checkpoint
+  test "a failed event checkpoint cannot send the queued follow-up twice", %{
+    thread: thread,
+    tmp_root: root
+  } do
+    state = queued_run(thread, root)
+    control = RunServer.control_file_path(root)
+    run = state.run
+
+    Repo.query!("""
+    CREATE TEMP TRIGGER fail_checkpoint BEFORE UPDATE OF last_event_seq ON runs
+    BEGIN SELECT RAISE(ABORT, 'test checkpoint failure'); END
+    """)
+
+    {:noreply, retry} = RunServer.handle_info(:poll_events, state)
+    Process.cancel_timer(retry.poll_timer)
+    assert Threads.get_run!(run.id).last_event_seq == 0
+    assert retry.queued_follow_ups == state.queued_follow_ups
+    refute File.exists?(control)
+
+    Repo.query!("DROP TRIGGER fail_checkpoint")
+    {:noreply, next} = RunServer.handle_info(:poll_events, retry)
+    Process.cancel_timer(next.poll_timer)
+    assert Threads.get_run!(run.id).last_event_seq == 1
+    assert next.queued_follow_ups == []
+
+    assert [%{"type" => "follow_up", "message" => "Check rounding"}] =
+             File.stream!(control) |> Enum.map(&Jason.decode!/1)
+  end
+
+  @tag :queue_checkpoint
+  test "a failed delivery status write cannot replay a command already handed off", %{
+    thread: thread,
+    tmp_root: root
+  } do
+    state = queued_run(thread, root)
+
+    Repo.query!("""
+    CREATE TEMP TRIGGER fail_delivery BEFORE UPDATE OF metadata ON messages
+    WHEN NEW.role = 'user' BEGIN SELECT RAISE(ABORT, 'test delivery failure'); END
+    """)
+
+    {:noreply, next} = RunServer.handle_info(:poll_events, state)
+    Process.cancel_timer(next.poll_timer)
+    Repo.query!("DROP TRIGGER fail_delivery")
+    assert next.last_event_seq == 1
+    assert next.queued_follow_ups == []
+
+    assert [%{"type" => "follow_up", "message" => "Check rounding"}] =
+             RunServer.control_file_path(root) |> File.stream!() |> Enum.map(&Jason.decode!/1)
+  end
+
+  defp queued_run(thread, root) do
+    {:ok, run} = Threads.create_run(thread, %{status: "working", run_dir: root})
+    item = %{id: "q-1", run_id: run.id, author: "You", body: "Check rounding"}
+
+    state = %RunServer{
+      mode: :detached,
+      thread: thread,
+      run: run,
+      os_pid: 1,
+      pid_alive_fun: fn _ -> true end,
+      poll_interval_ms: 60_000,
+      queued_follow_ups: [item]
+    }
+
+    File.write!(Path.join(root, "events.jsonl"), """
+    {"type":"message","seq":1,"message":{"role":"assistant","content":"Ready"}}
+    """)
+
+    state
+  end
+
   # mix test test/factory_harness_ui/runtime/detached_run_server_test.exs --only stream_review
   @tag :stream_review
   test "a failed decision write cannot advance the cursor to the next event", %{
