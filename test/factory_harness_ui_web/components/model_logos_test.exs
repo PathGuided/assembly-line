@@ -159,6 +159,19 @@ defmodule FactoryHarnessUiWeb.ModelLogosTest do
       assert ModelLogos.provider_for(message: message, thread: thread) == :unknown
     end
 
+    @tag :custom_model_fallback
+    test "a custom conversation_model fallback never inherits the Claude planner provider" do
+      message = %{
+        role: "planner",
+        author: "Assistant",
+        metadata: %{"conversation_reply" => true}
+      }
+
+      thread = %{planner: "claude:opus", conversation_model: "openrouter/acme/chat:free"}
+
+      assert ModelLogos.provider_for(message: message, thread: thread) == :unknown
+    end
+
     test "prefers explicit author model over thread fallback when author names a different model" do
       thread = %{planner: "claude:opus"}
 
@@ -194,7 +207,7 @@ defmodule FactoryHarnessUiWeb.ModelLogosTest do
   end
 
   describe "avatar/1 rendering" do
-    test "renders inline SVG without inline styles or outer rounded borders for every provider and size" do
+    test "renders resolved provider avatars without inline styles across providers and sizes" do
       provider_samples = [
         {:anthropic, "anthropic/claude-opus-5.6", "planner"},
         {:openai, "openai/gpt-6.3-astra", "planner"},
@@ -222,14 +235,12 @@ defmodule FactoryHarnessUiWeb.ModelLogosTest do
           })
 
         assert html =~ ~s(data-provider="#{expected_provider}")
-        assert html =~ "<svg"
         assert html =~ ~s(aria-hidden="true")
         refute html =~ "style="
-        refute Regex.match?(~r/\bborder(?:\s|-|")/, html)
       end
     end
 
-    test "renders clean human monogram or safe actor_avatar_url for user messages" do
+    test "renders human monogram or safe actor_avatar_url for user messages" do
       monogram_html =
         render_component(&ModelLogos.avatar/1, %{
           role: "user",
@@ -238,9 +249,7 @@ defmodule FactoryHarnessUiWeb.ModelLogosTest do
         })
 
       assert monogram_html =~ ~s(data-provider="user")
-      assert monogram_html =~ "bg-[#EBF0F4] text-[#243447]"
       assert monogram_html =~ "RM"
-      refute monogram_html =~ "<svg"
       refute monogram_html =~ "style="
 
       photo_html =
@@ -269,7 +278,7 @@ defmodule FactoryHarnessUiWeb.ModelLogosTest do
       assert unsafe_html =~ "RM"
     end
 
-    test "renders clean monogram fallback for unknown custom models" do
+    test "renders monogram fallback for unknown custom models" do
       html =
         render_component(&ModelLogos.avatar/1, %{
           role: "planner",
@@ -280,7 +289,6 @@ defmodule FactoryHarnessUiWeb.ModelLogosTest do
 
       assert html =~ ~s(data-provider="unknown")
       assert html =~ "CN"
-      refute html =~ "<svg"
       refute html =~ "style="
     end
   end

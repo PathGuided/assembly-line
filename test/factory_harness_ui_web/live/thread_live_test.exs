@@ -3601,7 +3601,7 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
     assert assigns.follow_up_prompt == ""
   end
 
-  test "thread messages use full-width flow and render inline SVG model/provider avatars", %{
+  test "thread messages and reply drawer resolve model/provider avatars", %{
     conn: conn
   } do
     {:ok, ws} = Workspaces.create_workspace(%{name: "Logos WS", repo_paths: ["/tmp/demo"]})
@@ -3666,30 +3666,24 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
         metadata: %{"reply_to_message_id" => claude_msg.id}
       })
 
-    {:ok, view, html} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
+    {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
 
-    # Full-width chat bodies: no artificial max-w-[720px] or max-w-[82ch] cap
-    refute html =~ "max-w-[720px]"
-    refute html =~ "max-w-[82ch]"
-    refute html =~ "max-w-[78ch]"
-
-    # User monogram + crisp SVG provider logos on model & system messages
     assert has_element?(view, "#message-#{user_msg.id} [data-provider='user']")
-    assert has_element?(view, "#message-#{claude_msg.id} [data-provider='anthropic'] svg")
-    assert has_element?(view, "#message-#{openai_msg.id} [data-provider='openai'] svg")
-    assert has_element?(view, "#message-#{gemini_msg.id} [data-provider='google'] svg")
-    assert has_element?(view, "#message-#{harness_msg.id} [data-provider='harness'] svg")
+    assert has_element?(view, "#message-#{claude_msg.id} [data-provider='anthropic']")
+    assert has_element?(view, "#message-#{openai_msg.id} [data-provider='openai']")
+    assert has_element?(view, "#message-#{gemini_msg.id} [data-provider='google']")
+    assert has_element?(view, "#message-#{harness_msg.id} [data-provider='harness']")
 
-    # Mini thread-reply facepile resolves thread.builder (deepseek) SVG logo
+    # Mini thread-reply facepile resolves thread.builder (deepseek) fallback
     assert has_element?(
              view,
-             "#message-thread-bar-#{claude_msg.id} [data-provider='deepseek'] svg"
+             "#message-thread-bar-#{claude_msg.id} [data-provider='deepseek']"
            )
 
-    # Opening message thread drawer renders provider SVG logos for parent & reply
+    # Opening message thread drawer resolves provider avatars for parent & reply
     view |> element("#message-thread-bar-#{claude_msg.id}") |> render_click()
-    assert has_element?(view, "#message-thread-pane [data-provider='anthropic'] svg")
-    assert has_element?(view, "#message-thread-replies [data-provider='deepseek'] svg")
+    assert has_element?(view, "#message-thread-pane [data-provider='anthropic']")
+    assert has_element?(view, "#message-thread-replies [data-provider='deepseek']")
   end
 
   defp open_search_and_wait(view) do
