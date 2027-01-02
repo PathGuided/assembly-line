@@ -111,7 +111,7 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
 
     tools =
       if Models.supports_tools?(target_model) and enable_tools? do
-        Toolbox.conversation_tool_definitions()
+        Toolbox.conversation_tool_definitions(workspace)
       else
         []
       end

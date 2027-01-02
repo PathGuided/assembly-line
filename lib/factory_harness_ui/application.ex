@@ -29,6 +29,7 @@ defmodule FactoryHarnessUi.Application do
         FactoryHarnessUi.Sync.Supervisor,
         FactoryHarnessUi.FrozenData.Runtime,
         FactoryHarnessUi.Runtime.InferenceLease,
+        FactoryHarnessUi.UserTools.Gateway,
         {DynamicSupervisor,
          strategy: :one_for_one, name: FactoryHarnessUi.Runtime.EgressProxy.Supervisor},
         {Registry, keys: :unique, name: FactoryHarnessUi.RunRegistry},

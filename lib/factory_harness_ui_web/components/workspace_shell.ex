@@ -39,6 +39,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
       :journeys,
       :research,
       :skills,
+      :tools,
       :frozen_data,
       :qa,
       :settings,
@@ -409,6 +410,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
                       {:design_systems, "Design Systems",
                        ~p"/workspaces/#{@workspace.id}/design-systems"},
                       {:skills, "Skills", ~p"/workspaces/#{@workspace.id}/skills"},
+                      {:tools, "User Tools", ~p"/workspaces/#{@workspace.id}/tools"},
                       {:frozen_data, "Frozen Data", ~p"/workspaces/#{@workspace.id}/frozen-data"},
                       {:qa, "QA Suites", ~p"/workspaces/#{@workspace.id}/qa"},
                       {:environment, "Environment", ~p"/workspaces/#{@workspace.id}/environment"}
@@ -720,6 +722,24 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
             ]}
           >
             <.skills_tool_icon />
+          </.link>
+
+          <!-- 4b. Secret-Safe User Tools -->
+          <.link
+            id="rail-tools"
+            navigate={~p"/workspaces/#{@workspace.id}/tools"}
+            data-tip="User Tools"
+            title="User Tools"
+            aria-label="User Tools"
+            aria-current={if @active_nav == :tools, do: "page", else: nil}
+            class={[
+              "pal-rail-ico grid h-[34px] w-[34px] place-items-center rounded-[8px] transition-colors",
+              @active_nav == :tools && "bg-white/[0.15] text-white",
+              @active_nav != :tools &&
+                "text-[#EBF2F9]/[0.86] hover:bg-white/[0.08] hover:text-white"
+            ]}
+          >
+            <.user_tools_icon />
           </.link>
 
           <!-- 5. Frozen Data -->
@@ -1354,6 +1374,24 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
       aria-hidden="true"
     >
       <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z" />
+    </svg>
+    """
+  end
+
+  defp user_tools_icon(assigns) do
+    ~H"""
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.8"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
     </svg>
     """
   end
