@@ -129,7 +129,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
           {@stop_reason}
         </p>
 
-        <p :if={@activity} class="mt-1 max-w-[82ch] truncate text-[13px] text-ink-2">
+        <p :if={@activity} class="mt-1 truncate text-[13px] text-ink-2">
           {@activity}
         </p>
 
