@@ -36,6 +36,8 @@ config :phoenix,
 # inject fake sources and trigger refreshes explicitly.
 config :factory_harness_ui, :model_catalog, auto_refresh: false
 
+config :factory_harness_ui, :provider_usage, auto_refresh: false
+
 config :factory_harness_ui, :search, auto_index: false
 
 config :factory_harness_ui,
