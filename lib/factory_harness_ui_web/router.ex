@@ -23,6 +23,9 @@ defmodule FactoryHarnessUiWeb.Router do
          InternalInferenceController,
          :chat_completions, log: false
 
+    get "/internal/tools/v1/tools", InternalToolsController, :index, log: false
+    post "/internal/tools/v1/tools/:slug/invoke", InternalToolsController, :invoke, log: false
+
     get "/api/v1/workspaces/:workspace_id/*path", LocalSearchController, :proxy, log: false
     post "/api/v1/workspaces/:workspace_id/*path", LocalSearchController, :proxy, log: false
   end
@@ -98,6 +101,8 @@ defmodule FactoryHarnessUiWeb.Router do
       live "/workspaces/:workspace_id/research/:slug", ResearchLive, :show
       live "/workspaces/:workspace_id/skills", SkillsLive, :index
       live "/workspaces/:workspace_id/skills/:scope/:slug", SkillsLive, :show
+      live "/workspaces/:workspace_id/tools", ToolsLive, :index
+      live "/workspaces/:workspace_id/tools/:slug", ToolsLive, :show
       live "/workspaces/:workspace_id/frozen-data", FrozenDataLive, :index
       live "/workspaces/:workspace_id/frozen-data/:dataset_id", FrozenDataLive, :show
       live "/workspaces/:workspace_id/qa", QaLive, :index

@@ -24,6 +24,8 @@ defmodule FactoryHarnessUi.Runtime.CliChatRunner do
   }
 
   alias FactoryHarnessUi.Runtime.{PlannerStream, PlannerTrace, ThreadContext}
+  alias FactoryHarnessUi.UserTools.Agent, as: ToolAgent
+  alias FactoryHarnessUi.UserTools.Gateway
   alias FactoryHarnessUi.Threads.{ModelThreadSession, Thread, Transcript}
 
   @default_timeout_ms 180_000
@@ -47,6 +49,7 @@ defmodule FactoryHarnessUi.Runtime.CliChatRunner do
     with :ok <- FactoryHarnessUi.Sync.Policy.permit_local_execution(thread),
          {:ok, selection} <- PlannerSelection.parse(model_key) do
       workspace = Keyword.get(opts, :workspace) || Workspaces.get_workspace!(thread.workspace_id)
+      opts = Keyword.put(opts, :workspace, workspace)
 
       scope_parent_id =
         Keyword.get(opts, :scope_parent_id) || Keyword.get(opts, :reply_to_message_id)
@@ -169,6 +172,8 @@ defmodule FactoryHarnessUi.Runtime.CliChatRunner do
         _ -> []
       end
 
+    adapter = opts[:tool_adapter]
+    tool_args = if adapter, do: adapter.args, else: []
     transcript_dir = Transcript.transcripts_dir(opts)
 
     dir_args =
@@ -196,6 +201,7 @@ defmodule FactoryHarnessUi.Runtime.CliChatRunner do
           resume_args ++
           model_args ++
           dir_args ++
+          tool_args ++
           ["--", full_prompt]
 
       "codex" ->
@@ -204,7 +210,10 @@ defmodule FactoryHarnessUi.Runtime.CliChatRunner do
             do: thread.repo_path,
             else: thread.spec_dir || File.cwd!()
 
-        exec = ["exec", "--cd", cd] ++ dir_args ++ ["--sandbox", "read-only", "--color", "never"]
+        exec =
+          ["exec", "--cd", cd] ++
+            tool_args ++ dir_args ++ ["--sandbox", "read-only", "--color", "never"]
+
         output = ["--json", "--skip-git-repo-check"]
 
         if mode == :resume and is_binary(session_id) and session_id != "" do
@@ -220,6 +229,7 @@ defmodule FactoryHarnessUi.Runtime.CliChatRunner do
             else: []
 
         model_args ++
+          tool_args ++
           resume_args ++
           dir_args ++
           [
@@ -240,7 +250,7 @@ defmodule FactoryHarnessUi.Runtime.CliChatRunner do
         ["-p", "--mode", "json"] ++
           session_args ++
           model_args ++
-          ["--tools", "read,grep,find,ls", full_prompt]
+          tool_args ++ ["--tools", ToolAgent.pi_tools("read,grep,find,ls", adapter), full_prompt]
 
       _ ->
         ["-p", full_prompt]
@@ -278,6 +288,27 @@ defmodule FactoryHarnessUi.Runtime.CliChatRunner do
       File.mkdir_p!(Path.dirname(session_id))
     end
 
+    adapter = ToolAgent.prepare(opts[:workspace], selection.harness, thread_id: thread.id)
+
+    try do
+      prompt = ToolAgent.prompt(adapter, full_prompt)
+
+      launch_cli(
+        thread,
+        selection,
+        mode,
+        session_id,
+        prompt,
+        Keyword.put(opts, :tool_adapter, adapter)
+      )
+    after
+      Gateway.revoke_token(adapter.token)
+    end
+  end
+
+  defp launch_cli(thread, selection, mode, session_id, full_prompt, opts) do
+    adapter = opts[:tool_adapter]
+    env = Enum.map(adapter.env, fn {key, value} -> {to_string(key), to_string(value)} end)
     args = build_cli_args(thread, selection, mode, session_id, full_prompt, opts)
     trace_id = "chat_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
     step_id = "chat_#{selection.harness}"
@@ -295,24 +326,43 @@ defmodule FactoryHarnessUi.Runtime.CliChatRunner do
       if is_function(cmd_fun, 3) do
         cmd_fun.(selection.harness, args,
           cd: cd,
+          env: env,
           mode: mode,
           session_id: session_id,
           model: selection.model,
           trace_id: trace_id
         )
       else
-        run_system_cli(selection.harness, args, cd, opts)
+        run_system_cli(selection.harness, args, cd, env, opts)
       end
+
+    redactor = PlannerStream.redactor(List.wrap(adapter.token))
 
     case run_result do
       {raw_output, 0} when is_binary(raw_output) ->
-        parse_cli_output(thread, selection, step_id, trace_id, raw_output, 0)
+        parse_cli_output(
+          thread,
+          selection,
+          step_id,
+          trace_id,
+          PlannerStream.redact(raw_output, redactor),
+          0
+        )
 
       {:ok, raw_output} when is_binary(raw_output) ->
-        parse_cli_output(thread, selection, step_id, trace_id, raw_output, 0)
+        parse_cli_output(
+          thread,
+          selection,
+          step_id,
+          trace_id,
+          PlannerStream.redact(raw_output, redactor),
+          0
+        )
 
       {raw_output, status} when is_binary(raw_output) and is_integer(status) ->
-        {stream, _} = consume_all(selection.harness, step_id, raw_output)
+        {stream, _} =
+          consume_all(selection.harness, step_id, PlannerStream.redact(raw_output, redactor))
+
         err = PlannerStream.final_output(stream, status, nil)
 
         {:error,
@@ -346,7 +396,7 @@ defmodule FactoryHarnessUi.Runtime.CliChatRunner do
     {stream, evs1 ++ evs2}
   end
 
-  defp run_system_cli(executable, args, cd, opts) do
+  defp run_system_cli(executable, args, cd, env, opts) do
     case System.find_executable(executable) do
       nil ->
         {:error, {:cli_not_found, executable}}
@@ -356,7 +406,7 @@ defmodule FactoryHarnessUi.Runtime.CliChatRunner do
 
         task =
           Task.async(fn ->
-            System.cmd(bin, args, cd: cd, stderr_to_stdout: true)
+            System.cmd(bin, args, cd: cd, env: env, stderr_to_stdout: true)
           end)
 
         case Task.yield(task, timeout) || Task.shutdown(task, :brutal_kill) do

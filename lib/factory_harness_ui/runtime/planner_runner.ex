@@ -39,6 +39,8 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
 
   alias FactoryHarnessUi.Design.Revisions
   alias FactoryHarnessUi.LocalSearch.Agent, as: SearchAgent
+  alias FactoryHarnessUi.UserTools.Agent, as: ToolAgent
+  alias FactoryHarnessUi.UserTools.Gateway
   alias FactoryHarnessUi.Runtime.{PlannerStream, PlannerTrace, RunServer}
   alias FactoryHarnessUi.Threads.{Message, Thread}
   alias FactoryHarnessUi.WorkspaceFiles.Git
@@ -71,6 +73,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     :planner_reasoning,
     :builder_model,
     :redactor,
+    :revoke_tools,
     :replaced_status,
     manages_status?: true,
     stream_mode?: false,
@@ -292,6 +295,13 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
       end
 
     search_args = Keyword.get(opts, :search_args, [])
+    adapter = opts[:tool_adapter]
+    tool_args = if adapter, do: adapter.args, else: []
+
+    extra_args =
+      if tool_args == ["--no-server"] and "--no-server" in search_args,
+        do: search_args,
+        else: search_args ++ tool_args
 
     case selection.harness do
       "claude" ->
@@ -307,7 +317,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
           level_args ++
           spec_dir_args ++
           output_dirs ++
-          search_args ++
+          extra_args ++
           ["--", full_prompt]
 
       "codex" ->
@@ -335,7 +345,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
           ["--cd", codex_cd] ++
           spec_dir_args ++
           output_dirs ++
-          search_args ++
+          extra_args ++
           [
             "--dangerously-bypass-approvals-and-sandbox",
             "--color",
@@ -353,7 +363,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
           level_args ++
           spec_dir_args ++
           output_dirs ++
-          search_args ++
+          extra_args ++
           [
             "--mode",
             "auto",
@@ -376,8 +386,8 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
         ["-p", "--no-session", "--mode", "json"] ++
           model_args ++
           level_args ++
-          search_args ++
-          ["--tools", tools, full_prompt]
+          extra_args ++
+          ["--tools", ToolAgent.pi_tools(tools, adapter), full_prompt]
 
       _other ->
         ["-p", full_prompt]
@@ -794,9 +804,12 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     if state.progress_flush_timer, do: Process.cancel_timer(state.progress_flush_timer)
     if state.delta_flush_timer, do: Process.cancel_timer(state.delta_flush_timer)
 
+    if state.revoke_tools, do: state.revoke_tools.()
+
     next_state = %{
       state
       | port: nil,
+        revoke_tools: nil,
         os_pid: nil,
         stream_mode?: false,
         stream_parser: nil,
@@ -1035,8 +1048,10 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
 
           {:ok, env, provider_secrets} ->
             search = SearchAgent.prepare(state.thread, cli, full_prompt)
-            env = search.env ++ env
-            secrets = provider_secrets ++ search.secrets
+            workspace = Workspaces.get_workspace!(state.thread.workspace_id)
+            adapter = ToolAgent.prepare(workspace, cli, thread_id: state.thread.id)
+            env = adapter.env ++ search.env ++ env
+            secrets = provider_secrets ++ search.secrets ++ List.wrap(adapter.token)
             redactor = PlannerStream.redactor(secrets)
 
             sh_path = System.find_executable("sh") || "/bin/sh"
@@ -1051,7 +1066,12 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
             cd = run_directory(state)
 
             args =
-              selection_args(selection, state.thread, search.prompt, state.planner_reasoning,
+              selection_args(
+                selection,
+                state.thread,
+                ToolAgent.prompt(adapter, search.prompt),
+                state.planner_reasoning,
+                tool_adapter: adapter,
                 mode: state.mode,
                 cd: cd,
                 workspace: Keyword.get(state.opts, :workspace),
@@ -1068,6 +1088,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
 
             case port do
               {:error, reason} ->
+                Gateway.revoke_token(adapter.token)
                 cleanup_codex_output_file(codex_output_file)
                 handle_step_finished(state, {:error, reason})
 
@@ -1086,6 +1107,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
                  %{
                    state
                    | port: port,
+                     revoke_tools: fn -> Gateway.revoke_token(adapter.token) end,
                      os_pid: os_pid,
                      stream_mode?: stream_mode?,
                      stream_parser:
@@ -1670,6 +1692,8 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
   end
 
   defp cleanup_execution(state) do
+    if state.revoke_tools, do: state.revoke_tools.()
+
     if is_integer(state.os_pid) do
       _ = System.cmd("kill", ["-TERM", Integer.to_string(state.os_pid)], stderr_to_stdout: true)
     end

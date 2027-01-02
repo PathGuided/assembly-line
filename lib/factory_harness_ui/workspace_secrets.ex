@@ -22,6 +22,7 @@ defmodule FactoryHarnessUi.WorkspaceSecrets do
   @type workspace :: %Workspace{} | integer() | String.t()
 
   @valid_scopes ~w(host_only run_env)
+  @tool_env_scope_pattern ~r/\Atool_env:[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?\z/
   @name_pattern ~r/\A[A-Z][A-Z0-9_]{1,63}\z/
   @reserved_exact MapSet.new(~w(
     PATH HOME TMPDIR TEMP TMP USER LOGNAME SHELL LANG LC_ALL LC_CTYPE
@@ -46,6 +47,19 @@ defmodule FactoryHarnessUi.WorkspaceSecrets do
 
   @spec scopes() :: [String.t()]
   def scopes, do: @valid_scopes
+
+  @doc "Returns true for `\"host_only\"`, `\"run_env\"`, or a valid `\"tool_env:<slug>\"` scope."
+  @spec valid_scope?(term()) :: boolean()
+  def valid_scope?(scope) when scope in @valid_scopes, do: true
+
+  def valid_scope?(scope) when is_binary(scope),
+    do: Regex.match?(@tool_env_scope_pattern, scope)
+
+  def valid_scope?(_), do: false
+
+  @doc "Builds a tool-scoped secret scope string (`\"tool_env:<slug>\"`)."
+  @spec tool_env_scope(String.t()) :: String.t()
+  def tool_env_scope(slug) when is_binary(slug), do: "tool_env:#{slug}"
 
   @doc "Validates a workspace secret environment variable name."
   @spec validate_name(term()) :: {:ok, String.t()} | {:error, :invalid_name | :reserved_name}
@@ -99,7 +113,7 @@ defmodule FactoryHarnessUi.WorkspaceSecrets do
     scope = Keyword.get(opts, :scope, "host_only")
 
     with {:ok, name} <- validate_name(raw_name),
-         true <- scope in @valid_scopes || {:error, :invalid_scope},
+         true <- valid_scope?(scope) || {:error, :invalid_scope},
          {:ok, %Secret{} = secret} <- Secret.new(raw_value),
          {:ok, existing} <- read_store(workspace_id, opts),
          context = aad_context(workspace_id, name),
@@ -186,6 +200,119 @@ defmodule FactoryHarnessUi.WorkspaceSecrets do
         []
     end
   end
+
+  @doc """
+  Resolves declared secrets for a specific user tool.
+
+  - `:http` (Tier 1 host-injected) may access declared secrets scoped `"host_only"`
+    or `"tool_env:<tool_slug>"` (never exposed to any subprocess or LLM).
+  - `:exec` (Tier 2 local executable) may ONLY access declared secrets explicitly
+    scoped `"tool_env:<tool_slug>"` — never `"host_only"`, never `"run_env"`, and
+    never another tool's `"tool_env:<other>"`.
+  """
+  @spec resolve_for_tool(workspace, String.t(), [String.t()], keyword()) ::
+          {:ok, %{String.t() => Secret.t()}} | {:error, {:missing_secrets, [String.t()]}}
+  def resolve_for_tool(workspace_id, tool_slug, secret_names, opts \\ [])
+      when is_binary(tool_slug) and is_list(secret_names) do
+    tier = Keyword.get(opts, :tier, :http)
+    allowed_scopes = allowed_tool_scopes(tier, tool_slug)
+    workspace_id = vault_id(workspace_id)
+
+    case read_store(workspace_id, opts) do
+      {:ok, entries} ->
+        {resolved, missing} =
+          Enum.reduce(Enum.uniq(secret_names), {%{}, []}, fn name, {acc, miss} ->
+            case Map.get(entries, name) do
+              %{"key_id" => key_id, "ciphertext_b64" => ct, "scope" => scope} ->
+                if scope in allowed_scopes do
+                  case LocalVault.decrypt_secret(
+                         key_id,
+                         ct,
+                         aad_context(workspace_id, name),
+                         opts
+                       ) do
+                    {:ok, %Secret{} = secret} -> {Map.put(acc, name, secret), miss}
+                    {:error, _} -> {acc, [name | miss]}
+                  end
+                else
+                  {acc, [name | miss]}
+                end
+
+              _ ->
+                {acc, [name | miss]}
+            end
+          end)
+
+        case Enum.reverse(missing) do
+          [] -> {:ok, resolved}
+          list -> {:error, {:missing_secrets, list}}
+        end
+
+      {:error, _} ->
+        if secret_names == [], do: {:ok, %{}}, else: {:error, {:missing_secrets, secret_names}}
+    end
+  end
+
+  @doc "Checks secret readiness for a tool without decrypting any secret material."
+  @spec tool_secret_readiness(workspace, String.t(), [String.t()], keyword()) :: %{
+          ready?: boolean(),
+          present: [String.t()],
+          missing: [String.t()],
+          wrong_scope: [String.t()]
+        }
+  def tool_secret_readiness(workspace_id, tool_slug, secret_names, opts \\ [])
+      when is_binary(tool_slug) and is_list(secret_names) do
+    tier = Keyword.get(opts, :tier, :http)
+    allowed_scopes = allowed_tool_scopes(tier, tool_slug)
+    stored = workspace_id |> list(opts) |> Map.new(&{&1.name, &1})
+
+    {present, missing, wrong_scope} =
+      Enum.reduce(Enum.uniq(secret_names), {[], [], []}, fn name, {p, m, w} ->
+        case Map.get(stored, name) do
+          nil ->
+            {p, [name | m], w}
+
+          %{scope: scope} ->
+            if scope in allowed_scopes, do: {[name | p], m, w}, else: {p, m, [name | w]}
+        end
+      end)
+
+    %{
+      ready?: missing == [] and wrong_scope == [],
+      present: Enum.reverse(present),
+      missing: Enum.reverse(missing),
+      wrong_scope: Enum.reverse(wrong_scope)
+    }
+  end
+
+  @doc "Scrubs raw and URL-encoded forms of `secrets` from `text` via `:binary.compile_pattern`."
+  @spec redact_binary(binary(), [Secret.t() | String.t()]) :: binary()
+  def redact_binary(text, secrets) when is_binary(text) and is_list(secrets) do
+    needles =
+      secrets
+      |> Enum.flat_map(fn
+        %Secret{} = s ->
+          raw = Secret.expose(s)
+          [raw, URI.encode_www_form(raw)]
+
+        s when is_binary(s) and s != "" ->
+          [s, URI.encode_www_form(s)]
+
+        _ ->
+          []
+      end)
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.uniq()
+
+    case needles do
+      [] -> text
+      list -> String.replace(text, :binary.compile_pattern(list), "[REDACTED]")
+    end
+  end
+
+  defp allowed_tool_scopes(:http, tool_slug), do: ["host_only", tool_env_scope(tool_slug)]
+  defp allowed_tool_scopes(:exec, tool_slug), do: [tool_env_scope(tool_slug)]
+  defp allowed_tool_scopes(_, tool_slug), do: [tool_env_scope(tool_slug)]
 
   @doc "Rebuilds the literal output filter when a run or trace resumes."
   def redaction_pattern(workspace, opts \\ [], additional \\ []) do
