@@ -133,9 +133,26 @@
   );
 }
 
-/* Stack the planning channel and its todo list on phones. On short screens
-   the sheet scrolls so both panes retain room for their own controls. */
+/* Stack the planning channel and its todo list on phones, and present right
+   drawers (including the Run stream) as full-width slide-over sheets on < 768px
+   with zero horizontal squeeze. */
 @media (width < 48rem) {
+  #left-sidebar-separator,
+  #right-sidebar-separator {
+    display: none;
+  }
+
+  .workspace-sheet > #right-sidebar {
+    position: fixed;
+    inset: 48px 0 0 0;
+    z-index: 40;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    border-left: 0;
+    box-shadow: none;
+  }
+
   .workspace-sheet:has(> #workspace-todo-panel) {
     flex-direction: column;
     overflow-y: auto;
@@ -425,7 +442,7 @@ html.pane-resizing * {
 }
 
 .markdown li {
-  margin: 0.2em 0;
+  margin: 0.35em 0;
 }
 
 .markdown li > input[type="checkbox"] {
@@ -555,11 +572,12 @@ html.pane-resizing * {
 }
 
 .markdown code {
-  border-radius: var(--radius-control);
-  background: var(--color-surface);
-  padding: 0.1em 0.3em;
+  border: 1px solid var(--color-hairline);
+  border-radius: 5px;
+  background: var(--color-canvas);
+  padding: 0.08em 0.34em;
   font-family: var(--font-mono);
-  font-size: 0.9em;
+  font-size: 0.85em;
 }
 
 .markdown pre {
@@ -567,7 +585,7 @@ html.pane-resizing * {
   overflow-x: auto;
   overflow-wrap: normal;
   word-break: normal;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-hairline-med);
   border-radius: var(--radius-control);
   background: var(--color-canvas);
   padding: 0.75rem;
@@ -577,6 +595,7 @@ html.pane-resizing * {
 }
 
 .markdown pre code {
+  border: 0;
   background: transparent;
   padding: 0;
   font-size: inherit;

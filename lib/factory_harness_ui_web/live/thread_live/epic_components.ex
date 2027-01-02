@@ -1403,15 +1403,21 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
         aria-expanded={to_string(@picker_open?)}
         aria-haspopup="dialog"
         class={[
-          "inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-pill border px-2 font-mono text-[11.5px] font-medium transition-colors",
-          @current_epic &&
-            "border-pine-border bg-pine-bg text-pine-fg hover:bg-pine-bg/80",
-          is_nil(@current_epic) &&
-            "border-border bg-white text-muted hover:border-border-strong hover:text-ink"
+          "inline-flex h-[36px] cursor-pointer items-center gap-1 whitespace-nowrap border-b-2 text-[13px] transition-colors",
+          @picker_open? && "border-b-pine font-semibold text-ink",
+          !@picker_open? && @current_epic &&
+            "border-b-transparent font-medium text-pine-fg hover:text-ink",
+          !@picker_open? && is_nil(@current_epic) &&
+            "border-b-transparent font-medium text-muted hover:text-ink"
         ]}
       >
         <span class="max-w-[min(32cqw,12rem)] truncate" title={@current_epic && @current_epic.slug}>
-          {if @current_epic, do: "epic: #{@current_epic.slug}", else: "+ Add to epic"}
+          <%= if @current_epic do %>
+            epic: {@current_epic.slug}
+          <% else %>
+            <span class="sm:hidden">+ Epic</span>
+            <span class="hidden sm:inline">+ Add to epic</span>
+          <% end %>
         </span>
         <.chevron_down_icon />
       </button>

@@ -107,7 +107,12 @@ defmodule FactoryHarnessUi.UxPolishTest do
       # Pinned general entry exists once cleanly and is not duplicated in active threads or todo self-links
       assert html =~ "sidebar-general-link"
       {:ok, general} = Threads.ensure_general_thread(ws)
-      refute has_element?(view, "#left-sidebar a[href='/workspaces/#{ws.id}/threads/#{general.id}']")
+
+      refute has_element?(
+               view,
+               "#left-sidebar a[href='/workspaces/#{ws.id}/threads/#{general.id}']"
+             )
+
       refute html =~ ~s(href="/workspaces/#{ws.id}/threads/#{general.id}")
     end
 
@@ -210,7 +215,7 @@ defmodule FactoryHarnessUi.UxPolishTest do
       assert html =~ "#general"
       assert html =~ "/code-search"
       assert html =~ "thread-compact-trigger-banner"
-      assert html =~ "Compact now"
+      assert html =~ "Compact context"
 
       compacted = render_click(view, "compact_thread_now")
       assert compacted =~ "thread-compaction-banner"

@@ -2475,8 +2475,38 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
       assert is_nil(:sys.get_state(other_view.pid).socket.assigns.sidebar_run_id)
     end
 
+    # mix test test/factory_harness_ui_web/live/thread_live_test.exs --only queue_integrity
+    @tag :queue_integrity
+    test "queue actions cannot resend or delete an ordinary thread message", %{conn: conn} do
+      {:ok, ws} = Workspaces.create_workspace(%{name: "Builder", repo_paths: ["/tmp/demo"]})
+      {:ok, thread} = Threads.create_thread(ws, %{title: "Queue", status: "working"})
+      {:ok, run} = Threads.create_run(thread, %{status: "working"})
+
+      {:ok, message} =
+        Threads.create_message(thread, %{
+          role: "builder",
+          author: "Builder",
+          kind: "chat",
+          body: "Progress",
+          metadata: %{"run_id" => run.id}
+        })
+
+      Application.put_env(:factory_harness_ui, :fake_active_threads, [thread.id])
+      {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}?run=#{run.id}")
+
+      params = %{"run_id" => to_string(run.id), "queue_id" => "msg-#{message.id}"}
+      render_click(view, "promote_queued_follow_up", params)
+      render_click(view, "cancel_queued_follow_up", params)
+
+      refute_received {:fake_runtime, {:send_builder_message, _, _, _, _, _}}
+      assert [saved] = Threads.list_messages(thread.id)
+      assert saved.metadata == message.metadata
+      assert is_nil(saved.deleted_at)
+    end
+
     @tag :run_stream
-    test "Builder composer sends messages and keeps the draft on refusal", %{conn: conn} do
+    test "Builder composer enqueues follow-ups inside terminal, promotes via steer, and keeps the draft on refusal",
+         %{conn: conn} do
       {:ok, ws} = Workspaces.create_workspace(%{name: "Builder", repo_paths: ["/tmp/demo"]})
       {:ok, thread} = Threads.create_thread(ws, %{title: "Steer", status: "working"})
 
@@ -2491,21 +2521,31 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
 
       view
       |> form("#builder-composer-form",
-        builder: %{run_id: run.id, mode: "steer", body: "Keep JSON errors"}
+        builder: %{run_id: run.id, body: "Keep JSON errors"}
       )
       |> render_submit()
 
       assert_received {:fake_runtime,
-                       {:send_builder_message, tid, rid, "steer", "Keep JSON errors", _opts}}
+                       {:send_builder_message, tid, rid, "follow_up", "Keep JSON errors", _opts}}
 
       assert tid == thread.id and rid == run.id
       assert :sys.get_state(view.pid).socket.assigns.builder_body == ""
+      assert has_element?(view, "#run-terminal-queued-list", "Keep JSON errors")
+
+      view
+      |> element("#run-terminal-queued-list button", "Send now (interrupt)")
+      |> render_click()
+
+      assert_received {:fake_runtime,
+                       {:send_builder_message, ^tid, ^rid, "steer", "Keep JSON errors", _opts}}
+
+      refute has_element?(view, "#run-terminal-queued-list")
 
       Application.put_env(:factory_harness_ui, :fake_builder_result, {:error, :run_starting})
 
       view
       |> form("#builder-composer-form",
-        builder: %{run_id: run.id, mode: "follow_up", body: "Wait for me"}
+        builder: %{run_id: run.id, body: "Wait for me"}
       )
       |> render_submit()
 
@@ -2513,6 +2553,30 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
       assert draft.builder_body == "Wait for me" and draft.builder_mode == "follow_up"
       assert draft.builder_error
       Application.delete_env(:factory_harness_ui, :fake_builder_result)
+    end
+
+    test "mobile navigation drawer lists all active threads past 12 and includes finished threads",
+         %{conn: conn} do
+      {:ok, ws} = Workspaces.create_workspace(%{name: "Mobile Drawer", repo_paths: ["/tmp/demo"]})
+
+      threads =
+        for i <- 1..14 do
+          {:ok, t} = Threads.create_thread(ws, %{title: "Active Spec #{i}"})
+          t
+        end
+
+      {:ok, merged} =
+        Threads.create_thread(ws, %{title: "Completed Spec", status: "merged"})
+
+      {:ok, view, _html} =
+        live(conn, ~p"/workspaces/#{ws.id}/threads/#{hd(threads).id}")
+
+      drawer_html = view |> element("#thread-live-shell-mobile-drawer") |> render()
+      assert drawer_html =~ "Active threads (14)"
+      assert drawer_html =~ "active-spec-14"
+      assert drawer_html =~ "Finished (1)"
+      assert drawer_html =~ merged.slug
+      assert drawer_html =~ "✓"
     end
 
     test "starting a run patches the URL to that run and the next main send goes to Planner", %{

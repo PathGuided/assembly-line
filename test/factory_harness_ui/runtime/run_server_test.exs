@@ -1980,6 +1980,109 @@ defmodule FactoryHarnessUi.Runtime.RunServerTest do
     end
   end
 
+  @tag :run_stream
+  test "enqueue_follow_up holds messages in RunServer state, supports cancel before delivery, and promotes via steer on interrupt",
+       %{
+         tmp_root: tmp_root,
+         base_run_opts: base_run_opts,
+         thread: thread,
+         test_api_key: test_api_key
+       } do
+    args_log = Path.join(tmp_root, "queued_args.json")
+    stdin_log = Path.join(tmp_root, "queued_stdin.jsonl")
+    env_log = Path.join(tmp_root, "queued_env.json")
+    bin = write_fake_harness_script!(tmp_root, args_log, stdin_log, env_log)
+
+    Threads.subscribe_thread(thread.id)
+
+    opts =
+      Keyword.merge(base_run_opts,
+        harness_bin: bin,
+        author: "@ryan"
+      )
+
+    assert {:ok, run} = Runtime.start_run(thread, opts)
+    wait_until(fn -> Threads.get_run!(run.id).status == "waiting_decision" end)
+
+    # Reject empty queued follow-up
+    assert {:error, :empty_message} = Runtime.enqueue_follow_up(thread.id, run.id, "   ")
+
+    # 1) Enqueue first follow-up -> held in state, NOT written to stdin yet -> Cancel removes it
+    assert {:ok, cancelled_item} =
+             Runtime.enqueue_follow_up(
+               thread.id,
+               run.id,
+               "Do not send this cancelled note",
+               author: "@ryan"
+             )
+
+    tid = thread.id
+    rid = run.id
+    assert_receive {:queued_follow_ups_updated, ^tid, ^rid, [received_item]}, 1000
+    assert received_item.id == cancelled_item.id
+    assert received_item.body == "Do not send this cancelled note"
+    assert [%{body: "Do not send this cancelled note"}] = Runtime.queued_follow_ups(tid, rid)
+
+    Process.sleep(50)
+    refute File.exists?(stdin_log) and File.read!(stdin_log) =~ "Do not send this cancelled note"
+
+    assert :ok = Runtime.cancel_queued_follow_up(tid, rid, cancelled_item.id)
+    assert_receive {:queued_follow_ups_updated, ^tid, ^rid, []}, 1000
+    assert [] = Runtime.queued_follow_ups(tid, rid)
+    assert {:error, :not_found} = Runtime.cancel_queued_follow_up(tid, rid, cancelled_item.id)
+
+    # 2) Enqueue second follow-up with secret -> Send now (interrupt) promotes via steer & clears queue
+    assert {:ok, interrupt_item} =
+             Runtime.enqueue_follow_up(
+               tid,
+               rid,
+               "Check #{test_api_key} fallback immediately",
+               author: "@ryan"
+             )
+
+    assert interrupt_item.body == "Check [REDACTED] fallback immediately"
+    assert_receive {:queued_follow_ups_updated, ^tid, ^rid, [_]}, 1000
+
+    assert {:ok, steered_msg} =
+             Runtime.promote_queued_follow_up(tid, rid, interrupt_item.id, author: "@ryan")
+
+    assert steered_msg.body == "Check [REDACTED] fallback immediately"
+    assert steered_msg.metadata["delivery_mode"] == "steer"
+    assert steered_msg.metadata["delivery_state"] == "delivered"
+    assert_receive {:queued_follow_ups_updated, ^tid, ^rid, []}, 1000
+    assert [] = Runtime.queued_follow_ups(tid, rid)
+
+    wait_until(fn ->
+      File.exists?(stdin_log) and
+        File.read!(stdin_log) =~ "Check [REDACTED] fallback immediately"
+    end)
+
+    # 3) Answer decision to finish run cleanly and assert cancelled message was NEVER sent
+    assert :ok =
+             Runtime.send_command(tid, %{
+               "type" => "answer",
+               "request_id" => "req-42",
+               "choice" => 1,
+               "text" => "ok",
+               "by" => "Ryan"
+             })
+
+    wait_until(fn ->
+      not Runtime.run_active?(tid) and Threads.get_run!(rid).status == "finished"
+    end)
+
+    lines =
+      stdin_log |> File.read!() |> String.split("\n", trim: true) |> Enum.map(&Jason.decode!/1)
+
+    assert Enum.any?(
+             lines,
+             &(&1 == %{"type" => "steer", "message" => "Check [REDACTED] fallback immediately"})
+           )
+
+    refute Enum.any?(lines, &(&1["message"] == "Do not send this cancelled note"))
+    assert_secret_absent_from_db!(tid, test_api_key)
+  end
+
   defp reasoning_pair(args, flag) do
     case Enum.find_index(args, &(&1 == flag)) do
       nil -> nil

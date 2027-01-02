@@ -103,6 +103,41 @@ defmodule FactoryHarnessUi.Runtime do
   end
 
   @doc """
+  Enqueues a mid-turn follow-up message in `RunServer` state for the next turn boundary.
+  """
+  @spec enqueue_follow_up(integer(), integer(), String.t(), keyword()) ::
+          {:ok, map()} | {:error, term()}
+  def enqueue_follow_up(thread_id, run_id, body, opts \\ []) do
+    RunServer.enqueue_follow_up(thread_id, run_id, body, opts)
+  end
+
+  @doc """
+  Returns pending queued follow-up items for `thread_id` (optionally scoped to `run_id`).
+  """
+  @spec queued_follow_ups(integer(), integer() | nil) :: [map()]
+  def queued_follow_ups(thread_id, run_id \\ nil) do
+    RunServer.queued_follow_ups(thread_id, run_id)
+  end
+
+  @doc """
+  Cancels a queued follow-up message before it is delivered.
+  """
+  @spec cancel_queued_follow_up(integer(), integer(), String.t() | integer()) ::
+          :ok | {:error, term()}
+  def cancel_queued_follow_up(thread_id, run_id, queue_id) do
+    RunServer.cancel_queued_follow_up(thread_id, run_id, queue_id)
+  end
+
+  @doc """
+  Promotes a queued follow-up message immediately via `"steer"`.
+  """
+  @spec promote_queued_follow_up(integer(), integer(), String.t() | integer(), keyword()) ::
+          {:ok, Message.t()} | {:error, term()}
+  def promote_queued_follow_up(thread_id, run_id, queue_id, opts \\ []) do
+    RunServer.promote_queued_follow_up(thread_id, run_id, queue_id, opts)
+  end
+
+  @doc """
   Sends a live JSONL command (`steer`, `follow_up`, `abort`, or `answer`)
   to the active `RunServer` for `thread_id`.
   """
