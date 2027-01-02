@@ -34,11 +34,12 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
   attr :modal_open?, :boolean, default: false
 
   def suites_triage_view(assigns) do
+    sites_by_id = Map.new(assigns.sites, &{&1.id, &1})
+
     selected_entry =
       Enum.find(assigns.suite_entries, &(&1.id == assigns.selected_suite_id))
 
-    selected_site =
-      selected_entry && Enum.find(assigns.sites, &(&1.id == selected_entry.suite.site_id))
+    selected_site = selected_entry && Map.get(sites_by_id, selected_entry.suite.site_id)
 
     selected_frozen_ref =
       (selected_entry && selected_entry.suite.frozen_dataset_ref) ||
@@ -57,6 +58,7 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
 
     assigns =
       assigns
+      |> assign(:sites_by_id, sites_by_id)
       |> assign(:selected_entry, selected_entry)
       |> assign(:selected_frozen_ref, selected_frozen_ref)
       |> assign(:failing_pillars, failing_pillars)
@@ -228,6 +230,21 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
                     </button>
                   </div>
                 </div>
+                <% row_site = Map.get(@sites_by_id, entry.suite.site_id) %>
+                <% row_frozen_ref =
+                  entry.suite.frozen_dataset_ref || (row_site && row_site.frozen_dataset_ref) %>
+                <div
+                  :if={row_frozen_ref}
+                  class="mt-1.5 flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]"
+                >
+                  <.link
+                    id={"qa-suite-row-frozen-link-#{entry.id}"}
+                    navigate={frozen_data_href(@workspace.id, row_frozen_ref)}
+                    class="inline-flex max-w-full items-center rounded-badge border border-hairline-med bg-canvas px-1.5 py-0.5 font-semibold text-ink-2 transition-colors hover:border-pine hover:text-pine-fg"
+                  >
+                    <span class="truncate">Fixture: {row_frozen_ref} →</span>
+                  </.link>
+                </div>
               </div>
             </div>
           </div>
@@ -325,12 +342,34 @@ defmodule FactoryHarnessUiWeb.QaLive.Components do
           <div
             :if={is_nil(@selected_result)}
             id="qa-inspector-empty"
-            class="mx-auto max-w-[460px] px-6 py-16 text-center"
+            class="mx-auto max-w-[460px] space-y-3 px-6 py-16 text-center"
           >
             <p class="font-display text-[16px] font-semibold text-ink">Select or run a QA suite</p>
-            <p class="mt-1 text-[13px] text-muted">
+            <p class="text-[13px] text-muted">
               Scenario screenshots, 4-pillar grades, verified pins, and console errors appear here.
             </p>
+            <div
+              :if={@selected_frozen_ref || (@selected_entry && @selected_entry.suite.journey_id)}
+              class="flex flex-wrap items-center justify-center gap-2 pt-1 font-mono text-[11.5px]"
+            >
+              <.link
+                :if={@selected_entry && @selected_entry.suite.journey_id}
+                navigate={
+                  ~p"/workspaces/#{@workspace.id}/journeys/#{@selected_entry.suite.journey_id}"
+                }
+                class="inline-flex min-h-[36px] items-center rounded-badge border border-pine-border bg-pine-bg px-2.5 py-1 text-[11px] font-semibold text-pine-fg transition-colors hover:bg-pine hover:text-white md:min-h-0"
+              >
+                {@selected_entry.suite.journey_id} →
+              </.link>
+              <.link
+                :if={@selected_frozen_ref}
+                id="qa-suite-frozen-link"
+                navigate={frozen_data_href(@workspace.id, @selected_frozen_ref)}
+                class="inline-flex min-h-[36px] max-w-full items-center rounded-badge border border-hairline-med bg-canvas px-2.5 py-1 text-[11px] font-semibold text-ink-2 transition-colors hover:border-pine hover:text-pine-fg md:min-h-0"
+              >
+                <span class="truncate">Fixture: {@selected_frozen_ref} →</span>
+              </.link>
+            </div>
           </div>
 
           <div

@@ -467,10 +467,11 @@ defmodule FactoryHarnessUiWeb.QaLiveTest do
       assert_single_h1_and_cta(fail_html)
     end
 
-    test "links QA sites and suites directly to their bound Frozen Data revision", %{
-      conn: conn,
-      ws: ws
-    } do
+    test "links QA sites and suites directly to their bound Frozen Data revision before and after runs",
+         %{
+           conn: conn,
+           ws: ws
+         } do
       ref = "frozen:orders-seed@0123456789abcdef"
 
       {:ok, site} =
@@ -490,6 +491,21 @@ defmodule FactoryHarnessUiWeb.QaLiveTest do
           scenarios_json: [%{"id" => "s1", "name" => "Orders list", "route" => "/orders"}]
         })
 
+      expected_href = "/workspaces/#{ws.id}/frozen-data/orders-seed?revision=0123456789abcdef"
+
+      {:ok, sites_view, _} = live(conn, ~p"/workspaces/#{ws.id}/qa?tab=sites")
+      assert has_element?(sites_view, "#qa-site-card-#{site.id} a[href='#{expected_href}']")
+
+      # Before any run or scenario result exists, both the suite row and empty inspector link to Frozen Data
+      {:ok, pre_run_view, _} = live(conn, ~p"/workspaces/#{ws.id}/qa")
+
+      assert has_element?(
+               pre_run_view,
+               "#qa-suite-row-frozen-link-#{suite.id}[href='#{expected_href}']"
+             )
+
+      assert has_element?(pre_run_view, "#qa-suite-frozen-link[href='#{expected_href}']")
+
       {:ok, run} = Qa.create_run(ws, suite, %{status: "passed", open_p1_count: 0})
 
       {:ok, _} =
@@ -499,11 +515,6 @@ defmodule FactoryHarnessUiWeb.QaLiveTest do
           route: "/orders",
           status: "pass"
         })
-
-      expected_href = "/workspaces/#{ws.id}/frozen-data/orders-seed?revision=0123456789abcdef"
-
-      {:ok, sites_view, _} = live(conn, ~p"/workspaces/#{ws.id}/qa?tab=sites")
-      assert has_element?(sites_view, "#qa-site-card-#{site.id} a[href='#{expected_href}']")
 
       {:ok, suites_view, _} = live(conn, ~p"/workspaces/#{ws.id}/qa")
       assert has_element?(suites_view, "#qa-suite-frozen-link[href='#{expected_href}']")
