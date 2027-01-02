@@ -2,7 +2,7 @@ defmodule FactoryHarnessUi.Architecture do
   @moduledoc """
   Repository documents, published architecture and on-demand module guides.
   """
-  alias FactoryHarnessUi.{UtilityModel, WorkspaceFiles, Workspaces}
+  alias FactoryHarnessUi.{Credentials, UtilityModel, WorkspaceFiles, Workspaces}
   alias FactoryHarnessUi.Architecture.{Citations, Publication, Snapshot, Store}
   alias FactoryHarnessUi.LocalSearch.Settings, as: SearchSettings
 
@@ -186,10 +186,8 @@ defmodule FactoryHarnessUi.Architecture do
 
     provider =
       case UtilityModel.provider_for(model) do
-        :openrouter -> "OpenRouter"
-        :subq -> "SubQ"
-        :deepseek -> "DeepSeek"
         nil -> "Unavailable"
+        id -> Credentials.provider_info(id).name
       end
 
     provider <> " · " <> model

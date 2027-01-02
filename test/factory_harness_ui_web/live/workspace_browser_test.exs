@@ -49,6 +49,36 @@ defmodule FactoryHarnessUiWeb.WorkspaceBrowserTest do
     socket
   end
 
+  # mix test test/factory_harness_ui_web/live/workspace_browser_test.exs --only architecture_refresh
+  @tag :architecture_refresh
+  test "a failed manual refresh keeps the search target separate from published guides", %{
+    checkout: checkout
+  } do
+    File.write!(Path.join(checkout.root, "README.md"), "# Project")
+    token = make_ref()
+    id = "module:Repository root"
+
+    socket =
+      Phoenix.Component.assign(%Phoenix.LiveView.Socket{},
+        mode: :architecture,
+        checkout: checkout,
+        guides: [],
+        entry: %{id: id},
+        generating: token
+      )
+
+    assert {:noreply, updated} =
+             WorkspaceBrowser.handle_async(
+               {:generate, token},
+               {:ok, {:error, :invalid_guide}},
+               socket
+             )
+
+    assert updated.assigns.error == :invalid_guide
+    assert updated.assigns.entry.id == id
+    assert updated.assigns.guides == []
+  end
+
   test "an indexed line is used only while the live file matches", ctx do
     ctx = %{ctx | target: Map.put(ctx.target, :edit, true)}
     editor = loaded(ctx).assigns

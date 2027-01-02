@@ -32,6 +32,16 @@ defmodule FactoryHarnessUi.ArchitectureTest do
     %{checkout: checkout, root: root, ws: ws}
   end
 
+  # mix test test/factory_harness_ui/architecture_test.exs --only architecture_provider
+  @tag :architecture_provider
+  test "analysis consent identifies gateway and registered utility providers", %{ws: ws} do
+    assert Architecture.provider(%{ws | default_utility: "opencode-go/hy4-flash"}) ==
+             "OpenCode Go · opencode-go/hy4-flash"
+
+    assert Architecture.provider(%{ws | default_utility: "groq:llama-3.3-70b-versatile"}) ==
+             "Groq · groq:llama-3.3-70b-versatile"
+  end
+
   test "existing guides resolve relative links and omit citations outside the checkout", %{
     checkout: checkout,
     root: root

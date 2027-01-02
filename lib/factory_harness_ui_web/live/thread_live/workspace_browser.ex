@@ -221,14 +221,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceBrowser do
   end
 
   def handle_async({:generate, token}, reply, %{assigns: %{generating: token}} = socket) do
-    %{checkout: checkout, entry: entry} = socket.assigns
-    socket = assign(socket, generating: nil)
-
-    socket =
-      case Architecture.list(checkout) do
-        {:ok, guides} -> select_guide(assign(socket, guides: guides), entry.id)
-        _ -> fail(socket, :unavailable)
-      end
+    # Manual guides opened from Search are independent of the published collection.
+    socket = socket |> assign(generating: nil) |> select_guide(socket.assigns.entry.id)
 
     case reply do
       {:ok, :ok} -> {:noreply, socket}
