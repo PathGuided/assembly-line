@@ -165,6 +165,7 @@ export const WorkspaceFile = {
     const total = el.querySelector("[data-total]")
     const rendered = el.querySelector("[data-rendered]")
     const parent = el.querySelector("[data-source]")
+    const mobilePreview = el.querySelector("[data-draft-preview]")
     const endings = lineEndings(source)
     const target = Number(el.dataset.target)
     const version = Number(el.dataset.version)
@@ -179,7 +180,9 @@ export const WorkspaceFile = {
     const editable = enabled => [cm.EditorState.readOnly.of(!enabled), cm.EditorView.editable.of(enabled)]
     const save = async () => {
       if (!editing || this.saving) return
-      const reviewed = document.getElementById("file-save")?.dataset.reviewed
+      const button = document.getElementById("file-save")
+      if (!button?.getClientRects().length || !parent.getClientRects().length) return
+      const reviewed = button.dataset.reviewed
       if (reviewed && !window.confirm("Replace the version on disk with your draft?")) return
       flush()
       // A successful save replaces this hook. Lock the editor until the reply
@@ -230,6 +233,16 @@ export const WorkspaceFile = {
         }) : [],
       ],
     })
+    if (editing && mobilePreview) {
+      // LiveView leaves the editor subtree untouched. Read the current document
+      // only when switching to the narrow layout, keeping undo history intact.
+      const narrow = matchMedia("(width < 48rem)")
+      const syncPreview = () => {
+        if (narrow.matches) mobilePreview.textContent = this.view.state.doc.toString()
+      }
+      narrow.addEventListener("change", syncPreview, {signal})
+      syncPreview()
+    }
     const show = mode => {
       const preview = mode === "preview"
       parent.hidden = preview

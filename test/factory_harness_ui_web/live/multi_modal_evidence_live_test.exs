@@ -70,13 +70,50 @@ defmodule FactoryHarnessUiWeb.MultiModalEvidenceLiveTest do
         %{"id" => "CL-5", "statement" => "Additive migration rolls back cleanly"}
       ],
       "gates" => [
-        %{"id" => "EV-1", "title" => "App screenshots", "type" => "looked-at-it", "phase" => "merge", "claims" => ["CL-1"], "command" => "uishot /billing/webhooks"},
-        %{"id" => "EV-2", "title" => "ExUnit coverage", "type" => "ran-it", "phase" => "merge", "claims" => ["CL-2"], "command" => "mix test --cover"},
-        %{"id" => "EV-3", "title" => "InfoSec & Casework", "type" => "tried-to-break-it", "phase" => "merge", "claims" => ["CL-3"], "command" => "casework security"},
-        %{"id" => "EV-4", "title" => "Latency & SQL telemetry", "type" => "measured-it", "phase" => "merge", "claims" => ["CL-4"], "command" => "casework latency"},
-        %{"id" => "EV-5", "title" => "DB migration rehearsal", "type" => "rehearsed-it", "phase" => "deploy", "claims" => ["CL-5"], "command" => "vp rehearse"}
+        %{
+          "id" => "EV-1",
+          "title" => "App screenshots",
+          "type" => "looked-at-it",
+          "phase" => "merge",
+          "claims" => ["CL-1"],
+          "command" => "uishot /billing/webhooks"
+        },
+        %{
+          "id" => "EV-2",
+          "title" => "ExUnit coverage",
+          "type" => "ran-it",
+          "phase" => "merge",
+          "claims" => ["CL-2"],
+          "command" => "mix test --cover"
+        },
+        %{
+          "id" => "EV-3",
+          "title" => "InfoSec & Casework",
+          "type" => "tried-to-break-it",
+          "phase" => "merge",
+          "claims" => ["CL-3"],
+          "command" => "casework security"
+        },
+        %{
+          "id" => "EV-4",
+          "title" => "Latency & SQL telemetry",
+          "type" => "measured-it",
+          "phase" => "merge",
+          "claims" => ["CL-4"],
+          "command" => "casework latency"
+        },
+        %{
+          "id" => "EV-5",
+          "title" => "DB migration rehearsal",
+          "type" => "rehearsed-it",
+          "phase" => "deploy",
+          "claims" => ["CL-5"],
+          "command" => "vp rehearse"
+        }
       ],
-      "excludedChecks" => [%{"id" => "EX-1", "reason" => "Live Stripe sandbox blocked by egress proxy"}],
+      "excludedChecks" => [
+        %{"id" => "EX-1", "reason" => "Live Stripe sandbox blocked by egress proxy"}
+      ],
       "capabilityGaps" => []
     }
 
@@ -109,8 +146,19 @@ defmodule FactoryHarnessUiWeb.MultiModalEvidenceLiveTest do
             "data" => %{
               "route" => "/billing/webhooks",
               "captures" => [
-                %{"id" => "desktop", "label" => "Desktop 1440×900", "path" => "captures/webhooks-desktop.png", "viewport" => "1440x900"},
-                %{"id" => "mobile", "label" => "Mobile 390×844", "path" => nil, "viewport" => "390x844", "sha256" => "44ca091f12345678"}
+                %{
+                  "id" => "desktop",
+                  "label" => "Desktop 1440×900",
+                  "path" => "captures/webhooks-desktop.png",
+                  "viewport" => "1440x900"
+                },
+                %{
+                  "id" => "mobile",
+                  "label" => "Mobile 390×844",
+                  "path" => nil,
+                  "viewport" => "390x844",
+                  "sha256" => "44ca091f12345678"
+                }
               ],
               "checks" => %{"consoleErrors" => 0, "uxAuditFindings" => 0, "a11yViolations" => 0}
             }
@@ -153,7 +201,11 @@ defmodule FactoryHarnessUiWeb.MultiModalEvidenceLiveTest do
                   "total" => 34,
                   "uncoveredRanges" => ["92-95"],
                   "snippets" => [
-                    %{"line" => 91, "hit" => true, "code" => "delay = min(@max_s, (1 <<< attempt) * 2)"},
+                    %{
+                      "line" => 91,
+                      "hit" => true,
+                      "code" => "delay = min(@max_s, (1 <<< attempt) * 2)"
+                    },
                     %{"line" => 92, "hit" => false, "code" => "{:error, :clock_skew_detected}"}
                   ]
                 }
@@ -170,7 +222,11 @@ defmodule FactoryHarnessUiWeb.MultiModalEvidenceLiveTest do
           "exit_code" => 0,
           "duration_ms" => 5200,
           "signed" => true,
-          "falsified" => %{"observed" => true, "fault" => "Base replay", "result" => "Head returned 403"},
+          "falsified" => %{
+            "observed" => true,
+            "fault" => "Base replay",
+            "result" => "Head returned 403"
+          },
           "evidence" => %{
             "schema" => "verification-planning.evidence.v1",
             "kind" => "security",
@@ -184,11 +240,23 @@ defmodule FactoryHarnessUiWeb.MultiModalEvidenceLiveTest do
               "limit" => "Abuses or failures nobody named."
             },
             "data" => %{
-              "counts" => %{"critical" => 0, "high" => 0, "medium" => 0, "low" => 1, "passed" => 2},
+              "counts" => %{
+                "critical" => 0,
+                "high" => 0,
+                "medium" => 0,
+                "low" => 1,
+                "passed" => 2
+              },
               "egress" => %{"blocked" => true, "strayHosts" => []},
               "casework" => %{"passed" => 48, "total" => 48, "scope" => "complete"},
               "findings" => [
-                %{"id" => "SEC-001", "severity" => "low", "rule" => "Missing Retry-After header", "location" => "webhook_controller.ex:74", "summary" => "429 without Retry-After."}
+                %{
+                  "id" => "SEC-001",
+                  "severity" => "low",
+                  "rule" => "Missing Retry-After header",
+                  "location" => "webhook_controller.ex:74",
+                  "summary" => "429 without Retry-After."
+                }
               ]
             }
           }
@@ -217,9 +285,24 @@ defmodule FactoryHarnessUiWeb.MultiModalEvidenceLiveTest do
             "data" => %{
               "samples" => 20,
               "budget" => %{"p95Ms" => 150},
-              "metrics" => %{"p50Ms" => 14, "p95Ms" => 41, "p99Ms" => 68, "sqlQueries" => 3, "nPlusOne" => false, "rssDeltaMb" => 0.4, "errorLogs" => 0},
+              "metrics" => %{
+                "p50Ms" => 14,
+                "p95Ms" => 41,
+                "p99Ms" => 68,
+                "sqlQueries" => 3,
+                "nPlusOne" => false,
+                "rssDeltaMb" => 0.4,
+                "errorLogs" => 0
+              },
               "baseline" => %{"p50Ms" => 38, "p95Ms" => 109, "p99Ms" => 194},
-              "spans" => [%{"label" => "SELECT webhook_deliveries", "count" => "1×", "durationMs" => 4, "anomaly" => false}]
+              "spans" => [
+                %{
+                  "label" => "SELECT webhook_deliveries",
+                  "count" => "1×",
+                  "durationMs" => 4,
+                  "anomaly" => false
+                }
+              ]
             }
           }
         },
@@ -248,10 +331,25 @@ defmodule FactoryHarnessUiWeb.MultiModalEvidenceLiveTest do
               "engine" => "SQLite WAL",
               "rowCount" => 10_000,
               "steps" => [
-                %{"name" => "Seed 10k rows", "detail" => "Populated copy", "durationMs" => 840, "status" => "passed"},
-                %{"name" => "Migrate UP", "detail" => "Additive columns", "durationMs" => 120, "status" => "passed"}
+                %{
+                  "name" => "Seed 10k rows",
+                  "detail" => "Populated copy",
+                  "durationMs" => 840,
+                  "status" => "passed"
+                },
+                %{
+                  "name" => "Migrate UP",
+                  "detail" => "Additive columns",
+                  "durationMs" => 120,
+                  "status" => "passed"
+                }
               ],
-              "postDeployWatch" => %{"gateId" => "EV-6", "target" => "GET /health/webhooks", "window" => "5m watch", "checks" => "HTTP 200"}
+              "postDeployWatch" => %{
+                "gateId" => "EV-6",
+                "target" => "GET /health/webhooks",
+                "window" => "5m watch",
+                "checks" => "HTTP 200"
+              }
             }
           }
         }
@@ -296,6 +394,7 @@ defmodule FactoryHarnessUiWeb.MultiModalEvidenceLiveTest do
   @tag :review_result
   test "reviews preserve independent decisions and cannot restore a superseded verdict", ctx do
     {plan, verdict} = multi_modal_plan_and_verdict()
+
     {:ok, seen} =
       Threads.create_verification(ctx.thread, %{
         run_id: ctx.run.id,
@@ -304,13 +403,18 @@ defmodule FactoryHarnessUiWeb.MultiModalEvidenceLiveTest do
         verdict_json: verdict
       })
 
-    assert {:ok, _} = EvidenceArtifacts.record_review_action(seen, "EV-1", "visual_approved", "EV-1")
-    assert {:ok, updated} = EvidenceArtifacts.record_review_action(seen, "EV-3", "accept_risk", "SEC-001")
+    assert {:ok, _} =
+             EvidenceArtifacts.record_review_action(seen, "EV-1", "visual_approved", "EV-1")
+
+    assert {:ok, updated} =
+             EvidenceArtifacts.record_review_action(seen, "EV-3", "accept_risk", "SEC-001")
+
     assert updated.verdict_json["reviews"]["visual_approved:EV-1"]
     assert map_size(updated.verdict_json["reviews"]) == 2
 
     rerun = Map.put(verdict, "headSha", "bedead12")
     {:ok, _} = Threads.update_verification(updated, %{verdict_json: rerun})
+
     assert {:error, :invalid_review} =
              EvidenceArtifacts.record_review_action(seen, "EV-1", "visual_approved", "EV-1")
 
@@ -326,12 +430,21 @@ defmodule FactoryHarnessUiWeb.MultiModalEvidenceLiveTest do
     v = %FactoryHarnessUi.Threads.Verification{plan_json: plan, verdict_json: verdict}
 
     assert [%{"signed" => true}, ^rehearsal] = EvidenceArtifacts.gates(plan, verdict)
+
     assert %{merge: %{passed: 1, total: 1}, deploy: %{passed: 0, total: 1}} =
              EvidenceArtifacts.phase_readiness(v)
   end
 
   test "renders all 5 multi-modal evidence types, interactive drawer viewers, stateful review sign-offs, and safe screenshot serving",
-       %{conn: conn, ws: ws, thread: thread, run: run, plan_path: plan_path, receipts_dir: receipts_dir, png_bytes: png_bytes} do
+       %{
+         conn: conn,
+         ws: ws,
+         thread: thread,
+         run: run,
+         plan_path: plan_path,
+         receipts_dir: receipts_dir,
+         png_bytes: png_bytes
+       } do
     {plan, verdict} = multi_modal_plan_and_verdict()
 
     {:ok, v} =
@@ -350,7 +463,12 @@ defmodule FactoryHarnessUiWeb.MultiModalEvidenceLiveTest do
         author: "Verifier",
         kind: "verification",
         body: "SAFE",
-        metadata: %{"verification_id" => v.id, "run_id" => run.id, "status" => "safe", "signed" => true}
+        metadata: %{
+          "verification_id" => v.id,
+          "run_id" => run.id,
+          "status" => "safe",
+          "signed" => true
+        }
       })
 
     # 1. Sandboxed artifact controller serves real PNG and blocks path traversal
@@ -412,5 +530,10 @@ defmodule FactoryHarnessUiWeb.MultiModalEvidenceLiveTest do
     assert pr_html =~ "verification-planning:receipts"
     assert pr_html =~ "Looked at it"
     assert pr_html =~ "Tried to break it"
+
+    # Strict CSP (zero inline style=) and disabled Saved button is never styled as solid primary CTA
+    refute html =~ "style=\""
+    refute perf_html =~ "style=\""
+    refute has_element?(view, "#save-verification-plan-btn.bg-cta")
   end
 end

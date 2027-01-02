@@ -213,4 +213,23 @@ defmodule FactoryHarnessUiWeb.SearchFilesWorkbenchLiveTest do
     render_submit(view, "create_work_from_file", %{"work" => %{"title" => "Gone"}})
     refute Enum.any?(Threads.list_threads(ctx.ws.id), &(&1.title == "Gone"))
   end
+
+  test "search results keep a single primary CTA and files/diff views render mobile desktop-recommended notices with zero inline styles",
+       ctx do
+    view = search(ctx, "billing_worker")
+    search_html = render(view)
+    assert has_element?(view, "#search-start-work-toggle.bg-cta")
+    refute has_element?(view, "#search-form button[type='submit'].bg-cta")
+    refute search_html =~ "style=\""
+
+    # Open file into Files reader and verify zero inline style= + mobile edit guard when editing
+    view |> element("#search-preview-open-btn") |> render_click()
+    render_async(view)
+    reader_html = render(view)
+    assert has_element?(view, "#wb-start-work-toggle")
+    refute reader_html =~ "style=\""
+
+    view |> element("#wb-edit-file-btn") |> render_click()
+    assert has_element?(view, "#wb-mobile-editor-notice")
+  end
 end

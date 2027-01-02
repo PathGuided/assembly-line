@@ -223,6 +223,20 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
     visible_unread_count =
       Enum.count(visible, &MapSet.member?(assigns.unread_thread_ids, &1.id))
 
+    scoped_items =
+      if assigns.workspace_filter_id do
+        Enum.filter(assigns.activity_items, &(&1.workspace_id == assigns.workspace_filter_id))
+      else
+        assigns.activity_items
+      end
+
+    mobile_counts = %{
+      all: length(scoped_items),
+      needs: Enum.count(scoped_items, &Helpers.needs_attention?/1),
+      running: Enum.count(scoped_items, &Helpers.working_thread?(&1, assigns.live_working_ids)),
+      unread: Enum.count(scoped_items, &MapSet.member?(assigns.unread_thread_ids, &1.id))
+    }
+
     total_unread_count =
       Enum.count(assigns.activity_items, &MapSet.member?(assigns.unread_thread_ids, &1.id))
 
@@ -236,6 +250,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
       |> assign(:needs_count, length(needs_items))
       |> assign(:running_count, length(running_items))
       |> assign(:visible_unread_count, visible_unread_count)
+      |> assign(:mobile_counts, mobile_counts)
+      |> assign(:scope, List.first(scoped_items))
       |> assign(:total_unread_count, total_unread_count)
       |> assign(:filtered?, filtered?)
 
@@ -245,27 +261,79 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
       aria-label="Global Activity"
       class="flex min-h-0 flex-1 flex-col overflow-hidden bg-white"
     >
-      <header class="flex h-[52px] shrink-0 items-center justify-between gap-4 border-b border-border px-6">
-        <div class="flex min-w-0 items-center gap-3">
-          <h1 class="truncate font-display text-[17px] font-semibold tracking-[-0.015em] text-ink">
-            Global Activity
-          </h1>
-          <span class="hidden font-mono text-[11.5px] text-muted sm:inline">
-            {@needs_count} waiting · {@running_count} running · {@visible_unread_count} unread
-          </span>
+      <header class="shrink-0 border-b border-hairline bg-white">
+        <div class="flex h-[52px] items-center justify-between gap-3 px-4 sm:px-6">
+          <div class="flex min-w-0 items-center gap-3">
+            <h1 class="truncate font-display text-[17px] font-semibold tracking-[-0.015em] text-ink">
+              Global Activity
+            </h1>
+            <span class="hidden font-mono text-[11.5px] text-muted sm:inline">
+              {@needs_count} waiting · {@running_count} running · {@visible_unread_count} unread
+            </span>
+          </div>
+
+          <div class="flex shrink-0 items-center gap-2">
+            <button
+              :if={@total_unread_count > 0}
+              id="activity-mark-all-read-btn"
+              type="button"
+              phx-click="mark_all_activity_read"
+              phx-disable-with="Marking…"
+              class="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas disabled:opacity-60 md:h-8 md:min-h-0"
+            >
+              <.check_icon />
+              <span>Mark all read</span>
+            </button>
+          </div>
         </div>
 
-        <div class="flex shrink-0 items-center gap-2">
+        <button
+          :if={@workspace_filter_id}
+          type="button"
+          id="activity-mobile-clear-workspace"
+          phx-click="set_activity_workspace"
+          phx-value-workspace_id="all"
+          class="flex min-h-10 w-full items-center justify-between gap-2 border-t border-hairline px-4 text-[12px] md:hidden"
+        >
+          <span class="truncate">{(@scope && @scope.workspace && @scope.workspace.name) ||
+            "Filtered workspace"}</span>
+          <span class="shrink-0 font-semibold text-pine-fg">Show all workspaces</span>
+        </button>
+
+        <!-- Mobile triage filter bar (sidebar is hidden on < 768px) -->
+        <div
+          id="activity-mobile-filters"
+          class="no-scrollbar flex h-[42px] items-center gap-4 overflow-x-auto border-t border-hairline bg-canvas/45 px-4 text-[12.5px] whitespace-nowrap md:hidden"
+        >
           <button
-            :if={@total_unread_count > 0}
-            id="activity-mark-all-read-btn"
+            :for={
+              {id, label, count, urgent?} <- [
+                {"all", "All", @mobile_counts.all, false},
+                {"needs", "Needs you", @mobile_counts.needs, @mobile_counts.needs > 0},
+                {"running", "Live runs", @mobile_counts.running, false},
+                {"unread", "Unread", @mobile_counts.unread, false}
+              ]
+            }
+            id={"activity-mobile-filter-#{id}"}
             type="button"
-            phx-click="mark_all_activity_read"
-            phx-disable-with="Marking…"
-            class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border border-border bg-white px-3 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-surface-2 disabled:opacity-60"
+            phx-click="set_activity_filter"
+            phx-value-filter={id}
+            aria-pressed={to_string(@filter == id)}
+            class={[
+              "flex h-full shrink-0 cursor-pointer items-center gap-1.5 border-b-2 transition-colors",
+              @filter == id && "border-pine font-semibold text-pine-fg",
+              @filter != id && "border-transparent font-medium text-muted hover:text-ink"
+            ]}
           >
-            <.check_icon />
-            <span>Mark all read</span>
+            <span>{label}</span>
+            <span class={[
+              "font-mono text-[11px] tabular-nums",
+              (urgent? and @filter != id) &&
+                "rounded-pill bg-caution-bg px-1.5 font-semibold text-caution-fg",
+              not (urgent? and @filter != id) && "text-muted"
+            ]}>
+              {count}
+            </span>
           </button>
         </div>
       </header>
@@ -274,7 +342,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
         :if={@quick_reply_sent}
         id="activity-quick-reply-confirmed"
         role="status"
-        class="border-l-[3px] border-l-pine bg-pine-bg/65 px-4 py-2.5 text-[12.5px] font-medium text-pine-fg"
+        class="border-b border-hairline border-l-[3px] border-l-pine bg-pine-bg/65 px-4 py-2.5 text-[12.5px] font-medium text-pine-fg sm:px-6"
       >
         Reply sent and thread marked as read.
       </div>
@@ -282,7 +350,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
       <%= if @visible == [] do %>
         <div
           id="activity-empty-slate"
-          class="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-8 text-center"
+          class="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-6 text-center sm:p-8"
         >
           <div class="max-w-[440px]">
             <div class="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-pine-bg text-pine-fg">
@@ -308,7 +376,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
                 id="activity-reset-filters-btn"
                 type="button"
                 phx-click="reset_activity_filters"
-                class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3.5 text-[12.5px] font-semibold text-ink hover:bg-surface-2"
+                class="inline-flex min-h-[38px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3.5 text-[12.5px] font-semibold text-ink hover:bg-canvas md:h-8 md:min-h-0"
               >
                 Show all activity
               </button>
@@ -316,14 +384,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
                 :if={@active_workspace != nil and not (@filtered? and @activity_items != [])}
                 type="button"
                 phx-click="start_new_thread"
-                class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control bg-cta px-3.5 text-[12.5px] font-semibold text-white hover:bg-cta-hover"
+                class="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-control bg-cta px-3.5 text-[12.5px] font-semibold text-white hover:bg-cta-hover md:h-8 md:min-h-0"
               >
                 <span>Start a thread</span>
               </button>
               <.link
                 :if={@active_workspace != nil and not (@filtered? and @activity_items != [])}
                 patch={~p"/workspaces/#{@active_workspace.id}"}
-                class="inline-flex h-8 items-center rounded-control border border-border bg-white px-3 text-[12.5px] font-semibold text-ink-2 hover:bg-surface-2"
+                class="inline-flex min-h-[38px] items-center rounded-control border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink-2 hover:bg-canvas md:h-8 md:min-h-0"
               >
                 Back to {@active_workspace.name}
               </.link>
@@ -335,13 +403,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
           <%!-- Left Triage Queue --%>
           <div
             id="activity-queue"
-            class="flex max-h-[45%] min-h-0 w-full shrink-0 flex-col overflow-y-auto border-b border-border bg-white md:max-h-none md:w-[370px] md:border-r md:border-b-0 lg:w-[390px]"
+            class="flex max-h-[34%] min-h-0 w-full shrink-0 flex-col overflow-y-auto border-b border-hairline bg-white md:max-h-none md:w-[370px] md:border-r md:border-b-0 lg:w-[390px]"
           >
             <div :for={{group_label, group_kind, items} <- @groups}>
-              <div class="border-b border-border/80 bg-canvas/45 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
+              <div class="border-b border-hairline bg-canvas/55 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
                 {group_label} · {length(items)}
               </div>
-              <div class="divide-y divide-border/80 border-b border-border/80">
+              <div class="divide-y divide-hairline border-b border-hairline">
                 <button
                   :for={t <- items}
                   id={"activity-item-#{t.id}"}
@@ -356,11 +424,23 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
                 >
                   <% {prefix, name} = Helpers.display_thread_parts(t) %>
                   <% preview = Map.get(@previews, t.id) %>
+                  <% row_unread? = MapSet.member?(@unread_thread_ids, t.id) %>
                   <div class="flex items-center justify-between gap-2">
-                    <span class="truncate text-[13.5px] font-semibold text-ink">
-                      <span class="font-mono text-muted">#</span><span class="font-normal text-muted">{prefix}</span>{name}
+                    <span class="flex min-w-0 items-center gap-1.5">
+                      <span
+                        :if={row_unread?}
+                        class="h-2 w-2 shrink-0 rounded-pill bg-pine"
+                        aria-label="Unread"
+                      ></span>
+                      <span class={[
+                        "truncate text-[13.5px] text-ink",
+                        row_unread? && "font-bold",
+                        not row_unread? && "font-semibold"
+                      ]}>
+                        <span class="font-mono text-muted">#</span><span class="font-normal text-muted">{prefix}</span>{name}
+                      </span>
                     </span>
-                    <span class="shrink-0 font-mono text-[11px] text-muted">
+                    <span class="shrink-0 font-mono text-[11px] tabular-nums text-muted">
                       {activity_time_label(t, group_kind, @now)}
                     </span>
                   </div>
@@ -371,13 +451,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
                     <span aria-hidden="true">·</span>
                     <span class={[
                       "shrink-0",
-                      group_kind == :needs && "font-semibold text-waypoint",
+                      group_kind == :needs && "font-semibold text-caution-fg",
                       group_kind == :running && "font-semibold text-pine-fg"
                     ]}>
                       {status_chip_label(t, group_kind)}
                     </span>
                   </div>
-                  <p class="mt-1 line-clamp-2 text-[12px] leading-[1.45] text-muted">
+                  <p class="mt-1 line-clamp-2 text-[12.5px] leading-[1.45] text-ink-2">
                     {reason_summary(t, group_kind, preview)}
                   </p>
                 </button>
@@ -404,32 +484,34 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
               end %>
             <% sel_preview = Map.get(@previews, @selected.id) %>
 
-            <div class="shrink-0 border-b border-border bg-canvas/35 px-6 py-4">
-              <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="shrink-0 border-b border-hairline bg-canvas/35 px-4 py-3 sm:px-6 sm:py-4">
+              <div class="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
                 <div class="min-w-0 flex-1">
                   <div class="flex flex-wrap items-center gap-2">
-                    <h2 class="truncate font-display text-[17px] font-semibold text-ink">
+                    <h2 class="break-words font-display text-[16px] font-semibold text-ink md:truncate md:text-[17px]">
                       <span class="font-mono text-muted">#</span><span class="font-normal text-muted">{sel_prefix}</span>{sel_name}
                     </h2>
                     <span class={[
                       "shrink-0 rounded-pill px-2 py-0.5 text-[11px] font-semibold",
-                      sel_kind == :needs && "bg-waypoint text-white",
+                      sel_kind == :needs && "bg-caution-bg text-caution-fg",
                       sel_kind == :running && "bg-pine-bg text-pine-fg",
                       sel_kind == :unread && "bg-surface-2 text-ink-2"
                     ]}>
                       {status_chip_label(@selected, sel_kind)}
                     </span>
                   </div>
-                  <div class="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12.5px] text-muted">
-                    <span>{(@selected.workspace && @selected.workspace.name) || "Workspace"}</span>
-                    <span :if={@selected.repo_path not in [nil, ""]}>
-                      ·
-                      <code class="font-mono text-[11.5px]">{Helpers.repo_basename(
-                        @selected.repo_path
-                      )}</code>
+                  <div class="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px] text-muted sm:text-[12.5px]">
+                    <span class="font-medium text-ink-2">
+                      {(@selected.workspace && @selected.workspace.name) || "Workspace"}
                     </span>
+                    <code
+                      :if={@selected.repo_path not in [nil, ""]}
+                      class="rounded-badge bg-white px-1.5 py-0.5 font-mono text-[11px] text-ink-2 ring-1 ring-hairline"
+                    >
+                      {Helpers.repo_basename(@selected.repo_path)}
+                    </code>
                     <span :if={sel_preview && sel_preview.actor}>
-                      · {sel_preview.actor}
+                      {sel_preview.actor}
                     </span>
                   </div>
                 </div>
@@ -442,14 +524,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
                     phx-click="mark_activity_read"
                     phx-value-id={@selected.id}
                     phx-disable-with="Marking…"
-                    class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border bg-white px-3 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-surface-2 disabled:opacity-60"
+                    class="inline-flex min-h-[36px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas disabled:opacity-60 md:h-8 md:min-h-0"
                   >
                     Mark read
                   </button>
                   <.link
                     id="activity-open-thread-btn"
                     patch={~p"/workspaces/#{@selected.workspace_id}/threads/#{@selected.id}"}
-                    class="inline-flex h-8 items-center gap-1.5 rounded-control bg-cta px-3.5 text-[12px] font-semibold text-white transition-colors hover:bg-cta-hover"
+                    class="inline-flex min-h-[36px] items-center gap-1.5 rounded-control bg-cta px-3.5 text-[12px] font-semibold text-white transition-colors hover:bg-cta-hover md:h-8 md:min-h-0"
                   >
                     <span>Open thread</span>
                     <span aria-hidden="true">→</span>
@@ -458,7 +540,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
               </div>
             </div>
 
-            <div class="min-h-0 flex-1 space-y-5 overflow-y-auto p-6">
+            <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pt-4 pb-6 sm:space-y-5 sm:p-6">
               <div class={[
                 "border-l-[3px] px-4 py-3",
                 sel_kind == :needs && "border-l-waypoint bg-caution-bg/50",
@@ -483,9 +565,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
                     else: ""}
                 </div>
                 <%= if sel_preview && sel_preview.body != "" do %>
-                  <pre class="mt-2 whitespace-pre-wrap break-words border-l-[3px] border-l-border bg-canvas/65 px-4 py-3 font-mono text-[12.5px] leading-[1.6] text-ink">{sel_preview.body}</pre>
+                  <pre class="mt-2 overflow-x-auto whitespace-pre-wrap break-words border-l-[3px] border-l-border-strong bg-canvas/65 px-4 py-3 font-mono text-[12.5px] leading-[1.6] text-ink">{sel_preview.body}</pre>
                 <% else %>
-                  <p class="mt-2 border-l-[3px] border-l-border bg-canvas/55 px-4 py-3 text-[13px] text-muted">
+                  <p class="mt-2 border-l-[3px] border-l-border-strong bg-canvas/55 px-4 py-3 text-[13px] text-ink-2">
                     No messages posted yet. Open the thread to inspect the spec or run status, or send a quick note below.
                   </p>
                 <% end %>
@@ -495,7 +577,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
             <form
               id="activity-quick-reply-form"
               phx-submit="send_activity_quick_reply"
-              class="shrink-0 border-t border-border bg-canvas/45 px-6 py-3"
+              class="shrink-0 border-t border-hairline bg-canvas/45 px-4 py-3 sm:px-6"
             >
               <input type="hidden" name="reply[thread_id]" value={@selected.id} />
               <div class="flex items-center gap-2">
@@ -509,14 +591,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
                   name="reply[body]"
                   autocomplete="off"
                   required
-                  placeholder={"Reply or steer ##{sel_prefix}#{sel_name} without leaving Activity…"}
-                  class="h-9 min-w-0 flex-1 rounded-control border border-border-strong bg-white px-3 text-[13px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
+                  placeholder={"Reply or steer ##{sel_prefix}#{sel_name}…"}
+                  class="min-h-[40px] min-w-0 flex-1 rounded-control border border-input-border bg-white px-3 text-[13.5px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15 md:h-9 md:min-h-0 md:text-[13px]"
                 />
                 <button
                   id="activity-quick-reply-send"
                   type="submit"
                   phx-disable-with="Sending…"
-                  class="inline-flex h-9 shrink-0 cursor-pointer items-center rounded-control bg-pine px-3.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-pine-hover disabled:opacity-60"
+                  class="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center rounded-control border border-pine-border bg-pine-bg px-3.5 text-[12.5px] font-semibold text-pine-fg transition-colors hover:bg-pine-bg/80 disabled:opacity-60 md:h-9 md:min-h-0"
                 >
                   Send
                 </button>

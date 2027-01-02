@@ -1395,6 +1395,24 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                     <div class="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto">
                       <ol aria-label="Messages" class="py-3">
                         <li
+                          :if={Helpers.general_thread?(@active_thread) and @channel_feed == []}
+                          id="general-empty-orientation"
+                          class="px-4 py-4 sm:px-7"
+                        >
+                          <div class="max-w-[640px] border-l-[3px] border-l-pine bg-canvas/55 py-3.5 pl-4 pr-3.5">
+                            <p class="font-mono text-[11px] font-semibold uppercase tracking-wide text-pine-fg">
+                              Workspace planning · #general
+                            </p>
+                            <p class="mt-1 text-[14.5px] leading-[1.56] text-ink">
+                              Plan priorities for {@active_workspace.name}, refine
+                              <code class="rounded bg-white px-1 py-0.5 font-mono text-[12.5px] text-ink-2">
+                                todo.md
+                              </code>
+                              alongside this channel, or promote checklist items directly into Spec threads.
+                            </p>
+                          </div>
+                        </li>
+                        <li
                           :if={
                             Helpers.spec_thread?(@active_thread) and @spec_ready? and
                               not Enum.any?(@messages, &(&1.kind == "spec_card"))

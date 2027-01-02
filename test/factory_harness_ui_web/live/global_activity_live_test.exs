@@ -176,4 +176,40 @@ defmodule FactoryHarnessUiWeb.GlobalActivityLiveTest do
     refute target.id in state(view).unread_thread_ids
     assert Threads.unread_thread_ids_for_workspace(ws.id) == MapSet.new([general.id])
   end
+
+  test "mobile triage filter strip filters items and keeps single primary CTA with zero inline styles",
+       %{conn: conn} do
+    {:ok, ws} = Workspaces.create_workspace(%{name: "Harbor Auth", repo_paths: ["/tmp/harbor"]})
+    {:ok, home} = Threads.create_thread(ws, %{title: "Home"})
+
+    {:ok, blocked} =
+      Threads.create_thread(ws, %{title: "Token rotation", status: "waiting_decision"})
+
+    {:ok, _} =
+      Threads.create_message(blocked, %{
+        role: "builder",
+        author: "Builder",
+        body: "Choose 30s or 45s."
+      })
+
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{home.id}")
+    render_click(view, "open_activity")
+    html = render(view)
+
+    assert has_element?(view, "#activity-mobile-filters")
+    assert has_element?(view, "#activity-mobile-filter-needs")
+    assert length(Regex.scan(~r/bg-cta text-white/, html)) <= 1
+    refute html =~ "style=\""
+
+    render_click(view, "set_activity_workspace", %{"workspace_id" => to_string(ws.id)})
+    assert state(view).activity_workspace_id == ws.id
+    view |> element("#activity-mobile-clear-workspace") |> render_click()
+    assert is_nil(state(view).activity_workspace_id)
+
+    view |> element("#activity-mobile-filter-running") |> render_click()
+    assert has_element?(view, "#activity-empty-slate")
+
+    view |> element("#activity-mobile-filter-all") |> render_click()
+    assert has_element?(view, "#activity-item-#{blocked.id}")
+  end
 end

@@ -54,6 +54,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
       ]
       |> Enum.reject(fn {_label, _key, items} -> items == [] end)
 
+    has_start_work_cta? =
+      selected_result != nil and FileWork.file_result?(selected_result) and
+        is_nil(assigns.preview) and not assigns.loading and trimmed_query != ""
+
     assigns =
       assigns
       |> assign(:now, now)
@@ -63,6 +67,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
       |> assign(:clamped_index, clamped_index)
       |> assign(:selected_result, selected_result)
       |> assign(:grouped_results, grouped_results)
+      |> assign(:has_start_work_cta?, has_start_work_cta?)
       |> assign(:live_message, live_message(assigns, trimmed_query, notice))
 
     ~H"""
@@ -71,55 +76,59 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
       aria-label="Search"
       class="flex min-h-0 flex-1 flex-col overflow-hidden bg-white"
     >
-      <header class="shrink-0 border-b border-border bg-white">
-        <div class="flex h-[52px] items-center justify-between gap-4 px-5">
-          <div class="flex min-w-0 flex-1 items-center gap-3">
-            <h1 class="shrink-0 font-display text-[17px] font-semibold leading-tight tracking-[-0.015em] text-ink">
-              Search
-            </h1>
-            <form
-              id="search-form"
-              phx-submit="search_submit"
-              phx-change="search_query_change"
-              class="flex min-w-0 max-w-[580px] flex-1 items-center gap-2"
-              role="search"
-            >
-              <div class="relative min-w-0 flex-1">
-                <label for="search-input" class="sr-only">Search this workspace</label>
-                <.icon
-                  name="hero-magnifying-glass"
-                  class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted"
-                />
-                <input
-                  id="search-input"
-                  name="query"
-                  type="search"
-                  value={@query}
-                  autocomplete="off"
-                  autofocus
-                  phx-hook="SearchInput"
-                  placeholder={
-                    if @scope == "files",
-                      do: "Find a file by name or path…",
-                      else: "Search code, files, specs, threads, or architecture…"
-                  }
-                  aria-describedby="search-limit-hint"
-                  class="h-8 w-full rounded-control border border-border-strong bg-canvas/55 pr-3 pl-8 text-[13.5px] text-ink placeholder:text-muted focus:border-pine focus:bg-white focus:outline-none focus:ring-2 focus:ring-pine/15"
-                />
-                <span id="search-limit-hint" class="sr-only">
-                  Up to 500 characters. Use the down arrow to browse results.
-                </span>
-              </div>
-              <button
-                type="submit"
-                class="inline-flex h-8 shrink-0 cursor-pointer items-center rounded-control bg-cta px-3.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-cta-hover"
-              >
-                Search
-              </button>
-            </form>
-          </div>
+      <header class="shrink-0 border-b border-hairline bg-white">
+        <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2.5 sm:min-h-[52px] sm:flex-nowrap sm:px-5 sm:py-0">
+          <h1 class="shrink-0 font-display text-[17px] font-semibold leading-tight tracking-[-0.015em] text-ink">
+            Search
+          </h1>
 
-          <div class="flex shrink-0 items-center gap-2">
+          <form
+            id="search-form"
+            phx-submit="search_submit"
+            phx-change="search_query_change"
+            class="order-3 flex w-full min-w-0 items-center gap-2 sm:order-none sm:max-w-[580px] sm:flex-1"
+            role="search"
+          >
+            <div class="relative min-w-0 flex-1">
+              <label for="search-input" class="sr-only">Search this workspace</label>
+              <.icon
+                name="hero-magnifying-glass"
+                class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted"
+              />
+              <input
+                id="search-input"
+                name="query"
+                type="search"
+                value={@query}
+                autocomplete="off"
+                autofocus
+                phx-hook="SearchInput"
+                placeholder={
+                  if @scope == "files",
+                    do: "Find a file by name or path…",
+                    else: "Search code, files, specs, threads, or architecture…"
+                }
+                aria-describedby="search-limit-hint"
+                class="h-9 w-full rounded-control border border-input-border bg-canvas/55 pr-3 pl-8 text-[13.5px] text-ink placeholder:text-muted focus:border-pine focus:bg-white focus:outline-none focus:ring-2 focus:ring-pine/15 sm:h-8"
+              />
+              <span id="search-limit-hint" class="sr-only">
+                Up to 500 characters. Use the down arrow to browse results.
+              </span>
+            </div>
+            <button
+              type="submit"
+              class={[
+                "inline-flex h-9 shrink-0 cursor-pointer items-center rounded-control px-3.5 text-[12.5px] font-semibold transition-colors sm:h-8",
+                @has_start_work_cta? &&
+                  "border border-hairline-med bg-white text-ink hover:bg-canvas",
+                not @has_start_work_cta? && "bg-cta text-white hover:bg-cta-hover"
+              ]}
+            >
+              Search
+            </button>
+          </form>
+
+          <div class="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <span class="hidden truncate rounded-pill bg-canvas px-2 py-0.5 font-mono text-[11px] font-medium text-muted lg:inline">
               {@workspace.name}
             </span>
@@ -130,17 +139,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
               class={[
                 "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border px-2.5 text-[12px] font-medium transition-colors",
                 @settings && "border-pine-border bg-pine-bg font-semibold text-pine-fg",
-                not @settings && "border-border bg-white text-ink-2 hover:bg-surface-2"
+                not @settings && "border-hairline-med bg-white text-ink-2 hover:bg-canvas"
               ]}
             >
               <.icon name="hero-adjustments-horizontal" class="size-3.5" />
-              <span>Search settings</span>
+              <span class="hidden sm:inline">Search settings</span>
+              <span class="sm:hidden">Settings</span>
             </button>
             <button
               type="button"
               phx-click="close_search"
               aria-label="Close search"
-              class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-surface-2 hover:text-ink"
+              class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-canvas hover:text-ink"
             >
               <span class="sr-only">Close search</span>
               <.icon name="hero-x-mark" class="size-4" />
@@ -148,11 +158,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
           </div>
         </div>
 
-        <div class="flex h-[40px] items-center justify-between gap-3 border-t border-border/80 bg-canvas/55 px-5 text-[12.5px]">
+        <div class="flex h-[42px] items-center justify-between gap-3 border-t border-hairline bg-canvas/45 px-4 text-[12.5px] sm:h-[40px] sm:px-5">
           <div
             role="group"
             aria-label="Search scope"
-            class="flex h-full min-w-0 items-stretch gap-5 overflow-x-auto"
+            class="no-scrollbar flex h-full min-w-0 items-stretch gap-5 overflow-x-auto"
           >
             <button
               :for={label <- ~w(All Threads Specs Files Code Architecture Documents Journeys)}
@@ -189,7 +199,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
           <div
             :if={@repository_notice}
             role="status"
-            class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border border-l-[3px] border-l-waypoint bg-caution-bg/60 px-5 py-2 text-[12.5px] text-ink-2"
+            class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline border-l-[3px] border-l-waypoint bg-caution-bg/60 px-4 py-2 text-[12.5px] text-ink-2 sm:px-5"
           >
             <span>{repository_notice(@repository_notice)}</span>
             <button
@@ -207,7 +217,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
             id="search-model-notice"
             role="status"
             aria-live="polite"
-            class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border border-l-[3px] border-l-pine bg-canvas px-5 py-2 text-[12.5px] text-ink"
+            class="flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline border-l-[3px] border-l-pine bg-canvas px-4 py-2 text-[12.5px] text-ink sm:px-5"
           >
             <span>{@notice}</span>
             <%= if @status && @status.model == :not_downloaded do %>
@@ -216,7 +226,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
                 type="button"
                 phx-click="download_model"
                 phx-disable-with="Starting…"
-                class="inline-flex h-6 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[11.5px] font-semibold text-ink hover:bg-surface-2 disabled:opacity-60"
+                class="inline-flex h-6 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-2.5 text-[11.5px] font-semibold text-ink hover:bg-canvas disabled:opacity-60"
               >
                 Download model
               </button>
@@ -226,7 +236,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
                 type="button"
                 phx-click="download_model"
                 phx-disable-with="Retrying…"
-                class="inline-flex h-6 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[11.5px] font-semibold text-ink hover:bg-surface-2 disabled:opacity-60"
+                class="inline-flex h-6 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-2.5 text-[11.5px] font-semibold text-ink hover:bg-canvas disabled:opacity-60"
               >
                 Retry download
               </button>
@@ -337,15 +347,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
               <% true -> %>
                 <div
                   :if={@loading}
-                  class="flex shrink-0 items-center gap-2 border-b border-border bg-canvas/45 px-5 py-1.5 text-[12px] text-ink-2"
+                  class="flex shrink-0 items-center gap-2 border-b border-hairline bg-canvas/45 px-4 py-1.5 text-[12px] text-ink-2 sm:px-5"
                   role="status"
                 >
                   <span class="inline-block h-3 w-3 animate-spin rounded-full border-2 border-border-strong border-t-pine"></span>
                   <span>Updating results…</span>
                 </div>
 
-                <div class="flex min-h-0 flex-1 overflow-hidden">
-                  <div class="flex min-h-0 w-full flex-col overflow-y-auto border-r border-border bg-white lg:w-[390px] xl:w-[410px] lg:shrink-0">
+                <div class="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+                  <div class="flex max-h-[44%] min-h-0 w-full shrink-0 flex-col overflow-y-auto border-b border-hairline bg-white lg:max-h-none lg:w-[390px] lg:border-r lg:border-b-0 xl:w-[410px]">
                     <.grouped_result_list
                       grouped_results={@grouped_results}
                       selected_index={@clamped_index}
@@ -358,7 +368,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
                     :if={@selected_result != nil}
                     id="search-live-preview"
                     aria-label="Selected result preview and actions"
-                    class="hidden min-h-0 min-w-0 flex-1 flex-col bg-white lg:flex"
+                    class="flex min-h-0 min-w-0 flex-1 flex-col bg-white"
                   >
                     <.live_result_preview
                       result={@selected_result}
@@ -408,10 +418,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
     ~H"""
     <ol id="search-results" class="min-h-0 flex-1">
       <li :for={{group_label, group_key, items} <- @grouped_results} class="list-none">
-        <div class="border-b border-border/80 bg-canvas/45 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
+        <div class="border-b border-hairline bg-canvas/55 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
           {group_label} · {length(items)}
         </div>
-        <div class="divide-y divide-border/80 border-b border-border/80">
+        <div class="divide-y divide-hairline border-b border-hairline">
           <div
             :for={{result, index} <- items}
             class={[
@@ -459,7 +469,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
               </span>
             </button>
 
-            <div class="hidden shrink-0 items-center pr-2.5 lg:flex">
+            <div class="flex shrink-0 items-center pr-2.5">
               <button
                 id={"search-peek-#{index}"}
                 type="button"
@@ -471,7 +481,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
                   "inline-flex h-7 cursor-pointer items-center rounded-control px-2 text-[11.5px] font-medium transition-colors",
                   @selected_index == index && "bg-pine-bg font-semibold text-pine-fg",
                   @selected_index != index &&
-                    "text-muted opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-surface-2 hover:text-ink"
+                    "text-muted hover:bg-canvas hover:text-ink lg:opacity-0 lg:group-hover:opacity-100 lg:focus:opacity-100"
                 ]}
               >
                 {if @selected_index == index, do: "Viewing", else: "Peek"}
@@ -503,8 +513,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
       |> assign(:lines_label, lines_label)
 
     ~H"""
-    <div class="shrink-0 space-y-2 border-b border-border bg-canvas/35 px-5 py-3">
-      <div class="flex items-center justify-between gap-3">
+    <div class="shrink-0 space-y-2 border-b border-hairline bg-canvas/35 px-4 py-3 sm:px-5">
+      <div class="flex items-center justify-between gap-2 sm:gap-3">
         <div class="flex min-w-0 flex-1 items-center gap-2">
           <span
             title={preview_heading(@result)}
@@ -514,7 +524,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
           </span>
           <span
             :if={@lines_label}
-            class="shrink-0 rounded-pill bg-white px-2 py-0.5 font-mono text-[11px] text-muted ring-1 ring-border"
+            class="shrink-0 rounded-pill bg-white px-2 py-0.5 font-mono text-[11px] text-muted ring-1 ring-hairline-med"
           >
             lines {@lines_label}
           </span>
@@ -522,14 +532,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
 
         <div
           :if={@total > 1}
-          class="inline-flex shrink-0 items-center rounded-control border border-border bg-white p-0.5 text-[11.5px]"
+          class="inline-flex shrink-0 items-center rounded-control border border-hairline-med bg-white p-0.5 text-[11.5px]"
         >
           <button
             type="button"
             phx-click="select_search_result"
             phx-value-index={max(@index - 1, 0)}
             disabled={@index == 0}
-            class="h-6 cursor-pointer rounded px-2 font-medium text-ink-2 hover:bg-surface-2 disabled:opacity-40"
+            class="h-6 cursor-pointer rounded px-2 font-medium text-ink-2 hover:bg-canvas disabled:opacity-40"
           >
             Prev
           </button>
@@ -541,7 +551,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
             phx-click="select_search_result"
             phx-value-index={min(@index + 1, @total - 1)}
             disabled={@index >= @total - 1}
-            class="h-6 cursor-pointer rounded px-2 font-medium text-ink-2 hover:bg-surface-2 disabled:opacity-40"
+            class="h-6 cursor-pointer rounded px-2 font-medium text-ink-2 hover:bg-canvas disabled:opacity-40"
           >
             Next
           </button>
@@ -561,7 +571,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
             type="button"
             phx-click="open_search_result"
             phx-value-index={@index}
-            class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border border-border bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-surface-2"
+            class="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-control border border-hairline-med bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-canvas md:h-8 md:min-h-0"
           >
             <span>{if @file_result?, do: "Open file", else: "Open #{source_label(@result)}"}</span>
           </button>
@@ -572,7 +582,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
             type="button"
             phx-click="edit_search_result"
             phx-value-index={@index}
-            class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border border-border bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-surface-2"
+            class="hidden h-8 cursor-pointer items-center gap-1.5 rounded-control border border-hairline-med bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-canvas md:inline-flex"
           >
             <.icon name="hero-pencil-square" class="size-3.5" />
             <span>Edit</span>
@@ -587,18 +597,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
       </div>
     </div>
 
-    <div class="min-h-0 flex-1 overflow-y-auto p-5">
+    <div class="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
       <%= cond do %>
         <% @result.source == :repository and is_binary(@result[:excerpt]) -> %>
           <% start_n = @result[:start] || 1 %>
           <pre class="overflow-x-auto border-l-[3px] border-l-pine bg-canvas/55 py-3 font-mono text-[12.5px] leading-[1.65] text-ink"><code><span :for={{line, n} <- Enum.with_index(String.split(@result.excerpt, "\n"), start_n)} class="flex pl-3 pr-5"><span class="mr-4 w-9 shrink-0 select-none text-right text-muted">{n}</span><span class="whitespace-pre">{highlight_text(line, @pattern)}</span></span></code></pre>
         <% @result.source == :filename -> %>
           <div class="border-l-[3px] border-l-pine bg-canvas/55 px-4 py-3">
-            <div class="font-mono text-[13px] font-semibold text-ink">
+            <div class="break-all font-mono text-[13px] font-semibold text-ink">
               {@result.repo} / {@result.path}
             </div>
-            <p class="mt-1 text-[13px] text-ink-2">
-              Matched workspace file path. Open it to inspect or edit, or click
+            <p class="mt-1 text-[13px] leading-[1.55] text-ink-2">
+              Matched workspace file path. Open it to inspect, or choose
               <strong class="font-semibold text-ink">Start work</strong>
               to anchor a new Spec, Research, or Design thread to this file.
             </p>
@@ -614,9 +624,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchComponents do
           </div>
       <% end %>
 
-      <div :if={@file_result?} class="mt-4 border-t border-border pt-3 text-[12px] text-muted">
+      <div :if={@file_result?} class="mt-4 border-t border-hairline pt-3 text-[12px] text-muted">
         Use <strong class="font-semibold text-ink-2">Start work</strong>
         to launch a new Spec, Research, or Design thread pre-anchored to this context.
+        <span class="block pt-1 md:hidden">
+          Side-by-side code editing is best on desktop.
+        </span>
       </div>
     </div>
     """

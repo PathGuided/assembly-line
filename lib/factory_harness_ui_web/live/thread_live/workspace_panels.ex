@@ -19,12 +19,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
       data-editing={to_string(@editing)}
       class="workspace-browser flex min-h-0 flex-1 flex-col bg-white text-sm text-ink"
     >
-      <header class="shrink-0 border-b border-border bg-white">
-        <div class="flex h-[52px] items-center justify-between gap-3 px-4 sm:px-5">
+      <header class="shrink-0 border-b border-hairline bg-white">
+        <div class="flex h-[52px] items-center justify-between gap-2 px-3 sm:gap-3 sm:px-5">
           <div class="flex min-w-0 flex-1 items-center gap-2">
             <button
               type="button"
-              class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-surface-2 hover:text-ink"
+              class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-canvas hover:text-ink"
               title="Toggle explorer"
               aria-label="Toggle explorer"
               aria-expanded={to_string(!@collapsed)}
@@ -40,17 +40,20 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
               type="button"
               phx-click="open_search"
               disabled={@busy}
-              class="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-control border border-border bg-white px-2.5 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-surface-2 disabled:opacity-50"
+              class="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-control border border-hairline-med bg-white px-2 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas disabled:opacity-50 sm:px-2.5"
+              aria-label="Back to search"
             >
-              <span>← Search</span>
+              <span aria-hidden="true">←</span>
+              <span class="hidden sm:inline">Search</span>
             </button>
 
             <%= if @path do %>
               <h1
                 title={@path}
-                class="min-w-0 truncate font-mono text-[13.5px] font-semibold text-ink"
+                class="min-w-0 truncate font-mono text-[13px] font-semibold text-ink sm:text-[13.5px]"
               >
-                {@path}
+                <span class="sm:hidden">{Path.basename(@path)}</span>
+                <span class="hidden sm:inline">{@path}</span>
               </h1>
             <% else %>
               <h1 class="truncate font-display text-[17px] font-semibold leading-tight tracking-[-0.015em] text-ink">
@@ -80,15 +83,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
                   phx-click="discard"
                   phx-target={@myself}
                   data-confirm="Discard your draft and reload from disk?"
-                  class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border bg-white px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-surface-2"
+                  class="inline-flex h-8 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-canvas"
                 >
-                  {if @conflict, do: "Reload disk", else: "Discard"}
+                  <span class="md:hidden">Exit edit</span>
+                  <span class="hidden md:inline">{if @conflict, do: "Reload disk", else: "Discard"}</span>
                 </button>
                 <button
                   id="file-save"
                   type="button"
                   data-reviewed={@conflict && @conflict.hash}
-                  class="inline-flex h-8 cursor-pointer items-center rounded-control bg-cta px-3 text-[12px] font-semibold text-white hover:bg-cta-hover"
+                  class="hidden h-8 cursor-pointer items-center rounded-control bg-cta px-3 text-[12px] font-semibold text-white hover:bg-cta-hover md:inline-flex"
                 >
                   {if @conflict, do: "Replace disk file", else: "Save"}
                 </button>
@@ -99,7 +103,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
                   type="button"
                   phx-click="edit"
                   phx-target={@myself}
-                  class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border border-border bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-surface-2"
+                  class="hidden h-8 cursor-pointer items-center gap-1.5 rounded-control border border-hairline-med bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-canvas md:inline-flex"
                 >
                   <.icon name="hero-pencil-square" class="size-3.5" />
                   <span>Edit</span>
@@ -183,7 +187,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
 
         <nav
           aria-label="Workspace views"
-          class="flex h-[40px] items-center justify-between gap-3 border-t border-border/80 bg-canvas/55 px-4 text-[12.5px] sm:px-5"
+          class="flex h-[40px] items-center justify-between gap-3 border-t border-hairline bg-canvas/45 px-4 text-[12.5px] sm:px-5"
         >
           <div class="flex h-full min-w-0 items-stretch gap-5 overflow-x-auto">
             <button
@@ -237,12 +241,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
         <aside
           :if={!@collapsed}
           class={[
-            "wb-panel flex min-h-0 shrink-0 flex-col border-r border-border bg-canvas",
+            "wb-panel flex min-h-0 shrink-0 flex-col border-r border-hairline bg-canvas",
             (@path || @entry || @change) && "wb-selected"
           ]}
           aria-label={label(@mode)}
         >
-          <div :if={@checkouts != []} class="border-b border-border p-3">
+          <div :if={@checkouts != []} class="border-b border-hairline p-3">
             <form id="wb-checkout-form" phx-change="checkout" phx-target={@myself}>
               <label
                 for="checkout"
@@ -303,8 +307,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
           >
             {@note}
           </p>
-          <details :if={@excerpt} class="max-h-48 overflow-auto border-b border-border bg-canvas px-4 py-2">
-            <summary class="cursor-pointer text-[12.5px] font-medium text-ink-2">Indexed excerpt</summary>
+          <details
+            :if={@excerpt}
+            class="max-h-48 overflow-auto border-b border-border bg-canvas px-4 py-2"
+          >
+            <summary class="cursor-pointer text-[12.5px] font-medium text-ink-2">
+              Indexed excerpt
+            </summary>
             <pre class="mt-1 font-mono text-xs text-ink">{@excerpt}</pre>
           </details>
           <%= cond do %>
@@ -335,7 +344,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
     assigns = assign(assigns, :filtering, String.trim(assigns.filter) != "")
 
     ~H"""
-    <form id="wb-filter-form" phx-change="filter" phx-submit="filter" phx-target={@myself} class="px-3 pt-3">
+    <form
+      id="wb-filter-form"
+      phx-change="filter"
+      phx-submit="filter"
+      phx-target={@myself}
+      class="px-3 pt-3"
+    >
       <input
         name="term"
         type="search"
@@ -372,8 +387,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
         <p :if={@directories[""] == []} class="p-2 text-muted">No visible files.</p>
         <button
           :for={{depth, item} <- tree(@directories, "", 0)}
-          class="wb-row"
-          style={"padding-left: #{depth * 14 + 8}px"}
+          class={["wb-row", tree_indent_class(depth)]}
           title={item.path}
           disabled={@busy}
           phx-click={if item.directory?, do: "folder", else: "read_file"}
@@ -458,9 +472,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
 
   defp diff(assigns) do
     ~H"""
-    <header class="flex flex-wrap items-center gap-2 border-b border-border p-3">
-      <span class="text-muted">{label(@change.group)} · {label(@change.status)}</span>
-      <strong class="min-w-0 flex-1 break-all font-mono text-[13px]"><span :if={@change.old_path}>{@change.old_path} → </span>{@change.path}</strong>
+    <header class="flex flex-wrap items-center gap-2 border-b border-hairline px-4 py-3">
+      <span class="text-[12.5px] text-muted">{label(@change.group)} · {label(@change.status)}</span>
+      <strong class="min-w-0 flex-1 break-words font-mono text-[13px] text-ink"><span :if={
+        @change.old_path
+      }><.breakable_path path={@change.old_path} /> → </span><.breakable_path path={@change.path} /></strong>
       <button
         :if={@change.status != :deleted}
         phx-click="working_file"
@@ -468,8 +484,28 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
         class="wb-btn"
       >Open current file</button>
     </header>
+    <div
+      id="wb-mobile-diff-notice"
+      class="shrink-0 border-b border-hairline border-l-[3px] border-l-pine bg-canvas/70 px-4 py-2 text-[12px] text-ink-2 md:hidden"
+    >
+      Side-by-side diff editing is best on desktop — showing stacked readable diff below (scroll horizontally for long lines).
+    </div>
     <p :if={@diff == ""} class="p-4 text-muted">No text differences.</p>
-    <pre :if={@diff} class="min-h-0 flex-1 overflow-auto py-3 text-[13px] leading-5"><code class="block min-w-max"><span :for={line <- String.split(@diff,"\n")} class={["block min-h-5 px-4",line_class(line)]}>{line}</span></code></pre>
+    <pre
+      :if={@diff}
+      class="min-h-0 min-w-0 w-full flex-1 overflow-auto py-3 font-mono text-[12.5px] leading-5"
+    ><code class="block min-w-max"><span :for={line <- String.split(@diff,"\n")} class={["block min-h-5 px-4",line_class(line)]}>{line}</span></code></pre>
+    """
+  end
+
+  defp breakable_path(assigns) do
+    parts = String.split(assigns.path || "", "/")
+    assigns = assign(assigns, :parts, parts)
+
+    ~H"""
+    <%= for {part, idx} <- Enum.with_index(@parts) do %>
+      <span class="whitespace-nowrap">{part}{if idx < length(@parts) - 1, do: "/"}</span><wbr />
+    <% end %>
     """
   end
 
@@ -693,12 +729,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
   defp reader(assigns) do
     ~H"""
     <%= if @conflict do %>
-      <div class="max-h-[38%] overflow-auto border-b border-border border-l-[3px] border-l-waypoint bg-caution-bg/75 text-caution-fg">
+      <div class="hidden max-h-[38%] overflow-auto border-b border-hairline border-l-[3px] border-l-waypoint bg-caution-bg/75 text-caution-fg md:block">
         <p role="alert" class="sticky top-0 bg-caution-bg px-4 py-2 font-semibold">
           The file changed on disk. Review the external changes before saving.
         </p>
         <.comparison original={@file.content} disk={@conflict.content} />
       </div>
+      <p
+        role="alert"
+        class="border-b border-hairline border-l-[3px] border-l-waypoint bg-caution-bg/75 px-4 py-2 text-[12.5px] font-medium text-caution-fg md:hidden"
+      >
+        This file changed on disk. Switch to desktop to review and merge conflicts.
+      </p>
     <% end %>
     <FileReader.reader
       :if={@file}
@@ -741,10 +783,20 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
   end
 
   defp label(value), do: value |> to_string() |> String.replace("_", " ") |> String.capitalize()
+  defp tree_indent_class(0), do: "pl-2"
+  defp tree_indent_class(1), do: "pl-5"
+  defp tree_indent_class(2), do: "pl-8"
+  defp tree_indent_class(3), do: "pl-11"
+  defp tree_indent_class(4), do: "pl-14"
+  defp tree_indent_class(5), do: "pl-16"
+  defp tree_indent_class(_), do: "pl-20"
   defp mode_tab_label(:files), do: "Files"
   defp mode_tab_label(:architecture), do: "Architecture"
   defp mode_tab_label(:changes), do: "Git Changes"
-  defp wb_lines(line, last) when is_integer(line) and is_integer(last) and last > line, do: "#{line}-#{last}"
+
+  defp wb_lines(line, last) when is_integer(line) and is_integer(last) and last > line,
+    do: "#{line}-#{last}"
+
   defp wb_lines(line, _) when is_integer(line), do: "#{line}"
   defp wb_lines(_, _), do: ""
   defp mode_icon(:files), do: "hero-folder-open"
