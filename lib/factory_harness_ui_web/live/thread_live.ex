@@ -126,6 +126,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:staged_attachments, [])
       |> assign(:thread_compaction, nil)
       |> assign(:chat_thinking, nil)
+      |> assign(:pending_model_fanout, %{})
       |> assign(:workspace_secrets, [])
       |> assign(:repo_statuses, [])
       |> assign(:repo_feedback, nil)
@@ -2880,12 +2881,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
              body: body,
              metadata: meta
            }) do
-        {:ok, _reply} ->
-          {:noreply,
-           socket
-           |> assign(:thread_reply_body, "")
-           |> assign(:thread_reply_broadcast, false)
-           |> load_thread_details(thread.id)}
+        {:ok, reply} ->
+          socket =
+            socket
+            |> assign(:thread_reply_body, "")
+            |> assign(:thread_reply_broadcast, false)
+            |> load_thread_details(thread.id)
+
+          socket = maybe_dispatch_side_thread_mentions(socket, thread, reply, parent_id, author)
+          {:noreply, socket}
 
         {:error, _} ->
           {:noreply, put_flash(socket, :error, "Could not post thread reply")}
@@ -2893,6 +2897,34 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     else
       false -> {:noreply, socket}
       _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("reset_model_sessions", params, socket) do
+    case socket.assigns.active_thread do
+      %Thread{} = thread ->
+        scope_opts =
+          case parse_int(params["parent_id"]) do
+            pid when is_integer(pid) -> [scope_parent_id: pid]
+            _ -> []
+          end
+
+        {count, _} =
+          FactoryHarnessUi.Threads.ModelThreadSession.reset_thread(thread.id, scope_opts)
+
+        notice =
+          if count > 0,
+            do:
+              "Cleared #{count} warm model session#{if count == 1, do: "", else: "s"}. Next turn will start fresh.",
+            else: "Model sessions are already fresh."
+
+        {:noreply,
+         socket
+         |> put_flash(:info, notice)
+         |> load_thread_details(thread.id)}
+
+      _ ->
+        {:noreply, socket}
     end
   end
 
@@ -8847,10 +8879,26 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     dispatch_implementation_message(socket, thread, DesignStudio.prompt(msg.body, chips), data)
   end
 
+  defp apply_chat_decision(socket, thread, msg, {:summon_models, data}, _) do
+    start_multi_model_fanout(
+      socket,
+      thread,
+      msg,
+      data.models,
+      data.directives,
+      reply_to_message_id: msg.id,
+      scope_parent_id: msg.id,
+      sender_name: msg.author
+    )
+  end
+
   defp apply_chat_decision(socket, thread, msg, {:summon_model, data}, _) do
     start_reply(socket, thread, msg, data.directives,
       model: data.model,
-      summoned_alias: data.alias
+      summoned_alias: data.alias,
+      harness: Map.get(data, :harness, "http"),
+      sender_name: msg.author,
+      trigger_message_id: msg.id
     )
   end
 
@@ -8908,8 +8956,80 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     put_flash(socket, :error, format_runtime_error(reason))
   end
 
+  defp maybe_dispatch_side_thread_mentions(socket, thread, reply, parent_id, author) do
+    ws = socket.assigns.active_workspace || Workspaces.get_workspace!(thread.workspace_id)
+    directives = Toolbox.parse_composer_directives(reply.body, %{}, ws)
+
+    case Enum.take(directives.model_mentions, 4) do
+      [] ->
+        socket
+
+      models ->
+        start_multi_model_fanout(
+          socket,
+          thread,
+          reply,
+          models,
+          directives,
+          reply_to_message_id: parent_id,
+          scope_parent_id: parent_id,
+          sender_name: author
+        )
+    end
+  end
+
+  defp start_multi_model_fanout(socket, thread, trigger_msg, models, directives, extra_opts) do
+    base_opts =
+      credentials_opts() |> Keyword.merge(extra_opts) |> Keyword.put(:directives, directives)
+
+    aliases = Enum.map(models, &"@#{&1.alias}")
+    label = "Asking #{Enum.join(aliases, ", ")}…"
+    parent_id = Keyword.get(extra_opts, :reply_to_message_id)
+
+    pending_keys =
+      Enum.map(models, fn m -> {thread.id, trigger_msg.id, m.resolved_key} end)
+
+    pending_map =
+      Enum.reduce(models, socket.assigns.pending_model_fanout || %{}, fn m, acc ->
+        Map.put(acc, {thread.id, trigger_msg.id, m.resolved_key}, %{
+          alias: m.alias,
+          parent_id: parent_id,
+          thread_id: thread.id
+        })
+      end)
+
+    socket =
+      socket
+      |> assign(:pending_model_fanout, pending_map)
+      |> assign(:chat_thinking, %{thread_id: thread.id, label: label})
+
+    Enum.reduce(Enum.zip(models, pending_keys), socket, fn {m, async_key}, sock ->
+      model_opts =
+        base_opts
+        |> Keyword.put(:model, m.resolved_key)
+        |> Keyword.put(:summoned_alias, m.alias)
+        |> Keyword.put(:harness, Map.get(m, :harness, "http"))
+        |> Keyword.put(:trigger_message_id, trigger_msg.id)
+
+      start_async(sock, {:chat_reply_fanout, async_key}, fn ->
+        with true <- workspace_writable?(thread),
+             %Message{body: body} when body == trigger_msg.body <-
+               current_chat(thread, trigger_msg.id) do
+          dispatch_single_model_reply(thread, body, model_opts)
+        else
+          _ -> {:error, :unavailable}
+        end
+      end)
+    end)
+  end
+
   defp start_reply(socket, thread, msg, directives, opts) do
-    opts = credentials_opts() |> Keyword.merge(opts) |> Keyword.put(:directives, directives)
+    opts =
+      credentials_opts()
+      |> Keyword.merge(opts)
+      |> Keyword.put(:directives, directives)
+      |> Keyword.put_new(:sender_name, msg.author)
+      |> Keyword.put_new(:trigger_message_id, msg.id)
 
     label =
       case opts[:summoned_alias] do
@@ -8925,11 +9045,22 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     |> start_async({:chat_reply, thread.id, msg.id}, fn ->
       with true <- workspace_writable?(thread),
            %Message{body: body} when body == msg.body <- current_chat(thread, msg.id) do
-        ConversationRunner.run_turn(thread, body, opts)
+        dispatch_single_model_reply(thread, body, opts)
       else
         _ -> {:error, :unavailable}
       end
     end)
+  end
+
+  defp dispatch_single_model_reply(thread, body, opts) do
+    harness = Keyword.get(opts, :harness, "http")
+    model = Keyword.get(opts, :model)
+
+    if harness in ["claude", "codex", "agy", "pi"] and is_binary(model) do
+      FactoryHarnessUi.Runtime.CliChatRunner.run_turn(thread, model, body, opts)
+    else
+      ConversationRunner.run_turn(thread, body, opts)
+    end
   end
 
   defp composer_catalog_json(
@@ -10610,6 +10741,44 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     else
       _ -> {:noreply, socket}
     end
+  end
+
+  def handle_async({:chat_reply_fanout, {tid, _mid, _model_key} = key}, result, socket) do
+    {entry, remaining} = Map.pop(socket.assigns.pending_model_fanout || %{}, key)
+    socket = assign(socket, :pending_model_fanout, remaining)
+
+    remaining_for_thread =
+      remaining
+      |> Map.values()
+      |> Enum.filter(&(&1.thread_id == tid))
+
+    socket =
+      case remaining_for_thread do
+        [] ->
+          clear_chat_thinking(socket, tid)
+
+        still_running ->
+          aliases = Enum.map_join(still_running, ", ", &"@#{&1.alias}")
+          assign(socket, :chat_thinking, %{thread_id: tid, label: "Asking #{aliases}…"})
+      end
+
+    socket =
+      case result do
+        {:ok, {:ok, _msg}} ->
+          if match?(%Thread{id: ^tid}, socket.assigns.active_thread),
+            do: load_thread_details(socket, tid),
+            else: socket
+
+        _ ->
+          if match?(%Thread{id: ^tid}, socket.assigns.active_thread) do
+            label = if entry, do: "@#{entry.alias}", else: "model"
+            put_flash(socket, :error, "Reply from #{label} failed. Other tagged models continue.")
+          else
+            socket
+          end
+      end
+
+    {:noreply, socket}
   end
 
   def handle_async({:chat_reply, tid, _}, {:ok, {:ok, _}}, socket) do

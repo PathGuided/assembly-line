@@ -16,6 +16,7 @@ defmodule FactoryHarnessUi.Threads.Message do
     field :metadata, :map, default: %{}
     field :edited_at, :utc_datetime
     field :deleted_at, :utc_datetime
+    field :local_seq, :integer, read_after_writes: true
 
     belongs_to :thread, FactoryHarnessUi.Threads.Thread
 

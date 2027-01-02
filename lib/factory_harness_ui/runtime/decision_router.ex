@@ -64,9 +64,20 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
       Keyword.get(opts, :force_reply, false) ->
         {:reply, %{reason: "explicit_ask", directives: directives}}
 
+      length(directives.model_mentions) > 1 ->
+        {:summon_models,
+         %{models: Enum.take(directives.model_mentions, 4), directives: directives}}
+
       directives.target_model_override != nil ->
         first = hd(directives.model_mentions)
-        {:summon_model, %{model: first.resolved_key, alias: first.alias, directives: directives}}
+
+        {:summon_model,
+         %{
+           model: first.resolved_key,
+           alias: first.alias,
+           harness: Map.get(first, :harness, "http"),
+           directives: directives
+         }}
 
       proposal_skill = find_proposal_skill(directives.skill_directives) ->
         route_proposal(proposal_skill, body, directives, workspace)

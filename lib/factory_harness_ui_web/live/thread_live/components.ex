@@ -4694,6 +4694,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           picker_open?={@reaction_picker_open?}
           custom_emojis={@custom_emojis}
         />
+        <% summoned_models =
+          @thread_replies
+          |> Enum.map(fn r -> get_in(r.metadata || %{}, ["summoned_alias"]) end)
+          |> Enum.filter(&(is_binary(&1) and &1 != ""))
+          |> Enum.uniq() %>
         <button
           :if={@thread_replies != []}
           id={"message-thread-bar-#{@message.id}"}
@@ -4701,14 +4706,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           phx-click="open_message_thread"
           phx-value-id={@message.id}
           class={[
-            "mt-1.5 -ml-2 inline-flex cursor-pointer items-center gap-2 rounded-[6px] px-2 py-1 text-[12px] transition-colors",
+            "mt-1.5 -ml-2 inline-flex flex-wrap cursor-pointer items-center gap-2 rounded-[6px] px-2 py-1 text-[12px] transition-colors",
             @thread_open? && "bg-pine-bg text-pine-fg",
             !@thread_open? && "text-pine-fg hover:bg-canvas"
           ]}
         >
           <span class="flex items-center -space-x-1">
             <ModelLogos.avatar
-              :for={reply <- Enum.take(@thread_replies, 2)}
+              :for={reply <- Enum.take(@thread_replies, 3)}
               role={reply.role}
               author={reply.author}
               message={reply}
@@ -4719,6 +4724,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           </span>
           <span class="font-semibold">
             {length(@thread_replies)} {if length(@thread_replies) == 1, do: "reply", else: "replies"}
+          </span>
+          <span
+            :if={summoned_models != []}
+            class="inline-flex items-center gap-1 font-mono text-[11px] text-pine-fg/90"
+          >
+            <span
+              :for={al <- summoned_models}
+              class="rounded-pill border border-pine-border/60 bg-pine-bg/60 px-1.5 py-0.5 leading-none"
+            >
+              @{al}
+            </span>
           </span>
           <span class="text-muted">
             Last reply {Helpers.format_time(List.last(@thread_replies).inserted_at)}
@@ -6098,14 +6114,27 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           <h2 class="font-display text-[15px] font-semibold text-ink">Thread</h2>
           <span class="truncate font-mono text-[11.5px] text-muted">{@channel_label}</span>
         </div>
-        <button
-          type="button"
-          phx-click="close_sidebar"
-          aria-label="Close thread"
-          class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-canvas hover:text-ink"
-        >
-          <.close_icon />
-        </button>
+        <div class="flex shrink-0 items-center gap-1.5">
+          <button
+            :if={@parent}
+            id="thread-reset-sessions-btn"
+            type="button"
+            phx-click="reset_model_sessions"
+            phx-value-parent_id={@parent.id}
+            title="Start fresh model sessions in this thread"
+            class="inline-flex h-7 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2 text-[11px] font-medium text-muted hover:bg-canvas hover:text-ink"
+          >
+            Fresh session
+          </button>
+          <button
+            type="button"
+            phx-click="close_sidebar"
+            aria-label="Close thread"
+            class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-canvas hover:text-ink"
+          >
+            <.close_icon />
+          </button>
+        </div>
       </header>
 
       <div class="min-h-0 flex-1 overflow-y-auto px-4 py-3">
