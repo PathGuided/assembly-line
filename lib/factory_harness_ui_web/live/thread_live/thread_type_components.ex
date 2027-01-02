@@ -215,6 +215,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
   end
 
   defp knowledge_actions(assigns) do
+    assigns =
+      assigns
+      |> assign_new(:proactive_pending_count, fn -> 0 end)
+      |> assign_new(:sidebar_mode, fn -> nil end)
+
     ~H"""
     <button
       :for={std_file <- FactoryHarnessUi.ThreadKnowledge.missing_standard_files(@spec_files)}
@@ -225,6 +230,26 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
       class="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-control px-2 text-[12px] font-medium text-muted transition-colors hover:bg-surface-2 hover:text-pine-fg"
     >
       <span>+ {std_file}</span>
+    </button>
+    <button
+      id="thread-proactive-toggle"
+      type="button"
+      phx-click="toggle_proactive_tray"
+      aria-pressed={to_string(@sidebar_mode == :proactive_tray)}
+      class={[
+        "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-control px-2 text-[12px] transition-colors",
+        @sidebar_mode == :proactive_tray && "bg-pine-bg font-semibold text-pine-fg",
+        @sidebar_mode != :proactive_tray && "font-medium text-muted hover:bg-surface-2 hover:text-ink"
+      ]}
+    >
+      <span>Scout</span>
+      <span
+        :if={@proactive_pending_count > 0}
+        id="thread-proactive-badge"
+        class="rounded-pill bg-pine-bg px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-pine-fg"
+      >
+        {@proactive_pending_count}
+      </span>
     </button>
     """
   end
@@ -338,6 +363,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
   attr :shared_status, :atom, default: :syncing
   attr :shared_queued, :integer, default: 0
   attr :shared_policy, :map, default: %{}
+  attr :proactive_pending_count, :integer, default: 0
+  attr :proactive_enabled?, :boolean, default: false
 
   def research_header(assigns) do
     notes_open? = assigns.sidebar_mode in [:file_view, :file_edit, :research_notes]
@@ -526,7 +553,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
             <span>New findings.md</span>
           </button>
 
-          <.knowledge_actions spec_files={@spec_files} kind="research" />
+          <.knowledge_actions
+            spec_files={@spec_files}
+            kind="research"
+            proactive_pending_count={@proactive_pending_count}
+            sidebar_mode={@sidebar_mode}
+          />
 
           <button
             id="research-notes-toggle"
@@ -597,6 +629,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
   attr :audit, :map, default: nil
   attr :readiness_open?, :boolean, default: false
   attr :undo, :any, default: nil
+  attr :proactive_pending_count, :integer, default: 0
+  attr :proactive_enabled?, :boolean, default: false
 
   def design_header(assigns) do
     artifacts_open? = assigns.sidebar_mode in [:design_artifacts, :design_preview]
@@ -864,7 +898,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
 
           <span class="mx-1 h-3.5 w-px shrink-0 bg-border" aria-hidden="true"></span>
 
-          <.knowledge_actions spec_files={@spec_files} kind="design" />
+          <.knowledge_actions
+            spec_files={@spec_files}
+            kind="design"
+            proactive_pending_count={@proactive_pending_count}
+            sidebar_mode={@sidebar_mode}
+          />
 
           <form id="studio-bind" phx-change="studio_bind" class="relative shrink-0">
             <select

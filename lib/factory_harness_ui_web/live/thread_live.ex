@@ -127,6 +127,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:thread_compaction, nil)
       |> assign(:chat_thinking, nil)
       |> assign(:pending_model_fanout, %{})
+      |> assign(:proactive_config, nil)
+      |> assign(:proactive_drafts, [])
+      |> assign(:proactive_runs, [])
+      |> assign(:proactive_running?, false)
       |> assign(:workspace_secrets, [])
       |> assign(:repo_statuses, [])
       |> assign(:repo_feedback, nil)
@@ -1301,6 +1305,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                     shared_status={@shared_status}
                     shared_queued={@shared_queued}
                     shared_policy={@active_workspace.org_policy || %{}}
+                    proactive_pending_count={length(@proactive_drafts)}
+                    proactive_enabled?={(@proactive_config && @proactive_config.enabled) || false}
                   />
                 <% Helpers.design_thread?(@active_thread) -> %>
                   <ThreadTypeComponents.design_header
@@ -1331,6 +1337,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                     shared_status={@shared_status}
                     shared_queued={@shared_queued}
                     shared_policy={@active_workspace.org_policy || %{}}
+                    proactive_pending_count={length(@proactive_drafts)}
+                    proactive_enabled?={(@proactive_config && @proactive_config.enabled) || false}
                   />
                 <% true -> %>
                   <Components.thread_header
@@ -1360,6 +1368,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                     shared_status={@shared_status}
                     shared_queued={@shared_queued}
                     shared_policy={@active_workspace.org_policy || %{}}
+                    proactive_pending_count={length(@proactive_drafts)}
+                    proactive_enabled?={(@proactive_config && @proactive_config.enabled) || false}
                   />
               <% end %>
 
@@ -1893,6 +1903,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           workspace={@active_workspace}
           shared_trace={@shared_trace}
           thread={@active_thread}
+          proactive_config={@proactive_config}
+          proactive_drafts={@proactive_drafts}
+          proactive_runs={@proactive_runs}
+          proactive_running?={@proactive_running?}
           sidebar_mode={@sidebar_mode}
           sidebar_file={@sidebar_file}
           editor_new?={@editor_new?}
@@ -2896,6 +2910,183 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       end
     else
       false -> {:noreply, socket}
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("toggle_proactive_tray", _params, socket) do
+    next = if socket.assigns.sidebar_mode == :proactive_tray, do: nil, else: :proactive_tray
+
+    socket =
+      socket
+      |> assign(:sidebar_mode, next)
+      |> maybe_reload_proactive()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("toggle_proactive_enabled", _params, socket) do
+    case socket.assigns.active_thread do
+      %Thread{} = thread ->
+        if workspace_writable?(thread) do
+          current = FactoryHarnessUi.Proactive.get_or_default_config(thread.id)
+          next = not current.enabled
+          {:ok, cfg} = FactoryHarnessUi.Proactive.set_enabled(thread, next)
+
+          {:noreply,
+           socket
+           |> assign(:proactive_config, cfg)
+           |> put_flash(
+             :info,
+             if(next,
+               do: "Proactive Scout enabled for ##{thread.slug}.",
+               else: "Proactive Scout paused."
+             )
+           )}
+        else
+          {:noreply, socket}
+        end
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("save_proactive_brief", params, socket) do
+    case socket.assigns.active_thread do
+      %Thread{} = thread ->
+        if workspace_writable?(thread) do
+          cadence =
+            case Integer.parse(to_string(params["cadence_hours"] || "24")) do
+              {n, ""} when n in 1..168 -> n
+              _ -> 24
+            end
+
+          {:ok, cfg} =
+            FactoryHarnessUi.Proactive.upsert_config(thread, %{
+              standing_brief: String.trim(params["standing_brief"] || ""),
+              cadence_hours: cadence
+            })
+
+          {:noreply,
+           socket
+           |> assign(:proactive_config, cfg)
+           |> put_flash(:info, "Saved scout standing brief.")}
+        else
+          {:noreply, socket}
+        end
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("run_proactive_scout_now", _params, socket) do
+    case socket.assigns.active_thread do
+      %Thread{} = thread ->
+        if workspace_writable?(thread) do
+          extra_opts = Application.get_env(:factory_harness_ui, :proactive_runner_opts, [])
+
+          run_opts =
+            credentials_opts()
+            |> Keyword.merge(extra_opts)
+            |> Keyword.put(:trigger, "manual")
+            |> Keyword.put(:force, true)
+
+          {:noreply,
+           socket
+           |> assign(:proactive_running?, true)
+           |> start_async({:proactive_scout_run, thread.id}, fn ->
+             FactoryHarnessUi.Proactive.run_for_thread(thread, run_opts)
+           end)}
+        else
+          {:noreply, socket}
+        end
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event(
+        "accept_proactive_offer",
+        %{"draft_id" => raw_id, "offer_index" => raw_idx},
+        socket
+      ) do
+    with {draft_id, ""} <- Integer.parse(to_string(raw_id)),
+         %FactoryHarnessUi.Proactive.Draft{} = draft <-
+           FactoryHarnessUi.Proactive.get_draft(draft_id),
+         %Thread{} = thread <- socket.assigns.active_thread,
+         true <- draft.thread_id == thread.id and workspace_writable?(thread),
+         {:ok, result} <- FactoryHarnessUi.Proactive.accept_offer(draft, raw_idx) do
+      case result do
+        %{kind: "update_knowledge", filename: filename} ->
+          {:noreply,
+           socket
+           |> load_thread_details(thread.id)
+           |> open_knowledge_file(filename)
+           |> put_flash(:info, "Applied scout update to #{filename}.")}
+
+        %{kind: "discuss_in_thread", parent_message: parent_msg, seed_prompt: seed_prompt} ->
+          {:noreply,
+           socket
+           |> load_thread_details(thread.id)
+           |> assign(
+             sidebar_mode: :message_thread,
+             sidebar_message_id: parent_msg.id,
+             thread_reply_body: seed_prompt
+           )
+           |> put_flash(:info, "Opened side thread with scout insight.")}
+
+        %{kind: "start_new_channel", new_thread: new_thread} ->
+          {:noreply,
+           socket
+           |> put_flash(
+             :info,
+             "Created linked #{new_thread.thread_type} channel ##{new_thread.slug}."
+           )
+           |> push_patch(to: ~p"/workspaces/#{thread.workspace_id}/threads/#{new_thread.id}")}
+      end
+    else
+      _ -> {:noreply, put_flash(socket, :error, "Could not apply scout offer.")}
+    end
+  end
+
+  def handle_event("snooze_proactive_draft", %{"draft_id" => raw_id} = params, socket) do
+    days =
+      case Integer.parse(to_string(params["days"] || "7")) do
+        {n, ""} when n in 1..90 -> n
+        _ -> 7
+      end
+
+    with {draft_id, ""} <- Integer.parse(to_string(raw_id)),
+         %FactoryHarnessUi.Proactive.Draft{} = draft <-
+           FactoryHarnessUi.Proactive.get_draft(draft_id),
+         %Thread{} = thread <- socket.assigns.active_thread,
+         true <- draft.thread_id == thread.id and workspace_writable?(thread),
+         until_dt = DateTime.add(DateTime.utc_now(), days * 86_400, :second),
+         {:ok, _} <- FactoryHarnessUi.Proactive.snooze_draft(draft, until_dt) do
+      {:noreply,
+       socket
+       |> maybe_reload_proactive()
+       |> put_flash(:info, "Snoozed for #{days} days.")}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("dismiss_proactive_draft", %{"draft_id" => raw_id, "reason" => reason}, socket) do
+    with {draft_id, ""} <- Integer.parse(to_string(raw_id)),
+         %FactoryHarnessUi.Proactive.Draft{} = draft <-
+           FactoryHarnessUi.Proactive.get_draft(draft_id),
+         %Thread{} = thread <- socket.assigns.active_thread,
+         true <- draft.thread_id == thread.id and workspace_writable?(thread),
+         {:ok, _} <- FactoryHarnessUi.Proactive.dismiss_draft(draft, reason) do
+      {:noreply,
+       socket
+       |> maybe_reload_proactive()
+       |> put_flash(:info, "Dismissed (#{String.replace(reason, "_", " ")}).")}
+    else
       _ -> {:noreply, socket}
     end
   end
@@ -8136,6 +8327,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply, handle_thread_pubsub_update(socket, thread_id)}
   end
 
+  def handle_info({:proactive_updated, _ws_id, tid}, socket) do
+    if match?(%Thread{id: ^tid}, socket.assigns.active_thread) do
+      {:noreply, maybe_reload_proactive(socket)}
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_info({:workspace_updated, workspace_id}, socket) do
     workspaces = Workspaces.list_workspaces()
 
@@ -9129,6 +9328,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
   defp custom_emoji_error_message(_), do: "Could not save custom emoji."
 
+  defp maybe_reload_proactive(%{assigns: %{active_thread: %Thread{id: tid}}} = socket) do
+    socket
+    |> assign(:proactive_config, FactoryHarnessUi.Proactive.get_or_default_config(tid))
+    |> assign(:proactive_drafts, FactoryHarnessUi.Proactive.list_pending_drafts(tid))
+    |> assign(:proactive_runs, FactoryHarnessUi.Proactive.list_recent_runs(tid))
+  end
+
+  defp maybe_reload_proactive(socket), do: socket
+
   defp clear_chat_thinking(%{assigns: %{chat_thinking: %{thread_id: tid}}} = socket, tid),
     do: assign(socket, :chat_thinking, nil)
 
@@ -9712,6 +9920,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:message_attachments, ChatAttachments.grouped_by_message(thread.id))
       |> assign(:staged_attachments, ChatAttachments.list_staged_for_thread(thread.id))
       |> assign(:thread_compaction, Compaction.get_for_thread(thread.id))
+      |> assign(:proactive_config, FactoryHarnessUi.Proactive.get_or_default_config(thread.id))
+      |> assign(:proactive_drafts, FactoryHarnessUi.Proactive.list_pending_drafts(thread.id))
+      |> assign(:proactive_runs, FactoryHarnessUi.Proactive.list_recent_runs(thread.id))
       |> assign(:runs, thread.runs)
       |> assign(:latest_run, latest_run)
       |> assign(:verifications, verifications)
@@ -10741,6 +10952,38 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     else
       _ -> {:noreply, socket}
     end
+  end
+
+  def handle_async({:proactive_scout_run, tid}, result, socket) do
+    socket = assign(socket, :proactive_running?, false)
+
+    socket =
+      if match?(%Thread{id: ^tid}, socket.assigns.active_thread) do
+        socket = maybe_reload_proactive(socket)
+
+        case result do
+          {:ok, {:ok, %{draft: %FactoryHarnessUi.Proactive.Draft{}}}} ->
+            put_flash(
+              socket,
+              :info,
+              "Proactive Scout placed a verified insight in the review tray."
+            )
+
+          {:ok, {:ok, %{run: %{outcome: outcome}}}} ->
+            put_flash(
+              socket,
+              :info,
+              "Proactive Scout finished quietly (#{String.replace(outcome, "_", " ")})."
+            )
+
+          _ ->
+            put_flash(socket, :error, "Proactive Scout run failed.")
+        end
+      else
+        socket
+      end
+
+    {:noreply, socket}
   end
 
   def handle_async({:chat_reply_fanout, {tid, _mid, _model_key} = key}, result, socket) do
