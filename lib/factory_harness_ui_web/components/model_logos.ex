@@ -110,27 +110,24 @@ defmodule FactoryHarnessUiWeb.ModelLogos do
         :harness
 
       true ->
-        candidates =
-          [
-            explicit_model,
-            meta_str(metadata, "summoned_model"),
-            meta_str(metadata, "model"),
-            meta_str(metadata, "planner_model"),
-            meta_str(metadata, "planner"),
-            meta_str(metadata, "summoned_alias"),
-            meta_str(metadata, "builder_model"),
-            meta_str(metadata, "reviewer_model"),
-            author
-          ] ++ thread_candidates(role, metadata, thread)
+        # A recorded model identifies the sender even when we have no logo for it.
+        model =
+          explicit_model || meta_str(metadata, "summoned_model") || meta_str(metadata, "model") ||
+            meta_str(metadata, "planner_model") || meta_str(metadata, "builder_model") ||
+            meta_str(metadata, "reviewer_model")
 
-        case find_model_provider(candidates) do
-          nil ->
+        if model do
+          match_provider(model) || :unknown
+        else
+          hints = [meta_str(metadata, "planner"), meta_str(metadata, "summoned_alias"), author]
+
+          thread_model =
+            thread_candidates(role, metadata, thread) |> Enum.find_value(&normalize_str/1)
+
+          find_model_provider(hints ++ [thread_model]) ||
             if is_binary(author) and Regex.match?(@harness_re, author),
               do: :harness,
               else: :unknown
-
-          provider ->
-            provider
         end
     end
   end

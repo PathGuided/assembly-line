@@ -137,6 +137,28 @@ defmodule FactoryHarnessUiWeb.ModelLogosTest do
                :meta
     end
 
+    # mix test --only custom_model_fallback test/factory_harness_ui_web/components/model_logos_test.exs
+    @tag :custom_model_fallback
+    test "an unknown Pi planner never inherits the conversation provider" do
+      custom = "openrouter/acme/chat:free"
+      thread = %{planner: "pi:" <> custom, conversation_model: "tencent/hy4.1-flash"}
+
+      assert ModelLogos.provider_for(role: "planner", author: "Pi", thread: thread) == :unknown
+    end
+
+    @tag :custom_model_fallback
+    test "a recorded custom reply keeps its monogram after the thread changes models" do
+      message = %{
+        role: "planner",
+        author: "Acme Chat",
+        metadata: %{"conversation_reply" => true, "model" => "acme/chat:free"}
+      }
+
+      thread = %{planner: "claude:opus", conversation_model: "tencent/hy4.1-flash"}
+
+      assert ModelLogos.provider_for(message: message, thread: thread) == :unknown
+    end
+
     test "prefers explicit author model over thread fallback when author names a different model" do
       thread = %{planner: "claude:opus"}
 
