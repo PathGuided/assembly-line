@@ -12,6 +12,7 @@ defmodule FactoryHarnessUi.Proactive.Scheduler do
 
   alias FactoryHarnessUi.{Proactive, Threads}
 
+  @max_concurrent 2
   @default_tick_ms :timer.minutes(15)
 
   def start_link(opts \\ []) do
@@ -34,7 +35,7 @@ defmodule FactoryHarnessUi.Proactive.Scheduler do
       Process.send_after(self(), :tick, tick_ms)
     end
 
-    {:ok, %{tick_ms: tick_ms, enabled?: enabled?, in_flight: MapSet.new()}}
+    {:ok, %{tick_ms: tick_ms, enabled?: enabled?, sweep: nil}}
   end
 
   @impl true
@@ -49,54 +50,35 @@ defmodule FactoryHarnessUi.Proactive.Scheduler do
     {:noreply, next}
   end
 
-  def handle_info({:scout_done, thread_id}, state) do
-    {:noreply, %{state | in_flight: MapSet.delete(state.in_flight, thread_id)}}
+  def handle_info({:DOWN, ref, :process, _, _}, %{sweep: ref} = state) do
+    {:noreply, %{state | sweep: nil}}
   end
 
   def handle_info(_other, state), do: {:noreply, state}
 
-  defp run_due_threads(state) do
-    now = DateTime.utc_now()
-    parent = self()
+  defp run_due_threads(%{sweep: nil} = state) do
+    {_, ref} =
+      spawn_monitor(fn ->
+        Proactive.list_enabled_thread_ids()
+        |> Task.async_stream(&check_thread/1,
+          max_concurrency: @max_concurrent,
+          ordered: false,
+          timeout: :infinity
+        )
+        |> Stream.run()
+      end)
 
-    Proactive.list_enabled_thread_ids()
-    |> Enum.reject(&MapSet.member?(state.in_flight, &1))
-    |> Enum.reduce(state, fn thread_id, acc ->
-      cfg = Proactive.get_or_default_config(thread_id)
-
-      if due_for_check?(cfg, now) do
-        Task.start(fn ->
-          try do
-            if thread = Threads.get_thread(thread_id) do
-              _ = Proactive.run_for_thread(thread, trigger: "scheduled")
-            end
-          rescue
-            e -> Logger.warning("proactive scout failed thread_id=#{thread_id}: #{inspect(e)}")
-          after
-            send(parent, {:scout_done, thread_id})
-          end
-        end)
-
-        %{acc | in_flight: MapSet.put(acc.in_flight, thread_id)}
-      else
-        acc
-      end
-    end)
+    %{state | sweep: ref}
   end
 
-  defp due_for_check?(cfg, now) do
-    not_snoozed? =
-      is_nil(cfg.snoozed_until) or DateTime.compare(cfg.snoozed_until, now) != :gt
+  defp run_due_threads(state), do: state
 
-    cadence_sec = (cfg.cadence_hours || 24) * 3600
-
-    cadence_elapsed? =
-      case cfg.last_checked_at do
-        nil -> true
-        %DateTime{} = last -> DateTime.diff(now, last, :second) >= cadence_sec
-      end
-
-    cfg.enabled and not_snoozed? and cadence_elapsed?
+  defp check_thread(thread_id) do
+    if thread = Threads.get_thread(thread_id) do
+      Proactive.run_for_thread(thread, trigger: "scheduled")
+    end
+  rescue
+    e -> Logger.warning("proactive scout failed thread_id=#{thread_id}: #{inspect(e.__struct__)}")
   end
 
   defp enabled_by_env? do

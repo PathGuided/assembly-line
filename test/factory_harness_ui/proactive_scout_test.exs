@@ -314,6 +314,157 @@ defmodule FactoryHarnessUi.ProactiveScoutTest do
     end
   end
 
+  defp offline(http) do
+    [
+      http_fun: http,
+      get_env: fn
+        "OPENROUTER_API_KEY" -> "sk-test"
+        _ -> nil
+      end,
+      repo_heads_fun: fn _, _ -> %{} end
+    ]
+  end
+
+  test "a scheduled dispatch rechecks access, opt-in and archive status", %{
+    workspace: ws,
+    thread: thread
+  } do
+    opts = [trigger: "scheduled"] ++ offline(fn _, _, _, _ -> flunk("unexpected model call") end)
+    assert {:error, :not_eligible} = Proactive.run_for_thread(thread, opts)
+    {:ok, _} = Proactive.set_enabled(thread, true)
+    assert thread.id in Proactive.list_enabled_thread_ids()
+
+    changed =
+      Keyword.put(opts, :repo_heads_fun, fn _, _ ->
+        {:ok, _} = Proactive.set_enabled(thread, false)
+        %{}
+      end)
+
+    assert {:ok, %{run: %{outcome: "deferred"}}} = Proactive.run_for_thread(thread, changed)
+    {:ok, _} = Proactive.set_enabled(thread, true)
+    {:ok, _} = Threads.archive_thread(thread)
+    assert {:error, :not_eligible} = Proactive.run_for_thread(thread, opts)
+    {:ok, _} = Threads.unarchive_thread(Threads.get_thread!(thread.id))
+
+    ws
+    |> Ecto.Changeset.change(sync_mode: "linked", cloud_user_id: "other", cloud_role: "editor")
+    |> Repo.update!()
+
+    refute thread.id in Proactive.list_enabled_thread_ids()
+    assert {:error, :not_eligible} = Proactive.run_for_thread(thread, opts)
+  end
+
+  test "a failed check respects cadence without consuming the digest", %{thread: thread} do
+    {:ok, _} = Proactive.set_enabled(thread, true)
+    now = ~U[2027-01-02 00:00:00Z]
+    opts = [trigger: "scheduled", now: now] ++ offline(fn _, _, _, _ -> {:error, :timeout} end)
+    assert {:ok, %{run: %{outcome: "error"}}} = Proactive.run_for_thread(thread, opts)
+    assert Proactive.get_config(thread.id).last_source_digest == nil
+
+    assert {:error, :not_eligible} =
+             Proactive.run_for_thread(thread, Keyword.put(opts, :now, DateTime.add(now, 900)))
+  end
+
+  test "a due item wakes the gate once and stays quiet until another change", %{thread: thread} do
+    skip =
+      offline(fn _, _, _, _ ->
+        {:ok, 200, Jason.encode!(%{answers: %{actionable: false}})}
+      end)
+
+    for now <- [~U[2026-12-31 00:00:00Z], ~U[2027-01-01 00:00:00Z]] do
+      assert {:ok, %{run: %{stage_reached: 1}}} =
+               Proactive.run_for_thread(thread, [now: now] ++ skip)
+    end
+
+    quiet = offline(fn _, _, _, _ -> flunk("overdue watch was billed twice") end)
+
+    assert {:ok, %{run: %{outcome: "no_change"}}} =
+             Proactive.run_for_thread(thread, [now: ~U[2027-01-02 00:00:00Z]] ++ quiet)
+  end
+
+  test "only offered tools can execute and the scout cannot act as its own skeptic", %{
+    thread: thread
+  } do
+    options =
+      offline(fn url, _, payload, _ ->
+        cond do
+          String.contains?(url, "decisions") ->
+            {:ok, 200, Jason.encode!(%{answers: %{actionable: true}})}
+
+          length(payload["messages"]) == 2 ->
+            call = %{
+              id: "test",
+              type: "function",
+              function: %{name: "read_thread_transcript", arguments: "{}"}
+            }
+
+            {:ok, 200, Jason.encode!(%{choices: [%{message: %{tool_calls: [call]}}]})}
+
+          true ->
+            assert List.last(payload["messages"])["content"] =~ "tool_not_offered"
+
+            candidate = %{
+              title: "Independent review",
+              why_now: "Due",
+              cited_evidence: [%{ref: "todo.md:3"}]
+            }
+
+            {:ok, 200,
+             Jason.encode!(%{choices: [%{message: %{content: Jason.encode!(candidate)}}]})}
+        end
+      end)
+
+    opts = [enable_tools: false, skeptic_model: thread.conversation_model] ++ options
+
+    assert {:ok,
+            %{
+              draft: nil,
+              run: %{outcome: "suppressed_by_verifier", skeptic_model: nil, tool_calls_count: 1}
+            }} =
+             Proactive.run_for_thread(thread, opts)
+  end
+
+  test "a malformed candidate cannot advance the digest or create a phantom success", %{
+    thread: thread
+  } do
+    options =
+      offline(fn url, _, _, _ ->
+        if String.contains?(url, "decisions") do
+          {:ok, 200, Jason.encode!(%{answers: %{actionable: true}})}
+        else
+          invalid = %{title: "   ", why_now: "Due", insight_markdown: %{bad: "shape"}}
+          {:ok, 200, Jason.encode!(%{choices: [%{message: %{content: Jason.encode!(invalid)}}]})}
+        end
+      end)
+
+    assert {:ok, %{draft: nil, run: %{outcome: "error"}}} =
+             Proactive.run_for_thread(thread, options)
+
+    assert is_nil(Proactive.get_config(thread.id).last_source_digest)
+  end
+
+  test "stale actions cannot repeat a post, undo dismissal or accept a snoozed draft", %{
+    workspace: ws,
+    thread: thread
+  } do
+    draft = insert_sample_draft(ws, thread, "Post once")
+    assert {:ok, _} = Proactive.accept_offer(draft, 1)
+    assert {:error, :unavailable} = Proactive.accept_offer(draft, 1)
+    assert {:error, :unavailable} = Proactive.dismiss_draft(draft, "stale")
+    assert [_] = Threads.list_messages(thread.id)
+    other = insert_sample_draft(ws, thread, "Paused")
+    assert {:ok, _} = Proactive.snooze_draft(other, DateTime.add(DateTime.utc_now(), 3600))
+    assert {:error, :unavailable} = Proactive.accept_offer(other, 2)
+    assert Proactive.get_draft(other.id).status == "snoozed"
+  end
+
+  test "a failed knowledge append leaves the offer pending", %{workspace: ws, thread: thread} do
+    draft = insert_sample_draft(ws, thread, "Read failure")
+    File.mkdir_p!(Path.join(thread.spec_dir, "notes.md"))
+    assert {:error, _} = Proactive.accept_offer(draft, 0)
+    assert Proactive.get_draft(draft.id).status == "pending"
+  end
+
   defp insert_sample_draft(ws, thread, title) do
     {:ok, draft} =
       %Draft{}

@@ -12,7 +12,7 @@ defmodule FactoryHarnessUi.Proactive.Offers do
      `notes.md` (carrying cited evidence), and `todo.md`.
   """
 
-  alias FactoryHarnessUi.{Repo, SpecFiles, ThreadKnowledge, Threads, Workspaces}
+  alias FactoryHarnessUi.{Repo, SpecFiles, ThreadKnowledge, Threads}
   alias FactoryHarnessUi.Proactive.Draft
 
   @allowed_knowledge_files ~w(notes.md todo.md summary.md)
@@ -20,74 +20,100 @@ defmodule FactoryHarnessUi.Proactive.Offers do
   @spec accept(Draft.t(), non_neg_integer() | String.t(), keyword()) ::
           {:ok, map()} | {:error, term()}
   def accept(%Draft{} = draft, offer_selector, _opts \\ []) do
-    offers = Draft.offers_list(draft)
-    offer = find_offer(offers, offer_selector)
+    Draft.resolve(draft, fn current, thread, workspace ->
+      offer = find_offer(Draft.offers_list(current), offer_selector)
 
-    with %{} = offer <- offer,
-         %{} = thread <- Threads.get_thread(draft.thread_id),
-         %{} = workspace <- Workspaces.get_workspace(draft.workspace_id) do
-      case offer["kind"] do
-        "update_knowledge" ->
-          apply_update_knowledge(draft, thread, offer)
+      case details(current, offer) do
+        %{kind: :update_knowledge} = info ->
+          apply_update_knowledge(current, thread, info)
 
-        "discuss_in_thread" ->
-          apply_discuss_in_thread(draft, thread, offer)
+        %{kind: :discuss_in_thread} = info ->
+          apply_discuss_in_thread(current, thread, info)
 
-        "start_new_channel" ->
-          apply_start_new_channel(draft, workspace, thread, offer)
+        %{kind: :start_new_channel} = info ->
+          apply_start_new_channel(current, workspace, thread, info)
 
-        other ->
-          {:error, {:unsupported_offer_kind, other}}
+        _ ->
+          {:error, :offer_not_found}
       end
-    else
-      nil -> {:error, :offer_not_found}
+    end)
+  end
+
+  # The tray and execution use the same normalized action and destination.
+  def details(draft, %{"kind" => "update_knowledge"} = offer) do
+    file =
+      if offer["target_file"] in @allowed_knowledge_files,
+        do: offer["target_file"],
+        else: "notes.md"
+
+    text =
+      nonempty(offer["proposed_content"]) ||
+        "## Scout Insight: #{draft.title}\n\n#{draft.insight_markdown}\n\n#{format_evidence_block(draft)}"
+
+    %{kind: :update_knowledge, file: file, label: "Append to #{file}", preview: text}
+  end
+
+  def details(draft, %{"kind" => "discuss_in_thread"} = offer) do
+    seed = nonempty(offer["seed_prompt"]) || "Let's dig into this insight: #{draft.title}"
+
+    %{
+      kind: :discuss_in_thread,
+      label: "Post insight and open side thread",
+      preview: "The channel will see the insight and citations. Draft reply: " <> seed,
+      seed: seed
+    }
+  end
+
+  def details(draft, %{"kind" => "start_new_channel"} = offer) do
+    type =
+      if offer["channel_type"] in ~w(spec design research),
+        do: offer["channel_type"],
+        else: "spec"
+
+    title = nonempty(offer["channel_title"]) || draft.title
+
+    %{
+      kind: :start_new_channel,
+      type: type,
+      title: title,
+      label: "Create #{type} channel",
+      preview: "Create “#{title}” with a summary, cited notes and a review task."
+    }
+  end
+
+  def details(_, _), do: nil
+
+  defp nonempty(value) when is_binary(value) do
+    case String.trim(value) do
+      "" -> nil
+      text -> text
     end
   end
 
-  defp find_offer(offers, idx) when is_integer(idx), do: Enum.at(offers, idx)
+  defp nonempty(_), do: nil
+
+  defp find_offer(offers, idx) when is_integer(idx) and idx >= 0, do: Enum.at(offers, idx)
 
   defp find_offer(offers, kind) when is_binary(kind) do
     case Integer.parse(kind) do
-      {idx, ""} -> Enum.at(offers, idx)
+      {idx, ""} -> find_offer(offers, idx)
       _ -> Enum.find(offers, &(&1["kind"] == kind))
     end
   end
 
   defp find_offer(_, _), do: nil
 
-  defp apply_update_knowledge(draft, thread, offer) do
-    target =
-      case offer["target_file"] do
-        f when f in @allowed_knowledge_files -> f
-        _ -> "notes.md"
-      end
-
-    _ = ThreadKnowledge.ensure_file(thread, target)
-
-    existing =
-      case SpecFiles.read_file(thread, target) do
-        {:ok, text} -> String.trim_trailing(text)
-        _ -> ""
-      end
-
-    addition =
-      case offer["proposed_content"] do
-        c when is_binary(c) and c != "" ->
-          String.trim(c)
-
-        _ ->
-          "## Scout Insight: #{draft.title}\n\n#{draft.insight_markdown}\n\n#{format_evidence_block(draft)}"
-      end
-
-    merged = String.trim(existing <> "\n\n" <> addition) <> "\n"
-
-    with {:ok, _} <- SpecFiles.write_file(thread, target, merged),
-         {:ok, updated} <- mark_accepted(draft, "update_knowledge", target) do
+  defp apply_update_knowledge(draft, thread, %{file: target, preview: addition}) do
+    with {:ok, _, existing} <- ThreadKnowledge.ensure_file(thread, target),
+         merged = String.trim_trailing(existing) <> "\n\n" <> addition <> "\n",
+         mode = if(target == "summary.md", do: {:replace, existing}, else: :replace),
+         {:ok, updated} <- mark_accepted(draft, "update_knowledge", target),
+         {:ok, _} <- SpecFiles.write_file(thread, target, merged, mode) do
       {:ok, %{kind: "update_knowledge", filename: target, draft: updated}}
     end
   end
 
-  defp apply_discuss_in_thread(draft, thread, offer) do
+  defp apply_discuss_in_thread(draft, thread, %{seed: seed_prompt}) do
     body =
       """
       **Proactive Scout Insight: #{draft.title}**
@@ -114,12 +140,6 @@ defmodule FactoryHarnessUi.Proactive.Offers do
              }
            }),
          {:ok, updated} <- mark_accepted(draft, "discuss_in_thread", to_string(parent_msg.id)) do
-      seed_prompt =
-        case offer["seed_prompt"] do
-          p when is_binary(p) and p != "" -> p
-          _ -> "Let's dig into this insight: #{draft.title}"
-        end
-
       {:ok,
        %{
          kind: "discuss_in_thread",
@@ -130,19 +150,10 @@ defmodule FactoryHarnessUi.Proactive.Offers do
     end
   end
 
-  defp apply_start_new_channel(draft, workspace, source_thread, offer) do
-    channel_type =
-      case offer["channel_type"] do
-        t when t in ["spec", "design", "research"] -> t
-        _ -> "spec"
-      end
-
-    title =
-      case offer["channel_title"] do
-        t when is_binary(t) and t != "" -> String.trim(t)
-        _ -> draft.title
-      end
-
+  defp apply_start_new_channel(draft, workspace, source_thread, %{
+         type: channel_type,
+         title: title
+       }) do
     attrs = %{
       title: title,
       thread_type: channel_type,
@@ -190,11 +201,10 @@ defmodule FactoryHarnessUi.Proactive.Offers do
         |> String.trim()
         |> Kernel.<>("\n")
 
-      _ = SpecFiles.write_file(new_thread, "summary.md", summary_md)
-      _ = SpecFiles.write_file(new_thread, "notes.md", notes_md)
-      _ = SpecFiles.write_file(new_thread, "todo.md", todo_md)
-
-      with {:ok, updated} <- mark_accepted(draft, "start_new_channel", to_string(new_thread.id)) do
+      with {:ok, _} <- SpecFiles.write_file(new_thread, "summary.md", summary_md),
+           {:ok, _} <- SpecFiles.write_file(new_thread, "notes.md", notes_md),
+           {:ok, _} <- SpecFiles.write_file(new_thread, "todo.md", todo_md),
+           {:ok, updated} <- mark_accepted(draft, "start_new_channel", to_string(new_thread.id)) do
         {:ok, %{kind: "start_new_channel", new_thread: new_thread, draft: updated}}
       end
     end

@@ -7,6 +7,8 @@ defmodule FactoryHarnessUi.Proactive.Draft do
   use Ecto.Schema
   import Ecto.Changeset
 
+  alias FactoryHarnessUi.{Repo, Threads, Workspaces}
+  alias FactoryHarnessUi.Sync.DocBridge
   alias FactoryHarnessUi.Proactive.Run
   alias FactoryHarnessUi.Threads.Thread
   alias FactoryHarnessUi.Workspaces.Workspace
@@ -51,6 +53,40 @@ defmodule FactoryHarnessUi.Proactive.Draft do
     do: items
 
   def offers_list(_), do: []
+
+  # Serialize decisions across tabs. Verify the persisted draft before any
+  # side effect and publish notifications only after a successful commit.
+  def resolve(%__MODULE__{} = draft, action) do
+    Threads.defer_broadcasts(fn ->
+      Repo.transact(
+        fn ->
+          with %__MODULE__{} = current <-
+                 Repo.get_by(__MODULE__,
+                   id: draft.id,
+                   thread_id: draft.thread_id,
+                   workspace_id: draft.workspace_id
+                 ),
+               true <- available?(current),
+               %Thread{archived_at: nil} = thread <- Threads.get_thread(current.thread_id),
+               true <- thread.workspace_id == current.workspace_id,
+               workspace <- Workspaces.get_workspace(current.workspace_id),
+               true <- DocBridge.writable?(workspace) do
+            action.(current, thread, workspace)
+          else
+            _ -> {:error, :unavailable}
+          end
+        end,
+        mode: :immediate
+      )
+    end)
+  end
+
+  defp available?(%{status: "pending"}), do: true
+
+  defp available?(%{status: "snoozed", snoozed_until: %DateTime{} = until}),
+    do: DateTime.compare(until, DateTime.utc_now()) != :gt
+
+  defp available?(_), do: false
 
   def changeset(draft, attrs) do
     draft

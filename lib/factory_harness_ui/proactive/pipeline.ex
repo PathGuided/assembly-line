@@ -20,6 +20,7 @@ defmodule FactoryHarnessUi.Proactive.Pipeline do
     Proactive,
     Repo,
     ResearchTopics,
+    Threads,
     ThreadKnowledge,
     Toolbox,
     UtilityModel,
@@ -28,7 +29,8 @@ defmodule FactoryHarnessUi.Proactive.Pipeline do
     Workspaces
   }
 
-  alias FactoryHarnessUi.Proactive.{Draft, Run}
+  alias FactoryHarnessUi.Proactive.{Config, Draft, Run}
+  alias FactoryHarnessUi.Sync.DocBridge
   alias FactoryHarnessUi.Threads.Thread
 
   @max_scout_tool_rounds 4
@@ -39,14 +41,71 @@ defmodule FactoryHarnessUi.Proactive.Pipeline do
 
   Returns `{:ok, %{run: %Run{}, draft: %Draft{} | nil}}`.
   """
-  @spec run(Thread.t(), keyword()) :: {:ok, %{run: Run.t(), draft: Draft.t() | nil}}
+  @spec run(Thread.t(), keyword()) ::
+          {:ok, %{run: Run.t(), draft: Draft.t() | nil}} | {:error, term()}
   def run(%Thread{} = thread, opts \\ []) do
-    started_ms = System.monotonic_time(:millisecond)
-    trigger = Keyword.get(opts, :trigger, "manual")
-    force? = Keyword.get(opts, :force, false)
+    # A manual request and a scheduled sweep must not duplicate a paid run.
+    case :global.trans(
+           {{__MODULE__, thread.id}, self()},
+           fn -> dispatch(thread.id, opts) end,
+           [node()],
+           0
+         ) do
+      :aborted -> {:error, :already_running}
+      result -> result
+    end
+  end
+
+  defp dispatch(thread_id, opts) do
     now = Keyword.get(opts, :now, DateTime.utc_now()) |> DateTime.truncate(:second)
-    workspace = Keyword.get(opts, :workspace) || Workspaces.get_workspace!(thread.workspace_id)
-    config = Proactive.get_or_default_config(thread.id)
+    trigger = Keyword.get(opts, :trigger, "manual")
+    config = Proactive.get_or_default_config(thread_id)
+
+    with true <- trigger != "scheduled" or Config.due?(config, now),
+         %Thread{archived_at: nil, thread_type: type} = thread when type != "general" <-
+           Threads.get_thread(thread_id),
+         workspace <- Workspaces.get_workspace(thread.workspace_id),
+         true <- DocBridge.writable?(workspace) do
+      started_ms = System.monotonic_time(:millisecond)
+
+      try do
+        check_sources(workspace, thread, config, trigger, now, opts, started_ms)
+      catch
+        {:scout_paused, stage} ->
+          record_quiet(
+            workspace,
+            thread,
+            trigger,
+            "deferred",
+            stage,
+            config.last_source_digest,
+            "The thread, account or schedule changed.",
+            started_ms
+          )
+      end
+    else
+      _ -> {:error, :not_eligible}
+    end
+  end
+
+  # A scheduled run can spend time reading files or waiting on a prior
+  # completion. Recheck permission before sending any more data.
+  defp ensure_active!(thread, opts, stage) do
+    now = Keyword.get(opts, :now, DateTime.utc_now())
+
+    with %Thread{archived_at: nil} = current <- Threads.get_thread(thread.id),
+         true <- DocBridge.writable?(Workspaces.get_workspace(current.workspace_id)),
+         true <-
+           opts[:trigger] != "scheduled" or
+             Config.active?(Proactive.get_or_default_config(thread.id), now) do
+      :ok
+    else
+      _ -> throw({:scout_paused, stage})
+    end
+  end
+
+  defp check_sources(workspace, thread, config, trigger, now, opts, started_ms) do
+    force? = trigger == "manual" and Keyword.get(opts, :force, false)
 
     # --- Stage 0: Deterministic Change & Due-Date Detector ($0) ---
     case detect_stage0(workspace, thread, config, now, force?, opts) do
@@ -77,7 +136,13 @@ defmodule FactoryHarnessUi.Proactive.Pipeline do
         )
 
       {:changed, snapshot} ->
-        run_stages_1_to_3(workspace, thread, config, snapshot, trigger, now, started_ms, opts)
+        # Charge cadence on an attempt, but keep failed input eligible for the
+        # next check by advancing its source digest only after a decision.
+        ensure_active!(thread, opts, 0)
+
+        with {:ok, _} <- Proactive.upsert_config(thread.id, %{last_checked_at: now}) do
+          run_stages_1_to_3(workspace, thread, config, snapshot, trigger, now, started_ms, opts)
+        end
     end
   end
 
@@ -156,6 +221,7 @@ defmodule FactoryHarnessUi.Proactive.Pipeline do
             summary: thread_docs.summary,
             notes: thread_docs.notes,
             todo: thread_docs.todo,
+            due_items: Enum.map(watches.due_items, & &1.text),
             sibling_summaries:
               Enum.map(index.threads, fn t ->
                 %{slug: t.slug, status: t.summary_status, still_true: t.still_true, gist: t.gist}
@@ -176,7 +242,7 @@ defmodule FactoryHarnessUi.Proactive.Pipeline do
         digest = :crypto.hash(:sha256, fingerprint_payload) |> Base.encode16(case: :lower)
 
         cond do
-          not force? and config.last_source_digest == digest and watches.due_items == [] ->
+          not force? and config.last_source_digest == digest ->
             {:no_change, digest}
 
           true ->
@@ -216,8 +282,8 @@ defmodule FactoryHarnessUi.Proactive.Pipeline do
       fun.(workspace, thread)
     else
       repos =
-        ([thread.repo_path] ++ (workspace.repo_paths || []))
-        |> Enum.filter(&(is_binary(&1) and &1 != "" and File.dir?(Path.join(&1, ".git"))))
+        (workspace.repo_paths || [])
+        |> Enum.filter(&(is_binary(&1) and &1 != "" and File.exists?(Path.join(&1, ".git"))))
         |> Enum.uniq()
 
       Map.new(repos, fn repo ->
@@ -310,8 +376,6 @@ defmodule FactoryHarnessUi.Proactive.Pipeline do
                    opts
                  ) do
               {:approve, skeptic_model, notes} ->
-                advance_cursor(thread.id, snapshot.digest, now)
-
                 persist_approved_draft(
                   workspace,
                   thread,
@@ -323,6 +387,7 @@ defmodule FactoryHarnessUi.Proactive.Pipeline do
                   skeptic_model,
                   notes,
                   tool_calls,
+                  now,
                   started_ms
                 )
 
@@ -421,6 +486,9 @@ defmodule FactoryHarnessUi.Proactive.Pipeline do
             {:skip, used, "Gatekeeper marked not actionable (p=#{Float.round(prob, 2)})"}
           end
 
+        {:ok, _} ->
+          {:error, :missing_gatekeeper_answer}
+
         {:error, reason} ->
           {:error, reason}
       end
@@ -443,10 +511,10 @@ defmodule FactoryHarnessUi.Proactive.Pipeline do
         {:ok, %{content: content, model: used}} ->
           case decode_json_object(content) do
             {:ok, %{"actionable" => true} = map} ->
-              {:proceed, used, map["reason"] || "Actionable change detected"}
+              {:proceed, used, text(map["reason"]) || "Actionable change detected"}
 
             {:ok, %{"actionable" => false} = map} ->
-              {:skip, used, map["reason"] || "Not actionable"}
+              {:skip, used, text(map["reason"]) || "Not actionable"}
 
             _ ->
               {:skip, used, "Ambiguous gatekeeper response; staying quiet"}
@@ -566,11 +634,15 @@ defmodule FactoryHarnessUi.Proactive.Pipeline do
       {:ok, %{content: content, model: used, tool_calls_count: calls, gathered: gathered}} ->
         case decode_json_object(content) do
           {:ok, %{"actionable" => false} = map} ->
-            {:no_insight, used, calls, map["reason"] || "Scout found nothing actionable"}
+            {:no_insight, used, calls, text(map["reason"]) || "Scout found nothing actionable"}
 
           {:ok, %{"title" => title, "why_now" => why_now} = map}
           when is_binary(title) and title != "" and is_binary(why_now) and why_now != "" ->
-            {:ok, normalize_candidate(map), used, calls, gathered}
+            if text(title) && text(why_now) && text(Map.get(map, "insight_markdown", why_now)) do
+              {:ok, normalize_candidate(map), used, calls, gathered}
+            else
+              {:error, :invalid_candidate}
+            end
 
           _ ->
             {:no_insight, used, calls, "Scout returned non-actionable or malformed output"}
@@ -589,6 +661,8 @@ defmodule FactoryHarnessUi.Proactive.Pipeline do
       |> Keyword.put(:tools, if(round < @max_scout_tool_rounds, do: tools, else: []))
       |> Keyword.put_new(:max_tokens, 1_400)
 
+    ensure_active!(ctx.thread, opts, if(round == 0, do: 1, else: 2))
+
     case UtilityModel.complete_message(ctx.workspace, "", "", call_opts) do
       {:ok, %{tool_calls: calls} = msg}
       when is_list(calls) and calls != [] and round < @max_scout_tool_rounds ->
@@ -603,8 +677,18 @@ defmodule FactoryHarnessUi.Proactive.Pipeline do
             name = get_in(call, ["function", "name"]) || ""
             args = decode_args(get_in(call, ["function", "arguments"]))
 
+            prior_calls = Enum.count(acc, &(&1.tool == name))
+
+            result =
+              if Enum.any?(tools, &(get_in(&1, ["function", "name"]) == name)) do
+                ensure_active!(ctx.thread, opts, 2)
+                Toolbox.execute_read_tool(name, args, Map.put(ctx, :prior_calls, prior_calls))
+              else
+                {:error, :tool_not_offered}
+              end
+
             result_str =
-              case Toolbox.execute_read_tool(name, args, ctx) do
+              case result do
                 {:ok, data} -> Jason.encode!(data)
                 {:error, err} -> Jason.encode!(%{error: inspect(err)})
               end
@@ -646,6 +730,15 @@ defmodule FactoryHarnessUi.Proactive.Pipeline do
     end
   end
 
+  defp text(value) when is_binary(value) do
+    case String.trim(value) do
+      "" -> nil
+      normalized -> normalized
+    end
+  end
+
+  defp text(_), do: nil
+
   defp normalize_candidate(map) do
     evidence =
       map
@@ -653,6 +746,13 @@ defmodule FactoryHarnessUi.Proactive.Pipeline do
       |> List.wrap()
       |> Enum.filter(&(is_map(&1) and is_binary(&1["ref"]) and String.trim(&1["ref"]) != ""))
       |> Enum.take(8)
+      |> Enum.map(
+        &%{
+          "ref" => String.trim(&1["ref"]),
+          "kind" => text(&1["kind"]),
+          "excerpt" => text(&1["excerpt"])
+        }
+      )
 
     offers =
       map
@@ -681,9 +781,9 @@ defmodule FactoryHarnessUi.Proactive.Pipeline do
       title: String.slice(String.trim(map["title"]), 0, 140),
       why_now: String.trim(map["why_now"]),
       insight_markdown: String.trim(map["insight_markdown"] || map["why_now"]),
-      affected_item: map["affected_item"] && String.trim(to_string(map["affected_item"])),
+      affected_item: text(map["affected_item"]),
       cited_evidence: evidence,
-      uncertainty: map["uncertainty"] && String.trim(to_string(map["uncertainty"])),
+      uncertainty: text(map["uncertainty"]),
       proposed_offers: offers
     }
   end
@@ -691,78 +791,90 @@ defmodule FactoryHarnessUi.Proactive.Pipeline do
   # --- Stage 3: Cross-Model Skeptic Verifier ---
 
   defp run_skeptic(workspace, thread, snapshot, candidate, scout_model, gathered, opts) do
+    ensure_active!(thread, opts, 2)
     skeptic_model = pick_skeptic_model(workspace, thread, scout_model, opts)
 
     # Hard deterministic anti-hallucination gate: zero citations -> automatic suppress!
-    if candidate.cited_evidence == [] do
-      {:reject, skeptic_model, "Draft contained no concrete cited_evidence."}
-    else
-      sys =
-        """
-        You are the Stage 3 Cross-Model Skeptic for a Proactive Thread Scout.
-        Your job is to protect human attention from low-signal or hallucinated drafts.
-        Verify:
-        1. Citations are grounded and actually support the insight.
-        2. The point is NOT already settled in summary.md / completed [x] todo.md items or previously dismissed.
-        3. The insight is genuinely valuable enough to place in the user's review tray.
+    cond do
+      candidate.cited_evidence == [] ->
+        {:reject, nil, "Draft contained no concrete cited_evidence."}
 
-        Reply ONLY with strict JSON:
-        {"approved": true | false, "reason": "concise verification notes"}
-        """
-        |> String.trim()
+      is_nil(skeptic_model) ->
+        {:reject, nil, "No independent skeptic model is configured."}
 
-      user =
-        Jason.encode!(%{
-          "draft" => candidate,
-          "thread_summary" => String.slice(snapshot.thread_docs.summary || "", 0, 1_500),
-          "completed_todos" => snapshot.watches.done_items,
-          "prior_dismissals" =>
-            Enum.map(snapshot.dismissals, &%{title: &1.title, reason: &1.dismiss_reason}),
-          "scout_tool_evidence" => gathered
-        })
+      true ->
+        sys =
+          """
+          You are the Stage 3 Cross-Model Skeptic for a Proactive Thread Scout.
+          Your job is to protect human attention from low-signal or hallucinated drafts.
+          Verify:
+          1. Citations are grounded and actually support the insight.
+          2. The point is NOT already settled in summary.md / completed [x] todo.md items or previously dismissed.
+          3. The insight is genuinely valuable enough to place in the user's review tray.
 
-      case UtilityModel.complete(
-             workspace,
-             sys,
-             user,
-             opts |> Keyword.put(:model, skeptic_model) |> Keyword.put_new(:max_tokens, 300)
-           ) do
-        {:ok, %{content: content, model: used}} ->
-          case decode_json_object(content) do
-            {:ok, %{"approved" => true} = map} ->
-              {:approve, used, map["reason"] || "Verified by cross-model skeptic."}
+          Reply ONLY with strict JSON:
+          {"approved": true | false, "reason": "concise verification notes"}
+          """
+          |> String.trim()
 
-            {:ok, %{"approved" => false} = map} ->
-              {:reject, used, map["reason"] || "Suppressed by cross-model skeptic."}
+        user =
+          Jason.encode!(%{
+            "draft" => candidate,
+            "thread_summary" => String.slice(snapshot.thread_docs.summary || "", 0, 1_500),
+            "completed_todos" => snapshot.watches.done_items,
+            "prior_dismissals" =>
+              Enum.map(snapshot.dismissals, &%{title: &1.title, reason: &1.dismiss_reason}),
+            "scout_tool_evidence" => gathered
+          })
 
-            _ ->
-              {:reject, used, "Skeptic returned invalid JSON; suppressing draft for safety."}
-          end
+        case UtilityModel.complete(
+               workspace,
+               sys,
+               user,
+               opts |> Keyword.put(:model, skeptic_model) |> Keyword.put_new(:max_tokens, 300)
+             ) do
+          {:ok, %{model: ^scout_model}} ->
+            {:reject, scout_model, "Scout and skeptic resolved to the same model."}
 
-        {:error, reason} ->
-          {:reject, skeptic_model, "Skeptic unavailable (#{inspect(reason)}); suppressing draft."}
-      end
+          {:ok, %{content: content, model: used}} ->
+            case decode_json_object(content) do
+              {:ok, %{"approved" => true} = map} ->
+                {:approve, used, text(map["reason"]) || "Verified by cross-model skeptic."}
+
+              {:ok, %{"approved" => false} = map} ->
+                {:reject, used, text(map["reason"]) || "Suppressed by cross-model skeptic."}
+
+              _ ->
+                {:reject, used, "Skeptic returned invalid JSON; suppressing draft for safety."}
+            end
+
+          {:error, reason} ->
+            {:reject, skeptic_model,
+             "Skeptic unavailable (#{inspect(reason)}); suppressing draft."}
+        end
     end
   end
 
   defp pick_skeptic_model(workspace, thread, scout_model, opts) do
-    case Keyword.get(opts, :skeptic_model) do
-      m when is_binary(m) and m != "" ->
-        m
+    candidates =
+      case Keyword.get(opts, :skeptic_model) do
+        m when is_binary(m) and m != "" ->
+          [m]
 
-      _ ->
-        candidates =
+        _ ->
           [
             Workspaces.effective_judgement_model(workspace),
             Workspaces.effective_utility_model(workspace),
             thread.reviewer,
             Workspaces.effective_conversation_model(workspace)
           ]
-          |> Enum.filter(&(is_binary(&1) and &1 != "" and not Models.decision_model?(&1)))
-          |> Enum.uniq()
+      end
 
-        Enum.find(candidates, &(&1 != scout_model)) || List.first(candidates) || scout_model
-    end
+    Enum.find(candidates, fn m ->
+      is_binary(m) and m != "" and not Models.decision_model?(m) and
+        not String.starts_with?(m, ["pi:", "claude:", "codex:", "agy:"]) and
+        String.replace(m, ~r/^(openrouter\/|opencode-go\/|deepseek:)/, "") != scout_model
+    end)
   end
 
   # --- Persistence Helpers ---
@@ -778,49 +890,55 @@ defmodule FactoryHarnessUi.Proactive.Pipeline do
          skeptic_model,
          verifier_notes,
          tool_calls,
+         now,
          started_ms
        ) do
-    {:ok, run} =
-      %Run{}
-      |> Run.changeset(%{
-        workspace_id: workspace.id,
-        thread_id: thread.id,
-        trigger: trigger,
-        outcome: "draft_created",
-        stage_reached: 3,
-        source_digest: snapshot.digest,
-        delta_summary: snapshot.delta_summary,
-        gatekeeper_model: gate_model,
-        scout_model: scout_model,
-        skeptic_model: skeptic_model,
-        tool_calls_count: tool_calls,
-        duration_ms: elapsed_ms(started_ms),
-        reason: verifier_notes
-      })
-      |> Repo.insert()
-
-    {:ok, draft} =
-      %Draft{}
-      |> Draft.changeset(%{
-        workspace_id: workspace.id,
-        thread_id: thread.id,
-        run_id: run.id,
-        status: "pending",
-        title: candidate.title,
-        why_now: candidate.why_now,
-        insight_markdown: candidate.insight_markdown,
-        affected_item: candidate.affected_item,
-        cited_evidence: %{"items" => candidate.cited_evidence},
-        uncertainty: candidate.uncertainty,
-        proposed_offers: %{"items" => candidate.proposed_offers},
-        verifier_notes: verifier_notes,
-        scout_model: scout_model,
-        skeptic_model: skeptic_model
-      })
-      |> Repo.insert()
-
-    {:ok, run} = run |> Run.changeset(%{draft_id: draft.id}) |> Repo.update()
-    {:ok, %{run: run, draft: draft}}
+    Repo.transact(
+      fn ->
+        with {:ok, run} <-
+               %Run{}
+               |> Run.changeset(%{
+                 workspace_id: workspace.id,
+                 thread_id: thread.id,
+                 trigger: trigger,
+                 outcome: "draft_created",
+                 stage_reached: 3,
+                 source_digest: snapshot.digest,
+                 delta_summary: snapshot.delta_summary,
+                 gatekeeper_model: gate_model,
+                 scout_model: scout_model,
+                 skeptic_model: skeptic_model,
+                 tool_calls_count: tool_calls,
+                 duration_ms: elapsed_ms(started_ms),
+                 reason: verifier_notes
+               })
+               |> Repo.insert(),
+             {:ok, draft} <-
+               %Draft{}
+               |> Draft.changeset(%{
+                 workspace_id: workspace.id,
+                 thread_id: thread.id,
+                 run_id: run.id,
+                 status: "pending",
+                 title: candidate.title,
+                 why_now: candidate.why_now,
+                 insight_markdown: candidate.insight_markdown,
+                 affected_item: candidate.affected_item,
+                 cited_evidence: %{"items" => candidate.cited_evidence},
+                 uncertainty: candidate.uncertainty,
+                 proposed_offers: %{"items" => candidate.proposed_offers},
+                 verifier_notes: verifier_notes,
+                 scout_model: scout_model,
+                 skeptic_model: skeptic_model
+               })
+               |> Repo.insert(),
+             {:ok, run} <- run |> Run.changeset(%{draft_id: draft.id}) |> Repo.update(),
+             {:ok, _} <- advance_cursor(thread.id, snapshot.digest, now) do
+          {:ok, %{run: run, draft: draft}}
+        end
+      end,
+      mode: :immediate
+    )
   end
 
   defp record_quiet(workspace, thread, trigger, outcome, stage, digest, reason, started_ms) do
@@ -842,13 +960,7 @@ defmodule FactoryHarnessUi.Proactive.Pipeline do
   end
 
   defp advance_cursor(thread_id, digest, now) do
-    _ =
-      Proactive.upsert_config(thread_id, %{
-        last_source_digest: digest,
-        last_checked_at: now
-      })
-
-    :ok
+    Proactive.upsert_config(thread_id, %{last_source_digest: digest, last_checked_at: now})
   end
 
   defp elapsed_ms(started_ms), do: max(System.monotonic_time(:millisecond) - started_ms, 0)

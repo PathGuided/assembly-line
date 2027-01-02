@@ -7,7 +7,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ProactiveComponents do
   """
   use FactoryHarnessUiWeb, :html
 
-  alias FactoryHarnessUi.Proactive.Draft
+  alias FactoryHarnessUi.Proactive.{Draft, Offers}
   alias FactoryHarnessUiWeb.Markdown
 
   attr :thread, :map, required: true
@@ -193,18 +193,26 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ProactiveComponents do
                 <div class="text-[10.5px] font-semibold uppercase tracking-wide text-muted">
                   Offers (Accept to act)
                 </div>
-                <button
-                  :for={{offer, idx} <- Enum.with_index(offers)}
-                  id={"proactive-accept-#{draft.id}-#{idx}"}
-                  type="button"
-                  phx-click="accept_proactive_offer"
-                  phx-value-draft_id={draft.id}
-                  phx-value-offer_index={idx}
-                  class="flex w-full cursor-pointer items-center justify-between rounded-control border border-pine-border bg-pine-bg/60 px-2.5 py-1.5 text-left text-[12px] font-semibold text-pine-fg transition-colors hover:bg-pine-bg"
-                >
-                  <span>{offer["label"] || offer_default_label(offer["kind"])}</span>
-                  <span class="font-mono text-[10px] opacity-80">→</span>
-                </button>
+                <div :for={{offer, idx} <- Enum.with_index(offers)} class="space-y-1.5">
+                  <% info = Offers.details(draft, offer) %>
+                  <p
+                    :if={info}
+                    class="whitespace-pre-wrap break-words text-[12px] text-ink-2"
+                    phx-no-format
+                  >{info.preview}</p>
+                  <button
+                    :if={info}
+                    id={"proactive-accept-#{draft.id}-#{idx}"}
+                    type="button"
+                    phx-click="accept_proactive_offer"
+                    phx-value-draft_id={draft.id}
+                    phx-value-offer_index={idx}
+                    class="flex w-full cursor-pointer items-center justify-between rounded-control border border-pine-border bg-pine-bg/60 px-2.5 py-1.5 text-left text-[12px] font-semibold text-pine-fg transition-colors hover:bg-pine-bg"
+                  >
+                    <span>{info.label}</span>
+                    <span class="font-mono text-[10px] opacity-80">→</span>
+                  </button>
+                </div>
               </div>
 
               <!-- Snooze & 1-Click Dismiss Reasons -->
@@ -268,9 +276,4 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ProactiveComponents do
     </section>
     """
   end
-
-  defp offer_default_label("update_knowledge"), do: "Apply update to thread docs"
-  defp offer_default_label("discuss_in_thread"), do: "Discuss in side thread"
-  defp offer_default_label("start_new_channel"), do: "Start new linked channel"
-  defp offer_default_label(_), do: "Accept offer"
 end

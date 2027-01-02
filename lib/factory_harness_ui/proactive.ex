@@ -68,10 +68,17 @@ defmodule FactoryHarnessUi.Proactive do
 
   @spec list_enabled_thread_ids() :: [integer()]
   def list_enabled_thread_ids do
+    ids =
+      Workspaces.list_workspaces()
+      |> Enum.filter(&FactoryHarnessUi.Sync.DocBridge.writable?/1)
+      |> Enum.map(& &1.id)
+
     from(c in Config,
       join: t in Thread,
       on: t.id == c.thread_id,
-      where: c.enabled == true and is_nil(t.archived_at) and t.thread_type != "general",
+      where:
+        t.workspace_id in ^ids and c.enabled == true and is_nil(t.archived_at) and
+          t.thread_type != "general",
       select: c.thread_id
     )
     |> Repo.all()
@@ -146,7 +153,7 @@ defmodule FactoryHarnessUi.Proactive do
   @doc "Runs the 4-stage gated proactive pipeline for `thread`."
   def run_for_thread(%Thread{} = thread, opts \\ []) do
     result = Pipeline.run(thread, opts)
-    broadcast_updated(thread.workspace_id, thread.id)
+    if match?({:ok, _}, result), do: broadcast_updated(thread.workspace_id, thread.id)
     result
   end
 
@@ -165,23 +172,23 @@ defmodule FactoryHarnessUi.Proactive do
     until_dt = DateTime.truncate(until_dt, :second)
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
-    with {:ok, updated} <-
-           draft
-           |> Draft.changeset(%{
-             status: "snoozed",
-             snoozed_until: until_dt,
-             resolved_at: now
-           })
-           |> Repo.update() do
-      _ =
-        upsert_config(draft.thread_id, %{
-          snoozed_until: until_dt,
-          snooze_reason: reason || "Snoozed draft: #{draft.title}"
-        })
-
-      broadcast_updated(draft.workspace_id, draft.thread_id)
-      {:ok, updated}
-    end
+    resolve_draft(draft, fn current, _, _ ->
+      with {:ok, updated} <-
+             current
+             |> Draft.changeset(%{
+               status: "snoozed",
+               snoozed_until: until_dt,
+               resolved_at: now
+             })
+             |> Repo.update(),
+           {:ok, _} <-
+             upsert_config(current.thread_id, %{
+               snoozed_until: until_dt,
+               snooze_reason: reason || "Snoozed draft: #{current.title}"
+             }) do
+        {:ok, updated}
+      end
+    end)
   end
 
   @doc "Dismisses a draft with a 1-click feedback reason (`already_done | stale | wrong | not_useful`)."
@@ -189,15 +196,16 @@ defmodule FactoryHarnessUi.Proactive do
   def dismiss_draft(%Draft{} = draft, reason) when is_binary(reason) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
-    with {:ok, updated} <-
-           draft
-           |> Draft.changeset(%{
-             status: "dismissed",
-             dismiss_reason: reason,
-             resolved_at: now
-           })
-           |> Repo.update() do
-      broadcast_updated(draft.workspace_id, draft.thread_id)
+    resolve_draft(draft, fn current, _, _ ->
+      current
+      |> Draft.changeset(%{status: "dismissed", dismiss_reason: reason, resolved_at: now})
+      |> Repo.update()
+    end)
+  end
+
+  defp resolve_draft(draft, action) do
+    with {:ok, updated} <- Draft.resolve(draft, action) do
+      broadcast_updated(updated.workspace_id, updated.thread_id)
       {:ok, updated}
     end
   end
