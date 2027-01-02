@@ -85,6 +85,21 @@ defmodule FactoryHarnessUi.ToolboxTest do
     assert r2.remote_url == nil
   end
 
+  # mix test test/factory_harness_ui/toolbox_test.exs --only nested_repo
+  @tag :nested_repo
+  test "inspection of a bound subdirectory never reports its enclosing checkout",
+       %{workspace: workspace, thread: thread, repo_main: repo} do
+    nested = Path.join(repo, "nested")
+    File.mkdir_p!(nested)
+    ctx = %{workspace: %{workspace | repo_paths: [nested]}, thread: %{thread | repo_path: nested}}
+
+    assert {:ok, %{repos: [%{branch: nil, remote_url: nil}]}} =
+             Toolbox.execute_read_tool("list_workspace_repos", %{}, ctx)
+
+    assert {:error, :git_failed} = Toolbox.execute_read_tool("git_status", %{}, ctx)
+    assert {:error, :git_failed} = Toolbox.execute_read_tool("list_git_worktrees", %{}, ctx)
+  end
+
   test "git_status inspects clean and dirty states and rejects unbound repos", %{
     workspace: workspace,
     thread: thread,

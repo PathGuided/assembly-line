@@ -256,6 +256,7 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouterTest do
             "Fix that failing test",
             "Apply the patch to repo-b",
             "Run mix test and fix the error",
+            "Please run `mix test`",
             "Rebase feat/auth onto main",
             "Migrate this worktree onto repo-b",
             "Edit lib/auth.ex to reject nil tokens"
@@ -275,8 +276,11 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouterTest do
       failing_http = fn _url, _headers, _payload, _opts -> {:error, :offline} end
       opts = Keyword.merge(cred_opts, workspace: workspace, http_fun: failing_http)
 
-      # Questions with '?' stay :reply
       for question <- [
+            "Do not rebase this branch",
+            "I finished the cherry-pick",
+            "Explain how to run mix test",
+            "We should fix the bug later",
             "How does cherry-pick work?",
             "Why did mix test fail?",
             "Can you explain how to rebase this worktree?",

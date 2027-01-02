@@ -707,13 +707,13 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
         false
 
       Regex.match?(
-        ~r/\b(cherry[- ]?pick|rebase|git\s+(?:merge|cherry-pick|rebase|commit|push|pull|checkout|switch|apply|format-patch|worktree|stash|reset|revert)|apply\s+(?:the\s+|this\s+)?patch|migrate\s+(?:the\s+|this\s+)?(?:branch|worktree|commits?)|transplant\s+(?:the\s+|this\s+)?(?:branch|worktree|changes|commits?))\b/i,
+        ~r/^(?:please\s+)?(cherry[- ]?pick|rebase|git\s+(?:merge|cherry-pick|rebase|commit|push|pull|checkout|switch|apply|format-patch|worktree|stash|reset|revert)|apply\s+(?:the\s+|this\s+)?patch|migrate\s+(?:the\s+|this\s+)?(?:branch|worktree|commits?)|transplant\s+(?:the\s+|this\s+)?(?:branch|worktree|changes|commits?))\b/i,
         trimmed
       ) ->
         true
 
       Regex.match?(
-        ~r/\b(run|execute)\s+(?:the\s+)?(?:`[^`]+`|mix\s+\w+|npm\s+\w+|pnpm\s+\w+|yarn\s+\w+|cargo\s+\w+|pytest|rspec|jest|vitest|go\s+test|git\s+\w+|tests?|test\s+suite|migrations?|scripts?|commands?|linter|formatter|build)\b/i,
+        ~r/^(?:please\s+)?(?:run|execute)\s+(?:the\s+)?(?:`[^`]+`|(?:mix\s+\w+|npm\s+\w+|pnpm\s+\w+|yarn\s+\w+|cargo\s+\w+|pytest|rspec|jest|vitest|go\s+test|git\s+\w+|tests?|test\s+suite|migrations?|scripts?|commands?|linter|formatter|build)\b)/i,
         trimmed
       ) ->
         true
@@ -725,7 +725,7 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
         true
 
       Regex.match?(
-        ~r/\bfix\s+(?:the\s+|this\s+|that\s+)?(?:failing\s+test|broken\s+test|bug|error|type\s+error|compile\s+error|lint\s+error)\b/i,
+        ~r/^(?:please\s+)?fix\s+(?:the\s+|this\s+|that\s+)?(?:failing\s+test|broken\s+test|bug|error|type\s+error|compile\s+error|lint\s+error)\b/i,
         trimmed
       ) ->
         true

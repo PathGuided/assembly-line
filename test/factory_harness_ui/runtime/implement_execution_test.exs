@@ -156,9 +156,12 @@ defmodule FactoryHarnessUi.Runtime.ImplementExecutionTest do
   end
 
   test "works in #general without spec.md or spec_dir, falling back to first bound workspace repo",
-       %{workspace: workspace, repo_a: repo_a} do
+       %{workspace: workspace, repo_a: repo_a, tmp_root: tmp_root} do
     {:ok, general} = Threads.ensure_general_thread(workspace)
     general_no_spec = %{general | spec_dir: nil, repo_path: nil, builder: nil}
+    other_repo = Path.join(tmp_root, "other-workspace")
+    File.mkdir_p!(other_repo)
+    {:ok, other} = Workspaces.create_workspace(%{name: "Other WS", repo_paths: [other_repo]})
 
     test_pid = self()
     Threads.subscribe_thread(general.id)
@@ -172,12 +175,13 @@ defmodule FactoryHarnessUi.Runtime.ImplementExecutionTest do
              Runtime.run_implementation(
                general_no_spec,
                "Run mix test in alpha-api",
-               workspace: workspace,
+               workspace: other,
                planner_cmd_fun: cmd_fun
              )
 
     assert_receive {:general_impl, ctx}, 2_000
     assert ctx.cd == repo_a
+    refute ctx.full_prompt =~ other_repo
     # Falls back to workspace.default_builder when thread.builder is nil
     assert ctx.cli == "pi"
     assert ctx.model == "openrouter/meta/muse-ember-1.1"
@@ -193,6 +197,24 @@ defmodule FactoryHarnessUi.Runtime.ImplementExecutionTest do
 
     assert final_msg.metadata["model"] == "meta/muse-ember-1.1"
     assert final_msg.author == Models.display_name("meta/muse-ember-1.1")
+  end
+
+  # mix test test/factory_harness_ui/runtime/implement_execution_test.exs --only implementation_target
+  @tag :implementation_target
+  test "a missing or unbound target never redirects a Builder to another checkout or spec storage",
+       %{workspace: workspace, thread: thread, repo_a: repo_a, repo_b: repo_b} do
+    {:ok, general} = Threads.ensure_general_thread(workspace)
+    opts = [workspace: workspace, planner_cmd_fun: fn _ -> {"unexpected launch", 1} end]
+
+    {:ok, _} = Workspaces.update_workspace(workspace, %{repo_paths: [repo_b]})
+    assert {:error, :repo_not_found} = Runtime.run_implementation(thread, "Run tests", opts)
+
+    {:ok, _} = Workspaces.update_workspace(workspace, %{repo_paths: [repo_a, repo_b]})
+    File.rmdir!(repo_a)
+    assert {:error, :repo_not_found} = Runtime.run_implementation(thread, "Run tests", opts)
+
+    File.rmdir!(repo_b)
+    assert {:error, :repo_not_found} = Runtime.run_implementation(general, "Run tests", opts)
   end
 
   test "resolve_implementation_selection maps CLI prefixes, direct providers, and gateway models accurately" do

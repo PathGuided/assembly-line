@@ -8418,7 +8418,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     opts =
       credentials_opts()
       |> Keyword.merge(local_env_opts())
-      |> Keyword.put(:workspace, socket.assigns.active_workspace)
+      |> Keyword.put(:workspace, Workspaces.get_workspace(thread.workspace_id))
 
     case runtime_mod().run_implementation(thread, body, opts) do
       {:ok, _pid} ->

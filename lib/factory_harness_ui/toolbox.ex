@@ -24,7 +24,7 @@ defmodule FactoryHarnessUi.Toolbox do
   }
 
   alias FactoryHarnessUi.Journeys.Graph
-  alias FactoryHarnessUi.WorkspaceFiles.{Contents, Paths}
+  alias FactoryHarnessUi.WorkspaceFiles.{Contents, Git, Paths}
 
   alias FactoryHarnessUi.Workspaces.Workspace
 
@@ -870,7 +870,7 @@ defmodule FactoryHarnessUi.Toolbox do
   def execute_read_tool("git_status", args, %{workspace: ws} = ctx) when is_map(args) do
     with {:ok, repo_root} <- resolve_bound_repo(ws, args["repo"], ctx[:thread]),
          true <- File.dir?(repo_root) || {:error, :repo_not_found},
-         {:ok, raw} <- run_git_command(repo_root, ["status", "--short", "--branch"]) do
+         {:ok, raw} <- Git.run(repo_root, ["status", "--short", "--branch"]) do
       lines = String.split(raw, "\n", trim: true)
 
       {branch, entry_lines} =
@@ -882,7 +882,7 @@ defmodule FactoryHarnessUi.Toolbox do
       max_entries = 100
       entries = Enum.take(entry_lines, max_entries)
       truncated? = length(entry_lines) > max_entries or byte_size(raw) > 8_000
-      bounded_raw = binary_part(raw, 0, min(byte_size(raw), 8_000))
+      bounded_raw = String.byte_slice(raw, 0, 8_000)
 
       {:ok,
        %{
@@ -900,7 +900,7 @@ defmodule FactoryHarnessUi.Toolbox do
   def execute_read_tool("list_git_worktrees", args, %{workspace: ws} = ctx) when is_map(args) do
     with {:ok, repo_root} <- resolve_bound_repo(ws, args["repo"], ctx[:thread]),
          true <- File.dir?(repo_root) || {:error, :repo_not_found},
-         {:ok, raw} <- run_git_command(repo_root, ["worktree", "list", "--porcelain"]) do
+         {:ok, raw} <- Git.run(repo_root, ["worktree", "list", "--porcelain"]) do
       worktrees =
         raw
         |> parse_git_worktrees_porcelain()
@@ -1398,26 +1398,8 @@ defmodule FactoryHarnessUi.Toolbox do
     end
   end
 
-  defp run_git_command(repo_root, args) do
-    case System.find_executable("git") do
-      nil ->
-        {:error, :git_not_found}
-
-      git ->
-        case System.cmd(git, args, cd: repo_root, stderr_to_stdout: true) do
-          {output, 0} ->
-            {:ok, output}
-
-          {output, _status} ->
-            {:error, {:git_error, output |> String.trim() |> String.slice(0, 300)}}
-        end
-    end
-  rescue
-    e -> {:error, {:git_error, Exception.message(e)}}
-  end
-
   defp read_git_output(repo_root, args) do
-    case run_git_command(repo_root, args) do
+    case Git.run(repo_root, args) do
       {:ok, output} ->
         case String.trim(output) do
           "" -> nil

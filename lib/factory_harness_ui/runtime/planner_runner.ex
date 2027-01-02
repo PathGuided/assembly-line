@@ -41,6 +41,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
   alias FactoryHarnessUi.LocalSearch.Agent, as: SearchAgent
   alias FactoryHarnessUi.Runtime.{PlannerStream, PlannerTrace, RunServer}
   alias FactoryHarnessUi.Threads.{Message, Thread}
+  alias FactoryHarnessUi.WorkspaceFiles.Git
 
   @registry FactoryHarnessUi.RunRegistry
   @supervisor FactoryHarnessUi.RunSupervisor
@@ -319,7 +320,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
         codex_cd =
           cond do
             opts[:mode] == :implement ->
-              opts[:cd] || implement_working_dir(thread, opts)
+              Keyword.fetch!(opts, :cd)
 
             opts[:journey_root] || thread.thread_type == "design" ->
               thread.spec_dir
@@ -554,7 +555,22 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
   end
 
   @impl true
+  def init({%Thread{id: id, workspace_id: ws_id}, user_prompt, :implement, opts}) do
+    with %Thread{workspace_id: ^ws_id} = thread <- Threads.get_thread(id),
+         %{} = workspace <- Workspaces.get_workspace(ws_id),
+         dir when is_binary(dir) <- implement_working_dir(thread, workspace) do
+      opts = Keyword.merge(opts, workspace: workspace, cd: dir)
+      init_runner(thread, thread, user_prompt, :implement, opts)
+    else
+      _ -> {:stop, :repo_not_found}
+    end
+  end
+
   def init({thread, user_prompt, mode, opts}) do
+    init_runner(thread, Threads.get_thread(thread.id) || thread, user_prompt, mode, opts)
+  end
+
+  defp init_runner(thread, current_thread, user_prompt, mode, opts) do
     before_spec =
       if mode == :implement,
         do: %{exists?: false, hash: nil, content: ""},
@@ -563,7 +579,6 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     steps = steps_for_mode(mode)
     first_step = hd(steps)
 
-    current_thread = Threads.get_thread(thread.id) || thread
     run_active? = RunServer.active?(thread.id)
 
     {updated_thread, replaced_status, manages_status?} =
@@ -869,7 +884,11 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
   # --- Step execution ---
 
   defp start_step(state, step) do
-    thread = Threads.get_thread(state.thread.id) || state.thread
+    # Keep the single Builder step on the target captured at launch.
+    thread =
+      if state.mode == :implement,
+        do: state.thread,
+        else: Threads.get_thread(state.thread.id) || state.thread
 
     output_check =
       if is_binary(step.output_file) do
@@ -2337,10 +2356,10 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
   defp recent_chat_context(_), do: ""
 
   defp build_implement_prompt(%Thread{} = thread, user_prompt, opts) do
-    workspace = Keyword.get(opts, :workspace) || Workspaces.get_workspace(thread.workspace_id)
-    cwd = implement_working_dir(thread, opts)
+    workspace = implementation_workspace(thread, opts)
+    cwd = opts[:cd] || implement_working_dir(thread, workspace)
     repo_lines = format_workspace_repos_for_prompt(workspace)
-    git_context = format_active_git_context(thread, cwd)
+    git_context = format_active_git_context(cwd)
     history_context = recent_chat_context(thread)
 
     [
@@ -2395,12 +2414,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     end)
   end
 
-  defp format_active_git_context(thread, cwd) do
-    target =
-      if is_binary(thread.repo_path) and File.dir?(thread.repo_path),
-        do: thread.repo_path,
-        else: cwd
-
+  defp format_active_git_context(target) do
     if is_binary(target) and File.dir?(target) do
       branch =
         case git_cmd(target, ["rev-parse", "--abbrev-ref", "HEAD"]) do
@@ -2423,22 +2437,10 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
   end
 
   defp git_cmd(dir, args) do
-    case System.find_executable("git") do
-      nil ->
-        :error
-
-      git ->
-        case System.cmd(git, args, cd: dir, stderr_to_stdout: true) do
-          {out, 0} ->
-            trimmed = String.trim(out)
-            if trimmed == "", do: :error, else: {:ok, trimmed}
-
-          _ ->
-            :error
-        end
+    case Git.run(dir, args) do
+      {:ok, out} -> {:ok, String.trim(out)}
+      _ -> :error
     end
-  rescue
-    _ -> :error
   end
 
   defp resolve_builder_model(%Thread{} = thread, opts) do
@@ -2478,29 +2480,30 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     %{harness: "pi", model: "openrouter/" <> Workspaces.Workspace.default_models().builder}
   end
 
-  defp run_directory(%{mode: :implement, thread: thread, opts: opts}) do
-    implement_working_dir(thread, opts)
-  end
+  defp run_directory(%{mode: :implement, opts: opts}), do: Keyword.fetch!(opts, :cd)
 
   defp run_directory(state) do
     if state.opts[:journey_root], do: state.thread.spec_dir, else: working_dir(state.thread)
   end
 
-  defp implement_working_dir(%Thread{repo_path: repo_path, spec_dir: spec_dir} = thread, opts) do
-    workspace = Keyword.get(opts, :workspace) || Workspaces.get_workspace(thread.workspace_id)
-
-    first_repo =
-      if workspace && is_list(workspace.repo_paths) do
-        Enum.find(workspace.repo_paths, &File.dir?/1) || List.first(workspace.repo_paths)
-      end
-
-    cond do
-      is_binary(repo_path) and repo_path != "" and File.dir?(repo_path) -> repo_path
-      is_binary(first_repo) and first_repo != "" and File.dir?(first_repo) -> first_repo
-      is_binary(spec_dir) and spec_dir != "" and File.dir?(spec_dir) -> spec_dir
-      true -> File.cwd!()
+  defp implementation_workspace(%Thread{workspace_id: id}, opts) do
+    case opts[:workspace] do
+      %{id: ^id} = workspace -> workspace
+      _ -> Workspaces.get_workspace(id)
     end
   end
+
+  defp implement_working_dir(%Thread{thread_type: "general"}, %{repo_paths: paths}) do
+    Enum.find(paths, &File.dir?/1)
+  end
+
+  defp implement_working_dir(%Thread{repo_path: path}, %{repo_paths: paths})
+       when is_binary(path) and path != "" do
+    target = Path.expand(path)
+    if Enum.any?(paths, &(Path.expand(&1) == target)) and File.dir?(target), do: target
+  end
+
+  defp implement_working_dir(_, _), do: nil
 
   defp working_dir(%Thread{thread_type: "design", spec_dir: dir}), do: dir
 
