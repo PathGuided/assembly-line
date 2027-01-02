@@ -3,7 +3,7 @@ defmodule FactoryHarnessUiWeb.SkillsLiveTest do
 
   import Phoenix.LiveViewTest
 
-  alias FactoryHarnessUi.{Repo, Skills, WorkspaceSecrets, Workspaces}
+  alias FactoryHarnessUi.{Epics, Repo, Skills, Threads, WorkspaceSecrets, Workspaces}
 
   @moduletag :tmp_dir
 
@@ -409,5 +409,108 @@ defmodule FactoryHarnessUiWeb.SkillsLiveTest do
     view |> element("button[phx-click='select_file'][phx-value-rel='SKILL.md']") |> render_click()
     assert render(view) =~ "Save or revert your changes to SKILL.md first."
     assert has_element?(view, "#mobile-drawer-toggle-btn[aria-pressed='false']")
+  end
+
+  test "renders canonical Slate Ink workspace sidebar consistently and updates live on thread changes",
+       %{conn: conn, workspace: ws, repo_app: repo_app} do
+    {:ok, _epic} = Epics.create_epic(ws, %{title: "Skill Catalog", slug: "skill-catalog"})
+
+    {:ok, active_thread} =
+      Threads.create_thread(ws, %{
+        title: "Refine Prompt",
+        slug: "refine-prompt",
+        thread_type: "spec",
+        status: "waiting_decision",
+        repo_path: repo_app
+      })
+
+    {:ok, finished_thread} =
+      Threads.create_thread(ws, %{
+        title: "Shipped Skill",
+        slug: "shipped-skill",
+        thread_type: "spec",
+        status: "merged",
+        repo_path: repo_app
+      })
+
+    {:ok, view, html} = live(conn, ~p"/workspaces/#{ws.id}/skills")
+
+    assert has_element?(
+             view,
+             "nav[aria-label='Workspaces'] a#rail-skills[href='/workspaces/#{ws.id}/skills'][aria-current='page']"
+           )
+
+    assert has_element?(
+             view,
+             "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/general']"
+           )
+
+    assert has_element?(
+             view,
+             "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/epics']"
+           )
+
+    assert has_element?(
+             view,
+             "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/threads/#{active_thread.id}']"
+           )
+
+    assert has_element?(
+             view,
+             "aside[aria-label='Workspace navigation'] details#sidebar-finished-threads a[href='/workspaces/#{ws.id}/threads/#{finished_thread.id}']"
+           )
+
+    assert has_element?(
+             view,
+             "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}?view=changes']"
+           )
+
+    refute html =~ "Workspace Tools"
+
+    {:ok, live_thread} =
+      Threads.create_thread(ws, %{
+        title: "Live Skill Thread",
+        slug: "live-skill-thread",
+        thread_type: "research",
+        repo_path: repo_app
+      })
+
+    assert has_element?(
+             view,
+             "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/threads/#{live_thread.id}']"
+           )
+  end
+
+  # mix test --only sidebar_destinations test/factory_harness_ui_web/live/skills_live_test.exs
+  describe "workspace sidebar destinations" do
+    @describetag :sidebar_destinations
+
+    setup %{conn: conn, workspace: ws} do
+      {:ok, _thread} = Threads.create_thread(ws, %{title: "Existing conversation"})
+      {:ok, skills, _} = live(conn, ~p"/workspaces/#{ws.id}/skills")
+      %{skills: skills}
+    end
+
+    test "new thread opens a spec form with the workspace repository", %{
+      conn: conn,
+      skills: skills,
+      repo_app: repo
+    } do
+      {:ok, view, _} =
+        skills |> element("#sidebar-new-thread-link") |> render_click() |> follow_redirect(conn)
+
+      assigns = :sys.get_state(view.pid).socket.assigns
+      assert assigns.view_mode == :new_thread
+      assert %{"thread_type" => "spec", "repo_path" => ^repo} = assigns.new_thread_form
+    end
+
+    test "Git Changes opens the workspace browser in changes mode", %{conn: conn, skills: skills} do
+      {:ok, view, _} =
+        skills |> element("#sidebar-git-changes-link") |> render_click() |> follow_redirect(conn)
+
+      assigns = :sys.get_state(view.pid).socket.assigns
+      assert assigns.view_mode == :changes
+      assert %{mode: :changes} = assigns.browser_request
+    end
   end
 end

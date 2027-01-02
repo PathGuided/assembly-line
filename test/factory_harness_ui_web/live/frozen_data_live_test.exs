@@ -3,7 +3,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
 
   import Phoenix.LiveViewTest
 
-  alias FactoryHarnessUi.{FrozenData, Journeys, Qa, Repo, Runtime, Threads, Workspaces}
+  alias FactoryHarnessUi.{Epics, FrozenData, Journeys, Qa, Repo, Runtime, Threads, Workspaces}
   alias FactoryHarnessUiWeb.FrozenDataLive
 
   @stub_cli %{exec: "/usr/bin/env", prefix_args: ["verification-plan"]}
@@ -831,6 +831,77 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
       assert has_element?(view, "#journey-frozen-fixture-link")
       assert html =~ rev.ref
       assert html =~ "/workspaces/#{ws.id}/frozen-data/checkout-seed?revision=#{rev.revision}"
+    end
+  end
+
+  describe "consistent canonical left sidebar" do
+    test "renders canonical Slate Ink sidebar with active/finished threads, epics, git changes, and zero duplicate Workspace Tools",
+         %{conn: conn, ws: ws, repo_dir: repo_dir} do
+      {:ok, _epic} = Epics.create_epic(ws, %{title: "Fixture Rollout", slug: "fixture-rollout"})
+
+      {:ok, active_thread} =
+        Threads.create_thread(ws, %{
+          title: "Seed Orders",
+          slug: "seed-orders",
+          thread_type: "spec",
+          repo_path: repo_dir
+        })
+
+      {:ok, finished_thread} =
+        Threads.create_thread(ws, %{
+          title: "Merged Fixtures",
+          slug: "merged-fixtures",
+          thread_type: "spec",
+          status: "merged",
+          repo_path: repo_dir
+        })
+
+      {:ok, view, html} = live(conn, ~p"/workspaces/#{ws.id}/frozen-data")
+
+      assert has_element?(
+               view,
+               "nav[aria-label='Workspaces'] a#rail-frozen-data[href='/workspaces/#{ws.id}/frozen-data'][aria-current='page']"
+             )
+
+      assert has_element?(
+               view,
+               "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/general']"
+             )
+
+      assert has_element?(
+               view,
+               "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/epics']"
+             )
+
+      assert has_element?(
+               view,
+               "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/threads/#{active_thread.id}']"
+             )
+
+      assert has_element?(
+               view,
+               "aside[aria-label='Workspace navigation'] details#sidebar-finished-threads a[href='/workspaces/#{ws.id}/threads/#{finished_thread.id}']"
+             )
+
+      assert has_element?(
+               view,
+               "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}?view=changes']"
+             )
+
+      refute html =~ "Workspace Tools"
+
+      {:ok, live_thread} =
+        Threads.create_thread(ws, %{
+          title: "Live Frozen Update",
+          slug: "live-frozen-update",
+          thread_type: "research",
+          repo_path: repo_dir
+        })
+
+      assert has_element?(
+               view,
+               "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/threads/#{live_thread.id}']"
+             )
     end
   end
 end

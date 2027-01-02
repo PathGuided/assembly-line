@@ -1,7 +1,7 @@
 defmodule FactoryHarnessUiWeb.DesignSystemsLiveTest do
   use FactoryHarnessUiWeb.ConnCase, async: false
   import Phoenix.LiveViewTest
-  alias FactoryHarnessUi.{DesignArtifacts, DesignSystems, Threads, Workspaces}
+  alias FactoryHarnessUi.{DesignArtifacts, DesignSystems, Epics, Threads, Workspaces}
 
   defmodule ExtractionRuntime do
     def run_planner(thread, prompt, mode: :design) do
@@ -128,11 +128,32 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLiveTest do
   test "renders PAL native shell, zero toasts, calm blank slate, and single primary CTA", %{
     conn: conn,
     workspace: ws,
+    repo: repo,
     catalog: catalog
   } do
+    {:ok, _epic} = Epics.create_epic(ws, %{title: "Design Refresh", slug: "design-refresh"})
+
+    {:ok, active_thread} =
+      Threads.create_thread(ws, %{
+        title: "Sidebar Parity",
+        slug: "sidebar-parity",
+        thread_type: "spec",
+        status: "waiting_decision",
+        repo_path: repo
+      })
+
+    {:ok, finished_thread} =
+      Threads.create_thread(ws, %{
+        title: "Shipped Tokens",
+        slug: "shipped-tokens",
+        thread_type: "spec",
+        status: "merged",
+        repo_path: repo
+      })
+
     {:ok, view, html} = live(conn, catalog)
 
-    # Native PAL 3-column shell links (workspace-scoped settings/accounts)
+    # Native PAL 3-column shell links (workspace-scoped settings/accounts + 60px rail tools)
     assert has_element?(
              view,
              "nav[aria-label='Workspaces'] a[href='/models?workspace_id=#{ws.id}']"
@@ -145,6 +166,17 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLiveTest do
 
     assert has_element?(
              view,
+             "nav[aria-label='Workspaces'] a#rail-design-systems[href='#{catalog}'][aria-current='page']"
+           )
+
+    assert has_element?(
+             view,
+             "nav[aria-label='Workspaces'] a#rail-journeys[href='/workspaces/#{ws.id}/journeys']"
+           )
+
+    # Canonical 240px Slate Ink sidebar (matches ThreadLive, zero duplicate Workspace Tools)
+    assert has_element?(
+             view,
              "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/general']"
            )
 
@@ -155,14 +187,33 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLiveTest do
 
     assert has_element?(
              view,
-             "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/journeys']"
+             "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/threads/#{active_thread.id}']"
            )
-
-    assert has_element?(view, "aside[aria-label='Workspace navigation'] a[href='#{catalog}']")
 
     assert has_element?(
              view,
-             "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/environment']"
+             "aside[aria-label='Workspace navigation'] details#sidebar-finished-threads a[href='/workspaces/#{ws.id}/threads/#{finished_thread.id}']"
+           )
+
+    assert has_element?(
+             view,
+             "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}?view=changes']"
+           )
+
+    refute html =~ "Workspace Tools"
+
+    # Live PubSub update adds newly created thread to the canonical sidebar
+    {:ok, live_thread} =
+      Threads.create_thread(ws, %{
+        title: "Live Push Thread",
+        slug: "live-push-thread",
+        thread_type: "spec",
+        repo_path: repo
+      })
+
+    assert has_element?(
+             view,
+             "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/threads/#{live_thread.id}']"
            )
 
     # Zero floating toast containers

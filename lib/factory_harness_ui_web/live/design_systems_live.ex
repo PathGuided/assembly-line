@@ -5,6 +5,8 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
   """
   use FactoryHarnessUiWeb, :live_view
 
+  on_mount FactoryHarnessUiWeb.WorkspaceSidebarHook
+
   alias FactoryHarnessUi.{
     DesignArtifacts,
     DesignSystems,
@@ -43,7 +45,6 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
          %{} = workspace <- Workspaces.get_workspace(id) do
       workspaces = Workspaces.list_workspaces()
       threads = Threads.list_threads(workspace.id)
-      design_threads = Enum.filter(threads, &(&1.thread_type == "design"))
       systems = DesignSystems.list(workspace)
 
       initial_tab =
@@ -56,7 +57,6 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
           workspace: workspace,
           workspaces: workspaces,
           threads: threads,
-          design_threads: design_threads,
           systems: systems,
           modal: nil,
           choices: nil,
@@ -277,6 +277,9 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
   end
 
   @impl true
+  def handle_info(_msg, socket), do: {:noreply, socket}
+
+  @impl true
   def handle_async({:files, repo}, result, socket) do
     if socket.assigns.choices == :loading and socket.assigns.attrs["repo_path"] == repo do
       choices =
@@ -445,24 +448,9 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
       active_nav={:design_systems}
       workspace_switch_suffix="/design-systems"
       sidebar_counts={%{design_systems: length(@systems)}}
+      workspace_sidebar={@workspace_sidebar}
       provider_usage={@provider_usage}
     >
-      <:sidebar_extra :if={@design_threads != []}>
-        <div class="mb-1 px-2.5 text-[11px] font-semibold uppercase tracking-wide text-chrome-muted">
-          Design Threads
-        </div>
-        <div class="space-y-0.5 text-[12.5px]">
-          <.link
-            :for={t <- Enum.take(@design_threads, 8)}
-            navigate={~p"/workspaces/#{@workspace.id}/threads/#{t.id}"}
-            class="flex h-7 items-center truncate rounded-[7px] px-2.5 text-chrome-ink/85 hover:bg-white/[0.08] hover:text-white"
-          >
-            <span class="mr-1 font-mono text-chrome-muted">#</span>
-            <span class="truncate">{t.slug || t.title}</span>
-          </.link>
-        </div>
-      </:sidebar_extra>
-
       <!-- Main Stage -->
       <main class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
         <%= if @system do %>
