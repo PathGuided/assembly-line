@@ -600,6 +600,69 @@ defmodule FactoryHarnessUi.Threads do
     update_thread(thread, %{"status" => status})
   end
 
+  @doc """
+  Retargets a non-general thread to another local repository bound to its
+  workspace, validating that the repository is linked to the workspace, exists
+  on disk, and that no run is currently active on the thread.
+  """
+  @spec retarget_repo(Thread.t(), String.t()) ::
+          {:ok, Thread.t()} | {:error, atom() | Ecto.Changeset.t()}
+  def retarget_repo(%Thread{thread_type: "general"}, _new_repo_path) do
+    {:error, :cannot_retarget_general}
+  end
+
+  def retarget_repo(%Thread{} = thread, new_repo_path) when is_binary(new_repo_path) do
+    trimmed = String.trim(new_repo_path)
+
+    cond do
+      trimmed == "" ->
+        {:error, :blank_path}
+
+      any_run_active?([thread.id]) ->
+        {:error, :run_active}
+
+      true ->
+        expanded = Path.expand(trimmed)
+        normalized = if expanded == "/", do: "/", else: String.trim_trailing(expanded, "/")
+        workspace = Workspaces.get_workspace!(thread.workspace_id)
+        repo_paths = workspace.repo_paths || []
+
+        cond do
+          normalized not in repo_paths ->
+            {:error, :repo_not_in_workspace}
+
+          not File.dir?(normalized) ->
+            {:error, :not_a_directory}
+
+          true ->
+            update_thread(thread, %{"repo_path" => normalized})
+        end
+    end
+  end
+
+  def retarget_repo(%Thread{}, _), do: {:error, :blank_path}
+
+  @doc false
+  def any_run_active?(thread_ids) do
+    Enum.any?(thread_ids, &live_run_active?/1) or
+      Repo.exists?(
+        from(r in Run,
+          where:
+            r.thread_id in ^thread_ids and r.status in ["starting", "working", "waiting_decision"]
+        )
+      )
+  end
+
+  defp live_run_active?(thread_id) do
+    try do
+      FactoryHarnessUi.Runtime.run_active?(thread_id)
+    rescue
+      _ -> false
+    catch
+      :exit, _ -> false
+    end
+  end
+
   @doc "Soft-archives a channel by setting `archived_at`."
   def archive_thread(%Thread{thread_type: "general"}), do: {:error, :cannot_archive_general}
 

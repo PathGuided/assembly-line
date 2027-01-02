@@ -760,6 +760,29 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           <ul class="space-y-0.5">
             <li>
               <.link
+                id="sidebar-repositories-link"
+                patch={~p"/workspaces/#{@workspace.id}/repositories"}
+                aria-current={if @view_mode == :repositories, do: "page", else: nil}
+                class={[
+                  "flex h-[32px] items-center justify-between rounded-[7px] px-2.5 transition-colors",
+                  @view_mode == :repositories &&
+                    "bg-chrome-active-bg font-semibold text-chrome-active-fg shadow-[0_1px_4px_rgba(0,0,0,0.14)]",
+                  @view_mode != :repositories &&
+                    "text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
+                ]}
+              >
+                <span class="truncate">Repositories</span>
+                <span class={[
+                  "font-mono text-[11px]",
+                  @view_mode == :repositories && "text-pine-fg",
+                  @view_mode != :repositories && "text-chrome-muted"
+                ]}>
+                  {length(@workspace.repo_paths)}
+                </span>
+              </.link>
+            </li>
+            <li>
+              <.link
                 id="sidebar-environment-link"
                 patch={~p"/workspaces/#{@workspace.id}/environment"}
                 aria-current={if @view_mode == :environment, do: "page", else: nil}
@@ -2702,6 +2725,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           </button>
         <% else %>
           <.link
+            id="header-repositories-link"
+            patch={~p"/workspaces/#{@thread.workspace_id}/repositories"}
+            class="flex w-full cursor-pointer items-center gap-2 rounded-control px-2.5 py-1.5 text-left font-medium text-ink-2 hover:bg-canvas hover:text-ink"
+          >
+            <.branch_icon />
+            <span>Workspace repositories</span>
+          </.link>
+          <.link
             id="header-environment-link"
             patch={~p"/workspaces/#{@thread.workspace_id}/environment"}
             class="flex w-full cursor-pointer items-center gap-2 rounded-control px-2.5 py-1.5 text-left font-medium text-ink-2 hover:bg-canvas hover:text-ink"
@@ -3100,6 +3131,126 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         </div>
       </div>
     </header>
+    """
+  end
+
+  # --- Thread Missing / Unbound Repository Notice & Retarget Control ---
+
+  attr :thread, :map, required: true
+  attr :workspace, :map, required: true
+  attr :status, :atom, required: true
+  attr :selected_repo, :string, default: nil
+  attr :run_active?, :boolean, default: false
+  attr :error, :string, default: nil
+
+  def thread_repo_retarget_banner(assigns) do
+    basename = Helpers.repo_basename(assigns.thread.repo_path)
+    repo_paths = assigns.workspace.repo_paths || []
+
+    notice_text =
+      case assigns.status do
+        :missing_and_unbound ->
+          "This thread points to #{basename}, which is no longer bound to this workspace and missing on disk."
+
+        :unbound ->
+          "This thread points to #{basename}, which is no longer bound to this workspace."
+
+        :missing_on_disk ->
+          "This thread points to #{basename}, which is missing on disk."
+      end
+
+    assigns =
+      assigns
+      |> assign(:basename, basename)
+      |> assign(:repo_paths, repo_paths)
+      |> assign(:notice_text, notice_text)
+
+    ~H"""
+    <div
+      id="thread-repo-retarget-banner"
+      role="status"
+      class="shrink-0 border-b border-caution-border border-l-[3px] border-l-caution-fg bg-caution-bg/70 px-4 py-2.5 text-[13px] text-ink sm:px-6"
+    >
+      <div class="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+        <div class="min-w-0 flex-1 space-y-0.5">
+          <p class="font-medium leading-[1.45] text-ink">
+            {@notice_text}
+          </p>
+          <p class="break-all font-mono text-[11.5px] text-ink-2">
+            {@thread.repo_path}
+          </p>
+        </div>
+
+        <div class="flex shrink-0 flex-wrap items-center gap-2">
+          <form
+            :if={@repo_paths != []}
+            id="thread-repo-retarget-form"
+            phx-submit="retarget_thread_repo"
+            phx-change="change_thread_repo_target"
+            class="flex flex-wrap items-center gap-2"
+          >
+            <label for="thread-repo-target-select" class="sr-only">
+              Target workspace repository
+            </label>
+            <select
+              id="thread-repo-target-select"
+              name="repo_path"
+              disabled={@run_active?}
+              class="h-9 max-w-[240px] rounded-control border border-caution-border bg-white px-2.5 font-mono text-[12px] text-ink focus:border-pine focus:outline-none md:h-8"
+            >
+              <option
+                :for={repo <- @repo_paths}
+                value={repo}
+                selected={repo == @selected_repo}
+              >
+                {if Enum.count(
+                      @repo_paths,
+                      &(Helpers.repo_basename(&1) == Helpers.repo_basename(repo))
+                    ) >
+                      1,
+                    do: repo,
+                    else: Helpers.repo_basename(repo)}
+              </option>
+            </select>
+
+            <button
+              id="retarget-thread-submit-btn"
+              type="submit"
+              disabled={@run_active?}
+              class={[
+                "inline-flex h-9 items-center rounded-control border px-3 text-[12.5px] font-semibold transition-colors md:h-8",
+                @run_active? && "cursor-not-allowed border-hairline bg-canvas text-muted",
+                not @run_active? &&
+                  "cursor-pointer border-caution-border bg-white text-ink hover:bg-surface"
+              ]}
+            >
+              Retarget thread
+            </button>
+          </form>
+
+          <.link
+            id="thread-banner-manage-repos-link"
+            patch={~p"/workspaces/#{@workspace.id}/repositories"}
+            class="whitespace-nowrap text-[12.5px] font-semibold text-pine-fg hover:underline"
+          >
+            Manage repositories →
+          </.link>
+        </div>
+      </div>
+
+      <p :if={@run_active?} class="mt-1.5 text-[12px] text-ink-2">
+        Wait for the active run to finish before retargeting this thread.
+      </p>
+
+      <p
+        :if={@error}
+        id="thread-repo-retarget-error"
+        role="alert"
+        class="mt-2 text-[12.5px] font-medium text-error-fg"
+      >
+        {@error}
+      </p>
+    </div>
     """
   end
 
@@ -3720,7 +3871,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         <div class="flex min-w-0 items-center gap-2">
           <span class="h-2 w-2 shrink-0 rounded-full bg-[#52D19A] animate-pulse" aria-hidden="true"></span>
           <span
-            :if={@active_activity != nil and @active_activity not in ["Thinking...", "Drafting reply..."]}
+            :if={
+              @active_activity != nil and @active_activity not in ["Thinking...", "Drafting reply..."]
+            }
             class="shrink-0 font-medium text-muted"
           >
             Running:
