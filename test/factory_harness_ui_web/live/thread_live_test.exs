@@ -3,7 +3,15 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
 
   import Phoenix.LiveViewTest
 
-  alias FactoryHarnessUi.{Credentials, Models, Search, SpecFiles, Threads, Workspaces}
+  alias FactoryHarnessUi.{
+    Credentials,
+    Models,
+    ProfileImages,
+    Search,
+    SpecFiles,
+    Threads,
+    Workspaces
+  }
 
   defmodule FakeRuntime do
     def run_planner(thread, prompt, opts \\ []) do
@@ -3786,5 +3794,72 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
         Process.sleep(10)
         do_wait_until(fun, deadline)
     end
+  end
+
+  @tag :profile_image
+  test "accounts profile image save/remove authorization and Participant display", %{conn: conn} do
+    {:ok, ws} = Workspaces.create_workspace(%{name: "PI Live", repo_paths: ["/tmp/pi-live"]})
+    {:ok, thread} = Threads.create_thread(ws, %{title: "PI Live thread"})
+    other = Ecto.UUID.generate()
+    {:ok, other_version} = ProfileImages.put(other, String.duplicate("/", 49_152))
+
+    {:ok, _other_msg} =
+      Threads.create_message(thread, %{
+        role: "user",
+        author: "You",
+        author_profile_id: other,
+        kind: "chat",
+        body: "from another participant"
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
+    viewer = :sys.get_state(view.pid).socket.assigns.profile_id
+    assert ProfileImages.valid_id?(viewer)
+
+    _ =
+      render_hook(view, "save_profile_image", %{"profile_pixels" => String.duplicate("/", 49_152)})
+
+    assert_reply(view, %{ok: false, code: "forbidden"})
+
+    view
+    |> form("#thread-composer-form", composer: %{body: "mine"})
+    |> render_submit()
+
+    assert Enum.any?(Threads.list_messages(thread.id), &(&1.author_profile_id == viewer))
+
+    view |> render_click("open_accounts")
+    assert render(view) =~ "Profile image"
+
+    _ = render_hook(view, "remove_profile_image", %{"profile_id" => other})
+    assert_reply(view, %{ok: false, code: "forbidden"})
+    assert {:ok, %{^other => ^other_version}} = ProfileImages.versions([other])
+
+    _ = render_hook(view, "save_profile_image", %{"profile_pixels" => nil})
+    assert_reply(view, %{ok: false, code: "invalid_image"})
+
+    _ =
+      render_hook(view, "save_profile_image", %{"profile_pixels" => String.duplicate("/", 49_152)})
+
+    assert_reply(view, %{ok: true, version: saved_version})
+    assert ProfileImages.valid_id?(saved_version)
+
+    assert :ok = ProfileImages.subscribe()
+
+    _ =
+      render_hook(view, "save_profile_image", %{"profile_pixels" => String.duplicate("/", 49_152)})
+
+    assert_reply(view, %{ok: true, version: ^saved_version})
+    refute_received {:profile_image_changed, ^viewer}
+
+    view |> render_click("close_accounts")
+    html = render(view)
+    assert html =~ "Participant"
+    assert html =~ "/profile-images/#{other_version}"
+
+    view |> render_click("open_accounts")
+    _ = render_hook(view, "remove_profile_image", %{})
+    assert_reply(view, %{ok: true, version: nil})
+    assert_received {:profile_image_changed, ^viewer}
+    assert {:ok, %{}} = ProfileImages.versions([viewer])
   end
 end

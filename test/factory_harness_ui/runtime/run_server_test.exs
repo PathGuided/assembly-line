@@ -1620,6 +1620,7 @@ defmodule FactoryHarnessUi.Runtime.RunServerTest do
     assert_secret_absent_from_db!(thread.id, key)
   end
 
+  @tag :profile_image
   test "send_builder_message delivers steer/follow_up, redacts the key and stores delivery state",
        %{
          tmp_root: tmp_root,
@@ -1636,7 +1637,8 @@ defmodule FactoryHarnessUi.Runtime.RunServerTest do
       Keyword.merge(base_run_opts,
         harness_bin: bin,
         prompt: "Start #{test_api_key}",
-        author: "@ryan"
+        author: "@ryan",
+        author_profile_id: "33333333-3333-4333-8333-333333333333"
       )
 
     assert {:ok, run} = Runtime.start_run(thread, opts)
@@ -1662,14 +1664,20 @@ defmodule FactoryHarnessUi.Runtime.RunServerTest do
     Process.sleep(50)
     refute File.exists?(stdin_log) and File.read!(stdin_log) =~ "Too early"
 
+    initial = Enum.find(Threads.list_messages(thread.id), &(&1.body =~ "Start"))
+    assert initial.author_profile_id == "33333333-3333-4333-8333-333333333333"
+
     assert {:ok, steer} =
              Runtime.send_builder_message(
                thread.id,
                run.id,
                "steer",
                "  Keep #{test_api_key} JSON  ",
-               author: "@ryan"
+               author: "@ryan",
+               author_profile_id: "44444444-4444-4444-8444-444444444444"
              )
+
+    assert steer.author_profile_id == "44444444-4444-4444-8444-444444444444"
 
     assert steer.body == "Keep [REDACTED] JSON"
     assert steer.author == "@ryan"

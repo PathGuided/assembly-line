@@ -159,4 +159,23 @@ defmodule FactoryHarnessUiWeb.AccountsLedgerLiveTest do
     assert :error = Credentials.get_key(:openrouter, cred_opts)
     refute has_element?(view, "#inspector-delete-cred-btn")
   end
+
+  @tag :profile_image
+  test "selecting Profile image or opening /accounts?connection=profile reveals the picker", %{
+    conn: conn
+  } do
+    {:ok, view, _html} = live(conn, ~p"/accounts")
+    render_async(view)
+    assert has_element?(view, "#account-row-profile-image")
+    assert has_element?(view, "[hidden] #profile-image-picker")
+
+    view |> element("#account-row-profile-image button") |> render_click()
+    refute has_element?(view, "[hidden] #profile-image-picker")
+    assert has_element?(view, "#accounts-profile-image-heading")
+
+    {:ok, direct_view, _html} = live(conn, ~p"/accounts?connection=profile")
+    render_async(direct_view)
+    refute has_element?(direct_view, "[hidden] #profile-image-picker")
+    assert has_element?(direct_view, "#accounts-profile-image-heading")
+  end
 end

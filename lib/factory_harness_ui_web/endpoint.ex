@@ -1,19 +1,29 @@
+defmodule FactoryHarnessUiWeb.SessionPlug do
+  @moduledoc false
+  # Session plug with runtime-scoped options, identical for HTTP and both
+  # LiveView transports (see BrowserProfile.session_options/0 MFA below).
+  def init(_opts), do: FactoryHarnessUiWeb.BrowserProfile.session_options()
+
+  # Options are derived from runtime configuration, so ignore the opts baked
+  # in by Plug.Builder at compile time (the prod default :compile mode would
+  # freeze the pre-runtime scope) and recompute them on every request —
+  # identical to the LiveView transport MFA above.
+  def call(conn, _opts) do
+    Plug.Session.call(
+      conn,
+      Plug.Session.init(FactoryHarnessUiWeb.BrowserProfile.session_options())
+    )
+  end
+end
+
 defmodule FactoryHarnessUiWeb.Endpoint do
   use Phoenix.Endpoint, otp_app: :factory_harness_ui
 
-  # The session will be stored in the cookie and signed,
-  # this means its contents can be read but not tampered with.
-  # Set :encryption_salt if you would also like to encrypt it.
-  @session_options [
-    store: :cookie,
-    key: "_factory_harness_ui_key",
-    signing_salt: "GmzmOrqH",
-    same_site: "Lax"
-  ]
+  def session_options, do: FactoryHarnessUiWeb.BrowserProfile.session_options()
 
   socket "/live", Phoenix.LiveView.Socket,
-    websocket: [connect_info: [session: @session_options]],
-    longpoll: [connect_info: [session: @session_options]]
+    websocket: [connect_info: [session: {__MODULE__, :session_options, []}]],
+    longpoll: [connect_info: [session: {__MODULE__, :session_options, []}]]
 
   # Serve at "/" the static files from "priv/static" directory.
   #
@@ -52,6 +62,6 @@ defmodule FactoryHarnessUiWeb.Endpoint do
 
   plug Plug.MethodOverride
   plug Plug.Head
-  plug Plug.Session, @session_options
+  plug FactoryHarnessUiWeb.SessionPlug
   plug FactoryHarnessUiWeb.Router
 end

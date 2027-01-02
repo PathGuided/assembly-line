@@ -69,7 +69,13 @@ config :logger, :default_formatter,
   metadata: [:request_id]
 
 # LiveView logs form event parameters in development.
-config :phoenix, :filter_parameters, ["password", "token", "secret", "storage_state"]
+config :phoenix, :filter_parameters, [
+  "password",
+  "token",
+  "secret",
+  "storage_state",
+  "profile_pixels"
+]
 
 # Local semantic and keyword search settings, read at call time.
 config :factory_harness_ui, :search,

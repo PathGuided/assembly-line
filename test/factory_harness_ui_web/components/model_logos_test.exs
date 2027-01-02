@@ -267,6 +267,22 @@ defmodule FactoryHarnessUiWeb.ModelLogosTest do
 
       refute unsafe_html =~ "<img"
       assert unsafe_html =~ "RM"
+
+      version = Ecto.UUID.generate()
+
+      profile_html =
+        render_component(&ModelLogos.avatar/1, %{
+          id: "avatar-42",
+          role: "user",
+          author: "Ryan Mahoney",
+          profile_image_version: version
+        })
+
+      assert profile_html =~ ~s(id="avatar-42")
+      assert profile_html =~ ~s(phx-hook="ProfileImage")
+      assert profile_html =~ ~s(src="/profile-images/#{version}")
+      assert profile_html =~ "RM"
+      refute profile_html =~ "style="
     end
 
     test "renders clean monogram fallback for unknown custom models" do
