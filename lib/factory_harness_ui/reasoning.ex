@@ -7,6 +7,8 @@ defmodule FactoryHarnessUi.Reasoning do
 
   @levels ~w(none minimal low medium high xhigh max)
   @claude_planner_levels ~w(low medium high xhigh max)
+  @agy_planner_levels ~w(none low medium high xhigh max)
+  @pi_planner_levels ~w(none minimal low medium high xhigh max)
 
   @spec levels() :: [String.t()]
   def levels, do: @levels
@@ -85,13 +87,20 @@ defmodule FactoryHarnessUi.Reasoning do
           _ -> :unknown
         end
 
-      %{harness: "agy", model: model} when is_binary(model) ->
-        last = model |> String.split("-") |> List.last()
-        fixed = if valid_level?(last), do: last, else: nil
-        {:fixed, fixed}
-
       %{harness: "agy"} ->
-        {:fixed, nil}
+        {:selectable, @agy_planner_levels}
+
+      %{harness: "pi", model: model} when is_binary(model) ->
+        normalized = String.replace_prefix(model, "openrouter/", "")
+
+        case support(:builder, normalized, catalog) do
+          {:selectable, _} = supported -> supported
+          {:fixed, _} = fixed -> fixed
+          :unknown -> {:selectable, @pi_planner_levels}
+        end
+
+      %{harness: "pi"} ->
+        {:selectable, @pi_planner_levels}
 
       _ ->
         :unknown
@@ -110,7 +119,8 @@ defmodule FactoryHarnessUi.Reasoning do
     end
   end
 
-  def support(role, model_value, catalog) when role in [:builder, :reviewer, :utility, :decision, :vision, :judgement] do
+  def support(role, model_value, catalog)
+      when role in [:builder, :reviewer, :utility, :decision, :vision, :judgement] do
     case Models.find(model_value) do
       nil ->
         case ModelCatalog.find_remote_model(model_value, catalog || ModelCatalog.snapshot()) do

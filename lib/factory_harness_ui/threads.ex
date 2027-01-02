@@ -136,6 +136,19 @@ defmodule FactoryHarnessUi.Threads do
     :ok
   end
 
+  def broadcast_planner_stream_event(thread_id, progress_message_id, event)
+      when is_integer(thread_id) and is_integer(progress_message_id) and is_map(event) do
+    Phoenix.PubSub.broadcast(
+      @pubsub,
+      thread_topic(thread_id),
+      {:planner_stream_event, thread_id, progress_message_id, event}
+    )
+
+    :ok
+  end
+
+  def broadcast_planner_stream_event(_, _, _), do: :ok
+
   def broadcast_verification_updated(%Verification{id: verification_id, thread_id: thread_id}) do
     if thread = get_thread(thread_id) do
       defer_broadcast(fn ->
@@ -259,7 +272,8 @@ defmodule FactoryHarnessUi.Threads do
     workspace_ids = Enum.map(workspaces, & &1.id)
 
     from(t in Thread,
-      where: t.workspace_id in ^workspace_ids and is_nil(t.archived_at) and t.thread_type != "general",
+      where:
+        t.workspace_id in ^workspace_ids and is_nil(t.archived_at) and t.thread_type != "general",
       preload: [:workspace],
       order_by: [desc: t.updated_at, desc: t.id]
     )

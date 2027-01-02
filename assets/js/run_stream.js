@@ -159,6 +159,7 @@ export const RunStream = {
     this.searchInput = this.el.querySelector("[data-rs-search]")
     this.bulkBtn = this.el.querySelector("[data-rs-bulk]")
     this.bulkLabel = this.el.querySelector("[data-rs-bulk-label]")
+    this.thinkingBtn = this.el.querySelector("[data-rs-thinking]")
     this.followBtn = this.el.querySelector("[data-rs-follow]")
     this.jumpDock = this.el.querySelector("[data-rs-jump-dock]")
     this.jumpBtn = this.el.querySelector("[data-rs-jump]")
@@ -174,6 +175,7 @@ export const RunStream = {
     this.expectedScrollTop = null
     this.treeOpen = new Map()
     this.bulkExpanded = false
+    this.showThinking = !this.thinkingBtn || this.thinkingBtn.getAttribute("aria-pressed") !== "false"
     this.decisionDraft = null
     this.lastDecisionKey = null
     this.copyTimers = new Map()
@@ -195,6 +197,11 @@ export const RunStream = {
     }
     this.onBulkClick = e => {
       if (e.target.closest && e.target.closest("[data-rs-bulk]") === this.bulkBtn) this.toggleBulk()
+    }
+    this.onThinkingClick = e => {
+      if (e.target.closest && e.target.closest("[data-rs-thinking]") === this.thinkingBtn) {
+        this.toggleThinking()
+      }
     }
     this.onFollowClick = e => {
       if (e.target.closest && e.target.closest("[data-rs-follow]") === this.followBtn) {
@@ -249,6 +256,7 @@ export const RunStream = {
 
     this.addListener(this.el, "click", this.onScopeClick)
     this.addListener(this.el, "click", this.onBulkClick)
+    this.addListener(this.el, "click", this.onThinkingClick)
     this.addListener(this.el, "click", this.onFollowClick)
     this.addListener(this.el, "click", this.onJumpClick)
     this.addListener(this.el, "click", this.onCopyLogClick)
@@ -347,6 +355,7 @@ export const RunStream = {
     this.searchInput = this.el.querySelector("[data-rs-search]")
     this.bulkBtn = this.el.querySelector("[data-rs-bulk]")
     this.bulkLabel = this.el.querySelector("[data-rs-bulk-label]")
+    this.thinkingBtn = this.el.querySelector("[data-rs-thinking]")
     this.followBtn = this.el.querySelector("[data-rs-follow]")
     this.jumpDock = this.el.querySelector("[data-rs-jump-dock]")
     this.jumpBtn = this.el.querySelector("[data-rs-jump]")
@@ -377,6 +386,7 @@ export const RunStream = {
     this.suppressSameId = null
     this.expectedScrollTop = null
     this.refreshElementRefs()
+    this.showThinking = !this.thinkingBtn || this.thinkingBtn.getAttribute("aria-pressed") !== "false"
     if (this.searchInput) this.searchInput.value = ""
     this.lastScrollTop = this.log ? this.log.scrollTop : 0
     this.syncTrees()
@@ -442,10 +452,12 @@ export const RunStream = {
 
     for (const entry of entries) {
       const scopes = (entry.getAttribute("data-rs-scope") || "").split(/\s+/).filter(Boolean)
+      const isThinking = entry.hasAttribute("data-rs-thinking-entry")
+      const thinkingMatch = !isThinking || this.showThinking
       const scopeMatch = this.scope === "all" || scopes.includes(this.scope)
       const searchMatch = query === "" || searchTextForEntry(entry).toLowerCase().includes(query)
       const exempt = entry.getAttribute("data-rs-exempt") === "true"
-      const visible = (scopeMatch && searchMatch) || exempt
+      const visible = (thinkingMatch && scopeMatch && searchMatch) || exempt
       entry.hidden = !visible
     }
 
@@ -467,7 +479,25 @@ export const RunStream = {
 
     this.updateErrorCount(entries)
     this.updateScopeButtons()
+    this.updateThinkingUi()
     this.updateBulkUi()
+  },
+
+  toggleThinking() {
+    if (!this.thinkingBtn || this.thinkingBtn.disabled) return
+    this.showThinking = !this.showThinking
+    this.withPreservedScroll(() => {
+      this.applyFilter({preserveScroll: false})
+    })
+  },
+
+  updateThinkingUi() {
+    if (!this.thinkingBtn) return
+    const thinkingEntries = Array.from(this.el.querySelectorAll("[data-rs-thinking-entry]"))
+    const disabled = thinkingEntries.length === 0
+    this.thinkingBtn.disabled = disabled
+    this.thinkingBtn.setAttribute("aria-disabled", disabled ? "true" : "false")
+    this.thinkingBtn.setAttribute("aria-pressed", !disabled && this.showThinking ? "true" : "false")
   },
 
   updateErrorCount(entries) {
@@ -921,6 +951,13 @@ export const RunStream = {
       }
       return
     }
+    if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "t" || e.key === "T")) {
+      if (this.thinkingBtn && !this.thinkingBtn.disabled) {
+        e.preventDefault()
+        this.toggleThinking()
+      }
+      return
+    }
     if (e.ctrlKey || e.metaKey || e.altKey) return
     if (e.key === "/") {
       if (!this.searchInput) return
@@ -947,6 +984,8 @@ export const RunStream = {
       this.preFocus = {search: true}
     } else if (active === this.bulkBtn) {
       this.preFocus = {bulk: true}
+    } else if (active === this.thinkingBtn) {
+      this.preFocus = {thinking: true}
     } else if (active === this.followBtn) {
       this.preFocus = {follow: true}
     } else if (active === this.copyLogBtn) {
@@ -1013,6 +1052,7 @@ export const RunStream = {
     if (focus.log) target = this.log
     else if (focus.search) target = this.searchInput
     else if (focus.bulk) target = this.bulkBtn
+    else if (focus.thinking) target = this.thinkingBtn
     else if (focus.follow) target = this.followBtn
     else if (focus.copyLog) target = this.copyLogBtn
     else if (focus.clearFilter) target = this.clearFilterBtn

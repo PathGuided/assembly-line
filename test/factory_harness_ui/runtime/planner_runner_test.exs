@@ -366,17 +366,35 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunnerTest do
   end
 
   test "builds CLI arguments per planner tool", %{thread: thread} do
-    assert ["-p", "--add-dir", _, "--permission-mode", "acceptEdits", "hi"] =
-             PlannerRunner.cli_args("claude", thread, "hi")
+    assert [
+             "-p",
+             "--output-format",
+             "stream-json",
+             "--verbose",
+             "--include-partial-messages",
+             "--dangerously-skip-permissions",
+             "--add-dir",
+             _,
+             "hi"
+           ] = PlannerRunner.cli_args("claude", thread, "hi")
 
-    assert ["exec", "--cd", _, "--add-dir", _, "--sandbox", "workspace-write" | _] =
-             PlannerRunner.cli_args("codex", thread, "hi")
+    assert [
+             "exec",
+             "--cd",
+             _,
+             "--add-dir",
+             _,
+             "--dangerously-bypass-approvals-and-sandbox" | _
+           ] = PlannerRunner.cli_args("codex", thread, "hi")
 
     assert [
              "--add-dir",
              _,
              "--mode",
-             "accept-edits",
+             "auto",
+             "--dangerously-skip-permissions",
+             "--output-format",
+             "stream-json",
              "--print",
              "hi"
            ] = PlannerRunner.cli_args("agy", thread, "hi")
@@ -384,8 +402,19 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunnerTest do
 
   test "adds the selected model flag for each harness and splits at the first colon",
        %{thread: thread} do
-    assert ["-p", "--model", "opus", "--add-dir", _, "--permission-mode", "acceptEdits", "hi"] =
-             PlannerRunner.cli_args("claude:opus", thread, "hi")
+    assert [
+             "-p",
+             "--output-format",
+             "stream-json",
+             "--verbose",
+             "--include-partial-messages",
+             "--dangerously-skip-permissions",
+             "--model",
+             "opus",
+             "--add-dir",
+             _,
+             "hi"
+           ] = PlannerRunner.cli_args("claude:opus", thread, "hi")
 
     assert ["exec", "--model", "gpt-test", "--cd" | _] =
              PlannerRunner.cli_args("codex:gpt-test", thread, "hi")
@@ -396,7 +425,10 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunnerTest do
              "--add-dir",
              _,
              "--mode",
-             "accept-edits",
+             "auto",
+             "--dangerously-skip-permissions",
+             "--output-format",
+             "stream-json",
              "--print",
              "hi"
            ] = PlannerRunner.cli_args("agy:gemini-test", thread, "hi")
@@ -404,6 +436,9 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunnerTest do
     assert [
              "-p",
              "--no-session",
+             "--mode",
+             "json",
+             "--approve",
              "--model",
              "openrouter/deepseek/deepseek-v4",
              "--tools",
@@ -416,8 +451,16 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunnerTest do
              PlannerRunner.cli_args("codex:gpt:test:1", thread, "hi")
 
     # Bare pi runs with pi's own default model (no --model flag invented).
-    assert ["-p", "--no-session", "--tools", "read,grep,find,ls,edit,write", "hi"] =
-             PlannerRunner.cli_args("pi", thread, "hi")
+    assert [
+             "-p",
+             "--no-session",
+             "--mode",
+             "json",
+             "--approve",
+             "--tools",
+             "read,grep,find,ls,edit,write",
+             "hi"
+           ] = PlannerRunner.cli_args("pi", thread, "hi")
   end
 
   test "changing the planner mid-run does not change that run's messages", %{thread: thread} do
@@ -675,17 +718,20 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunnerTest do
     assert err_msg.body =~ "~/.local/bin"
   end
 
-  test "claude and codex arguments include the reasoning level", %{thread: thread} do
+  test "claude, codex, agy, and pi arguments include the reasoning level", %{thread: thread} do
     assert [
              "-p",
+             "--output-format",
+             "stream-json",
+             "--verbose",
+             "--include-partial-messages",
+             "--dangerously-skip-permissions",
              "--model",
              "opus",
              "--effort",
              "high",
              "--add-dir",
              _,
-             "--permission-mode",
-             "acceptEdits",
              "hi"
            ] =
              PlannerRunner.cli_args("claude:opus", thread, "hi", "high")
@@ -693,17 +739,35 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunnerTest do
     codex_args = PlannerRunner.cli_args("codex:gpt-x", thread, "hi", "high")
     assert ["exec", "--model", "gpt-x", "--effort", "high" | rest] = codex_args
     assert "--cd" in rest
-    assert "--approvals-reviewer" in rest
-    assert "auto-review" in rest
+    assert "--dangerously-bypass-approvals-and-sandbox" in rest
     assert "--color" in rest
     assert "never" in rest
     assert "--json" in rest
     refute "-c" in codex_args
     refute Enum.any?(codex_args, &String.contains?(&1, "model_reasoning_effort"))
 
-    assert ["--add-dir", _, "--mode", "accept-edits", "--print", "hi"] =
+    assert [
+             "--effort",
+             "high",
+             "--add-dir",
+             _,
+             "--mode",
+             "auto",
+             "--dangerously-skip-permissions",
+             "--output-format",
+             "stream-json",
+             "--print",
+             "hi"
+           ] =
              PlannerRunner.cli_args("agy:gemini-test", thread, "hi", "high")
              |> drop_model("gemini-test")
+
+    pi_args = PlannerRunner.cli_args("pi:openrouter/acme/model", thread, "hi", "high")
+    assert ["--thinking", "high"] == Enum.slice(pi_args, 7, 2)
+
+    pi_none_args = PlannerRunner.cli_args("pi:openrouter/acme/model", thread, "hi", "none")
+    assert "--thinking" in pi_none_args
+    assert "off" in pi_none_args
   end
 
   test "codex uses -o output file to post clean reply without stderr banner/warnings and cleans up temp file",
@@ -762,8 +826,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunnerTest do
 
     captured_args = args_capture |> File.read!() |> Jason.decode!()
     assert "exec" in captured_args
-    assert "--approvals-reviewer" in captured_args
-    assert "auto-review" in captured_args
+    assert "--dangerously-bypass-approvals-and-sandbox" in captured_args
     assert "--color" in captured_args
     assert "never" in captured_args
     assert "--json" in captured_args
