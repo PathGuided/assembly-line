@@ -109,6 +109,8 @@ defmodule FactoryHarnessUi.ResearchTopics do
 
     case File.ls(root) do
       {:ok, entries} ->
+        opts = Keyword.put_new_lazy(opts, :journey_links, fn -> journey_links(workspace) end)
+
         entries
         |> Enum.sort()
         |> Enum.flat_map(fn entry ->
@@ -340,7 +342,7 @@ defmodule FactoryHarnessUi.ResearchTopics do
                 {:ok, current} ->
                   current_sha = sha256(current)
 
-                  if expected_sha == :force or current_sha == expected_sha do
+                  if current_sha == expected_sha do
                     RuntimeConfig.atomic_write_private!(full_path, draft)
                     touch_meta_updated_at(dir)
                     notify_changed(workspace, slug)
@@ -451,7 +453,7 @@ defmodule FactoryHarnessUi.ResearchTopics do
         sources_dir = Path.join(dir, "sources")
         File.mkdir_p!(sources_dir)
 
-        leaf = "source-" <> sha256(snapshot.normalized_url) <> ".md"
+        leaf = "source-" <> snapshot.url_sha256 <> ".md"
         rel_path = "sources/" <> leaf
         full_path = Path.join(sources_dir, leaf)
 
@@ -622,11 +624,20 @@ defmodule FactoryHarnessUi.ResearchTopics do
                :deterministic}
           end
 
-        RuntimeConfig.atomic_write_private!(summary_path, content)
-        touch_meta_updated_at(dir)
-        notify_changed(workspace, slug)
+        result =
+          if is_binary(existing_summary) do
+            request = %{base: existing_summary, sha256: sha256(existing_summary), draft: content}
+            save_document(workspace, slug, "summary.md", request, opts)
+          else
+            create_document(workspace, slug, "summary.md", content, opts)
+          end
 
-        {:ok, %{path: "summary.md", content: content, sha256: sha256(content), mode: mode}}
+        case result do
+          {:ok, saved} -> {:ok, Map.put(saved, :mode, mode)}
+          {:error, {:cas_conflict, _}} -> {:error, :summary_changed}
+          {:error, :filename_conflict} -> {:error, :summary_changed}
+          error -> error
+        end
       end
     end
   end
@@ -652,7 +663,7 @@ defmodule FactoryHarnessUi.ResearchTopics do
     inferred =
       inferred_initiative_links(workspace, slug, opts) ++
         inferred_thread_links(workspace, slug) ++
-        inferred_journey_links(workspace, slug)
+        inferred_journey_links(workspace, slug, opts)
 
     (explicit ++ inferred)
     |> Enum.uniq_by(&{&1.kind, &1.id})
@@ -1057,14 +1068,10 @@ defmodule FactoryHarnessUi.ResearchTopics do
     draft = Map.get(request, :draft) || Map.get(request, "draft")
     base = Map.get(request, :base) || Map.get(request, "base")
     sha = Map.get(request, :sha256) || Map.get(request, "sha256")
-    force? = Map.get(request, :force) == true or Map.get(request, "force") == true
 
     cond do
       not is_binary(draft) ->
         {:error, :invalid_request}
-
-      force? ->
-        {:ok, base, :force, draft}
 
       is_binary(sha) and byte_size(sha) == 64 ->
         {:ok, base, String.downcase(sha), draft}
@@ -1421,31 +1428,32 @@ defmodule FactoryHarnessUi.ResearchTopics do
     end)
   end
 
-  defp inferred_journey_links(workspace, slug) do
-    try do
-      workspace.id
-      |> Journeys.list_journeys()
-      |> Enum.flat_map(fn j ->
-        research_refs = Map.get(j, :research) || []
+  defp inferred_journey_links(workspace, slug, opts) do
+    opts
+    |> Keyword.get_lazy(:journey_links, fn -> journey_links(workspace) end)
+    |> Map.get(slug, [])
+  end
 
-        if slug in research_refs or "research/#{slug}" in research_refs do
-          [
-            %{
-              kind: "journey",
-              id: to_string(j.journey_id || j.id),
-              slug: to_string(j.journey_id || j.id),
-              title: j.title || to_string(j.journey_id),
-              inferred?: true
-            }
-          ]
-        else
-          []
-        end
-      end)
-    rescue
-      _ -> []
-    catch
-      _, _ -> []
+  # The SQLite projection omits research references. Read the owner documents
+  # once per catalog load, even when many topics share the same journey.
+  defp journey_links(workspace) do
+    for journey <- Journeys.list_journeys(workspace),
+        {:ok, %{doc: %{"research" => refs}}} <- [
+          Journeys.get_journey(workspace, journey.journey_id)
+        ],
+        ref <- List.wrap(refs),
+        is_binary(ref),
+        reduce: %{} do
+      acc ->
+        link = %{
+          kind: "journey",
+          id: journey.journey_id,
+          slug: journey.journey_id,
+          title: journey.title,
+          inferred?: true
+        }
+
+        Map.update(acc, String.replace_prefix(ref, "research/", ""), [link], &[link | &1])
     end
   end
 

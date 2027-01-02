@@ -2,6 +2,7 @@ defmodule FactoryHarnessUi.ResearchTopicsTest do
   use FactoryHarnessUi.DataCase, async: false
 
   alias FactoryHarnessUi.{
+    Journeys,
     ResearchTopics,
     Search,
     SpecFiles,
@@ -278,6 +279,37 @@ defmodule FactoryHarnessUi.ResearchTopicsTest do
     end
   end
 
+  # mix test --only research_snapshot_search test/factory_harness_ui/research_topics_test.exs
+  @tag :research_snapshot_search
+  test "query-specific snapshots are searchable without storing the URL query", %{workspace: ws} do
+    {:ok, _} = ResearchTopics.create_topic(ws, %{title: "News", slug: "news"})
+
+    opts = [
+      resolve: fn _, _ -> {:ok, [{93, 184, 216, 34}]} end,
+      http_get: fn req ->
+        body = if req.target == "/article?id=1", do: "Glacial sediment", else: "Tidal pools"
+        {:ok, %{status: 200, headers: [{"content-type", "text/plain"}], body: body}}
+      end
+    ]
+
+    url = "https://example.org/article?id="
+    {:ok, first} = ResearchTopics.snapshot_source(ws, "news", url <> "1", opts)
+    {:ok, second} = ResearchTopics.snapshot_source(ws, "news", url <> "2", opts)
+    refute first.path == second.path
+
+    assert {:error, :filename_conflict} =
+             ResearchTopics.snapshot_source(ws, "news", url <> "1", opts)
+
+    {:ok, general} = Threads.ensure_general_thread(ws)
+    :ok = Search.Indexer.run_pass(general.id)
+    {:ok, %{results: hits}} = Search.query(ws.id, "Glacial sediment", scope: :specs)
+    assert Enum.any?(hits, &(&1.filename == "research:news:#{first.path}"))
+    {:ok, doc} = ResearchTopics.read_document(ws, "news", first.path)
+    refute doc.content =~ "Glacial sediment"
+    refute doc.content =~ "id=1"
+    assert first.provenance.path == "/article"
+  end
+
   describe "immutable raw source uploads" do
     test "validates filenames, magic bytes, and writes create-only into sources/", %{
       workspace: ws
@@ -364,6 +396,45 @@ defmodule FactoryHarnessUi.ResearchTopicsTest do
 
       updated_links = ResearchTopics.used_by(ws, "proactive-memory")
       assert Enum.any?(updated_links, &(&1.kind == "thread" and &1.slug == thread.slug))
+    end
+
+    # mix test --only research_journey test/factory_harness_ui/research_topics_test.exs
+    @tag :research_journey
+    test "finds references stored in journey documents", %{workspace: ws} do
+      {:ok, _} = ResearchTopics.create_topic(ws, %{title: "Signup", slug: "signup"})
+
+      {:ok, _} =
+        Journeys.upsert_journey(ws, %{
+          "journey_id" => "JRNY-001",
+          "title" => "Register",
+          "research" => ["research/signup"]
+        })
+
+      assert [%{used_by: [%{kind: "journey", id: "JRNY-001", inferred?: true}]}] =
+               ResearchTopics.list_topics(ws)
+    end
+
+    # mix test --only research_refresh_conflict test/factory_harness_ui/research_topics_test.exs
+    @tag :research_refresh_conflict
+    test "refresh preserves a summary saved during synthesis", %{workspace: ws} do
+      {:ok, _} = ResearchTopics.create_topic(ws, %{title: "Costs", slug: "costs"})
+      path = Path.join(ResearchTopics.topic_dir(ws, "costs"), "summary.md")
+
+      http_fun = fn _, _, _, _ ->
+        File.write!(path, "New findings")
+        {:ok, 200, Jason.encode!(%{choices: [%{message: %{content: "Old findings"}}]})}
+      end
+
+      assert {:error, :summary_changed} =
+               ResearchTopics.refresh_summary(ws, "costs",
+                 http_fun: http_fun,
+                 get_env: fn
+                   "OPENROUTER_API_KEY" -> "sk-test-key"
+                   _ -> nil
+                 end
+               )
+
+      assert File.read!(path) == "New findings"
     end
 
     test "refresh_summary synthesizes via LLM or deterministic fallback", %{workspace: ws} do

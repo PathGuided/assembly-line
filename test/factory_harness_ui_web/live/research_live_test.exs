@@ -118,6 +118,28 @@ defmodule FactoryHarnessUiWeb.ResearchLiveTest do
     assert redirect_to =~ "/workspaces/#{ws.id}/threads/"
   end
 
+  # mix test --only research_draft test/factory_harness_ui_web/live/research_live_test.exs
+  @tag :research_draft
+  test "creating a note preserves a draft and overwrite requires the last reviewed revision",
+       %{conn: conn, workspace: ws} do
+    {:ok, _} = ResearchTopics.create_topic(ws, %{title: "Costs", slug: "costs"})
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/research/costs")
+    render_click(view, "switch_editor_tab", %{"tab" => "edit"})
+    render_change(view, "update_doc_draft", %{"content" => "My draft"})
+    render_submit(view, "create_note", %{"name" => "other.md"})
+    render_submit(view, "save_document", %{})
+    assert {:ok, %{content: "My draft"}} = ResearchTopics.read_document(ws, "costs", "summary.md")
+
+    path = Path.join(ResearchTopics.topic_dir(ws, "costs"), "summary.md")
+    File.write!(path, "Another save")
+    render_submit(view, "save_document", %{"content" => "My revision"})
+    File.write!(path, "Later save")
+    view |> element("#research-cas-overwrite-btn") |> render_click()
+    assert File.read!(path) == "Later save"
+    view |> element("#research-cas-overwrite-btn") |> render_click()
+    assert File.read!(path) == "My revision"
+  end
+
   test "ResearchAssetController serves immutable uploaded sources safely with sandbox headers", %{
     conn: conn,
     workspace: ws

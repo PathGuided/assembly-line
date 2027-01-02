@@ -38,6 +38,7 @@ defmodule FactoryHarnessUi.ResearchTopics.SourceFetch do
           content: String.t(),
           media_type: String.t(),
           normalized_url: String.t(),
+          url_sha256: String.t(),
           provenance: %{
             origin: String.t(),
             path: String.t(),
@@ -453,6 +454,9 @@ defmodule FactoryHarnessUi.ResearchTopics.SourceFetch do
       content: validated.content,
       media_type: validated.media_type,
       normalized_url: target.normalized_url,
+      # Include the actual request query in identity, never in saved provenance.
+      url_sha256:
+        :crypto.hash(:sha256, [target.origin, target.target]) |> Base.encode16(case: :lower),
       provenance: %{
         origin: target.origin,
         path: target.path,

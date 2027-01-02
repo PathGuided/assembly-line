@@ -229,16 +229,26 @@ defmodule FactoryHarnessUiWeb.ResearchLive do
 
   def handle_event("save_document", params, socket) do
     draft = Map.get(params, "content", socket.assigns.doc_content)
-    force? = Map.get(params, "force") == "true"
 
     case socket.assigns.topic do
       %{slug: slug} ->
-        request = %{
-          base: socket.assigns.doc_saved_content,
-          sha256: socket.assigns.doc_sha256,
-          draft: draft,
-          force: force?
-        }
+        # An overwrite accepts only the revision shown in the conflict banner.
+        # If another edit lands meanwhile, return a new conflict.
+        request =
+          case {params["overwrite"], socket.assigns.cas_conflict} do
+            {nil, _} ->
+              %{
+                base: socket.assigns.doc_saved_content,
+                sha256: socket.assigns.doc_sha256,
+                draft: draft
+              }
+
+            {revision, %{external_revision: revision, external_content: current}} ->
+              %{base: current, sha256: revision, draft: draft}
+
+            _ ->
+              %{}
+          end
 
         case ResearchTopics.save_document(
                socket.assigns.workspace,
@@ -308,6 +318,16 @@ defmodule FactoryHarnessUiWeb.ResearchLive do
              |> refresh_current_topic()
              |> load_selected_file(slug, "summary.md")}
 
+          {:error, :summary_changed} ->
+            {:noreply,
+             socket
+             |> load_selected_file(slug, "summary.md")
+             |> assign(
+               notice: nil,
+               error:
+                 "The summary changed during refresh. Review the latest version and try again."
+             )}
+
           {:error, reason} ->
             {:noreply, assign(socket, :error, "Could not refresh summary (#{reason}).")}
         end
@@ -362,11 +382,10 @@ defmodule FactoryHarnessUiWeb.ResearchLive do
                action_drawer: nil,
                new_note_name: "",
                new_note_error: nil,
-               editor_tab: :edit,
                notice: "Created #{created.path}."
              )
              |> refresh_current_topic()
-             |> load_selected_file(slug, created.path)}
+             |> open_created_file(slug, created.path, :edit)}
 
           {:error, :filename_conflict} ->
             {:noreply,
@@ -407,7 +426,7 @@ defmodule FactoryHarnessUiWeb.ResearchLive do
                notice: "Captured immutable snapshot #{created.name}."
              )
              |> refresh_current_topic()
-             |> load_selected_file(slug, created.path)}
+             |> open_created_file(slug, created.path, :preview)}
 
           {:error, reason} ->
             {:noreply,
@@ -460,7 +479,7 @@ defmodule FactoryHarnessUiWeb.ResearchLive do
 
                 socket =
                   if first_saved,
-                    do: load_selected_file(socket, slug, first_saved.path),
+                    do: open_created_file(socket, slug, first_saved.path, :preview),
                     else: socket
 
                 {:noreply, socket}
@@ -626,7 +645,17 @@ defmodule FactoryHarnessUiWeb.ResearchLive do
     end
   end
 
+  defp open_created_file(socket, slug, path, tab) do
+    if dirty?(socket.assigns) or not is_nil(socket.assigns.cas_conflict) do
+      socket
+    else
+      socket |> assign(:editor_tab, tab) |> load_selected_file(slug, path)
+    end
+  end
+
   defp load_selected_file(socket, slug, rel_path) do
+    socket = assign(socket, :cas_conflict, nil)
+
     entry =
       socket.assigns.topic &&
         Enum.find(socket.assigns.topic.inventory.all, &(&1.path == rel_path))
@@ -1424,6 +1453,7 @@ defmodule FactoryHarnessUiWeb.ResearchLive do
                   id="research-cas-reload-btn"
                   type="button"
                   phx-click="reload_latest_document"
+                  data-confirm={@dirty? && "Discard your draft and reload the latest version?"}
                   class="h-7 cursor-pointer rounded-control border border-border-strong bg-white px-2.5 text-[11.5px] font-semibold text-ink hover:bg-canvas"
                 >
                   Reload latest
@@ -1432,7 +1462,7 @@ defmodule FactoryHarnessUiWeb.ResearchLive do
                   id="research-cas-overwrite-btn"
                   type="button"
                   phx-click="save_document"
-                  phx-value-force="true"
+                  phx-value-overwrite={@cas_conflict.external_revision}
                   class="h-7 cursor-pointer rounded-control bg-error-fg px-2.5 text-[11.5px] font-semibold text-white"
                 >
                   Overwrite with my draft

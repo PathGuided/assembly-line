@@ -486,7 +486,7 @@ defmodule FactoryHarnessUi.Search.Indexer do
     case File.read(path) do
       {:ok, content} ->
         if eligible_file_content?(content) do
-          text = indexed_prefix(content)
+          text = content |> workspace_search_text(key) |> indexed_prefix()
           hash = hash(text)
 
           unless unchanged?(thread.id, "file", key, hash) do
@@ -506,6 +506,23 @@ defmodule FactoryHarnessUi.Search.Indexer do
         notify_chunks_changed(remove_source(thread.id, "file", key))
     end
   end
+
+  # Only the search index needs the plain text. Keep the snapshot inert on
+  # disk and in Markdown previews, and leave ordinary uploads untouched.
+  defp workspace_search_text("# Source snapshot" <> _ = content, "research:" <> key) do
+    if Regex.match?(~r/:sources\/source-[0-9a-f]{64}\.md\z/, key) do
+      Regex.replace(~r/&#([0-9]{1,7});/, content, fn entity, digits ->
+        case String.to_integer(digits) do
+          cp when cp in 1..0x10FFFF and cp not in 0xD800..0xDFFF -> <<cp::utf8>>
+          _ -> entity
+        end
+      end)
+    else
+      content
+    end
+  end
+
+  defp workspace_search_text(content, _key), do: content
 
   defp process_file(%Thread{} = thread, %{name: name} = entry) do
     with :ok <- FactoryHarnessUi.WorkspaceFiles.Paths.allowed?(name),
