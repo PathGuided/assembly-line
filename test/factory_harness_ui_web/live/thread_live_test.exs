@@ -3601,6 +3601,97 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
     assert assigns.follow_up_prompt == ""
   end
 
+  test "thread messages use full-width flow and render inline SVG model/provider avatars", %{
+    conn: conn
+  } do
+    {:ok, ws} = Workspaces.create_workspace(%{name: "Logos WS", repo_paths: ["/tmp/demo"]})
+
+    {:ok, thread} =
+      Threads.create_thread(ws, %{
+        title: "Full width logos",
+        planner: "claude:opus",
+        builder: "deepseek/deepseek-v4.1-flash-1214",
+        reviewer: "meta/muse-ember-1.1"
+      })
+
+    {:ok, user_msg} =
+      Threads.create_message(thread, %{
+        role: "user",
+        author: "Ryan Mahoney",
+        kind: "chat",
+        body: "Please review this long thread paragraph across multiple models."
+      })
+
+    {:ok, claude_msg} =
+      Threads.create_message(thread, %{
+        role: "planner",
+        author: "Claude Code",
+        kind: "chat",
+        body: "Claude analysis spanning the full width of the center pane.",
+        metadata: %{"model" => "anthropic/claude-opus-5.6"}
+      })
+
+    {:ok, openai_msg} =
+      Threads.create_message(thread, %{
+        role: "planner",
+        author: "@astra · GPT-6.3 Astra",
+        kind: "chat",
+        body: "OpenAI second opinion spanning full width.",
+        metadata: %{"model" => "openai/gpt-6.3-astra", "summoned_alias" => "astra"}
+      })
+
+    {:ok, gemini_msg} =
+      Threads.create_message(thread, %{
+        role: "planner",
+        author: "Gemini 4 Neon",
+        kind: "chat",
+        body: "Gemini insight.",
+        metadata: %{"model" => "google/gemini-4-neon"}
+      })
+
+    {:ok, harness_msg} =
+      Threads.create_message(thread, %{
+        role: "system",
+        author: "Factory Harness",
+        kind: "progress",
+        body: "Checked workspace context."
+      })
+
+    {:ok, _reply_msg} =
+      Threads.create_message(thread, %{
+        role: "builder",
+        author: "Builder",
+        kind: "chat",
+        body: "Follow-up reply from thread builder.",
+        metadata: %{"reply_to_message_id" => claude_msg.id}
+      })
+
+    {:ok, view, html} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
+
+    # Full-width chat bodies: no artificial max-w-[720px] or max-w-[82ch] cap
+    refute html =~ "max-w-[720px]"
+    refute html =~ "max-w-[82ch]"
+    refute html =~ "max-w-[78ch]"
+
+    # User monogram + crisp SVG provider logos on model & system messages
+    assert has_element?(view, "#message-#{user_msg.id} [data-provider='user']")
+    assert has_element?(view, "#message-#{claude_msg.id} [data-provider='anthropic'] svg")
+    assert has_element?(view, "#message-#{openai_msg.id} [data-provider='openai'] svg")
+    assert has_element?(view, "#message-#{gemini_msg.id} [data-provider='google'] svg")
+    assert has_element?(view, "#message-#{harness_msg.id} [data-provider='harness'] svg")
+
+    # Mini thread-reply facepile resolves thread.builder (deepseek) SVG logo
+    assert has_element?(
+             view,
+             "#message-thread-bar-#{claude_msg.id} [data-provider='deepseek'] svg"
+           )
+
+    # Opening message thread drawer renders provider SVG logos for parent & reply
+    view |> element("#message-thread-bar-#{claude_msg.id}") |> render_click()
+    assert has_element?(view, "#message-thread-pane [data-provider='anthropic'] svg")
+    assert has_element?(view, "#message-thread-replies [data-provider='deepseek'] svg")
+  end
+
   defp open_search_and_wait(view) do
     view |> element("#topbar-search-btn") |> render_click()
     # A restored query can run again when workspace indexing completes. Let it

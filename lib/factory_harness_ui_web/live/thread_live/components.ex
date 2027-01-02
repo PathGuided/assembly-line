@@ -5,7 +5,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   use FactoryHarnessUiWeb, :html
 
   alias FactoryHarnessUi.Models
-  alias FactoryHarnessUiWeb.{Markdown, WorkspaceShell}
+  alias FactoryHarnessUiWeb.{Markdown, ModelLogos, WorkspaceShell}
 
   alias FactoryHarnessUiWeb.ThreadLive.{
     EpicComponents,
@@ -3417,12 +3417,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       <div class="text-[12px] font-semibold uppercase tracking-wide text-muted">
         Spec required before running Factory Harness
       </div>
-      <p class="mt-1 max-w-[82ch] text-[14px] leading-[1.5] text-ink-2">
+      <p class="mt-1 text-[14px] leading-[1.5] text-ink-2">
         A description isn't a runnable spec yet. Use <b class="font-semibold text-ink">Write spec</b>
         or <b class="font-semibold text-ink">Fast spec</b>
         (or edit <code class="font-mono text-[12.5px] text-ink">spec.md</code>) first.
       </p>
-      <p class="mt-1 max-w-[82ch] text-[12.5px] leading-[1.45] text-muted">
+      <p class="mt-1 text-[12.5px] leading-[1.45] text-muted">
         Write spec runs Scout &amp; propose → Critic → Write spec (best for real features). Fast spec writes
         <code class="font-mono text-[12px]">spec.md</code> in one pass for small tasks.
       </p>
@@ -3887,7 +3887,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         <h4 class="mt-1.5 font-display text-[17px] font-semibold leading-snug tracking-[-0.015em] text-ink">
           {@summary.title}
         </h4>
-        <div :if={@summary.summary} class="mt-1 max-w-[82ch] text-[14px] leading-[1.5] text-ink-2">
+        <div :if={@summary.summary} class="mt-1 min-w-0 w-full text-[14px] leading-[1.5] text-ink-2">
           <Markdown.markdown content={@summary.summary} />
         </div>
 
@@ -3902,7 +3902,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             <span class="w-14 shrink-0 font-mono text-[12px] leading-[1.6] text-pine">
               {req.id}
             </span>
-            <div class="min-w-0 max-w-[78ch] flex-1 text-ink-2">
+            <div class="min-w-0 flex-1 text-ink-2">
               <Markdown.markdown content={req.text} />
             </div>
           </li>
@@ -4042,7 +4042,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         </button>
       </div>
 
-      <.avatar_badge role={@message.role} author={@message.author} />
+      <.avatar_badge
+        role={@message.role}
+        author={@message.author}
+        message={@message}
+        thread={@thread}
+      />
       <div class="min-w-0 flex-1">
         <h3 class="flex flex-wrap items-baseline gap-2 text-[15px] font-bold text-ink">
           <span>{@message.author}</span>
@@ -4345,7 +4350,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 <% end %>
               <% _ -> %>
                 <%= if @message.kind == "chat" do %>
-                  <div class="mt-1 max-w-[720px] text-[15px] leading-[1.56] text-ink">
+                  <div class="mt-1 min-w-0 w-full text-[15px] leading-[1.56] text-ink">
                     <RunThreadComponents.chat_body message={@message} />
                   </div>
                   <% refs =
@@ -4430,7 +4435,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                   />
                 <% else %>
                   <div
-                    class="mt-0.5 whitespace-pre-wrap text-[14.5px] leading-[1.5] text-ink-2"
+                    class="mt-0.5 min-w-0 w-full whitespace-pre-wrap break-words text-[14.5px] leading-[1.5] text-ink-2"
                     phx-no-format
                   >{@message.body}</div>
                 <% end %>
@@ -4503,13 +4508,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             !@thread_open? && "text-pine-fg hover:bg-canvas"
           ]}
         >
-          <span class="flex -space-x-1">
-            <span
+          <span class="flex items-center -space-x-1">
+            <ModelLogos.avatar
               :for={reply <- Enum.take(@thread_replies, 2)}
-              class="flex h-5 w-5 items-center justify-center rounded-[5px] border border-border bg-white font-mono text-[9.5px] font-semibold text-ink-2"
-            >
-              {Helpers.monogram(reply.author)}
-            </span>
+              role={reply.role}
+              author={reply.author}
+              message={reply}
+              thread={@thread}
+              size={:xs}
+              class="shadow-[0_0_0_1.5px_#FFFFFF]"
+            />
           </span>
           <span class="font-semibold">
             {length(@thread_replies)} {if length(@thread_replies) == 1, do: "reply", else: "replies"}
@@ -4545,27 +4553,21 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     """
   end
 
+  attr :role, :string, default: nil
+  attr :author, :string, default: nil
+  attr :message, :map, default: nil
+  attr :thread, :map, default: nil
+  attr :size, :atom, default: :md
+
   defp avatar_badge(assigns) do
-    classes =
-      case assigns.role do
-        "user" -> "bg-[#EBF0F4] text-[#243447]"
-        "planner" -> "bg-pine text-white shadow-[0_1px_4px_rgba(25,100,86,0.22)]"
-        "reviewer" -> "bg-pine text-white shadow-[0_1px_4px_rgba(25,100,86,0.22)]"
-        _ -> "bg-surface text-ink-2"
-      end
-
-    assigns = assign(assigns, :classes, classes)
-
     ~H"""
-    <span
-      aria-hidden="true"
-      class={[
-        "mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-[9px] font-display text-[12.5px] font-bold",
-        @classes
-      ]}
-    >
-      {Helpers.monogram(@author)}
-    </span>
+    <ModelLogos.avatar
+      role={@role}
+      author={@author}
+      message={@message}
+      thread={@thread}
+      size={@size}
+    />
     """
   end
 
@@ -4610,7 +4612,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       <p class="mt-0.5 font-display text-[15.5px] font-semibold leading-snug text-ink">
         {@data.headline}
       </p>
-      <div :if={@data.situation} class="mt-1 max-w-[80ch] text-[13.5px] leading-[1.5] text-ink-2">
+      <div :if={@data.situation} class="mt-1 min-w-0 w-full text-[13.5px] leading-[1.5] text-ink-2">
         <Markdown.markdown content={@data.situation} />
       </div>
 
@@ -4633,7 +4635,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           <form
             id={"decision-form-#{@message.id}"}
             phx-submit="submit_decision"
-            class="mt-2.5 max-w-[780px] text-[14px]"
+            class="mt-2.5 w-full text-[14px]"
           >
             <input type="hidden" name="decision[message_id]" value={@message.id} />
             <input type="hidden" name="decision[request_id]" value={@data.request_id} />
@@ -5881,7 +5883,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       <div class="min-h-0 flex-1 overflow-y-auto px-4 py-3">
         <%= if @parent do %>
           <div class="flex items-start gap-2.5 pb-3">
-            <.avatar_badge role={@parent.role} author={@parent.author} />
+            <.avatar_badge
+              role={@parent.role}
+              author={@parent.author}
+              message={@parent}
+              thread={@thread}
+            />
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2">
                 <span class="text-[13.5px] font-semibold text-ink">{@parent.author}</span>
@@ -5912,7 +5919,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               id={"thread-reply-#{reply.id}"}
               class="group/reply flex items-start gap-2.5"
             >
-              <.avatar_badge role={reply.role} author={reply.author} />
+              <.avatar_badge
+                role={reply.role}
+                author={reply.author}
+                message={reply}
+                thread={@thread}
+              />
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2">
                   <span class="text-[13.5px] font-semibold text-ink">{reply.author}</span>
