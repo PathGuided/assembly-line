@@ -50,6 +50,67 @@ defmodule FactoryHarnessUi.WorkspacesReposTest do
     dir
   end
 
+  # mix test --only repo_safety test/factory_harness_ui/workspaces_repos_test.exs
+  @tag :repo_safety
+  test "repository status excludes origin credentials and URL parameters", %{tmp: tmp} do
+    path =
+      init_git_repo!(Path.join(tmp, "private"),
+        remote: "https://user:example@git.example.org:8443/team/project.git?token=sample#ref"
+      )
+
+    {:ok, ws} = Workspaces.create_workspace(%{name: "Private", repo_paths: [path]})
+
+    assert [%{remote_url: "https://git.example.org:8443/team/project.git"}] =
+             Workspaces.list_repo_statuses(ws)
+  end
+
+  @tag :repo_safety
+  test "oversized Git status output is never reported as clean", %{tmp: tmp} do
+    path = init_git_repo!(Path.join(tmp, "many-changes"))
+    # Exceed the bounded status reader with untracked files at the repository root.
+    for i <- 1..1400, do: File.touch!(Path.join(path, "#{i}-" <> String.duplicate("a", 190)))
+    {:ok, ws} = Workspaces.create_workspace(%{name: "Large", repo_paths: [path]})
+
+    assert [%{git_repo?: true, dirty?: nil}] = Workspaces.list_repo_statuses(ws)
+  end
+
+  @tag :repo_safety
+  test "an active run prevents the entire replacement until retargeting is disabled", %{tmp: tmp} do
+    old = Path.join(tmp, "old")
+    new = Path.join(tmp, "new")
+    File.mkdir_p!(new)
+    {:ok, ws} = Workspaces.create_workspace(%{name: "Running", repo_paths: [old]})
+    {:ok, idle} = Threads.create_thread(ws, %{title: "Idle"})
+    {:ok, busy} = Threads.create_thread(ws, %{title: "Busy"})
+    {:ok, _run} = Threads.create_run(busy, %{checkout_dir: tmp, run_dir: tmp, status: "working"})
+
+    assert {:error, :run_active} = Workspaces.replace_repo_path(ws, old, new)
+    assert Workspaces.get_workspace!(ws.id).repo_paths == [old]
+    assert Threads.get_thread!(idle.id).repo_path == old
+    assert Threads.get_thread!(busy.id).repo_path == old
+
+    assert {:ok, _, 0} = Workspaces.replace_repo_path(ws, old, new, retarget_threads: false)
+    assert Threads.get_thread!(busy.id).repo_path == old
+  end
+
+  @tag :repo_safety
+  test "local path edits cannot change a workspace linked since the page loaded", %{tmp: tmp} do
+    old = Path.join(tmp, "one")
+    paths = [old, Path.join(tmp, "two")]
+    {:ok, ws} = Workspaces.create_workspace(%{name: "Shared", repo_paths: paths})
+    {:ok, thread} = Threads.create_thread(ws, %{title: "Shared thread"})
+
+    ws
+    |> Ecto.Changeset.change(sync_mode: "linked", repo_bindings: %{"one" => old})
+    |> Repo.update!()
+
+    assert {:error, :linked_workspace} = Workspaces.add_repo_path(ws, tmp)
+    assert {:error, :linked_workspace} = Workspaces.replace_repo_path(ws, old, tmp)
+    assert {:error, :linked_workspace} = Workspaces.remove_repo_path(ws, old)
+    assert Workspaces.get_workspace!(ws.id).repo_paths == paths
+    assert Threads.get_thread!(thread.id).repo_path == old
+  end
+
   describe "Workspaces.list_repo_statuses/1" do
     test "reports git health, missing directories, and open/total thread counts safely", %{
       tmp: tmp

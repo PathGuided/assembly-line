@@ -618,7 +618,7 @@ defmodule FactoryHarnessUi.Threads do
       trimmed == "" ->
         {:error, :blank_path}
 
-      thread_run_active?(thread.id) ->
+      any_run_active?([thread.id]) ->
         {:error, :run_active}
 
       true ->
@@ -642,23 +642,25 @@ defmodule FactoryHarnessUi.Threads do
 
   def retarget_repo(%Thread{}, _), do: {:error, :blank_path}
 
-  defp thread_run_active?(thread_id) do
-    live_active? =
-      try do
-        FactoryHarnessUi.Runtime.run_active?(thread_id)
-      rescue
-        _ -> false
-      catch
-        :exit, _ -> false
-      end
-
-    live_active? or
+  @doc false
+  def any_run_active?(thread_ids) do
+    Enum.any?(thread_ids, &live_run_active?/1) or
       Repo.exists?(
         from(r in Run,
           where:
-            r.thread_id == ^thread_id and r.status in ["starting", "working", "waiting_decision"]
+            r.thread_id in ^thread_ids and r.status in ["starting", "working", "waiting_decision"]
         )
       )
+  end
+
+  defp live_run_active?(thread_id) do
+    try do
+      FactoryHarnessUi.Runtime.run_active?(thread_id)
+    rescue
+      _ -> false
+    catch
+      :exit, _ -> false
+    end
   end
 
   @doc "Soft-archives a channel by setting `archived_at`."

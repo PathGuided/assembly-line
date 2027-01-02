@@ -162,12 +162,11 @@ defmodule FactoryHarnessUi.Workspaces do
   @spec add_repo_path(Workspace.t(), String.t()) ::
           {:ok, Workspace.t()} | {:error, atom() | Ecto.Changeset.t()}
   def add_repo_path(%Workspace{} = workspace, raw_path) do
-    existing = workspace.repo_paths || []
-
     with {:ok, path} <- normalize_local_path(raw_path),
-         :ok <- validate_directory_exists(path),
-         :ok <- validate_not_linked(path, existing) do
-      update_workspace(workspace, %{repo_paths: existing ++ [path]})
+         :ok <- validate_directory_exists(path) do
+      edit_local_repos(workspace, fn existing ->
+        with :ok <- validate_not_linked(path, existing), do: {:ok, existing ++ [path]}
+      end)
     end
   end
 
@@ -180,50 +179,25 @@ defmodule FactoryHarnessUi.Workspaces do
   @spec replace_repo_path(Workspace.t(), String.t(), String.t(), keyword()) ::
           {:ok, Workspace.t(), non_neg_integer()} | {:error, atom() | Ecto.Changeset.t()}
   def replace_repo_path(%Workspace{} = workspace, old_path, new_path, opts \\ []) do
-    existing = workspace.repo_paths || []
-    retarget_threads? = Keyword.get(opts, :retarget_threads, true)
-
-    with :ok <- validate_present_in_workspace(old_path, existing),
-         {:ok, normalized_new} <- normalize_local_path(new_path),
-         :ok <- validate_directory_exists(normalized_new),
-         :ok <- validate_not_linked(normalized_new, List.delete(existing, old_path)) do
-      updated_paths =
-        Enum.map(existing, fn
-          ^old_path -> normalized_new
-          other -> other
-        end)
-
-      result =
-        Repo.transaction(fn ->
-          case workspace |> Workspace.changeset(%{repo_paths: updated_paths}) |> Repo.update() do
-            {:ok, updated_workspace} ->
-              retargeted_ids =
-                if retarget_threads? and old_path != normalized_new do
-                  retarget_open_threads_in_tx(workspace.id, old_path, normalized_new)
-                else
-                  []
-                end
-
-              {updated_workspace, retargeted_ids}
-
-            {:error, changeset} ->
-              Repo.rollback(changeset)
-          end
-        end)
-
-      case result do
-        {:ok, {updated_workspace, retargeted_ids}} ->
-          broadcast(updated_workspace.id, {:workspace_updated, updated_workspace.id})
-
-          Enum.each(retargeted_ids, fn thread_id ->
-            FactoryHarnessUi.Threads.broadcast_thread_updated({thread_id, updated_workspace.id})
-          end)
-
-          {:ok, updated_workspace, length(retargeted_ids)}
-
-        {:error, reason} ->
-          {:error, reason}
+    with {:ok, path} <- normalize_local_path(new_path),
+         :ok <- validate_directory_exists(path) do
+      replace = fn existing ->
+        with :ok <- validate_present_in_workspace(old_path, existing),
+             :ok <- validate_not_linked(path, List.delete(existing, old_path)) do
+          {:ok,
+           Enum.map(existing, fn current -> if current == old_path, do: path, else: current end)}
+        end
       end
+
+      retarget = fn ->
+        if Keyword.get(opts, :retarget_threads, true) and old_path != path do
+          retarget_open_threads_in_tx(workspace.id, old_path, path)
+        else
+          []
+        end
+      end
+
+      edit_local_repos(workspace, replace, retarget)
     end
   end
 
@@ -234,17 +208,47 @@ defmodule FactoryHarnessUi.Workspaces do
   @spec remove_repo_path(Workspace.t(), String.t()) ::
           {:ok, Workspace.t()} | {:error, atom() | Ecto.Changeset.t()}
   def remove_repo_path(%Workspace{} = workspace, target_path) do
-    existing = workspace.repo_paths || []
+    edit_local_repos(workspace, fn existing ->
+      with :ok <- validate_present_in_workspace(target_path, existing) do
+        if length(existing) <= 1,
+          do: {:error, :last_repository},
+          else: {:ok, List.delete(existing, target_path)}
+      end
+    end)
+  end
 
-    cond do
-      not is_binary(target_path) or target_path not in existing ->
-        {:error, :not_found}
+  # Linking binds aliases to local paths. Serialize with Sync.Link.create/2 and
+  # check the persisted mode and paths even when the page predates the link.
+  defp edit_local_repos(workspace, edit, retarget \\ nil) do
+    result =
+      Repo.transact(
+        fn ->
+          case Repo.get(Workspace, workspace.id) do
+            %Workspace{sync_mode: "local"} = current ->
+              with {:ok, paths} <- edit.(current.repo_paths),
+                   {:ok, updated} <-
+                     current |> Workspace.changeset(%{repo_paths: paths}) |> Repo.update() do
+                {:ok, {updated, if(retarget, do: retarget.(), else: [])}}
+              end
 
-      length(existing) <= 1 ->
-        {:error, :last_repository}
+            nil ->
+              {:error, :not_found}
 
-      true ->
-        update_workspace(workspace, %{repo_paths: List.delete(existing, target_path)})
+            _ ->
+              {:error, :linked_workspace}
+          end
+        end,
+        mode: :immediate
+      )
+
+    with {:ok, {updated, thread_ids}} <- result do
+      broadcast(updated.id, {:workspace_updated, updated.id})
+
+      Enum.each(thread_ids, fn thread_id ->
+        FactoryHarnessUi.Threads.broadcast_thread_updated({thread_id, updated.id})
+      end)
+
+      if retarget, do: {:ok, updated, length(thread_ids)}, else: {:ok, updated}
     end
   end
 
@@ -277,6 +281,8 @@ defmodule FactoryHarnessUi.Workspaces do
     thread_ids = query |> select([t], t.id) |> Repo.all()
 
     if thread_ids != [] do
+      if FactoryHarnessUi.Threads.any_run_active?(thread_ids), do: Repo.rollback(:run_active)
+
       now = DateTime.utc_now() |> DateTime.truncate(:second)
 
       from(t in FactoryHarnessUi.Threads.Thread, where: t.id in ^thread_ids)
@@ -372,7 +378,7 @@ defmodule FactoryHarnessUi.Workspaces do
       {:ok, out} ->
         case String.trim(out) do
           "" -> nil
-          url -> url
+          url -> display_remote(url)
         end
 
       _ ->
@@ -380,10 +386,25 @@ defmodule FactoryHarnessUi.Workspaces do
     end
   end
 
+  defp display_remote(url) do
+    if String.contains?(url, "://") do
+      case URI.new(url) do
+        {:ok, uri} ->
+          URI.to_string(%{uri | authority: nil, userinfo: nil, query: nil, fragment: nil})
+
+        {:error, _} ->
+          nil
+      end
+    else
+      # Preserve Git's scp-style origins, e.g. git@host:team/repo.git.
+      url
+    end
+  end
+
   defp git_dirty?(path) do
     case run_git_bounded(path, ["status", "--porcelain=v1", "--ignore-submodules=all"]) do
       {:ok, out} -> String.trim(out) != ""
-      _ -> false
+      _ -> nil
     end
   end
 

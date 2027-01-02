@@ -23,6 +23,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceReposComponents do
 
     assigns =
       assigns
+      |> assign(:editable?, assigns.workspace.sync_mode == "local")
       |> assign(:repo_count, repo_count)
       |> assign(:only_one_repo?, only_one_repo?)
       |> assign(:replace_open?, replace_open?)
@@ -109,7 +110,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceReposComponents do
                 </h2>
                 <p class="mt-0.5 text-[13px] text-muted">
                   Local checkouts bound to <span class="font-medium text-ink-2">{@workspace.name}</span>.
-                  Swap a moved or archived checkout to retarget open threads.
+                  <%= if @editable? do %>
+                    Swap a moved or archived checkout to retarget open threads.
+                  <% else %>
+                    Repository paths are read-only while this workspace is linked to PathGuided.
+                  <% end %>
                 </p>
               </div>
               <button
@@ -181,7 +186,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceReposComponents do
                     </div>
                   </div>
 
-                  <div class="flex shrink-0 flex-col items-start gap-1.5 sm:items-end">
+                  <div
+                    :if={@editable?}
+                    class="flex shrink-0 flex-col items-start gap-1.5 sm:items-end"
+                  >
                     <div class="flex flex-wrap items-center gap-2">
                       <button
                         id={"repo-replace-toggle-#{idx}"}
@@ -234,7 +242,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceReposComponents do
                 </div>
 
                 <div
-                  :if={@replacing_repo_path == repo.path}
+                  :if={@editable? and @replacing_repo_path == repo.path}
                   id="replace-repo-panel"
                   class="mt-4 border-l-[3px] border-l-pine bg-canvas/75 px-4 py-3.5"
                 >
@@ -312,7 +320,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceReposComponents do
                 </div>
 
                 <div
-                  :if={@confirming_remove_path == repo.path}
+                  :if={@editable? and @confirming_remove_path == repo.path}
                   id="confirm-remove-repo-panel"
                   role="region"
                   aria-label="Confirm repository removal"
@@ -351,6 +359,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceReposComponents do
           </section>
 
           <section
+            :if={@editable?}
             aria-labelledby="add-repo-heading"
             class="border-t border-hairline pt-6"
           >
@@ -432,6 +441,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceReposComponents do
       <% not @repo.git_repo? -> %>
         <span class="inline-flex max-w-full items-center truncate rounded-pill bg-caution-bg px-2 py-0.5 font-mono text-[11px] font-semibold text-caution-fg">
           Not a Git repo
+        </span>
+      <% is_nil(@repo.dirty?) -> %>
+        <span class="inline-flex max-w-full items-center truncate rounded-pill bg-caution-bg px-2 py-0.5 font-mono text-[11px] font-semibold text-caution-fg">
+          Status unavailable{if @repo.branch, do: " · #{@repo.branch}", else: ""}
         </span>
       <% @repo.dirty? -> %>
         <span class="inline-flex max-w-full items-center truncate rounded-pill bg-caution-bg px-2 py-0.5 font-mono text-[11px] font-semibold text-caution-fg">

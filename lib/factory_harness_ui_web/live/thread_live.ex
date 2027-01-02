@@ -11293,7 +11293,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     do: "Selected repository is not bound to this workspace."
 
   defp format_repo_error(:run_active),
-    do: "Cannot retarget while a run is active on this thread."
+    do: "Wait for active runs to finish before retargeting threads."
+
+  defp format_repo_error(:linked_workspace),
+    do: "Repository paths are read-only while this workspace is linked to PathGuided."
 
   defp format_repo_error(:cannot_retarget_general),
     do: "The #general channel is not bound to a single repository."
