@@ -3,7 +3,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
 
   import Phoenix.LiveViewTest
 
-  alias FactoryHarnessUi.{FrozenData, Journeys, Repo, Runtime, Threads, Workspaces}
+  alias FactoryHarnessUi.{FrozenData, Journeys, Qa, Repo, Runtime, Threads, Workspaces}
   alias FactoryHarnessUiWeb.FrozenDataLive
 
   @stub_cli %{exec: "/usr/bin/env", prefix_args: ["verification-plan"]}
@@ -467,6 +467,89 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
       assert msg.body =~ "/frozen-data-create"
       assert_received {:run_planner, _tid, prompt, [mode: :research]}
       assert prompt =~ brief
+    end
+
+    test "failed revision capture opens the existing Research thread for retry", %{
+      conn: conn,
+      ws: ws,
+      tmp_root: root
+    } do
+      previous = Application.fetch_env(:factory_harness_ui, :runtime_module)
+      Application.put_env(:factory_harness_ui, :runtime_module, UnavailablePlanner)
+
+      on_exit(fn ->
+        case previous do
+          :error -> Application.delete_env(:factory_harness_ui, :runtime_module)
+          {:ok, value} -> Application.put_env(:factory_harness_ui, :runtime_module, value)
+        end
+      end)
+
+      rev = publish_sample_sqlite!(ws, root, "retry")
+
+      {:ok, view, _} =
+        live(conn, ~p"/workspaces/#{ws.id}/frozen-data/retry?revision=#{rev.revision}")
+
+      view |> element("#capture-updated-revision-btn") |> render_click()
+      [thread] = Threads.list_threads(ws.id)
+      flash = assert_redirect(view, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
+      assert is_binary(flash["error"])
+      assert [%{role: "user"}] = Threads.list_messages(thread.id)
+    end
+
+    test "surfaces QA binding handoffs, launches Research capture from detail, and toggles mobile drawer",
+         %{conn: conn, ws: ws, tmp_root: tmp_root} do
+      prev_runtime = Application.get_env(:factory_harness_ui, :runtime_module)
+      prev_pid = Application.get_env(:factory_harness_ui, :frozen_live_test_pid)
+      Application.put_env(:factory_harness_ui, :runtime_module, StubPlannerRuntime)
+      Application.put_env(:factory_harness_ui, :frozen_live_test_pid, self())
+
+      on_exit(fn ->
+        if prev_runtime == nil,
+          do: Application.delete_env(:factory_harness_ui, :runtime_module),
+          else: Application.put_env(:factory_harness_ui, :runtime_module, prev_runtime)
+
+        if prev_pid == nil,
+          do: Application.delete_env(:factory_harness_ui, :frozen_live_test_pid),
+          else: Application.put_env(:factory_harness_ui, :frozen_live_test_pid, prev_pid)
+      end)
+
+      rev = publish_sample_sqlite!(ws, tmp_root, "billing-qa")
+      {:ok, cat_view, _} = live(conn, ~p"/workspaces/#{ws.id}/frozen-data")
+
+      {:ok, _site} =
+        Qa.create_site(ws, %{
+          "slug" => "staging",
+          "name" => "Staging App",
+          "base_url" => "http://127.0.0.1:4100",
+          "frozen_dataset_ref" => rev.ref
+        })
+
+      # Changes from the QA tab must reach an already-open catalog.
+      cat_html = render(cat_view)
+      assert has_element?(cat_view, "#frozen-catalog-qa-link")
+      assert cat_html =~ "Bound to QA"
+
+      # Detail view shows QA binding count, mobile drawer toggle, and launches Research capture
+      {:ok, detail_view, detail_html} =
+        live(conn, ~p"/workspaces/#{ws.id}/frozen-data/billing-qa?revision=#{rev.revision}")
+
+      refute detail_html =~ ~r/\sstyle=/i
+      assert has_element?(detail_view, "#frozen-handoffs-bar")
+      assert has_element?(detail_view, "#frozen-qa-handoff-link")
+      assert has_element?(detail_view, "#frozen-drawer-handoffs")
+      assert detail_html =~ "Bound to 1 QA site"
+
+      detail_view |> element("#mobile-drawer-toggle-btn") |> render_click()
+      assert has_element?(detail_view, "#mobile-drawer-toggle-btn[aria-pressed='true']")
+      detail_view |> element("#close-drawer-btn") |> render_click()
+      refute has_element?(detail_view, "#frozen-integrity-drawer")
+
+      assert {:error, {:live_redirect, %{to: redirect_to}}} =
+               detail_view |> element("#capture-updated-revision-btn") |> render_click()
+
+      assert redirect_to =~ ~r|^/workspaces/#{ws.id}/threads/\d+$|
+      assert_received {:run_planner, _tid, prompt, [mode: :research]}
+      assert prompt =~ "billing-qa"
     end
   end
 

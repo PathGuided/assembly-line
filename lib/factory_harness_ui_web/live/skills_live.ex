@@ -65,6 +65,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
           file_text?: true,
           editor_tab: :preview,
           drawer_open?: true,
+          mobile_drawer_open?: false,
           live_problems: [],
           live_document: nil,
           live_secret_readiness: nil,
@@ -130,7 +131,10 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
 
     cond do
       replaces_draft? and a.file_content != a.file_saved_content ->
-        {:halt, set_error(socket, "Save or revert your changes to #{a.selected_file} first.")}
+        {:halt,
+         socket
+         |> assign(:mobile_drawer_open?, false)
+         |> set_error("Save or revert your changes to #{a.selected_file} first.")}
 
       event in @write_events ->
         check_workspace_access(socket)
@@ -355,7 +359,16 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
   # --- Editorial Docs Workbench Events ------------------------------------
 
   def handle_event("toggle_drawer", _params, socket) do
-    {:noreply, assign(socket, drawer_open?: not socket.assigns.drawer_open?)}
+    {:noreply,
+     assign(socket, drawer_open?: not socket.assigns.drawer_open?, mobile_drawer_open?: false)}
+  end
+
+  def handle_event("toggle_mobile_drawer", _params, socket) do
+    {:noreply, assign(socket, mobile_drawer_open?: not socket.assigns.mobile_drawer_open?)}
+  end
+
+  def handle_event("close_drawer", _params, socket) do
+    {:noreply, assign(socket, drawer_open?: false, mobile_drawer_open?: false)}
   end
 
   def handle_event("select_editor_tab", %{"tab" => raw_tab}, socket) do
@@ -368,12 +381,12 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
         _ -> :preview
       end
 
-    {:noreply, assign(socket, editor_tab: tab)}
+    {:noreply, assign(socket, editor_tab: tab, mobile_drawer_open?: false)}
   end
 
   def handle_event("select_assistant_tab", %{"tab" => raw_tab}, socket) do
     if raw_tab == "dry_run" do
-      {:noreply, assign(socket, editor_tab: :dry_run)}
+      {:noreply, assign(socket, editor_tab: :dry_run, mobile_drawer_open?: false)}
     else
       {:noreply, assign(socket, drawer_open?: true)}
     end
@@ -398,6 +411,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
                file_sha256: file.sha256,
                file_text?: file.text?,
                editor_tab: default_tab,
+               mobile_drawer_open?: false,
                secret_error: nil,
                support_error: nil,
                ai_candidate: nil,
@@ -607,7 +621,8 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
                  file_text?: fresh.text?,
                  support_name: "",
                  support_error: nil,
-                 editor_tab: :edit
+                 editor_tab: :edit,
+                 mobile_drawer_open?: false
                )
                |> recompute_live_validation()
                |> set_notice("Added #{fresh.rel}.")}
@@ -824,6 +839,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
                ai_prompt: prompt,
                ai_error: nil,
                drawer_open?: true,
+               mobile_drawer_open?: true,
                ai_candidate: %{
                  slug: skill.slug,
                  scope_key: skill.scope_key,
@@ -871,6 +887,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
           {:noreply,
            assign(socket,
              drawer_open?: true,
+             mobile_drawer_open?: true,
              ai_error: nil,
              ai_candidate: %{
                slug: skill.slug,
@@ -921,7 +938,12 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
     if skill.editable? and DocBridge.writable?(ws) do
       {:noreply,
        socket
-       |> assign(file_content: content, ai_candidate: nil, ai_error: nil)
+       |> assign(
+         file_content: content,
+         ai_candidate: nil,
+         ai_error: nil,
+         mobile_drawer_open?: false
+       )
        |> recompute_live_validation()
        |> set_notice("Applied AI candidate to draft. Review and click Save to persist.")}
     else
@@ -930,11 +952,11 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
   end
 
   def handle_event("apply_ai_candidate", _params, socket) do
-    {:noreply, assign(socket, ai_candidate: nil)}
+    {:noreply, assign(socket, ai_candidate: nil, mobile_drawer_open?: false)}
   end
 
   def handle_event("discard_ai_candidate", _params, socket) do
-    {:noreply, assign(socket, ai_candidate: nil, ai_error: nil)}
+    {:noreply, assign(socket, ai_candidate: nil, ai_error: nil, mobile_drawer_open?: false)}
   end
 
   def handle_event("dry_run_form_change", params, socket) do
@@ -1137,8 +1159,11 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
 
   # --- Internal Helpers ---------------------------------------------------
 
-  defp set_notice(socket, msg), do: assign(socket, notice: msg, error: nil)
-  defp set_error(socket, msg), do: assign(socket, error: msg, notice: nil)
+  defp set_notice(socket, msg),
+    do: assign(socket, notice: msg, error: nil, mobile_drawer_open?: false)
+
+  defp set_error(socket, msg),
+    do: assign(socket, error: msg, notice: nil, mobile_drawer_open?: false)
 
   defp reject_secret_assignment(socket) do
     assign(socket,
@@ -1212,6 +1237,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
         file_text?: true,
         editor_tab: :preview,
         drawer_open?: true,
+        mobile_drawer_open?: not is_nil(carried_candidate),
         modal: nil,
         modal_error: nil,
         secret_input: "",
@@ -1366,27 +1392,29 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
       active_nav={:skills}
       workspace_switch_suffix="/skills"
       sidebar_counts={%{skills: @counts.all}}
+      settings_path={~p"/models?workspace_id=#{@workspace.id}"}
+      accounts_path={~p"/accounts?workspace_id=#{@workspace.id}"}
       provider_usage={@provider_usage}
     >
       <!-- Main Column -->
       <main class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
-        <header class="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-border px-6">
-          <div class="flex min-w-0 items-center gap-2.5">
+        <header class="flex min-h-[52px] shrink-0 flex-col justify-center gap-2 border-b border-hairline px-4 py-2.5 md:h-[52px] md:flex-row md:items-center md:justify-between md:gap-3 md:px-6 md:py-0">
+          <div class="flex min-w-0 items-center gap-2 md:flex-1 md:gap-2.5">
             <%= if @studio? do %>
               <.link
                 patch={~p"/workspaces/#{@workspace.id}/skills"}
-                class="inline-flex h-7 shrink-0 items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-canvas hover:text-ink"
+                class="inline-flex h-10 shrink-0 items-center rounded-control border border-hairline-med bg-white px-2.5 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-ink md:h-7"
               >
                 ← Skills
               </.link>
-              <h1 class="truncate font-mono text-[16.5px] font-semibold tracking-[-0.02em] text-ink">
+              <h1 class="min-w-0 truncate font-mono text-[15.5px] font-semibold tracking-[-0.02em] text-ink md:text-[16.5px]">
                 /{@skill.slug}
               </h1>
               <span class={[
-                "shrink-0 whitespace-nowrap rounded-pill border px-2 py-0.5 font-mono text-[10.5px] font-semibold",
+                "hidden shrink-0 whitespace-nowrap rounded-pill border px-2 py-0.5 font-mono text-[10.5px] font-semibold sm:inline-flex",
                 @skill.scope == :workspace && "border-pine-border bg-pine-bg text-pine-fg",
-                match?({:repo, _}, @skill.scope) && "border-border-strong bg-surface text-ink-2",
-                @skill.scope == :builtin && "border-border bg-canvas text-muted"
+                match?({:repo, _}, @skill.scope) && "border-hairline-med bg-surface text-ink-2",
+                @skill.scope == :builtin && "border-hairline bg-canvas text-muted"
               ]}>
                 {@skill.scope_label}
               </span>
@@ -1401,13 +1429,13 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
               <h1 class="truncate text-[17px] font-semibold tracking-[-0.02em] text-ink">
                 Skills
               </h1>
-              <span class="hidden shrink-0 whitespace-nowrap rounded-pill bg-canvas px-2.5 py-0.5 font-mono text-[10.5px] text-muted ring-1 ring-border sm:inline">
+              <span class="hidden shrink-0 whitespace-nowrap rounded-pill bg-canvas px-2.5 py-0.5 font-mono text-[10.5px] text-muted ring-1 ring-hairline sm:inline">
                 {@counts.all} across workspace, repos &amp; built-ins
               </span>
             <% end %>
           </div>
 
-          <div class="flex shrink-0 items-center gap-2">
+          <div class="flex shrink-0 flex-wrap items-center gap-2 md:flex-nowrap">
             <%= if @studio? do %>
               <button
                 id="toggle-drawer-btn"
@@ -1415,11 +1443,11 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
                 phx-click="toggle_drawer"
                 aria-pressed={to_string(@drawer_open?)}
                 class={[
-                  "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-control border px-2.5 text-[12px] font-semibold transition-colors",
+                  "hidden h-7 cursor-pointer items-center gap-1.5 rounded-control border px-2.5 text-[12px] font-semibold transition-colors lg:inline-flex",
                   (@drawer_open? or not is_nil(@ai_candidate)) &&
                     "border-pine-border bg-pine-bg text-pine-fg",
                   (not @drawer_open? and is_nil(@ai_candidate)) &&
-                    "border-border-strong bg-white text-ink-2 hover:bg-canvas hover:text-ink"
+                    "border-hairline-med bg-white text-ink-2 hover:bg-canvas hover:text-ink"
                 ]}
               >
                 <span>
@@ -1429,11 +1457,30 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
                 </span>
               </button>
               <button
+                id="mobile-drawer-toggle-btn"
+                type="button"
+                phx-click="toggle_mobile_drawer"
+                aria-pressed={to_string(@mobile_drawer_open?)}
+                class={[
+                  "inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-control border px-3 text-[12px] font-semibold transition-colors lg:hidden",
+                  (@mobile_drawer_open? or not is_nil(@ai_candidate)) &&
+                    "border-pine-border bg-pine-bg text-pine-fg",
+                  (not @mobile_drawer_open? and is_nil(@ai_candidate)) &&
+                    "border-hairline-med bg-white text-ink-2 hover:bg-canvas hover:text-ink"
+                ]}
+              >
+                <span>
+                  {if @ai_candidate,
+                    do: "AI Diff (1)",
+                    else: "Files (#{@skill.files_count})"}
+                </span>
+              </button>
+              <button
                 id="reload-skill-btn"
                 type="button"
                 phx-click="reload_skill"
                 data-confirm={@dirty? && "Discard unsaved changes and reload?"}
-                class="inline-flex h-7 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-canvas hover:text-ink"
+                class="inline-flex h-10 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-2.5 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-ink md:h-7"
               >
                 Reload
               </button>
@@ -1443,7 +1490,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
                 type="button"
                 phx-click="fork_builtin"
                 phx-value-slug={@skill.slug}
-                class="inline-flex h-7 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-canvas hover:text-ink"
+                class="inline-flex h-10 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-2.5 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-ink md:h-7"
               >
                 Fork copy
               </button>
@@ -1452,16 +1499,17 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
                 id="open-promote-modal-btn"
                 type="button"
                 phx-click="open_promote_modal"
-                class="inline-flex h-7 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-canvas hover:text-ink"
+                class="inline-flex h-10 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-2.5 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-ink md:h-7"
               >
-                Promote to repo
+                <span class="sm:hidden">Promote</span>
+                <span class="hidden sm:inline">Promote to repo</span>
               </button>
               <button
                 :if={@skill.editable?}
                 id="open-delete-skill-btn"
                 type="button"
                 phx-click="open_delete_modal"
-                class="inline-flex h-7 cursor-pointer items-center rounded-control border border-error-border bg-white px-2.5 text-[12px] font-semibold text-error-fg hover:bg-error-bg"
+                class="inline-flex h-10 cursor-pointer items-center rounded-control border border-error-border bg-white px-2.5 text-[12px] font-semibold text-error-fg transition-colors hover:bg-error-bg md:h-7"
               >
                 Delete
               </button>
@@ -1471,7 +1519,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
                 id="new-skill-btn"
                 type="button"
                 phx-click="open_new_modal"
-                class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12px] font-semibold text-ink-2 hover:bg-canvas hover:text-ink"
+                class="inline-flex h-10 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-ink md:h-8"
               >
                 Blank manual skill
               </button>
@@ -1484,13 +1532,13 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
           :if={@error}
           id="skills-inline-error"
           role="alert"
-          class="flex shrink-0 items-center justify-between gap-2 border-b border-border border-l-[3px] border-l-error bg-error-bg/75 px-6 py-2 text-[12.5px] font-medium text-error-fg"
+          class="flex shrink-0 items-center justify-between gap-2 border-b border-hairline border-l-[3px] border-l-error bg-error-bg/85 px-4 py-2 text-[12.5px] font-medium text-error-fg md:px-6"
         >
           <span>{@error}</span>
           <button
             type="button"
             phx-click="dismiss_notice"
-            class="shrink-0 cursor-pointer text-[11.5px] font-semibold underline"
+            class="inline-flex min-h-[32px] shrink-0 cursor-pointer items-center px-1 text-[11.5px] font-semibold underline"
           >
             Dismiss
           </button>
@@ -1499,13 +1547,13 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
           :if={@notice && !@error}
           id="skills-inline-notice"
           role="status"
-          class="flex shrink-0 items-center justify-between gap-2 border-b border-border border-l-[3px] border-l-pine bg-pine-bg/60 px-6 py-2 text-[12.5px] font-medium text-pine-fg"
+          class="flex shrink-0 items-center justify-between gap-2 border-b border-hairline border-l-[3px] border-l-pine bg-pine-bg/75 px-4 py-2 text-[12.5px] font-medium text-pine-fg md:px-6"
         >
           <span>{@notice}</span>
           <button
             type="button"
             phx-click="dismiss_notice"
-            class="shrink-0 cursor-pointer text-[11.5px] font-semibold underline"
+            class="inline-flex min-h-[32px] shrink-0 cursor-pointer items-center px-1 text-[11.5px] font-semibold underline"
           >
             Dismiss
           </button>
@@ -1524,6 +1572,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
               file_text?={@file_text?}
               editor_tab={@editor_tab}
               drawer_open?={@drawer_open?}
+              mobile_drawer_open?={@mobile_drawer_open?}
               modal_open?={not is_nil(@modal)}
               live_problems={@live_problems}
               live_document={@live_document}
@@ -1545,7 +1594,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
             />
           </div>
         <% else %>
-          <div class="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+          <div class="min-h-0 flex-1 overflow-y-auto px-4 py-5 md:px-6 md:py-6">
             <div class="mx-auto max-w-[1060px]">
               <SkillComponents.catalog_view
                 workspace={@workspace}

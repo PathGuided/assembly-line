@@ -57,22 +57,28 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
     starters = if assigns.hero_mode == :remix, do: @remix_starters, else: @create_starters
     hero_primary? = assigns.writable? and not assigns.modal_open?
 
+    missing_secret_skills =
+      Enum.filter(assigns.all_skills, fn item ->
+        item.declared_secrets != [] and not item.secret_readiness.ready?
+      end)
+
     assigns =
       assigns
       |> assign(:pills, pills)
       |> assign(:starters, starters)
       |> assign(:hero_primary?, hero_primary?)
+      |> assign(:missing_secret_skills, missing_secret_skills)
 
     ~H"""
     <section id="skills-catalog" class="space-y-6">
       <%!-- Two-Mode Prompt Hero (Create new skill | Remix existing skill) --%>
       <div
         id="skills-prompt-hero"
-        class="border-t-2 border-t-pine border-b border-border bg-canvas px-5 py-4"
+        class="border-t-2 border-t-pine border-b border-hairline bg-canvas px-4 py-4 md:px-5"
       >
-        <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-2.5 md:gap-3">
           <div
-            class="inline-flex rounded-control border border-border-strong bg-white p-0.5"
+            class="grid w-full grid-cols-2 rounded-control border border-hairline-med bg-white p-0.5 sm:inline-flex sm:w-auto"
             role="tablist"
             aria-label="Prompt authoring mode"
           >
@@ -84,7 +90,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
               phx-click="set_hero_mode"
               phx-value-mode="create"
               class={[
-                "h-7 cursor-pointer rounded-[4px] px-3 text-[12px] font-semibold transition-colors",
+                "inline-flex h-10 cursor-pointer items-center justify-center rounded-[5px] px-3 text-[12px] font-semibold transition-colors md:h-7",
                 @hero_mode == :create && "bg-pine-bg text-pine-fg",
                 @hero_mode != :create && "text-muted hover:text-ink"
               ]}
@@ -99,7 +105,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
               phx-click="set_hero_mode"
               phx-value-mode="remix"
               class={[
-                "h-7 cursor-pointer rounded-[4px] px-3 text-[12px] font-semibold transition-colors",
+                "inline-flex h-10 cursor-pointer items-center justify-center rounded-[5px] px-3 text-[12px] font-semibold transition-colors md:h-7",
                 @hero_mode == :remix && "bg-pine-bg text-pine-fg",
                 @hero_mode != :remix && "text-muted hover:text-ink"
               ]}
@@ -133,7 +139,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
               id="hero-remix-base"
               name="base"
               disabled={not @writable? or @all_skills == []}
-              class="h-8 rounded-control border border-border-strong bg-white px-2.5 font-mono text-[12px] text-ink focus:border-pine focus:outline-none"
+              class="h-10 w-full max-w-full rounded-control border border-hairline-med bg-white px-2.5 font-mono text-[12px] text-ink focus:border-pine focus:outline-none sm:w-auto md:h-8"
             >
               <option
                 :for={item <- @all_skills}
@@ -148,7 +154,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
             </span>
           </div>
 
-          <div class="flex flex-col gap-2.5 rounded-panel border border-border-strong bg-white p-2.5 focus-within:border-pine focus-within:ring-2 focus-within:ring-pine/15 sm:flex-row sm:items-end">
+          <div class="flex flex-col gap-2.5 rounded-panel border border-hairline-med bg-white p-2.5 shadow-[0_1px_2px_rgba(19,32,48,0.04)] focus-within:border-pine focus-within:ring-2 focus-within:ring-pine/15 sm:flex-row sm:items-end">
             <label for="hero-prompt-input" class="sr-only">
               {if @hero_mode == :remix,
                 do: "Describe how to remix this skill",
@@ -165,7 +171,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                   else:
                     "Describe the workflow, guardrails, or output format you want as a /skill command…"
               }
-              class="min-h-[44px] w-full flex-1 resize-none border-0 bg-transparent px-1 py-0.5 text-[13.5px] leading-relaxed text-ink placeholder:text-muted focus:outline-none disabled:opacity-60"
+              class="min-h-[44px] w-full flex-1 resize-none border-0 bg-transparent px-1 py-0.5 text-[14px] leading-relaxed text-ink placeholder:text-muted focus:outline-none disabled:text-muted sm:text-[13.5px]"
             >{@hero_prompt}</textarea>
             <button
               id="hero-submit-btn"
@@ -173,10 +179,10 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
               disabled={not @writable?}
               phx-disable-with={if @hero_mode == :remix, do: "Remixing…", else: "Creating…"}
               class={[
-                "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-control px-3.5 text-[12.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                "inline-flex h-10 w-full shrink-0 cursor-pointer items-center justify-center rounded-control px-4 text-[13px] font-semibold transition-colors disabled:cursor-not-allowed disabled:border disabled:border-hairline-med disabled:bg-canvas disabled:text-muted sm:w-auto md:h-8 md:px-3.5 md:text-[12.5px]",
                 @hero_primary? && "bg-cta text-white hover:bg-cta-hover",
                 not @hero_primary? &&
-                  "border border-border-strong bg-white text-ink-2 hover:bg-canvas"
+                  "border border-hairline-med bg-white text-ink-2 hover:bg-canvas"
               ]}
             >
               {if @hero_mode == :remix, do: "Fork & Remix →", else: "Create skill →"}
@@ -184,8 +190,8 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
           </div>
         </form>
 
-        <div :if={@writable?} class="mt-2.5 flex flex-wrap items-center gap-1.5">
-          <span class="font-mono text-[10.5px] text-muted">
+        <div :if={@writable?} class="mt-3 flex flex-wrap items-center gap-1.5">
+          <span class="font-mono text-[11px] font-medium text-ink-2">
             {if @hero_mode == :remix, do: "Quick remix:", else: "Try a starter:"}
           </span>
           <button
@@ -193,7 +199,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
             type="button"
             phx-click="pick_starter_prompt"
             phx-value-prompt={starter_prompt}
-            class="inline-flex h-6 cursor-pointer items-center rounded-pill border border-border-strong bg-white px-2.5 text-[11px] font-medium text-ink-2 transition-colors hover:border-pine-border hover:bg-pine-bg hover:text-pine-fg"
+            class="inline-flex min-h-[40px] cursor-pointer items-center rounded-pill border border-hairline-med bg-white px-3 text-[12px] font-medium text-ink-2 transition-colors hover:border-pine-border hover:bg-pine-bg hover:text-pine-fg md:min-h-0 md:h-7 md:px-2.5 md:text-[11px]"
           >
             {label}
           </button>
@@ -209,49 +215,98 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
         </div>
       </div>
 
-      <%!-- Scope Filter Pills + Search Input --%>
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div
-          class="flex flex-wrap items-center gap-1.5"
-          role="group"
-          aria-label="Skill scope filter"
-        >
-          <button
-            :for={{key, label, count} <- @pills}
-            id={"skills-filter-#{key}"}
-            type="button"
-            phx-click="filter_scope"
-            phx-value-scope={key}
-            aria-pressed={to_string(@scope_filter == key)}
-            class={[
-              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-pill border px-3 text-[12px] font-semibold transition-colors",
-              @scope_filter == key && "border-pine-border bg-pine-bg text-pine-fg",
-              @scope_filter != key && "border-border bg-white text-ink-2 hover:bg-canvas"
-            ]}
+      <%!-- Cross-Surface Handoff: Missing Secrets Callout + Slash Command Discovery --%>
+      <div
+        :if={@missing_secret_skills != []}
+        id="skills-missing-secrets-callout"
+        class="flex flex-wrap items-center justify-between gap-2.5 border-l-[3px] border-l-caution-fg bg-caution-bg px-4 py-2.5 text-[12.5px] text-caution-fg"
+      >
+        <p class="font-medium">
+          {length(@missing_secret_skills)} {if length(@missing_secret_skills) == 1,
+            do: "skill is",
+            else: "skills are"} missing declared secrets before runs can inject them.
+        </p>
+        <div class="flex flex-wrap items-center gap-3">
+          <.link
+            navigate={~p"/workspaces/#{@workspace.id}/environment"}
+            class="font-semibold text-caution-fg underline underline-offset-2 hover:text-ink"
           >
-            <span>{label}</span>
-            <span class="font-mono text-[11px] opacity-80">{count}</span>
-          </button>
+            Workspace Environment →
+          </.link>
+          <.link
+            navigate={~p"/accounts?workspace_id=#{@workspace.id}"}
+            class="font-semibold text-caution-fg underline underline-offset-2 hover:text-ink"
+          >
+            Accounts &amp; Credentials →
+          </.link>
+        </div>
+      </div>
+
+      <%!-- Scope Filter Pills + Search Input --%>
+      <div class="space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div
+            class="flex flex-wrap items-center gap-1.5"
+            role="group"
+            aria-label="Skill scope filter"
+          >
+            <button
+              :for={{key, label, count} <- @pills}
+              id={"skills-filter-#{key}"}
+              type="button"
+              phx-click="filter_scope"
+              phx-value-scope={key}
+              aria-pressed={to_string(@scope_filter == key)}
+              class={[
+                "inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-pill border px-3 text-[12.5px] font-semibold transition-colors md:min-h-0 md:h-7 md:text-[12px]",
+                @scope_filter == key && "border-pine-border bg-pine-bg text-pine-fg",
+                @scope_filter != key && "border-hairline-med bg-white text-ink-2 hover:bg-canvas"
+              ]}
+            >
+              <span>{label}</span>
+              <span class={[
+                "font-mono text-[11px]",
+                @scope_filter == key && "text-pine-fg",
+                @scope_filter != key && "text-muted"
+              ]}>
+                {count}
+              </span>
+            </button>
+          </div>
+
+          <form id="skills-search-form" phx-change="search_skills" class="w-full sm:w-64">
+            <label for="skills-search-input" class="sr-only">Filter skills</label>
+            <input
+              id="skills-search-input"
+              type="search"
+              name="q"
+              value={@query}
+              placeholder="Search /slug, purpose, or secret…"
+              class="h-10 w-full rounded-control border border-hairline-med bg-white px-3 text-[13px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15 md:h-8 md:text-[12.5px]"
+            />
+          </form>
         </div>
 
-        <form id="skills-search-form" phx-change="search_skills" class="w-full sm:w-64">
-          <label for="skills-search-input" class="sr-only">Filter skills</label>
-          <input
-            id="skills-search-input"
-            type="search"
-            name="q"
-            value={@query}
-            placeholder="Search /slug, purpose, or secret…"
-            class="h-8 w-full rounded-control border border-border-strong bg-white px-3 text-[12.5px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
-          />
-        </form>
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[12px] text-ink-2">
+          <span>
+            Invoke any skill as <code class="font-mono font-semibold text-ink">/slug</code>
+            in thread composers.
+          </span>
+          <.link
+            id="skills-catalog-general-link"
+            navigate={~p"/workspaces/#{@workspace.id}/general"}
+            class="font-semibold text-pine-fg hover:underline"
+          >
+            Try a /skill in #general →
+          </.link>
+        </div>
       </div>
 
       <%!-- Empty State --%>
       <div
         :if={@skills == []}
         id="skills-empty-state"
-        class="border-l-[3px] border-l-border-strong bg-canvas px-6 py-8"
+        class="border-l-[3px] border-l-hairline-med bg-canvas px-5 py-7 md:px-6 md:py-8"
       >
         <p class="text-[15px] font-semibold text-ink">No matching skills</p>
         <p class="mt-1 max-w-xl text-[13px] text-muted">
@@ -259,31 +314,41 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
         </p>
       </div>
 
-      <%!-- High-Density Hairline Skills Table --%>
-      <div :if={@skills != []} class="overflow-x-auto border-t border-border">
-        <table id="skills-table" class="w-full border-collapse text-left text-[13px]">
-          <thead>
-            <tr class="border-b border-border bg-canvas font-mono text-[10.5px] font-semibold uppercase tracking-[0.04em] text-muted">
+      <%!-- High-Density Whisper-Hairline Skills Table (Stacks cleanly into cards on < md) --%>
+      <div :if={@skills != []} class="border-t border-hairline">
+        <table id="skills-table" class="block w-full border-collapse text-left text-[13px] md:table">
+          <thead class="hidden md:table-header-group">
+            <tr class="border-b border-hairline bg-canvas/70 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-2">
               <th class="w-[195px] px-3 py-2.5">Command</th>
-              <th class="w-[155px] px-3 py-2.5">Scope</th>
+              <th class="w-[140px] px-3 py-2.5">Scope</th>
               <th class="px-3 py-2.5">Purpose</th>
-              <th class="w-[175px] px-3 py-2.5">Bundle &amp; Secrets</th>
-              <th class="w-[205px] px-3 py-2.5 text-right">Actions</th>
+              <th class="w-[195px] px-3 py-2.5">Bundle &amp; Secrets</th>
+              <th class="w-[215px] px-3 py-2.5 text-right">Actions</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-border">
+          <tbody class="block divide-y divide-hairline md:table-row-group">
             <tr
               :for={item <- @skills}
               id={"skill-row-#{item.scope_key}-#{item.slug}"}
-              class="transition-colors hover:bg-canvas/70"
+              class="block py-3.5 transition-colors hover:bg-canvas/60 md:table-row md:py-0"
             >
-              <td class="px-3 py-3 align-middle">
-                <.link
-                  patch={~p"/workspaces/#{@workspace.id}/skills/#{item.scope_key}/#{item.slug}"}
-                  class="font-mono text-[13px] font-bold text-ink hover:text-pine-fg hover:underline"
-                >
-                  /{item.slug}
-                </.link>
+              <td class="block px-0 py-0.5 align-middle md:table-cell md:px-3 md:py-3">
+                <div class="flex flex-wrap items-center justify-between gap-2 md:block">
+                  <.link
+                    patch={~p"/workspaces/#{@workspace.id}/skills/#{item.scope_key}/#{item.slug}"}
+                    class="font-mono text-[13.5px] font-bold text-ink hover:text-pine-fg hover:underline md:text-[13px]"
+                  >
+                    /{item.slug}
+                  </.link>
+                  <span class={[
+                    "inline-flex whitespace-nowrap rounded-pill border px-2 py-0.5 font-mono text-[10.5px] font-semibold md:hidden",
+                    item.scope == :workspace && "border-pine-border bg-pine-bg text-pine-fg",
+                    match?({:repo, _}, item.scope) && "border-hairline-med bg-surface text-ink-2",
+                    item.scope == :builtin && "border-hairline bg-canvas text-muted"
+                  ]}>
+                    {item.scope_label}
+                  </span>
+                </div>
                 <p
                   :if={item.argument_hint}
                   class="mt-0.5 truncate font-mono text-[11px] text-muted"
@@ -292,35 +357,38 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                 </p>
               </td>
 
-              <td class="px-3 py-3 align-middle">
+              <td class="hidden px-3 py-3 align-middle md:table-cell">
                 <span class={[
                   "inline-flex whitespace-nowrap rounded-pill border px-2 py-0.5 font-mono text-[10.5px] font-semibold",
                   item.scope == :workspace && "border-pine-border bg-pine-bg text-pine-fg",
-                  match?({:repo, _}, item.scope) && "border-border-strong bg-surface text-ink-2",
-                  item.scope == :builtin && "border-border bg-canvas text-muted"
+                  match?({:repo, _}, item.scope) && "border-hairline-med bg-surface text-ink-2",
+                  item.scope == :builtin && "border-hairline bg-canvas text-muted"
                 ]}>
                   {item.scope_label}
                 </span>
               </td>
 
-              <td class="px-3 py-3 align-middle text-ink-2">
+              <td class="block px-0 py-1 align-middle text-ink-2 md:table-cell md:px-3 md:py-3">
                 <p class="line-clamp-2 leading-relaxed">{item.description}</p>
               </td>
 
-              <td class="px-3 py-3 align-middle">
+              <td class="block px-0 py-1 align-middle md:table-cell md:px-3 md:py-3">
                 <%= cond do %>
                   <% not item.valid? and item.scope != :builtin -> %>
                     <span class="inline-flex whitespace-nowrap rounded-pill border border-error-border bg-error-bg px-2 py-0.5 font-mono text-[10.5px] font-semibold text-error-fg">
                       Invalid frontmatter
                     </span>
                   <% item.declared_secrets != [] and not item.secret_readiness.ready? -> %>
-                    <span class="inline-flex whitespace-nowrap rounded-pill border border-caution-border bg-caution-bg px-2 py-0.5 font-mono text-[10.5px] font-semibold text-caution-fg">
+                    <.link
+                      navigate={~p"/workspaces/#{@workspace.id}/environment"}
+                      class="inline-flex whitespace-nowrap rounded-pill border border-caution-border bg-caution-bg px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-caution-fg hover:underline"
+                    >
                       {length(item.secret_readiness.missing)} missing {if length(
                                                                             item.secret_readiness.missing
                                                                           ) == 1,
                                                                           do: "secret",
-                                                                          else: "secrets"}
-                    </span>
+                                                                          else: "secrets"} · Fix →
+                    </.link>
                   <% item.declared_secrets != [] -> %>
                     <span class="whitespace-nowrap font-mono text-[11.5px] text-pine-fg">
                       {item.files_count} {if item.files_count == 1, do: "file", else: "files"} · {length(
@@ -339,12 +407,12 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                 <% end %>
               </td>
 
-              <td class="px-3 py-3 text-right align-middle">
-                <div class="inline-flex items-center justify-end gap-1.5">
+              <td class="block px-0 pt-2 pb-0.5 align-middle md:table-cell md:px-3 md:py-3 md:text-right">
+                <div class="flex flex-wrap items-center gap-2 md:inline-flex md:justify-end md:gap-1.5">
                   <%= if item.scope == :workspace do %>
                     <.link
                       patch={~p"/workspaces/#{@workspace.id}/skills/#{item.scope_key}/#{item.slug}"}
-                      class="inline-flex h-7 items-center rounded-control border border-pine-border bg-pine-bg px-2.5 text-[11.5px] font-semibold text-pine-fg hover:bg-pine hover:text-white"
+                      class="inline-flex h-10 items-center rounded-control border border-pine-border bg-pine-bg px-3 text-[12px] font-semibold text-pine-fg transition-colors hover:bg-pine hover:text-white md:h-7 md:px-2.5 md:text-[11.5px]"
                     >
                       Refine
                     </.link>
@@ -356,7 +424,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                       phx-click="start_remix"
                       phx-value-scope={item.scope_key}
                       phx-value-slug={item.slug}
-                      class="inline-flex h-7 cursor-pointer items-center rounded-control border border-pine-border bg-pine-bg px-2.5 text-[11.5px] font-semibold text-pine-fg hover:bg-pine hover:text-white"
+                      class="inline-flex h-10 cursor-pointer items-center rounded-control border border-pine-border bg-pine-bg px-3 text-[12px] font-semibold text-pine-fg transition-colors hover:bg-pine hover:text-white md:h-7 md:px-2.5 md:text-[11.5px]"
                     >
                       Remix
                     </button>
@@ -366,14 +434,14 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                       type="button"
                       phx-click="fork_builtin"
                       phx-value-slug={item.slug}
-                      class="inline-flex h-7 cursor-pointer items-center rounded-control px-2 text-[11.5px] font-medium text-muted hover:bg-canvas hover:text-ink"
+                      class="inline-flex h-10 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-ink md:h-7 md:px-2.5 md:text-[11.5px]"
                     >
                       Fork
                     </button>
                   <% end %>
                   <.link
                     patch={~p"/workspaces/#{@workspace.id}/skills/#{item.scope_key}/#{item.slug}"}
-                    class="inline-flex h-7 items-center rounded-control border border-border-strong bg-white px-2.5 text-[11.5px] font-semibold text-ink-2 hover:bg-canvas hover:text-ink"
+                    class="inline-flex h-10 items-center rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-ink md:h-7 md:px-2.5 md:text-[11.5px]"
                   >
                     {if item.scope == :builtin, do: "Inspect", else: "Open"}
                   </.link>
@@ -398,6 +466,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
   attr :file_text?, :boolean, default: true
   attr :editor_tab, :atom, required: true
   attr :drawer_open?, :boolean, default: true
+  attr :mobile_drawer_open?, :boolean, default: false
   attr :modal_open?, :boolean, default: false
   attr :live_problems, :list, default: []
   attr :live_document, :map, default: nil
@@ -449,9 +518,13 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
     <section id="skill-studio-workbench" class="flex min-h-0 min-w-0 flex-1 overflow-hidden">
       <%!-- Left/Center Editorial Main Column --%>
       <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-white">
-        <%!-- 42px Seam-Aligned Underline Tab Bar --%>
-        <div class="flex h-[42px] shrink-0 items-center justify-between gap-4 border-b border-border bg-canvas/60 px-6">
-          <div class="flex h-full items-stretch gap-5" role="tablist" aria-label="Skill views">
+        <%!-- Seam-Aligned Underline Tab Bar (Responsive Stack on < lg) --%>
+        <div class="flex shrink-0 flex-col border-b border-hairline bg-canvas/50 lg:h-[44px] lg:flex-row lg:items-center lg:justify-between lg:gap-4 lg:px-6">
+          <div
+            class="no-scrollbar bookmarks-fade flex h-[44px] min-w-0 items-stretch gap-4 overflow-x-auto px-4 pr-8 lg:h-full lg:gap-5 lg:px-0"
+            role="tablist"
+            aria-label="Skill views"
+          >
             <button
               id="skill-tab-preview"
               type="button"
@@ -460,7 +533,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
               phx-click="select_editor_tab"
               phx-value-tab="preview"
               class={[
-                "flex h-full cursor-pointer items-center border-b-2 text-[12.5px] transition-colors",
+                "flex h-full shrink-0 cursor-pointer items-center whitespace-nowrap border-b-2 text-[12.5px] transition-colors",
                 @editor_tab == :preview && "border-pine font-semibold text-pine-fg",
                 @editor_tab != :preview && "border-transparent font-medium text-muted hover:text-ink"
               ]}
@@ -475,7 +548,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
               phx-click="select_editor_tab"
               phx-value-tab="edit"
               class={[
-                "flex h-full cursor-pointer items-center border-b-2 text-[12.5px] transition-colors",
+                "flex h-full shrink-0 cursor-pointer items-center whitespace-nowrap border-b-2 text-[12.5px] transition-colors",
                 @editor_tab == :edit && "border-pine font-semibold text-pine-fg",
                 @editor_tab != :edit && "border-transparent font-medium text-muted hover:text-ink"
               ]}
@@ -490,7 +563,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
               phx-click="select_editor_tab"
               phx-value-tab="diff"
               class={[
-                "flex h-full cursor-pointer items-center gap-1.5 border-b-2 text-[12.5px] transition-colors",
+                "flex h-full shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap border-b-2 text-[12.5px] transition-colors",
                 @editor_tab == :diff && "border-pine font-semibold text-pine-fg",
                 @editor_tab != :diff && "border-transparent font-medium text-muted hover:text-ink"
               ]}
@@ -506,7 +579,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
               phx-click="select_assistant_tab"
               phx-value-tab="dry_run"
               class={[
-                "flex h-full cursor-pointer items-center border-b-2 text-[12.5px] transition-colors",
+                "flex h-full shrink-0 cursor-pointer items-center whitespace-nowrap border-b-2 text-[12.5px] transition-colors",
                 @editor_tab == :dry_run && "border-pine font-semibold text-pine-fg",
                 @editor_tab != :dry_run && "border-transparent font-medium text-muted hover:text-ink"
               ]}
@@ -515,42 +588,48 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
             </button>
           </div>
 
-          <div class="flex shrink-0 items-center gap-2">
+          <div class={[
+            "shrink-0 items-center justify-between gap-2 border-t border-hairline px-4 py-2 lg:flex lg:justify-end lg:border-t-0 lg:px-0 lg:py-0",
+            (@skill.editable? or @invalid_skill? or @dirty?) && "flex",
+            not (@skill.editable? or @invalid_skill? or @dirty?) && "hidden lg:flex"
+          ]}>
             <%= if @invalid_skill? do %>
               <span class="rounded-pill border border-error-border bg-error-bg px-2 py-0.5 font-mono text-[10.5px] font-semibold text-error-fg">
                 Invalid frontmatter
               </span>
             <% else %>
-              <span class="hidden rounded-pill border border-pine-border bg-pine-bg px-2 py-0.5 font-mono text-[10.5px] font-semibold text-pine-fg sm:inline">
+              <span class="rounded-pill border border-pine-border bg-pine-bg px-2 py-0.5 font-mono text-[10.5px] font-semibold text-pine-fg">
                 Contract valid ✓
               </span>
             <% end %>
 
-            <button
-              :if={@dirty?}
-              id="revert-draft-btn"
-              type="button"
-              phx-click="revert_draft"
-              class="inline-flex h-7 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[11.5px] font-semibold text-ink hover:bg-canvas"
-            >
-              Revert
-            </button>
+            <div class="flex items-center gap-2">
+              <button
+                :if={@dirty?}
+                id="revert-draft-btn"
+                type="button"
+                phx-click="revert_draft"
+                class="inline-flex h-10 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink transition-colors hover:bg-canvas lg:h-7 lg:px-2.5 lg:text-[11.5px]"
+              >
+                Revert
+              </button>
 
-            <button
-              :if={@skill.editable?}
-              id="save-skill-btn"
-              type="button"
-              phx-click="save_file"
-              disabled={not @can_save?}
-              class={[
-                "inline-flex h-7 cursor-pointer items-center rounded-control px-3 text-[11.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45",
-                @save_primary? && "bg-cta text-white hover:bg-cta-hover",
-                not @save_primary? &&
-                  "border border-pine-border bg-pine-bg text-pine-fg hover:bg-pine hover:text-white"
-              ]}
-            >
-              Save
-            </button>
+              <button
+                :if={@skill.editable?}
+                id="save-skill-btn"
+                type="button"
+                phx-click="save_file"
+                disabled={not @can_save?}
+                class={[
+                  "inline-flex h-10 cursor-pointer items-center rounded-control px-3.5 text-[12px] font-semibold transition-colors disabled:cursor-not-allowed disabled:border disabled:border-hairline-med disabled:bg-canvas disabled:text-muted lg:h-7 lg:px-3 lg:text-[11.5px]",
+                  @save_primary? && "bg-cta text-white hover:bg-cta-hover",
+                  not @save_primary? &&
+                    "border border-pine-border bg-pine-bg text-pine-fg hover:bg-pine hover:text-white"
+                ]}
+              >
+                Save
+              </button>
+            </div>
           </div>
         </div>
 
@@ -559,7 +638,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
           :if={@invalid_skill?}
           id="skill-validation-banner"
           role="alert"
-          class="shrink-0 border-b border-error-border border-l-[3px] border-l-error bg-error-bg px-6 py-3 text-[12.5px] text-error-fg"
+          class="shrink-0 border-b border-error-border border-l-[3px] border-l-error bg-error-bg px-4 py-3 text-[12.5px] text-error-fg md:px-6"
         >
           <div class="mx-auto max-w-[740px]">
             <div class="flex flex-wrap items-center justify-between gap-2">
@@ -575,7 +654,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                 type="button"
                 phx-click="fix_with_ai"
                 phx-disable-with="Fixing…"
-                class="inline-flex h-7 cursor-pointer items-center rounded-control border border-error-border bg-white px-2.5 text-[11.5px] font-semibold text-error-fg hover:bg-canvas"
+                class="inline-flex h-10 cursor-pointer items-center rounded-control border border-error-border bg-white px-3 text-[12px] font-semibold text-error-fg hover:bg-canvas md:h-7 md:px-2.5 md:text-[11.5px]"
               >
                 Fix with AI
               </button>
@@ -593,13 +672,13 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
           :if={@ai_error}
           id="ai-author-error"
           role="alert"
-          class="shrink-0 border-b border-error-border border-l-[3px] border-l-error bg-error-bg px-6 py-2.5 text-[12.5px] font-medium text-error-fg"
+          class="shrink-0 border-b border-error-border border-l-[3px] border-l-error bg-error-bg px-4 py-2.5 text-[12.5px] font-medium text-error-fg md:px-6"
         >
           <div class="mx-auto max-w-[740px]">{@ai_error}</div>
         </div>
 
         <%!-- Centered Scrollable Editorial Canvas --%>
-        <div class="min-h-0 flex-1 overflow-y-auto px-6 py-7">
+        <div class="min-h-0 flex-1 overflow-y-auto px-4 py-5 md:px-6 md:py-7">
           <%= cond do %>
             <% @editor_tab == :dry_run -> %>
               <div class="mx-auto max-w-[720px] space-y-5">
@@ -627,7 +706,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                       name="prompt"
                       rows="3"
                       placeholder="Draft release notes for v1.4.0 focusing on breaking changes…"
-                      class="mt-1.5 w-full resize-y rounded-control border border-border-strong bg-white p-3 text-[13px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
+                      class="mt-1.5 w-full resize-y rounded-control border border-hairline-med bg-white p-3 text-[13.5px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15 md:text-[13px]"
                     >{@dry_run_prompt}</textarea>
                   </div>
 
@@ -642,7 +721,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                       <select
                         id="dry-run-repo"
                         name="repo"
-                        class="mt-1 h-8 w-full rounded-control border border-border-strong bg-white px-2.5 text-[12.5px] text-ink"
+                        class="mt-1 h-10 w-full rounded-control border border-hairline-med bg-white px-2.5 text-[12.5px] text-ink focus:border-pine focus:outline-none md:h-8"
                       >
                         <option value="">All workspace repositories</option>
                         <option
@@ -660,10 +739,10 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                       type="submit"
                       phx-disable-with="Running dry-run…"
                       class={[
-                        "inline-flex h-8 cursor-pointer items-center justify-center rounded-control px-4 text-[12.5px] font-semibold transition-colors",
+                        "inline-flex h-10 w-full cursor-pointer items-center justify-center rounded-control px-4 text-[13px] font-semibold transition-colors sm:w-auto md:h-8 md:text-[12.5px]",
                         @dry_run_primary? && "bg-cta text-white hover:bg-cta-hover",
                         not @dry_run_primary? &&
-                          "border border-border-strong bg-white text-ink hover:bg-canvas"
+                          "border border-hairline-med bg-white text-ink hover:bg-canvas"
                       ]}
                     >
                       Run read-only dry-run
@@ -689,12 +768,12 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                     <span class="rounded-pill border border-pine-border bg-pine-bg px-2 py-0.5 font-mono font-semibold text-pine-fg">
                       {@dry_run_result.model}
                     </span>
-                    <span class="rounded-pill border border-border bg-white px-2 py-0.5 font-mono text-muted">
+                    <span class="rounded-pill border border-hairline bg-white px-2 py-0.5 font-mono text-muted">
                       ~{@dry_run_result.estimated_tokens} tokens
                     </span>
                     <span
                       :for={tool <- @dry_run_result.tools_used}
-                      class="rounded-pill border border-border bg-white px-2 py-0.5 font-mono text-ink-2"
+                      class="rounded-pill border border-hairline bg-white px-2 py-0.5 font-mono text-ink-2"
                     >
                       tool: {tool}
                     </span>
@@ -702,12 +781,20 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
 
                   <div
                     :if={@dry_run_result.secret_readiness.missing != []}
-                    class="border-l-[3px] border-l-caution-fg bg-caution-bg px-3 py-1.5 text-[12px] text-caution-fg"
+                    class="flex flex-wrap items-center justify-between gap-2 border-l-[3px] border-l-caution-fg bg-caution-bg px-3 py-2 text-[12px] text-caution-fg"
                   >
-                    Missing declared secrets: {Enum.join(
-                      @dry_run_result.secret_readiness.missing,
-                      ", "
-                    )}
+                    <span>
+                      Missing declared secrets: {Enum.join(
+                        @dry_run_result.secret_readiness.missing,
+                        ", "
+                      )}
+                    </span>
+                    <.link
+                      navigate={~p"/workspaces/#{@workspace.id}/environment"}
+                      class="font-semibold underline hover:text-ink"
+                    >
+                      Configure in Environment →
+                    </.link>
                   </div>
 
                   <div class="prose max-w-none text-[13.5px] leading-relaxed text-ink">
@@ -716,54 +803,93 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                 </div>
               </div>
             <% not @file_text? -> %>
-              <div class="mx-auto max-w-[720px] border-l-[3px] border-l-border-strong bg-canvas px-4 py-4 text-[13px] text-muted">
+              <div class="mx-auto max-w-[720px] border-l-[3px] border-l-hairline-med bg-canvas px-4 py-4 text-[13px] text-muted">
                 Binary file preview is not supported in the text editor.
               </div>
             <% @editor_tab == :preview -> %>
               <article
                 id="skill-markdown-preview"
-                class="mx-auto max-w-[720px] text-[14px] leading-7 text-ink-2"
+                class="mx-auto max-w-[720px] text-[14.5px] leading-7 text-ink-2"
               >
                 <%= if @selected_file == "SKILL.md" do %>
                   <% readiness = @live_secret_readiness || @skill.secret_readiness %>
-                  <div class="mb-5 flex flex-wrap items-center gap-2 border-b border-border pb-4">
-                    <span class="rounded-pill border border-pine-border bg-pine-bg px-2.5 py-0.5 font-mono text-[11px] font-semibold text-pine-fg">
-                      {@skill.scope_label}
-                    </span>
-                    <span
-                      :if={@live_document && @live_document.argument_hint}
-                      class="rounded-pill border border-border bg-canvas px-2.5 py-0.5 font-mono text-[11px] text-ink-2"
+                  <div class="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-4">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="rounded-pill border border-pine-border bg-pine-bg px-2.5 py-0.5 font-mono text-[11px] font-semibold text-pine-fg">
+                        {@skill.scope_label}
+                      </span>
+                      <span
+                        :if={@live_document && @live_document.argument_hint}
+                        class="rounded-pill border border-hairline bg-canvas px-2.5 py-0.5 font-mono text-[11px] text-ink-2"
+                      >
+                        Usage: /{@skill.slug} {@live_document.argument_hint}
+                      </span>
+                      <%= cond do %>
+                        <% readiness.declared == [] -> %>
+                          <span class="rounded-pill border border-hairline bg-canvas px-2.5 py-0.5 font-mono text-[11px] text-muted">
+                            No secrets required
+                          </span>
+                        <% readiness.ready? -> %>
+                          <span class="rounded-pill border border-pine-border bg-pine-bg px-2.5 py-0.5 font-mono text-[11px] font-semibold text-pine-fg">
+                            {length(readiness.declared)} {if length(readiness.declared) == 1,
+                              do: "secret",
+                              else: "secrets"} ready ✓
+                          </span>
+                        <% true -> %>
+                          <.link
+                            navigate={~p"/workspaces/#{@workspace.id}/environment"}
+                            class="rounded-pill border border-caution-border bg-caution-bg px-2.5 py-0.5 font-mono text-[11px] font-semibold text-caution-fg hover:underline"
+                          >
+                            {length(readiness.missing)} missing {if length(readiness.missing) == 1,
+                              do: "secret",
+                              else: "secrets"} →
+                          </.link>
+                      <% end %>
+                    </div>
+
+                    <.link
+                      id="skill-try-general-link"
+                      navigate={~p"/workspaces/#{@workspace.id}/general"}
+                      class="text-[12px] font-semibold text-pine-fg hover:underline"
                     >
-                      Usage: /{@skill.slug} {@live_document.argument_hint}
-                    </span>
-                    <%= cond do %>
-                      <% readiness.declared == [] -> %>
-                        <span class="rounded-pill border border-border bg-canvas px-2.5 py-0.5 font-mono text-[11px] text-muted">
-                          No secrets required
-                        </span>
-                      <% readiness.ready? -> %>
-                        <span class="rounded-pill border border-pine-border bg-pine-bg px-2.5 py-0.5 font-mono text-[11px] font-semibold text-pine-fg">
-                          {length(readiness.declared)} {if length(readiness.declared) == 1,
-                            do: "secret",
-                            else: "secrets"} ready ✓
-                        </span>
-                      <% true -> %>
-                        <span class="rounded-pill border border-caution-border bg-caution-bg px-2.5 py-0.5 font-mono text-[11px] font-semibold text-caution-fg">
-                          {length(readiness.missing)} missing {if length(readiness.missing) == 1,
-                            do: "secret",
-                            else: "secrets"}
-                        </span>
-                    <% end %>
+                      Run /{@skill.slug} in #general →
+                    </.link>
+                  </div>
+
+                  <%!-- Missing Secret Cross-Surface Handoff Rail --%>
+                  <div
+                    :if={readiness.missing != []}
+                    id="skill-missing-secrets-handoff"
+                    class="mb-5 space-y-1.5 border-l-[3px] border-l-caution-fg bg-caution-bg px-4 py-3 text-[12.5px] text-caution-fg"
+                  >
+                    <p class="font-semibold">
+                      Missing secrets:
+                      <span class="font-mono">{Enum.join(readiness.missing, ", ")}</span>
+                    </p>
+                    <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
+                      <.link
+                        navigate={~p"/workspaces/#{@workspace.id}/environment"}
+                        class="font-semibold text-caution-fg underline underline-offset-2 hover:text-ink"
+                      >
+                        Configure in Workspace Environment →
+                      </.link>
+                      <.link
+                        navigate={~p"/accounts?workspace_id=#{@workspace.id}"}
+                        class="font-semibold text-caution-fg underline underline-offset-2 hover:text-ink"
+                      >
+                        Accounts &amp; Credentials →
+                      </.link>
+                    </div>
                   </div>
 
                   <p
                     :if={@live_document}
-                    class="mb-5 text-[14.5px] leading-relaxed font-medium text-ink"
+                    class="mb-5 text-[15px] leading-relaxed font-medium text-ink"
                   >
                     {@live_document.description}
                   </p>
 
-                  <div class="prose max-w-none text-[14px] leading-7 text-ink">
+                  <div class="prose max-w-none text-[14.5px] leading-7 text-ink [&_table]:[overflow-wrap:normal] [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap">
                     <%= if @live_document != nil do %>
                       <Markdown.markdown content={@live_document.body} />
                     <% else %>
@@ -771,18 +897,18 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                     <% end %>
                   </div>
                 <% else %>
-                  <div class="prose max-w-none text-[14px] leading-7 text-ink">
+                  <div class="prose max-w-none text-[14.5px] leading-7 text-ink [&_table]:[overflow-wrap:normal] [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap">
                     <Markdown.markdown content={@file_content} />
                   </div>
                 <% end %>
               </article>
             <% @editor_tab == :diff -> %>
               <div class="mx-auto max-w-[780px] space-y-3">
-                <div class="flex items-center justify-between text-[12px] text-muted">
+                <div class="flex flex-wrap items-center justify-between gap-2 text-[12px] text-muted">
                   <span class="font-mono">
                     Comparing unsaved draft against last saved {@selected_file}
                   </span>
-                  <span :if={not @dirty?} class="font-mono text-pine-fg">
+                  <span :if={not @dirty?} class="font-mono font-semibold text-pine-fg">
                     No unsaved changes
                   </span>
                 </div>
@@ -822,7 +948,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                     name="content"
                     rows="22"
                     readonly={not @skill.editable?}
-                    class="min-h-[440px] w-full flex-1 resize-y rounded-control border border-border-strong bg-canvas/40 p-4 font-mono text-[12.5px] leading-6 text-ink focus:border-pine focus:bg-white focus:outline-none focus:ring-2 focus:ring-pine/15"
+                    class="min-h-[380px] w-full flex-1 resize-y rounded-control border border-hairline-med bg-canvas/40 p-3.5 font-mono text-[12.5px] leading-6 text-ink focus:border-pine focus:bg-white focus:outline-none focus:ring-2 focus:ring-pine/15 md:min-h-[440px] md:p-4"
                   >{@file_content}</textarea>
                 </form>
               </div>
@@ -832,13 +958,13 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
         <%!-- Sticky Bottom Refine / Fork-and-Remix Bar --%>
         <footer
           :if={@editor_tab != :dry_run}
-          class="shrink-0 border-t border-border bg-canvas px-6 py-3"
+          class="shrink-0 border-t border-hairline bg-canvas/60 px-4 py-3 md:px-6"
         >
           <form
             id="ai-author-form"
             phx-change="ai_prompt_change"
             phx-submit="run_ai_revise"
-            class="mx-auto flex max-w-[740px] items-center gap-2.5"
+            class="mx-auto flex max-w-[740px] flex-col gap-2 sm:flex-row sm:items-center sm:gap-2.5"
           >
             <label for="ai-author-prompt" class="sr-only">
               {if @builtin_remixable?,
@@ -863,10 +989,10 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                     "Workspace is read-only — AI refinement disabled."
 
                   true ->
-                    "Ask AI to refine /#{@skill.slug} (e.g. add a rollback check or tighten output)…"
+                    "Ask AI to refine /#{@skill.slug}…"
                 end
               }
-              class="h-9 min-w-0 flex-1 rounded-control border border-border-strong bg-white px-3 text-[13px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15 disabled:bg-canvas disabled:opacity-60"
+              class="h-10 w-full min-w-0 shrink-0 rounded-control border border-hairline-med bg-white px-3 text-[13.5px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15 disabled:bg-canvas disabled:text-muted sm:flex-1 md:h-9 md:text-[13px]"
             />
             <button
               id="ai-author-submit-btn"
@@ -874,7 +1000,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
               disabled={not @can_prompt?}
               phx-disable-with={if @builtin_remixable?, do: "Remixing…", else: "Refining…"}
               class={[
-                "inline-flex h-9 shrink-0 cursor-pointer items-center justify-center rounded-control px-4 text-[12.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                "inline-flex h-10 w-full shrink-0 cursor-pointer items-center justify-center rounded-control px-4 text-[13px] font-semibold transition-colors disabled:cursor-not-allowed disabled:border disabled:border-hairline-med disabled:bg-canvas disabled:text-muted sm:w-auto md:h-9 md:text-[12.5px]",
                 @refine_primary? && "bg-cta text-white hover:bg-cta-hover",
                 not @refine_primary? &&
                   "border border-pine-border bg-pine-bg text-pine-fg hover:bg-pine hover:text-white"
@@ -886,20 +1012,28 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
         </footer>
       </div>
 
-      <%!-- Right Slide-Over Drawer: AI Diff, Bundle Files & Declared Secrets --%>
+      <%!-- Right Slide-Over Drawer (Desktop side-by-side >= lg | Full-width sheet on < lg) --%>
       <aside
-        :if={@drawer_open?}
+        :if={@drawer_open? or @mobile_drawer_open?}
         id="skill-assistant-drawer"
+        phx-hook="MobileDrawer"
+        data-mobile-open={to_string(@mobile_drawer_open?)}
         aria-label="AI diff, bundle files, and declared secrets"
-        class="flex w-[360px] shrink-0 flex-col border-l border-border bg-canvas/40"
+        class={[
+          "flex-col bg-white lg:static lg:z-auto lg:w-[360px] lg:shrink-0 lg:border-l lg:border-hairline lg:bg-canvas/40",
+          @mobile_drawer_open? && "fixed inset-0 z-40 flex",
+          not @mobile_drawer_open? && "hidden lg:flex"
+        ]}
       >
-        <div class="flex h-[42px] shrink-0 items-center justify-between border-b border-border bg-canvas px-4">
-          <span class="text-[12px] font-bold text-ink">AI Diff &amp; Bundle Files</span>
+        <div class="flex h-12 shrink-0 items-center justify-between border-b border-hairline bg-canvas px-4 lg:h-[44px]">
+          <span class="text-[13px] font-bold text-ink lg:text-[12px]">
+            AI Diff &amp; Bundle Files
+          </span>
           <button
             id="close-drawer-btn"
             type="button"
-            phx-click="toggle_drawer"
-            class="inline-flex h-6 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2 text-[11px] font-semibold text-ink-2 hover:bg-canvas hover:text-ink"
+            phx-click="close_drawer"
+            class="inline-flex h-10 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-ink lg:h-6 lg:px-2 lg:text-[11px]"
           >
             Close
           </button>
@@ -917,7 +1051,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                   id="discard-ai-candidate-btn"
                   type="button"
                   phx-click="discard_ai_candidate"
-                  class="inline-flex h-6 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2 text-[11px] font-semibold text-ink hover:bg-canvas"
+                  class="inline-flex h-10 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink hover:bg-canvas lg:h-6 lg:px-2 lg:text-[11px]"
                 >
                   Discard
                 </button>
@@ -925,7 +1059,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                   id="apply-ai-candidate-btn"
                   type="button"
                   phx-click="apply_ai_candidate"
-                  class="inline-flex h-6 cursor-pointer items-center rounded-control border border-pine-border bg-pine-bg px-2.5 text-[11px] font-semibold text-pine-fg hover:bg-pine hover:text-white"
+                  class="inline-flex h-10 cursor-pointer items-center rounded-control border border-pine-border bg-pine-bg px-3 text-[12px] font-semibold text-pine-fg hover:bg-pine hover:text-white lg:h-6 lg:px-2.5 lg:text-[11px]"
                 >
                   Apply to draft ✓
                 </button>
@@ -954,17 +1088,17 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
           <%!-- Bundle Files --%>
           <div class="space-y-2.5">
             <div class="flex items-center justify-between">
-              <h2 class="font-mono text-[10.5px] font-semibold uppercase tracking-wide text-muted">
+              <h2 class="font-mono text-[11px] font-semibold uppercase tracking-wide text-ink-2">
                 Bundle Files ({@skill.files_count})
               </h2>
-              <span class="font-mono text-[10.5px] text-muted">
+              <span class="font-mono text-[11px] text-ink-2">
                 {format_bytes(@skill.total_bytes)}
               </span>
             </div>
 
             <ul
               id="skill-file-tree"
-              class="divide-y divide-border border-t border-b border-border bg-white"
+              class="divide-y divide-hairline border-t border-b border-hairline bg-white"
             >
               <li :for={f <- @skill.files} class="flex items-center justify-between gap-1.5 px-2 py-1">
                 <button
@@ -973,7 +1107,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                   phx-value-rel={f.rel}
                   aria-current={if @selected_file == f.rel, do: "true", else: nil}
                   class={[
-                    "min-w-0 flex-1 cursor-pointer truncate rounded-control px-1.5 py-1 text-left font-mono text-[12px] transition-colors",
+                    "min-h-[40px] min-w-0 flex-1 cursor-pointer truncate rounded-control px-2 py-2 text-left font-mono text-[12.5px] transition-colors lg:min-h-0 lg:px-1.5 lg:py-1 lg:text-[12px]",
                     @selected_file == f.rel && "bg-pine-bg font-semibold text-pine-fg",
                     @selected_file != f.rel && "text-ink-2 hover:bg-canvas hover:text-ink"
                   ]}
@@ -988,7 +1122,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                   phx-value-rel={f.rel}
                   phx-value-sha256={f.sha256}
                   aria-label={"Delete #{f.rel}"}
-                  class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-error-bg hover:text-error-fg"
+                  class="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-error-bg hover:text-error-fg lg:h-6 lg:w-6"
                 >
                   ×
                 </button>
@@ -1002,13 +1136,13 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                 phx-submit="create_support_file"
                 class="space-y-2"
               >
-                <label class="block font-mono text-[10px] font-semibold uppercase text-muted">
+                <label class="block font-mono text-[11px] font-semibold uppercase text-ink-2">
                   Add supporting file
                 </label>
                 <div class="flex gap-1.5">
                   <select
                     name="dir"
-                    class="h-7 rounded-control border border-border-strong bg-white px-2 text-[11.5px] text-ink"
+                    class="h-10 rounded-control border border-hairline-med bg-white px-2 text-[12px] text-ink focus:border-pine focus:outline-none lg:h-7 lg:text-[11.5px]"
                   >
                     <option value="templates" selected={@support_dir == "templates"}>
                       templates/
@@ -1023,12 +1157,12 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                     name="name"
                     value={@support_name}
                     placeholder="checklist.md"
-                    class="h-7 min-w-0 flex-1 rounded-control border border-border-strong bg-white px-2 font-mono text-[11.5px] text-ink"
+                    class="h-10 min-w-0 flex-1 rounded-control border border-hairline-med bg-white px-2.5 font-mono text-[12px] text-ink focus:border-pine focus:outline-none lg:h-7 lg:px-2 lg:text-[11.5px]"
                   />
                 </div>
                 <button
                   type="submit"
-                  class="inline-flex h-7 w-full cursor-pointer items-center justify-center rounded-control border border-border-strong bg-white px-2.5 text-[11.5px] font-semibold text-ink hover:bg-canvas"
+                  class="inline-flex h-10 w-full cursor-pointer items-center justify-center rounded-control border border-hairline-med bg-white px-2.5 text-[12px] font-semibold text-ink transition-colors hover:bg-canvas lg:h-7 lg:text-[11.5px]"
                 >
                   + Add file
                 </button>
@@ -1038,43 +1172,51 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                 id="upload-support-file-form"
                 phx-change="validate_upload"
                 phx-submit="upload_support_file"
-                class="space-y-1.5 border-t border-border pt-2.5"
+                class="space-y-1.5 border-t border-hairline pt-2.5"
               >
                 <input type="hidden" name="dir" value={@support_dir} />
-                <label class="block font-mono text-[10px] font-semibold uppercase text-muted">
+                <label class="block font-mono text-[11px] font-semibold uppercase text-ink-2">
                   Or upload into {@support_dir}/
                 </label>
                 <.live_file_input
                   upload={@uploads.support_file}
-                  class="block w-full text-[11.5px] text-muted"
+                  class="block w-full text-[12px] text-ink-2"
                 />
                 <button
                   :if={@uploads.support_file.entries != []}
                   type="submit"
-                  class="inline-flex h-7 w-full cursor-pointer items-center justify-center rounded-control border border-pine-border bg-pine-bg px-2.5 text-[11.5px] font-semibold text-pine-fg hover:bg-pine hover:text-white"
+                  class="inline-flex h-10 w-full cursor-pointer items-center justify-center rounded-control border border-pine-border bg-pine-bg px-2.5 text-[12px] font-semibold text-pine-fg hover:bg-pine hover:text-white lg:h-7 lg:text-[11.5px]"
                 >
                   Upload file
                 </button>
               </form>
 
-              <p :if={@support_error} role="alert" class="text-[12px] text-error-fg">
+              <p :if={@support_error} role="alert" class="text-[12px] font-medium text-error-fg">
                 {@support_error}
               </p>
             </div>
           </div>
 
           <%!-- Declared Secrets --%>
-          <div id="skill-secrets-panel" class="space-y-2.5 border-t border-border pt-4">
-            <div class="flex items-center justify-between gap-2">
-              <h2 class="font-mono text-[10.5px] font-semibold uppercase tracking-wide text-muted">
+          <div id="skill-secrets-panel" class="space-y-2.5 border-t border-hairline pt-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h2 class="font-mono text-[11px] font-semibold uppercase tracking-wide text-ink-2">
                 Declared Secrets
               </h2>
-              <.link
-                navigate={~p"/workspaces/#{@workspace.id}/environment"}
-                class="text-[11.5px] font-semibold text-pine-fg hover:underline"
-              >
-                Workspace Secrets →
-              </.link>
+              <div class="flex items-center gap-3">
+                <.link
+                  navigate={~p"/workspaces/#{@workspace.id}/environment"}
+                  class="text-[12px] font-semibold text-pine-fg hover:underline"
+                >
+                  Environment →
+                </.link>
+                <.link
+                  navigate={~p"/accounts?workspace_id=#{@workspace.id}"}
+                  class="text-[12px] font-semibold text-pine-fg hover:underline"
+                >
+                  Accounts →
+                </.link>
+              </div>
             </div>
 
             <% readiness = @live_secret_readiness || @skill.secret_readiness %>
@@ -1087,7 +1229,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
               <li
                 :for={name <- readiness.declared}
                 class={[
-                  "flex items-center justify-between gap-2 border-l-[3px] bg-white px-2.5 py-1.5",
+                  "flex items-center justify-between gap-2 border-l-[3px] bg-white px-2.5 py-2",
                   name in readiness.run_env && "border-l-pine",
                   name not in readiness.run_env && "border-l-caution-fg"
                 ]}
@@ -1102,9 +1244,17 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                         Configured (host_only)
                       </span>
                     <% true -> %>
-                      <span class="text-[11px] font-medium text-caution-fg">
-                        Missing in Workspace Secrets
-                      </span>
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="text-[11px] font-medium text-caution-fg">
+                          Missing in Workspace Secrets
+                        </span>
+                        <.link
+                          navigate={~p"/workspaces/#{@workspace.id}/environment"}
+                          class="text-[11px] font-semibold text-pine-fg underline"
+                        >
+                          Configure →
+                        </.link>
+                      </div>
                   <% end %>
                 </div>
                 <button
@@ -1113,7 +1263,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                   phx-click="remove_declared_secret"
                   phx-value-name={name}
                   aria-label={"Remove secret #{name}"}
-                  class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-error-bg hover:text-error-fg"
+                  class="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-control border border-hairline bg-canvas/60 text-[15px] text-ink-2 hover:border-error-border hover:bg-error-bg hover:text-error-fg lg:h-6 lg:w-6 lg:border-transparent lg:bg-transparent lg:text-[13px]"
                 >
                   ×
                 </button>
@@ -1135,19 +1285,19 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                   name="secret_name"
                   value={@secret_input}
                   placeholder="STRIPE_API_KEY"
-                  class="h-7 min-w-0 flex-1 rounded-control border border-border-strong bg-white px-2 font-mono text-[11.5px] text-ink"
+                  class="h-10 min-w-0 flex-1 rounded-control border border-hairline-med bg-white px-2.5 font-mono text-[12px] text-ink focus:border-pine focus:outline-none lg:h-7 lg:px-2 lg:text-[11.5px]"
                 />
                 <button
                   type="submit"
-                  class="inline-flex h-7 shrink-0 cursor-pointer items-center rounded-control border border-pine-border bg-pine-bg px-2.5 text-[11.5px] font-semibold text-pine-fg hover:bg-pine hover:text-white"
+                  class="inline-flex h-10 shrink-0 cursor-pointer items-center rounded-control border border-pine-border bg-pine-bg px-3 text-[12px] font-semibold text-pine-fg hover:bg-pine hover:text-white lg:h-7 lg:px-2.5 lg:text-[11.5px]"
                 >
                   + Declare
                 </button>
               </div>
-              <p class="text-[11px] text-muted">
+              <p class="text-[11.5px] text-ink-2">
                 Names only — never put secret values in SKILL.md.
               </p>
-              <p :if={@secret_error} role="alert" class="text-[12px] text-error-fg">
+              <p :if={@secret_error} role="alert" class="text-[12px] font-medium text-error-fg">
                 {@secret_error}
               </p>
             </form>
@@ -1170,9 +1320,9 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
       id="new-skill-modal"
       role="dialog"
       aria-modal="true"
-      class="fixed inset-0 z-40 flex items-center justify-center bg-dark/50 p-6 backdrop-blur-xs"
+      class="fixed inset-0 z-40 flex items-center justify-center bg-dark/50 p-4 backdrop-blur-xs sm:p-6"
     >
-      <div class="w-full max-w-lg rounded-panel border border-border-strong bg-white p-6 shadow-2xl">
+      <div class="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-panel border border-hairline-med bg-white p-5 shadow-2xl sm:p-6">
         <h2 class="font-display text-[19px] font-semibold text-ink">Create blank manual skill</h2>
         <p class="mt-1 text-[13px] text-muted">
           Scaffolds a valid <span class="font-mono">SKILL.md</span>
@@ -1202,7 +1352,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
               value={@form["slug"]}
               placeholder="release-notes"
               required
-              class="mt-1 h-9 w-full rounded-control border border-border-strong bg-white px-3 font-mono text-[13px] text-ink"
+              class="mt-1 h-10 w-full rounded-control border border-hairline-med bg-white px-3 font-mono text-[13px] text-ink focus:border-pine focus:outline-none sm:h-9"
             />
           </div>
 
@@ -1211,7 +1361,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
             <select
               id="new-skill-scope"
               name="skill[scope]"
-              class="mt-1 h-9 w-full rounded-control border border-border-strong bg-white px-3 text-[13px] text-ink"
+              class="mt-1 h-10 w-full rounded-control border border-hairline-med bg-white px-3 text-[13px] text-ink focus:border-pine focus:outline-none sm:h-9"
             >
               <option value="workspace" selected={@form["scope"] == "workspace"}>
                 Workspace (shared across all repos here)
@@ -1235,7 +1385,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
               value={@form["description"]}
               placeholder="Draft customer-facing release notes from merged PRs"
               required
-              class="mt-1 h-9 w-full rounded-control border border-border-strong bg-white px-3 text-[13px] text-ink"
+              class="mt-1 h-10 w-full rounded-control border border-hairline-med bg-white px-3 text-[13px] text-ink focus:border-pine focus:outline-none sm:h-9"
             />
           </div>
 
@@ -1249,7 +1399,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
               name="skill[argument_hint]"
               value={@form["argument_hint"]}
               placeholder="<tag-or-range>"
-              class="mt-1 h-9 w-full rounded-control border border-border-strong bg-white px-3 font-mono text-[13px] text-ink"
+              class="mt-1 h-10 w-full rounded-control border border-hairline-med bg-white px-3 font-mono text-[13px] text-ink focus:border-pine focus:outline-none sm:h-9"
             />
           </div>
 
@@ -1264,7 +1414,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
               name="skill[secrets]"
               value={@form["secrets"]}
               placeholder="STRIPE_TEST_KEY, SENTRY_AUTH_TOKEN"
-              class="mt-1 h-9 w-full rounded-control border border-border-strong bg-white px-3 font-mono text-[13px] text-ink"
+              class="mt-1 h-10 w-full rounded-control border border-hairline-med bg-white px-3 font-mono text-[13px] text-ink focus:border-pine focus:outline-none sm:h-9"
             />
           </div>
 
@@ -1272,14 +1422,14 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
             <button
               type="button"
               phx-click="close_modal"
-              class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink"
+              class="inline-flex h-10 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-canvas sm:h-8"
             >
               Cancel
             </button>
             <button
               id="create-skill-submit-btn"
               type="submit"
-              class="inline-flex h-8 cursor-pointer items-center rounded-control bg-cta px-3.5 text-[12.5px] font-semibold text-white hover:bg-cta-hover"
+              class="inline-flex h-10 cursor-pointer items-center rounded-control bg-cta px-3.5 text-[12.5px] font-semibold text-white hover:bg-cta-hover sm:h-8"
             >
               Create skill →
             </button>
@@ -1302,9 +1452,9 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
       id="promote-skill-modal"
       role="dialog"
       aria-modal="true"
-      class="fixed inset-0 z-40 flex items-center justify-center bg-dark/50 p-6 backdrop-blur-xs"
+      class="fixed inset-0 z-40 flex items-center justify-center bg-dark/50 p-4 backdrop-blur-xs sm:p-6"
     >
-      <div class="w-full max-w-md rounded-panel border border-border-strong bg-white p-6 shadow-2xl">
+      <div class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-panel border border-hairline-med bg-white p-5 shadow-2xl sm:p-6">
         <h2 class="font-display text-[18px] font-semibold text-ink">
           Promote /{@skill.slug} to repository
         </h2>
@@ -1332,7 +1482,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
             <select
               id="promote-repo-select"
               name="repo"
-              class="mt-1 h-9 w-full rounded-control border border-border-strong bg-white px-3 text-[13px] text-ink"
+              class="mt-1 h-10 w-full rounded-control border border-hairline-med bg-white px-3 text-[13px] text-ink focus:border-pine focus:outline-none sm:h-9"
             >
               <option :for={repo <- @repo_options} value={repo} selected={@selected_repo == repo}>
                 {repo}
@@ -1355,14 +1505,14 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
             <button
               type="button"
               phx-click="close_modal"
-              class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink"
+              class="inline-flex h-10 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-canvas sm:h-8"
             >
               Cancel
             </button>
             <button
               id="confirm-promote-btn"
               type="submit"
-              class="inline-flex h-8 cursor-pointer items-center rounded-control bg-cta px-3.5 text-[12.5px] font-semibold text-white hover:bg-cta-hover"
+              class="inline-flex h-10 cursor-pointer items-center rounded-control bg-cta px-3.5 text-[12.5px] font-semibold text-white hover:bg-cta-hover sm:h-8"
             >
               Promote →
             </button>
@@ -1382,9 +1532,9 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
       id="delete-skill-modal"
       role="dialog"
       aria-modal="true"
-      class="fixed inset-0 z-40 flex items-center justify-center bg-dark/50 p-6 backdrop-blur-xs"
+      class="fixed inset-0 z-40 flex items-center justify-center bg-dark/50 p-4 backdrop-blur-xs sm:p-6"
     >
-      <div class="w-full max-w-md rounded-panel border border-border-strong bg-white p-6 shadow-2xl">
+      <div class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-panel border border-hairline-med bg-white p-5 shadow-2xl sm:p-6">
         <h2 class="font-display text-[18px] font-semibold text-ink">
           Delete /{@skill.slug}?
         </h2>
@@ -1405,7 +1555,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
           <button
             type="button"
             phx-click="close_modal"
-            class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink"
+            class="inline-flex h-10 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-canvas sm:h-8"
           >
             Cancel
           </button>
@@ -1413,7 +1563,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
             id="confirm-delete-skill-btn"
             type="button"
             phx-click="confirm_delete_skill"
-            class="inline-flex h-8 cursor-pointer items-center rounded-control bg-error px-3.5 text-[12.5px] font-semibold text-white"
+            class="inline-flex h-10 cursor-pointer items-center rounded-control bg-error px-3.5 text-[12.5px] font-semibold text-white sm:h-8"
           >
             Delete skill
           </button>
