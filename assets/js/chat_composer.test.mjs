@@ -151,4 +151,6 @@ test("filters standard and custom workspace emojis for : autocomplete and format
   assert.equal(custom.shortcode, "shipit_parrot")
   assert.equal(custom.url, "/custom-emojis/42")
   assert.equal(emojiInsertText(custom), ":shipit_parrot: ")
+  assert.equal(emojiInsertText(custom, "Ship"), " :shipit_parrot: ")
+  assert.equal(emojiInsertText(custom, "Ship "), ":shipit_parrot: ")
 })

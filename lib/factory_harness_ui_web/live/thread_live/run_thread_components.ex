@@ -593,6 +593,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
               >
                 <.stream_item
                   item={item}
+                  custom_emojis={@custom_emojis}
                   run={@run}
                   latest_run={@latest_run}
                   active_decision_id={@active_decision_id}
@@ -1474,6 +1475,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
   # --- Stream entries ---
 
   attr :item, :map, required: true
+  attr :custom_emojis, :list, required: true
   attr :run, :map, required: true
   attr :latest_run, :map, default: nil
   attr :active_decision_id, :integer, default: nil
@@ -1597,7 +1599,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
                 <span class="italic text-term-dim">(empty prompt)</span>
               <% else %>
                 <div class="min-w-0" data-rs-copy-source>
-                  <.stream_chat_body message={@msg} />
+                  <.stream_chat_body message={@msg} custom_emojis={@custom_emojis} />
                 </div>
               <% end %>
             </div>

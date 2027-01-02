@@ -324,10 +324,7 @@ export function buildComposerEmojiPicker({customEmojis = [], onSelect, onAddCust
         }
         btn.addEventListener("mouseenter", () => setPreview(item))
         btn.addEventListener("focus", () => setPreview(item))
-        btn.addEventListener("mousedown", e => {
-          e.preventDefault()
-          onSelect?.(item)
-        })
+        btn.addEventListener("click", () => onSelect?.(item))
         grid.appendChild(btn)
       }
     }
@@ -335,6 +332,8 @@ export function buildComposerEmojiPicker({customEmojis = [], onSelect, onAddCust
 
   searchInput.addEventListener("input", renderGrid)
   searchInput.addEventListener("keydown", e => {
+    // This search field lives inside the message form.
+    if (e.key === "Enter") e.preventDefault()
     if (e.key === "Escape") {
       e.preventDefault()
       onClose?.()

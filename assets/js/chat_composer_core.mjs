@@ -81,9 +81,12 @@ export function filterCatalogForTrigger(catalog, trigger, query) {
   return []
 }
 
-export function emojiInsertText(item) {
+export function emojiInsertText(item, textBeforeCursor = "") {
   if (!item) return ""
-  if (item.kind === "custom") return `:${item.shortcode}: `
+  if (item.kind === "custom") {
+    const separator = /[a-zA-Z0-9]$/.test(textBeforeCursor) ? " " : ""
+    return `${separator}:${item.shortcode}: `
+  }
   return `${item.emoji} `
 }
 

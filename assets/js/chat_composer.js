@@ -202,15 +202,18 @@ export const ChatComposer = {
   },
 
   insertEmojiAtCursor(item) {
-    const text = emojiInsertText(item)
-    if (!text) return
+    if (!item) return
     if (this.editor) {
+      const {doc, selection: {from}} = this.editor.state
+      const before = doc.textBetween(Math.max(0, from - 1), from, "\n", "\ufffc")
+      const text = emojiInsertText(item, before)
       this.editor.chain().focus().insertContent(text).run()
       this.syncHiddenInputs()
     } else if (this.textarea) {
       const start = this.textarea.selectionStart ?? this.textarea.value.length
       const end = this.textarea.selectionEnd ?? this.textarea.value.length
       const val = this.textarea.value || ""
+      const text = emojiInsertText(item, val.slice(0, start))
       this.textarea.value = val.slice(0, start) + text + val.slice(end)
       const nextPos = start + text.length
       this.textarea.focus()
