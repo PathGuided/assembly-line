@@ -1582,6 +1582,13 @@ defmodule FactoryHarnessUi.ResearchTopics do
 
   defp notify_changed(%Workspace{id: workspace_id}, slug) do
     Workspaces.broadcast(workspace_id, {:research_updated, workspace_id, slug})
+
+    Phoenix.PubSub.broadcast(
+      FactoryHarnessUi.PubSub,
+      "research_activity",
+      {:research_updated, workspace_id, slug}
+    )
+
     Search.Indexer.request_workspace(workspace_id)
     :ok
   end

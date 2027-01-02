@@ -32,6 +32,8 @@ defmodule FactoryHarnessUi.Proactive.Draft do
     field :dismiss_reason, :string
     field :accepted_offer_kind, :string
     field :accepted_target_id, :string
+    field :resolved_by_name, :string
+    field :resolved_by_user_id, :string
     field :resolved_at, :utc_datetime
 
     belongs_to :workspace, Workspace
@@ -109,6 +111,8 @@ defmodule FactoryHarnessUi.Proactive.Draft do
       :dismiss_reason,
       :accepted_offer_kind,
       :accepted_target_id,
+      :resolved_by_name,
+      :resolved_by_user_id,
       :resolved_at
     ])
     |> validate_required([

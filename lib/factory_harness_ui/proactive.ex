@@ -145,6 +145,18 @@ defmodule FactoryHarnessUi.Proactive do
     |> Repo.all()
   end
 
+  @spec list_recent_resolved_drafts(integer(), keyword()) :: [Draft.t()]
+  def list_recent_resolved_drafts(thread_id, opts \\ []) when is_integer(thread_id) do
+    limit = Keyword.get(opts, :limit, 8)
+
+    from(d in Draft,
+      where: d.thread_id == ^thread_id and d.status in ["accepted", "dismissed", "snoozed"],
+      order_by: [desc: d.resolved_at, desc: d.id],
+      limit: ^limit
+    )
+    |> Repo.all()
+  end
+
   @spec get_draft(integer()) :: Draft.t() | nil
   def get_draft(id) when is_integer(id), do: Repo.get(Draft, id)
 
@@ -166,9 +178,9 @@ defmodule FactoryHarnessUi.Proactive do
   end
 
   @doc "Snoozes a draft and pauses the thread's scout until `until_dt`."
-  @spec snooze_draft(Draft.t(), DateTime.t(), String.t() | nil) ::
+  @spec snooze_draft(Draft.t(), DateTime.t(), String.t() | nil, keyword()) ::
           {:ok, Draft.t()} | {:error, term()}
-  def snooze_draft(%Draft{} = draft, %DateTime{} = until_dt, reason \\ nil) do
+  def snooze_draft(%Draft{} = draft, %DateTime{} = until_dt, reason \\ nil, opts \\ []) do
     until_dt = DateTime.truncate(until_dt, :second)
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
@@ -178,6 +190,8 @@ defmodule FactoryHarnessUi.Proactive do
              |> Draft.changeset(%{
                status: "snoozed",
                snoozed_until: until_dt,
+               resolved_by_name: Keyword.get(opts, :actor_name),
+               resolved_by_user_id: Keyword.get(opts, :actor_user_id),
                resolved_at: now
              })
              |> Repo.update(),
@@ -192,13 +206,19 @@ defmodule FactoryHarnessUi.Proactive do
   end
 
   @doc "Dismisses a draft with a 1-click feedback reason (`already_done | stale | wrong | not_useful`)."
-  @spec dismiss_draft(Draft.t(), String.t()) :: {:ok, Draft.t()} | {:error, term()}
-  def dismiss_draft(%Draft{} = draft, reason) when is_binary(reason) do
+  @spec dismiss_draft(Draft.t(), String.t(), keyword()) :: {:ok, Draft.t()} | {:error, term()}
+  def dismiss_draft(%Draft{} = draft, reason, opts \\ []) when is_binary(reason) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
     resolve_draft(draft, fn current, _, _ ->
       current
-      |> Draft.changeset(%{status: "dismissed", dismiss_reason: reason, resolved_at: now})
+      |> Draft.changeset(%{
+        status: "dismissed",
+        dismiss_reason: reason,
+        resolved_by_name: Keyword.get(opts, :actor_name),
+        resolved_by_user_id: Keyword.get(opts, :actor_user_id),
+        resolved_at: now
+      })
       |> Repo.update()
     end)
   end
