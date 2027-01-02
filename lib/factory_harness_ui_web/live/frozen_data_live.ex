@@ -706,6 +706,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
       active_nav={:frozen_data}
       workspace_switch_suffix="/frozen-data"
       sidebar_counts={%{frozen_data: @total_dataset_count}}
+      provider_usage={@provider_usage}
     >
       <!-- Main Column -->
       <main class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">

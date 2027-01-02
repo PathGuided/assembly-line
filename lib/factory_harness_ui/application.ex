@@ -24,6 +24,7 @@ defmodule FactoryHarnessUi.Application do
         {Phoenix.PubSub, name: FactoryHarnessUi.PubSub},
         Supervisor.child_spec({FactoryHarnessUi.Search.Supervisor, []}, restart: :temporary),
         FactoryHarnessUi.ModelCatalog,
+        FactoryHarnessUi.ProviderUsage,
         FactoryHarnessUi.CloudAuth,
         FactoryHarnessUi.Sync.Supervisor,
         FactoryHarnessUi.FrozenData.Runtime,

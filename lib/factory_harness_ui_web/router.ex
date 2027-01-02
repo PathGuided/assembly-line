@@ -76,24 +76,26 @@ defmodule FactoryHarnessUiWeb.Router do
     get "/shared-attachments/:id", SharedAttachmentController, :show, log: false
     get "/chat-attachments/:id", ChatAttachmentController, :show, log: false
 
-    live "/", ThreadLive, :index
-    live "/accounts", ThreadLive, :accounts
-    live "/models", ThreadLive, :models
-    live "/workspaces/:workspace_id", ThreadLive, :workspace
-    live "/workspaces/:workspace_id/general", ThreadLive, :general
-    live "/workspaces/:workspace_id/environment", ThreadLive, :environment
-    live "/workspaces/:workspace_id/design-systems", DesignSystemsLive, :index
-    live "/workspaces/:workspace_id/design-systems/:slug", DesignSystemsLive, :show
-    live "/workspaces/:workspace_id/journeys", JourneysLive, :index
-    live "/workspaces/:workspace_id/journeys/:journey_id", JourneysLive, :show
-    live "/workspaces/:workspace_id/skills", SkillsLive, :index
-    live "/workspaces/:workspace_id/skills/:scope/:slug", SkillsLive, :show
-    live "/workspaces/:workspace_id/frozen-data", FrozenDataLive, :index
-    live "/workspaces/:workspace_id/frozen-data/:dataset_id", FrozenDataLive, :show
-    live "/workspaces/:workspace_id/qa", QaLive, :index
-    live "/workspaces/:workspace_id/qa/runs/:run_id", QaLive, :show
-    live "/workspaces/:workspace_id/epics", ThreadLive, :epics
-    live "/workspaces/:workspace_id/epics/:epic_slug", ThreadLive, :epic
-    live "/workspaces/:workspace_id/threads/:thread_id", ThreadLive, :thread
+    live_session :default, on_mount: [FactoryHarnessUiWeb.ProviderUsageHook] do
+      live "/", ThreadLive, :index
+      live "/accounts", ThreadLive, :accounts
+      live "/models", ThreadLive, :models
+      live "/workspaces/:workspace_id", ThreadLive, :workspace
+      live "/workspaces/:workspace_id/general", ThreadLive, :general
+      live "/workspaces/:workspace_id/environment", ThreadLive, :environment
+      live "/workspaces/:workspace_id/design-systems", DesignSystemsLive, :index
+      live "/workspaces/:workspace_id/design-systems/:slug", DesignSystemsLive, :show
+      live "/workspaces/:workspace_id/journeys", JourneysLive, :index
+      live "/workspaces/:workspace_id/journeys/:journey_id", JourneysLive, :show
+      live "/workspaces/:workspace_id/skills", SkillsLive, :index
+      live "/workspaces/:workspace_id/skills/:scope/:slug", SkillsLive, :show
+      live "/workspaces/:workspace_id/frozen-data", FrozenDataLive, :index
+      live "/workspaces/:workspace_id/frozen-data/:dataset_id", FrozenDataLive, :show
+      live "/workspaces/:workspace_id/qa", QaLive, :index
+      live "/workspaces/:workspace_id/qa/runs/:run_id", QaLive, :show
+      live "/workspaces/:workspace_id/epics", ThreadLive, :epics
+      live "/workspaces/:workspace_id/epics/:epic_slug", ThreadLive, :epic
+      live "/workspaces/:workspace_id/threads/:thread_id", ThreadLive, :thread
+    end
   end
 end

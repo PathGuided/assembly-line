@@ -869,6 +869,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         global_needs_count={@global_needs_count}
         unread_workspace_ids={@unread_workspace_ids}
         search_active?={@view_mode == :search}
+        provider_usage={@provider_usage}
       >
         <:rail_profile>
           <Components.rail_profile_menu

@@ -1366,6 +1366,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
       active_nav={:skills}
       workspace_switch_suffix="/skills"
       sidebar_counts={%{skills: @counts.all}}
+      provider_usage={@provider_usage}
     >
       <!-- Main Column -->
       <main class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
