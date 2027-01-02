@@ -98,6 +98,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
 
   def event(_, _, %{assigns: %{design_package: nil}} = socket), do: socket
 
+  def event("expand", %{"return" => "chat"}, socket) do
+    socket
+    |> reload()
+    |> assign(design_stage: false, design_readiness: false, sidebar_mode: nil, design_error: nil)
+  end
+
   def event("expand", _, socket) do
     socket
     |> reload()

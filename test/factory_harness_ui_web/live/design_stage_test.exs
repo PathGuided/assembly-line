@@ -186,4 +186,24 @@ defmodule FactoryHarnessUiWeb.DesignStageTest do
     refute has_element?(view, "#design-studio-mobile-notice")
     refute has_element?(view, ".studio-split")
   end
+
+  # mix test --only studio_back_to_chat test/factory_harness_ui_web/live/design_stage_test.exs
+  @tag :studio_back_to_chat
+  test "returning to chat closes the expanded stage and active readiness panel", c do
+    alias FactoryHarnessUiWeb.ThreadLive.DesignStudio
+
+    socket =
+      %Phoenix.LiveView.Socket{}
+      |> DesignStudio.reset()
+      |> Phoenix.Component.assign(
+        active_thread: c.thread,
+        design_package: DesignArtifacts.inspect_package(c.path),
+        design_stage: true,
+        design_readiness: true
+      )
+
+    returned = DesignStudio.event("expand", %{"return" => "chat"}, socket)
+    refute returned.assigns.design_stage
+    refute returned.assigns.design_readiness
+  end
 end

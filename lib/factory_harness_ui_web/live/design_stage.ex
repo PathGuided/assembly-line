@@ -521,6 +521,7 @@ defmodule FactoryHarnessUiWeb.DesignStage do
             id="design-studio-mobile-back-btn"
             type="button"
             phx-click="studio_expand"
+            phx-value-return="chat"
             class="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-control border border-pine-border bg-pine-bg px-3.5 text-[13px] font-semibold text-pine-fg transition-colors hover:bg-pine hover:text-white"
           >
             ← Back to thread chat
