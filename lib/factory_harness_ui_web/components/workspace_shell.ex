@@ -21,6 +21,8 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
   """
   use FactoryHarnessUiWeb, :html
 
+  alias FactoryHarnessUiWeb.ProviderUsageCapsule
+
   attr :id, :string, required: true
   attr :hook, :string, default: nil
   attr :file_dirty, :string, default: nil
@@ -57,6 +59,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
   attr :unread_workspace_ids, :any, default: MapSet.new()
   attr :sidebar_counts, :map, default: %{}
   attr :search_active?, :boolean, default: false
+  attr :provider_usage, :map, default: nil
 
   slot :topbar_right
   slot :rail_profile
@@ -190,9 +193,21 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
             <div class="hidden md:block"></div>
           <% end %>
 
-          <!-- Right-Hand Topbar Slot (Phase 2 Connected Provider Usage Capsule) -->
-          <div :if={@topbar_right != []} class="hidden shrink-0 items-center md:inline-flex">
-            {render_slot(@topbar_right)}
+          <!-- Right-Hand Topbar Slot (Connected Provider Usage Capsule or explicit override) -->
+          <div
+            :if={@topbar_right != [] or is_map(@provider_usage)}
+            class="inline-flex shrink-0 items-center"
+          >
+            <%= if @topbar_right != [] do %>
+              {render_slot(@topbar_right)}
+            <% else %>
+              <ProviderUsageCapsule.provider_usage_capsule
+                id={"#{@id}-provider-usage"}
+                usage={@provider_usage}
+                accounts_path={@accounts_path}
+                patch_navigation?={@patch_navigation?}
+              />
+            <% end %>
           </div>
         </header>
 

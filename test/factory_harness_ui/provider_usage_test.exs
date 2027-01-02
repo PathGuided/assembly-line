@@ -35,6 +35,7 @@ defmodule FactoryHarnessUi.ProviderUsageTest do
       name: ctx.name,
       topic: ctx.topic,
       auto_refresh: false,
+      offline: false,
       now_fun: fn -> @fixed_now end,
       credentials_opts: ctx.credentials_opts,
       claude_creds_reader: fn -> :signed_out end,

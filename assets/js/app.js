@@ -138,6 +138,83 @@ const CopyCheckoutPath = {
   destroyed() { this.el.onclick = null },
 }
 
+const ProviderUsageCapsule = {
+  mounted() {
+    this.isOpen = false
+
+    this.syncDom = () => {
+      const trigger = this.el.querySelector("[data-usage-trigger]")
+      if (this.isOpen) {
+        this.el.dataset.open = "true"
+        delete this.el.dataset.dismissed
+      } else {
+        delete this.el.dataset.open
+      }
+      if (trigger) {
+        trigger.setAttribute("aria-expanded", this.isOpen ? "true" : "false")
+      }
+    }
+
+    this.close = ({dismiss = false} = {}) => {
+      this.isOpen = false
+      if (dismiss) this.el.dataset.dismissed = "true"
+      this.syncDom()
+      if (this.el.contains(document.activeElement)) {
+        document.activeElement.blur()
+      }
+    }
+
+    this.onClick = event => {
+      const trigger = event.target.closest?.("[data-usage-trigger]")
+      if (trigger && this.el.contains(trigger)) {
+        event.preventDefault()
+        if (this.isOpen) {
+          this.close({dismiss: true})
+        } else {
+          this.isOpen = true
+          this.syncDom()
+        }
+        return
+      }
+
+      const accountsLink = event.target.closest?.("[data-usage-accounts-link]")
+      if (accountsLink && this.el.contains(accountsLink)) {
+        this.close({dismiss: true})
+        return
+      }
+
+      if (this.isOpen && !this.el.contains(event.target)) {
+        this.close()
+      }
+    }
+
+    this.onKeydown = event => {
+      if (event.key === "Escape" && (this.isOpen || this.el.matches(":hover, :focus-within"))) {
+        this.close({dismiss: true})
+      }
+    }
+
+    this.onMouseLeave = () => {
+      delete this.el.dataset.dismissed
+    }
+
+    document.addEventListener("click", this.onClick)
+    window.addEventListener("keydown", this.onKeydown)
+    this.el.addEventListener("mouseleave", this.onMouseLeave)
+    this.syncDom()
+  },
+
+  updated() {
+    this.syncDom()
+  },
+
+  destroyed() {
+    document.removeEventListener("click", this.onClick)
+    window.removeEventListener("keydown", this.onKeydown)
+    this.el.removeEventListener("mouseleave", this.onMouseLeave)
+  },
+}
+
 const MessageScroller = {
   mounted() {
     this.handleEvent("scroll_to_message", ({id}) => this.scrollToMessage(id))
@@ -209,6 +286,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     ChatComposer,
     SearchInput,
     CopyCheckoutPath,
+    ProviderUsageCapsule,
     MessageScroller,
     RunStream,
     Dictation,

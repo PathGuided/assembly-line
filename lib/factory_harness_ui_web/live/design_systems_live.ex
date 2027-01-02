@@ -440,6 +440,7 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
       active_nav={:design_systems}
       workspace_switch_suffix="/design-systems"
       sidebar_counts={%{design_systems: length(@systems)}}
+      provider_usage={@provider_usage}
     >
       <:sidebar_extra :if={@design_threads != []}>
         <div class="mb-1 px-2.5 text-[11px] font-semibold uppercase tracking-wide text-chrome-muted">

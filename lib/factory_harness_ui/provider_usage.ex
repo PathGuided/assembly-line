@@ -91,6 +91,12 @@ defmodule FactoryHarnessUi.ProviderUsage do
   @spec topic() :: String.t()
   def topic, do: @topic
 
+  @doc "Whether LiveView mounts should trigger opportunistic TTL-gated background refreshes."
+  @spec refresh_on_mount?() :: boolean()
+  def refresh_on_mount? do
+    Keyword.get(app_config(), :refresh_on_mount, true) != false
+  end
+
   @doc "Subscribes the calling process to `{:provider_usage_updated, snapshot}` broadcasts."
   @spec subscribe(keyword()) :: :ok | {:error, term()}
   def subscribe(opts \\ []) do
@@ -237,6 +243,7 @@ defmodule FactoryHarnessUi.ProviderUsage do
       timeout_ms: Keyword.get(merged, :timeout_ms, @default_timeout_ms),
       interval_ms: interval_ms,
       auto_refresh: auto_refresh,
+      offline: Keyword.get(merged, :offline, false) == true,
       now_fun: Keyword.get(merged, :now_fun, &DateTime.utc_now/0),
       monotonic_now_fun:
         Keyword.get(merged, :monotonic_now_fun, fn -> System.monotonic_time(:millisecond) end),
@@ -373,6 +380,7 @@ defmodule FactoryHarnessUi.ProviderUsage do
 
     %{
       timeout_ms: state.timeout_ms,
+      offline: state.offline,
       now_fun: state.now_fun,
       fetchers: state.fetchers,
       http_get: state.http_get,
@@ -531,6 +539,7 @@ defmodule FactoryHarnessUi.ProviderUsage do
 
   # --- Built-in provider fetchers ---
 
+  defp fetch_builtin_provider(_id, %{offline: true}, _now), do: nil
   defp fetch_builtin_provider(:claude, ctx, now), do: fetch_claude(ctx, now)
   defp fetch_builtin_provider(:codex, ctx, now), do: fetch_codex(ctx, now)
   defp fetch_builtin_provider(:openrouter, ctx, now), do: fetch_openrouter(ctx, now)

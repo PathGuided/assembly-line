@@ -1289,6 +1289,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
       active_nav={:journeys}
       workspace_switch_suffix="/journeys"
       sidebar_counts={%{journeys: length(@all_journeys)}}
+      provider_usage={@provider_usage}
     >
       <!-- Main Column -->
       <main class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">

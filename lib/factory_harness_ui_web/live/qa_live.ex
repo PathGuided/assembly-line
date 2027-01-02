@@ -799,6 +799,7 @@ defmodule FactoryHarnessUiWeb.QaLive do
       active_nav={:qa}
       workspace_switch_suffix="/qa"
       sidebar_counts={%{qa: length(@suite_entries)}}
+      provider_usage={@provider_usage}
     >
       <!-- Main Column -->
       <main class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
