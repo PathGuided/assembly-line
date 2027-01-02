@@ -27,6 +27,7 @@ import {JourneyGraph} from "./journey_graph.js"
 import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
 import {hooks as colocatedHooks} from "phoenix-colocated/factory_harness_ui"
+import {MobileDrawer} from "./mobile_drawer.js"
 import {WorkspaceFile} from "./workspace_file.mjs"
 import {WorkspaceGuard} from "./workspace_guard"
 import {PaneResizer} from "./pane_resizer"
@@ -279,6 +280,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     ...colocatedHooks,
     DesignCanvas, DesignSwatches, DesignPreviewFrame, DesignTools, JourneyGraph,
     PaneResizer,
+    MobileDrawer,
     WorkspaceFile,
     WorkspaceGuard,
     DiscardDialog,

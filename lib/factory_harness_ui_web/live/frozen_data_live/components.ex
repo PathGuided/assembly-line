@@ -816,6 +816,8 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
       <aside
         :if={@drawer_open? or @mobile_drawer_open?}
         id="frozen-integrity-drawer"
+        phx-hook="MobileDrawer"
+        data-mobile-open={to_string(@mobile_drawer_open?)}
         aria-label="Integrity verification and ephemeral database controls"
         class={[
           "flex-col bg-white lg:static lg:z-auto lg:w-[356px] lg:shrink-0 lg:border-l lg:border-hairline lg:bg-canvas/40",

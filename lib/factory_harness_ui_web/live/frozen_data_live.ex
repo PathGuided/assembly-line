@@ -126,6 +126,10 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
     end
   end
 
+  def handle_info({:qa_updated, id}, %{assigns: %{workspace: %{id: id}}} = socket) do
+    {:noreply, assign(socket, qa_sites: Qa.list_sites(id), qa_suites: Qa.list_suites(id))}
+  end
+
   def handle_info(_other, socket), do: {:noreply, socket}
 
   # --- Inline Notice Dismissal --------------------------------------------
@@ -288,28 +292,34 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
       repo_path: repo
     }
 
-    with {:ok, thread} <- Threads.create_thread(ws, attrs),
-         {:ok, _msg} <-
-           Threads.create_message(thread, %{
-             role: "user",
-             author: "You",
-             kind: "chat",
-             body: prompt
-           }) do
-      runtime = Application.get_env(:factory_harness_ui, :runtime_module, Runtime)
+    case Threads.create_thread(ws, attrs) do
+      {:ok, thread} ->
+        runtime = Application.get_env(:factory_harness_ui, :runtime_module, Runtime)
+        path = ~p"/workspaces/#{ws.id}/threads/#{thread.id}"
 
-      case runtime.run_planner(thread, prompt, mode: :research) do
-        {:ok, _} ->
-          {:noreply, push_navigate(socket, to: ~p"/workspaces/#{ws.id}/threads/#{thread.id}")}
+        with {:ok, _} <-
+               Threads.create_message(thread, %{
+                 role: "user",
+                 author: "You",
+                 kind: "chat",
+                 body: prompt
+               }),
+             {:ok, _} <- runtime.run_planner(thread, prompt, mode: :research) do
+          {:noreply, push_navigate(socket, to: path)}
+        else
+          {:error, _} ->
+            socket =
+              set_error(
+                socket,
+                "Research did not start. Check your planner settings and retry in the new thread."
+              )
 
-        {:error, _} ->
-          {:noreply,
-           set_error(
-             socket,
-             "Research did not start. Check your planner settings and retry in the new thread."
-           )}
-      end
-    else
+            # Keep an unsent catalog brief editable. Revision captures already have a saved destination.
+            if socket.assigns[:selected_revision],
+              do: {:noreply, push_navigate(socket, to: path)},
+              else: {:noreply, socket}
+        end
+
       {:error, reason} ->
         {:noreply, set_error(socket, "Could not start Research thread: #{inspect(reason)}")}
     end
@@ -491,8 +501,11 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
 
   defp boot_error(socket, reason), do: set_error(socket, format_error(reason))
 
-  defp set_notice(socket, msg), do: socket |> clear_flash() |> put_flash(:info, msg)
-  defp set_error(socket, msg), do: socket |> clear_flash() |> put_flash(:error, msg)
+  defp set_notice(socket, msg),
+    do: socket |> assign(:mobile_drawer_open?, false) |> clear_flash() |> put_flash(:info, msg)
+
+  defp set_error(socket, msg),
+    do: socket |> assign(:mobile_drawer_open?, false) |> clear_flash() |> put_flash(:error, msg)
 
   defp reset_revision_state(socket) do
     # Keep incoming redirect messages on initial navigation.
@@ -724,6 +737,8 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
       active_nav={:frozen_data}
       workspace_switch_suffix="/frozen-data"
       sidebar_counts={%{frozen_data: @total_dataset_count}}
+      settings_path={~p"/models?workspace_id=#{@workspace.id}"}
+      accounts_path={~p"/accounts?workspace_id=#{@workspace.id}"}
       provider_usage={@provider_usage}
     >
       <!-- Main Column -->

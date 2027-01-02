@@ -469,6 +469,33 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
       assert prompt =~ brief
     end
 
+    test "failed revision capture opens the existing Research thread for retry", %{
+      conn: conn,
+      ws: ws,
+      tmp_root: root
+    } do
+      previous = Application.fetch_env(:factory_harness_ui, :runtime_module)
+      Application.put_env(:factory_harness_ui, :runtime_module, UnavailablePlanner)
+
+      on_exit(fn ->
+        case previous do
+          :error -> Application.delete_env(:factory_harness_ui, :runtime_module)
+          {:ok, value} -> Application.put_env(:factory_harness_ui, :runtime_module, value)
+        end
+      end)
+
+      rev = publish_sample_sqlite!(ws, root, "retry")
+
+      {:ok, view, _} =
+        live(conn, ~p"/workspaces/#{ws.id}/frozen-data/retry?revision=#{rev.revision}")
+
+      view |> element("#capture-updated-revision-btn") |> render_click()
+      [thread] = Threads.list_threads(ws.id)
+      flash = assert_redirect(view, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
+      assert is_binary(flash["error"])
+      assert [%{role: "user"}] = Threads.list_messages(thread.id)
+    end
+
     test "surfaces QA binding handoffs, launches Research capture from detail, and toggles mobile drawer",
          %{conn: conn, ws: ws, tmp_root: tmp_root} do
       prev_runtime = Application.get_env(:factory_harness_ui, :runtime_module)
@@ -487,6 +514,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
       end)
 
       rev = publish_sample_sqlite!(ws, tmp_root, "billing-qa")
+      {:ok, cat_view, _} = live(conn, ~p"/workspaces/#{ws.id}/frozen-data")
 
       {:ok, _site} =
         Qa.create_site(ws, %{
@@ -496,8 +524,8 @@ defmodule FactoryHarnessUiWeb.FrozenDataLiveTest do
           "frozen_dataset_ref" => rev.ref
         })
 
-      # Catalog shows QA handoff link and bound badge
-      {:ok, cat_view, cat_html} = live(conn, ~p"/workspaces/#{ws.id}/frozen-data")
+      # Changes from the QA tab must reach an already-open catalog.
+      cat_html = render(cat_view)
       assert has_element?(cat_view, "#frozen-catalog-qa-link")
       assert cat_html =~ "Bound to QA"
 

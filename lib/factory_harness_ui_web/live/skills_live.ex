@@ -1159,8 +1159,11 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
 
   # --- Internal Helpers ---------------------------------------------------
 
-  defp set_notice(socket, msg), do: assign(socket, notice: msg, error: nil)
-  defp set_error(socket, msg), do: assign(socket, error: msg, notice: nil)
+  defp set_notice(socket, msg),
+    do: assign(socket, notice: msg, error: nil, mobile_drawer_open?: false)
+
+  defp set_error(socket, msg),
+    do: assign(socket, error: msg, notice: nil, mobile_drawer_open?: false)
 
   defp reject_secret_assignment(socket) do
     assign(socket,
@@ -1389,6 +1392,8 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
       active_nav={:skills}
       workspace_switch_suffix="/skills"
       sidebar_counts={%{skills: @counts.all}}
+      settings_path={~p"/models?workspace_id=#{@workspace.id}"}
+      accounts_path={~p"/accounts?workspace_id=#{@workspace.id}"}
       provider_usage={@provider_usage}
     >
       <!-- Main Column -->

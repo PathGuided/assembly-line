@@ -234,7 +234,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
             Workspace Environment →
           </.link>
           <.link
-            navigate={~p"/accounts"}
+            navigate={~p"/accounts?workspace_id=#{@workspace.id}"}
             class="font-semibold text-caution-fg underline underline-offset-2 hover:text-ink"
           >
             Accounts &amp; Credentials →
@@ -874,7 +874,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                         Configure in Workspace Environment →
                       </.link>
                       <.link
-                        navigate={~p"/accounts"}
+                        navigate={~p"/accounts?workspace_id=#{@workspace.id}"}
                         class="font-semibold text-caution-fg underline underline-offset-2 hover:text-ink"
                       >
                         Accounts &amp; Credentials →
@@ -1016,6 +1016,8 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
       <aside
         :if={@drawer_open? or @mobile_drawer_open?}
         id="skill-assistant-drawer"
+        phx-hook="MobileDrawer"
+        data-mobile-open={to_string(@mobile_drawer_open?)}
         aria-label="AI diff, bundle files, and declared secrets"
         class={[
           "flex-col bg-white lg:static lg:z-auto lg:w-[360px] lg:shrink-0 lg:border-l lg:border-hairline lg:bg-canvas/40",
@@ -1209,7 +1211,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive.Components do
                   Environment →
                 </.link>
                 <.link
-                  navigate={~p"/accounts"}
+                  navigate={~p"/accounts?workspace_id=#{@workspace.id}"}
                   class="text-[12px] font-semibold text-pine-fg hover:underline"
                 >
                   Accounts →
