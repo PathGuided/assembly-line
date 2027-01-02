@@ -21,6 +21,15 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
   """
   use FactoryHarnessUiWeb, :html
 
+  @doc """
+  Returns a `Phoenix.LiveView.JS` command that hides the mobile navigation drawer
+  and resets the mobile menu toggle button's `aria-expanded` attribute to `"false"`.
+  """
+  def close_drawer_js(drawer_id, menu_btn_id) do
+    JS.add_class("hidden", to: "##{drawer_id}")
+    |> JS.set_attribute({"aria-expanded", "false"}, to: "##{menu_btn_id}")
+  end
+
   attr :id, :string, required: true
   attr :hook, :string, default: nil
   attr :file_dirty, :string, default: nil
@@ -223,10 +232,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
         class="fixed inset-0 z-50 hidden md:hidden"
       >
         <div
-          phx-click={
-            JS.add_class("hidden", to: "##{@drawer_id}")
-            |> JS.set_attribute({"aria-expanded", "false"}, to: "##{@menu_btn_id}")
-          }
+          phx-click={close_drawer_js(@drawer_id, @menu_btn_id)}
           class="fixed inset-0 bg-black/55 backdrop-blur-[2px]"
           aria-hidden="true"
         >
@@ -247,10 +253,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
             </div>
             <button
               type="button"
-              phx-click={
-                JS.add_class("hidden", to: "##{@drawer_id}")
-                |> JS.set_attribute({"aria-expanded", "false"}, to: "##{@menu_btn_id}")
-              }
+              phx-click={close_drawer_js(@drawer_id, @menu_btn_id)}
               aria-label="Close navigation drawer"
               class="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-[8px] text-chrome-muted hover:bg-white/10 hover:text-white"
             >
@@ -268,6 +271,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
                 <.link
                   :for={ws <- @workspaces}
                   navigate={workspace_tile_path(ws.id, @workspace_switch_suffix)}
+                  phx-click={close_drawer_js(@drawer_id, @menu_btn_id)}
                   class={[
                     "inline-flex min-h-[40px] items-center gap-2 rounded-[8px] px-3 text-[13px] font-semibold transition-colors",
                     @workspace && @workspace.id == ws.id &&
@@ -296,12 +300,14 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
               <div class="space-y-1">
                 <.link
                   navigate={~p"/workspaces/#{@workspace.id}/general"}
+                  phx-click={close_drawer_js(@drawer_id, @menu_btn_id)}
                   class="flex min-h-[40px] items-center rounded-[8px] px-3 text-[14px] text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
                 >
                   <span class="mr-2 font-mono text-chrome-muted">#</span>general
                 </.link>
                 <.link
                   navigate={~p"/workspaces/#{@workspace.id}/epics"}
+                  phx-click={close_drawer_js(@drawer_id, @menu_btn_id)}
                   class="flex min-h-[40px] items-center rounded-[8px] px-3 text-[14px] text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
                 >
                   Epics
@@ -328,6 +334,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
                     ]
                   }
                   navigate={path}
+                  phx-click={close_drawer_js(@drawer_id, @menu_btn_id)}
                   class={[
                     "flex min-h-[40px] items-center justify-between rounded-[8px] px-3 text-[14px] transition-colors",
                     @active_nav == nav_key &&
@@ -359,6 +366,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
               <div class="space-y-1">
                 <.link
                   navigate={@settings_path}
+                  phx-click={close_drawer_js(@drawer_id, @menu_btn_id)}
                   class={[
                     "flex min-h-[40px] items-center gap-2.5 rounded-[8px] px-3 text-[14px] transition-colors",
                     @settings_active? &&
@@ -372,6 +380,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
                 </.link>
                 <.link
                   navigate={@accounts_path}
+                  phx-click={close_drawer_js(@drawer_id, @menu_btn_id)}
                   class={[
                     "flex min-h-[40px] items-center gap-2.5 rounded-[8px] px-3 text-[14px] transition-colors",
                     @accounts_active? &&

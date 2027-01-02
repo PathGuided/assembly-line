@@ -841,8 +841,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       <% mobile_threads =
         @threads
         |> Enum.reject(&Helpers.general_thread?/1)
-        |> Enum.reject(&Helpers.finished_thread?/1)
-        |> Enum.take(12) %>
+        |> Enum.reject(&Helpers.finished_thread?/1) %>
+      <% mobile_finished_threads =
+        @threads
+        |> Enum.reject(&Helpers.general_thread?/1)
+        |> Enum.filter(&Helpers.finished_thread?/1) %>
+      <% close_mobile_drawer =
+        WorkspaceShell.close_drawer_js(
+          "thread-live-shell-mobile-drawer",
+          "thread-live-shell-mobile-menu-btn"
+        ) %>
       <WorkspaceShell.workspace_shell
         id="thread-live-shell"
         hook="MessageScroller"
@@ -944,7 +952,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
               <div class="space-y-1">
                 <.link
                   patch={~p"/workspaces/#{@active_workspace.id}/general"}
-                  phx-click={JS.add_class("hidden", to: "#thread-live-shell-mobile-drawer")}
+                  phx-click={close_mobile_drawer}
                   class="flex min-h-[40px] items-center justify-between rounded-[8px] px-3 text-[14px] text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
                 >
                   <span><span class="mr-1.5 font-mono text-chrome-muted">#</span>general</span>
@@ -952,7 +960,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 </.link>
                 <.link
                   patch={~p"/workspaces/#{@active_workspace.id}/epics"}
-                  phx-click={JS.add_class("hidden", to: "#thread-live-shell-mobile-drawer")}
+                  phx-click={close_mobile_drawer}
                   class="flex min-h-[40px] items-center justify-between rounded-[8px] px-3 text-[14px] text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
                 >
                   <span>Epics</span>
@@ -963,6 +971,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                   phx-click={
                     JS.push("open_activity")
                     |> JS.add_class("hidden", to: "#thread-live-shell-mobile-drawer")
+                    |> JS.set_attribute({"aria-expanded", "false"},
+                      to: "#thread-live-shell-mobile-menu-btn"
+                    )
                   }
                   class="flex min-h-[40px] w-full cursor-pointer items-center justify-between rounded-[8px] px-3 text-left text-[14px] text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
                 >
@@ -979,13 +990,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
             <div :if={mobile_threads != []}>
               <div class="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wide text-chrome-muted">
-                Active threads
+                Active threads ({length(mobile_threads)})
               </div>
               <div class="space-y-1">
                 <.link
                   :for={t <- mobile_threads}
                   patch={~p"/workspaces/#{@active_workspace.id}/threads/#{t.id}"}
-                  phx-click={JS.add_class("hidden", to: "#thread-live-shell-mobile-drawer")}
+                  phx-click={close_mobile_drawer}
                   class={[
                     "flex min-h-[40px] items-center truncate rounded-[8px] px-3 text-[14px] transition-colors",
                     @active_thread && @active_thread.id == t.id && @view_mode == :thread &&
@@ -995,6 +1006,31 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                   ]}
                 >
                   <span class="mr-1.5 font-mono text-[12px] opacity-65">#</span>
+                  <span class="truncate">{t.slug || t.title}</span>
+                </.link>
+              </div>
+            </div>
+
+            <div :if={mobile_finished_threads != []}>
+              <div class="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wide text-chrome-muted">
+                Finished ({length(mobile_finished_threads)})
+              </div>
+              <div class="space-y-1">
+                <.link
+                  :for={t <- mobile_finished_threads}
+                  patch={~p"/workspaces/#{@active_workspace.id}/threads/#{t.id}"}
+                  phx-click={close_mobile_drawer}
+                  class={[
+                    "flex min-h-[40px] items-center truncate rounded-[8px] px-3 text-[13.5px] transition-colors",
+                    @active_thread && @active_thread.id == t.id && @view_mode == :thread &&
+                      "bg-chrome-active-bg font-semibold text-chrome-active-fg",
+                    !(@active_thread && @active_thread.id == t.id && @view_mode == :thread) &&
+                      "text-chrome-muted hover:bg-white/[0.08] hover:text-white"
+                  ]}
+                >
+                  <span class="mr-1.5 font-mono text-[12px] opacity-70">
+                    {if t.status == "merged", do: "✓", else: "#"}
+                  </span>
                   <span class="truncate">{t.slug || t.title}</span>
                 </.link>
               </div>

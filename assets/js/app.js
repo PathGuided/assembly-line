@@ -256,8 +256,10 @@ window.addEventListener("keydown", event => {
 // unsent edits (including when hidden by Search or another view).
 window.addEventListener("beforeunload", event => {
   const shell = document.getElementById("thread-live-shell")
+  const skills = document.getElementById("skills-page")
   const dirty =
     (shell && shell.dataset.fileDirty === "true") ||
+    (skills && skills.dataset.fileDirty === "true") ||
     window.__factoryHarnessMarkdownUnsent === true
   if (dirty) {
     event.preventDefault()
