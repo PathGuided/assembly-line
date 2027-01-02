@@ -143,16 +143,32 @@ defmodule FactoryHarnessUiWeb.PlannerStreamSidebarLiveTest do
              "#planner-stream-#{progress_msg.id} button[data-rs-thinking][aria-pressed='true']"
            )
 
-    # 4. Live PubSub stream events update the open sidebar immediately
+    # 4. Live PubSub stream events update the open sidebar immediately and render Markdown cleanly
     Threads.broadcast_planner_stream_event(thread.id, progress_msg.id, %{
       "type" => "text_delta",
       "step_id" => "fast_spec",
       "block_id" => "a1",
-      "text" => "Drafted REQ-1 cleanly."
+      "text" => "## Summary\n\n- Drafted **REQ-1** in `lib/auth.ex`."
     })
 
     _ = render(view)
-    assert has_element?(view, "#planner-stream-#{progress_msg.id}", "Drafted REQ-1 cleanly.")
+
+    assert has_element?(
+             view,
+             "#planner-stream-#{progress_msg.id} [data-rs-copy-source] [data-rs-markdown] strong",
+             "REQ-1"
+           )
+
+    assert has_element?(
+             view,
+             "#planner-stream-#{progress_msg.id} [data-rs-copy-source] [data-rs-markdown] code",
+             "lib/auth.ex"
+           )
+
+    refute has_element?(
+             view,
+             "#planner-stream-#{progress_msg.id} [data-rs-entry].border-l-\\[3px\\].rounded-\\[6px\\]"
+           )
 
     # 5. Closing and reopening reloads persisted historical trace cleanly
     view |> element("#planner-thread-close") |> render_click()

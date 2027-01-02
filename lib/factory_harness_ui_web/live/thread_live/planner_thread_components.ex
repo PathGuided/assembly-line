@@ -10,6 +10,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.PlannerThreadComponents do
   use FactoryHarnessUiWeb, :html
 
   alias FactoryHarnessUi.{PlannerSelection, Runtime.PlannerTrace}
+  alias FactoryHarnessUiWeb.Markdown
   alias FactoryHarnessUiWeb.ThreadLive.Helpers
 
   attr :thread, :map, required: true
@@ -608,7 +609,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.PlannerThreadComponents do
       data-rs-entry
       data-rs-scope="all"
       data-rs-row
-      class="group relative rounded-[6px] border-l-[3px] border-l-term-green/70 bg-term-surface/40 px-3 py-2 font-sans text-[13px] leading-[1.55] text-term-ink"
+      class="group relative border-l-[3px] border-l-term-green/70 bg-term-surface/40 px-3 py-2 font-sans text-[13px] leading-[1.55] text-term-ink"
     >
       <div class="mb-1 flex items-center justify-between gap-2 font-mono text-[10.5px] text-term-faint">
         <span>Response</span>
@@ -620,12 +621,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.PlannerThreadComponents do
           Copy
         </button>
       </div>
-      <div
-        data-rs-copy-source
-        data-rs-literal
-        class="whitespace-pre-wrap break-words"
-      >
-        {@entry.text}
+      <div data-rs-copy-source class="min-w-0">
+        <Markdown.markdown content={@entry.text} terminal={true} />
       </div>
     </div>
     """
