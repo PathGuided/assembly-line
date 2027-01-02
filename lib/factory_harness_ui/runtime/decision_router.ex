@@ -23,7 +23,7 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
   @route_threshold 0.7
   @action_choice_threshold 0.6
   @context_gate_threshold 0.55
-  @action_kinds ~w(none create_spec create_design create_epic edit_todo edit_containerfile start_run run_verification archive_thread)
+  @action_kinds ~w(none create_spec create_design create_epic edit_todo edit_initiatives edit_containerfile start_run run_verification archive_thread)
 
   @system_prompt """
   You are the fast Decision Router for PathGuided Assembly Line, a Slack-like developer workspace.
@@ -33,7 +33,7 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
     "confidence": 0.0-1.0,
     "reason": "short explanation",
     "action": null | {
-      "kind": "create_spec" | "create_design" | "create_epic" | "edit_todo" | "edit_containerfile",
+      "kind": "create_spec" | "create_design" | "create_epic" | "edit_todo" | "edit_initiatives" | "edit_containerfile",
       "title": "concise title",
       "repo_alias": "optional repo basename or null",
       "summary": "1-3 sentence seed description"
@@ -42,7 +42,7 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
 
   Rules:
   - Choose "propose_action" when the user asks to create/start a spec, design, or epic (e.g. "create a spec about...", "make a design for...", "let's start an epic for...").
-  - Choose "propose_action" with "edit_todo" or "edit_containerfile" for explicit requests to change workspace todo.md or the workspace Containerfile. Put the requested changes in summary. Use "reply" for questions about these documents.
+  - Choose "propose_action" with "edit_todo", "edit_initiatives", or "edit_containerfile" for explicit requests to change workspace todo.md, initiatives.md, or the workspace Containerfile. Put the requested changes in summary. Use "reply" for questions about these documents.
   - Choose "stay_quiet" ONLY when the message is clearly addressed to another human teammate (e.g., "@alex can you review?", "fyi I pushed a fix", "brb") or is a pure side comment not expecting an AI answer.
   - Choose "implement" when the user explicitly asks the assistant to actually execute hands-on coding, file edits, git operations (cherry-pick, rebase, branch/worktree migration, commit, patch), run terminal commands/tests/scripts, or apply changes in a repository/workspace (rather than merely discussing, answering a question, or writing a spec).
   - Choose "plan" for explicit requests to run the planner, revise the current spec, perform research or change a design.
@@ -266,6 +266,7 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
           "create_design" => "Create, start, or draft a new UI/UX design.",
           "create_epic" => "Create or start a new multi-spec epic.",
           "edit_todo" => "Modify, add items to, or update workspace todo.md.",
+          "edit_initiatives" => "Modify, add bets to, or update workspace initiatives.md.",
           "edit_containerfile" =>
             "Modify, install packages in, or update the workspace Containerfile.",
           "start_run" =>
@@ -432,6 +433,7 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
             {title, repo_alias} =
               case action_kind do
                 "edit_todo" -> {"Update todo.md", nil}
+                "edit_initiatives" -> {"Update initiatives.md", nil}
                 "edit_containerfile" -> {"Update Containerfile", nil}
                 "start_run" -> {"Start build run", nil}
                 "run_verification" -> {"Run verification", nil}
@@ -589,7 +591,7 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
          "disposition" => "propose_action",
          "action" => %{"kind" => kind, "title" => title} = action
        } = data}
-      when kind in ~w(create_spec create_design create_epic edit_todo edit_containerfile) and
+      when kind in ~w(create_spec create_design create_epic edit_todo edit_initiatives edit_containerfile) and
              is_binary(title) ->
         {:propose_action,
          %{
@@ -657,13 +659,14 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
 
   defp document_or_reply(body, directives) do
     request =
-      ~r/^(?:please\s+)?(?:edit|update|revise|change|refine|add\s+.+?\s+to|install\s+.+?\s+in)\s+(?:the\s+)?(?:workspace\s+)?(todo\.md|containerfile)\b/i
+      ~r/^(?:please\s+)?(?:edit|update|revise|change|refine|add\s+.+?\s+to|install\s+.+?\s+in)\s+(?:the\s+)?(?:workspace\s+)?(todo\.md|initiatives\.md|containerfile)\b/i
 
     case Regex.run(request, String.trim(body)) do
       [_, document] ->
         {kind, title} =
           case String.downcase(document) do
             "todo.md" -> {"edit_todo", "Update todo.md"}
+            "initiatives.md" -> {"edit_initiatives", "Update initiatives.md"}
             "containerfile" -> {"edit_containerfile", "Update Containerfile"}
           end
 

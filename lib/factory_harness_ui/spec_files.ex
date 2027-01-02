@@ -47,9 +47,10 @@ defmodule FactoryHarnessUi.SpecFiles do
   @doc """
   Lists all `.md` files in the thread's spec directory, ordered:
   1. `spec.md`
-  2. `proposal.md`
-  3. `critique.md`
-  4. Any other `.md` files alphabetically.
+  2. Standard thread knowledge files (`summary.md`, `notes.md`, `todo.md`)
+  3. `proposal.md`
+  4. `critique.md`
+  5. Any other `.md` files alphabetically.
   """
   @spec list_files(Thread.t() | String.t()) :: [file_entry()]
   def list_files(thread_or_dir) do
@@ -126,7 +127,33 @@ defmodule FactoryHarnessUi.SpecFiles do
   def write_file(thread_or_dir, filename, content),
     do: write_file(thread_or_dir, filename, content, :replace)
 
-  def write_file(thread_or_dir, filename, content, mode) when mode in [:create, :replace] do
+  def write_file(thread_or_dir, "summary.md", content, {:replace, expected})
+      when is_binary(expected),
+      do: replace_summary(thread_or_dir, content, expected)
+
+  def write_file(thread_or_dir, "summary.md", content, :replace),
+    do: replace_summary(thread_or_dir, content, :any)
+
+  def write_file(thread_or_dir, filename, content, mode) when mode in [:create, :replace],
+    do: do_write_file(thread_or_dir, filename, content, mode)
+
+  # Serialize refreshes with local and shared editor replacements. Creation
+  # already uses an exclusive link and cannot replace an existing summary.
+  defp replace_summary(thread_or_dir, content, expected) do
+    with {:ok, path} <- safe_path(thread_or_dir, "summary.md") do
+      :global.trans(
+        {{__MODULE__, path}, self()},
+        fn ->
+          if expected == :any or read_file(thread_or_dir, "summary.md") == {:ok, expected},
+            do: do_write_file(thread_or_dir, "summary.md", content, :replace),
+            else: {:error, :stale}
+        end,
+        [node()]
+      )
+    end
+  end
+
+  defp do_write_file(thread_or_dir, filename, content, mode) do
     with {:ok, path} <- safe_path(thread_or_dir, filename),
          {:ok, _dir} <- ensure_dir(thread_or_dir),
          :ok <- publish_file(path, content, mode) do
@@ -293,9 +320,12 @@ defmodule FactoryHarnessUi.SpecFiles do
   defp resolve_dir(dir) when is_binary(dir), do: dir
 
   defp file_sort_key("spec.md"), do: {0, "spec.md", "spec.md"}
-  defp file_sort_key("proposal.md"), do: {1, "proposal.md", "proposal.md"}
-  defp file_sort_key("critique.md"), do: {2, "critique.md", "critique.md"}
-  defp file_sort_key(name), do: {3, String.downcase(name), name}
+  defp file_sort_key("summary.md"), do: {1, "summary.md", "summary.md"}
+  defp file_sort_key("notes.md"), do: {2, "notes.md", "notes.md"}
+  defp file_sort_key("todo.md"), do: {3, "todo.md", "todo.md"}
+  defp file_sort_key("proposal.md"), do: {4, "proposal.md", "proposal.md"}
+  defp file_sort_key("critique.md"), do: {5, "critique.md", "critique.md"}
+  defp file_sort_key(name), do: {6, String.downcase(name), name}
 
   defp markdown_file?(dir, name) do
     String.ends_with?(String.downcase(name), ".md") and file_exists?(dir, name)

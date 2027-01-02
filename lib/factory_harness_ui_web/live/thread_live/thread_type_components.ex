@@ -214,6 +214,21 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
     """
   end
 
+  defp knowledge_actions(assigns) do
+    ~H"""
+    <button
+      :for={std_file <- FactoryHarnessUi.ThreadKnowledge.missing_standard_files(@spec_files)}
+      id={"#{@kind}-create-knowledge-#{String.replace(std_file, ".", "-")}"}
+      type="button"
+      phx-click="ensure_thread_knowledge_file"
+      phx-value-filename={std_file}
+      class="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-control px-2 text-[12px] font-medium text-muted transition-colors hover:bg-surface-2 hover:text-pine-fg"
+    >
+      <span>+ {std_file}</span>
+    </button>
+    """
+  end
+
   defp chevron_down_icon(assigns) do
     ~H"""
     <svg
@@ -510,6 +525,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
             <.plus_icon />
             <span>New findings.md</span>
           </button>
+
+          <.knowledge_actions spec_files={@spec_files} kind="research" />
 
           <button
             id="research-notes-toggle"
@@ -846,6 +863,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
           </button>
 
           <span class="mx-1 h-3.5 w-px shrink-0 bg-border" aria-hidden="true"></span>
+
+          <.knowledge_actions spec_files={@spec_files} kind="design" />
 
           <form id="studio-bind" phx-change="studio_bind" class="relative shrink-0">
             <select
@@ -1378,6 +1397,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
         </div>
       <% else %>
         <div class="flex h-10 shrink-0 items-center justify-between border-b border-border bg-white px-4 text-[12.5px]">
+          <button
+            :if={
+              @filename == "summary.md" and @writable? and @content == @saved_content and not @new?
+            }
+            id="research-refresh-summary-btn"
+            type="button"
+            phx-click="refresh_thread_summary"
+            phx-disable-with="Refreshing…"
+            class="mr-2 inline-flex h-7 shrink-0 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2 text-[11.5px] font-semibold text-ink hover:bg-surface disabled:opacity-60"
+          >
+            Refresh summary
+          </button>
           <div role="tablist" aria-label="Note view mode" class="flex items-center gap-3">
             <button
               type="button"

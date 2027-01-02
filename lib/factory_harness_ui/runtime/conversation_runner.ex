@@ -13,6 +13,7 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
   alias FactoryHarnessUi.{
     Journeys,
     Models,
+    ThreadKnowledge,
     Threads,
     Toolbox,
     UtilityModel,
@@ -302,6 +303,39 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
           "## Referenced Channels\n" <> blocks
       end
 
+    initiatives_section =
+      case WorkspaceDocs.read_initiatives(workspace) do
+        text when is_binary(text) and text != "" ->
+          "## Workspace Initiatives (initiatives.md)\n" <>
+            String.slice(String.trim(text), 0, 1_500)
+
+        _ ->
+          ""
+      end
+
+    thread_knowledge_section =
+      if thread.thread_type != "general" do
+        docs = ThreadKnowledge.read_docs(thread)
+
+        parts =
+          [
+            if(docs.summary,
+              do: "### Thread summary.md\n" <> String.slice(String.trim(docs.summary), 0, 1_200)
+            ),
+            if(docs.todo,
+              do: "### Thread todo.md\n" <> String.slice(String.trim(docs.todo), 0, 1_200)
+            ),
+            if(docs.notes,
+              do: "### Thread notes.md\n" <> String.slice(String.trim(docs.notes), 0, 1_200)
+            )
+          ]
+          |> Enum.reject(&is_nil/1)
+
+        if parts != [], do: "## Thread Knowledge\n\n" <> Enum.join(parts, "\n\n"), else: ""
+      else
+        ""
+      end
+
     docs_section =
       if include_workspace_docs? do
         parts =
@@ -335,6 +369,8 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
       role_intro,
       repos_line,
       skill_section,
+      initiatives_section,
+      thread_knowledge_section,
       product_graph_section,
       docs_section,
       summary_section,

@@ -14,7 +14,7 @@ defmodule FactoryHarnessUi.Threads.Proposal do
   alias FactoryHarnessUi.Sync.DocBridge
   alias FactoryHarnessUi.Threads.{Message, Thread}
 
-  @supported_kinds ~w(create_design create_spec create_epic edit_todo edit_containerfile start_run run_verification archive_thread map_journeys refine_surfaces)
+  @supported_kinds ~w(create_design create_spec create_epic edit_todo edit_initiatives edit_containerfile start_run run_verification archive_thread map_journeys refine_surfaces)
 
   def pending(%Thread{} = thread, id) do
     with true <- DocBridge.writable?(Workspaces.get_workspace(thread.workspace_id)),
@@ -46,7 +46,7 @@ defmodule FactoryHarnessUi.Threads.Proposal do
          %Message{metadata: meta} <- pending(thread, id),
          {:ok, workspace} <- Journeys.writable_workspace(workspace.id) do
       case meta["kind"] do
-        kind when kind in ["edit_todo", "edit_containerfile"] ->
+        kind when kind in ["edit_todo", "edit_initiatives", "edit_containerfile"] ->
           instruction = present(meta["summary"]) || present(meta["title"])
           stage_document(thread, id, workspace, meta, instruction)
 
@@ -131,6 +131,11 @@ defmodule FactoryHarnessUi.Threads.Proposal do
          do: {:ok, :todo, "todo.md", proposal}
   end
 
+  defp prepare_document("edit_initiatives", ws, instruction) do
+    with {:ok, proposal} <- WorkspaceDocs.ai_edit_initiatives(ws, instruction),
+         do: {:ok, :initiatives, "initiatives.md", proposal}
+  end
+
   defp prepare_document("edit_containerfile", ws, instruction) do
     with {:ok, _} <- WorkspaceDocs.read_containerfile(ws),
          {:ok, proposal} <- ContainerGenerator.refine(ws, instruction) do
@@ -143,6 +148,14 @@ defmodule FactoryHarnessUi.Threads.Proposal do
 
   defp current_document?(:todo, ws, previous),
     do: File.read(WorkspaceDocs.todo_path(ws)) == {:ok, previous}
+
+  defp current_document?(:initiatives, ws, previous) do
+    case File.read(WorkspaceDocs.initiatives_path(ws)) do
+      {:ok, content} -> content == previous
+      {:error, :enoent} -> is_nil(previous)
+      _ -> false
+    end
+  end
 
   defp current_document?(:containerfile, ws, previous),
     do: WorkspaceDocs.read_containerfile(ws) == {:ok, previous}
