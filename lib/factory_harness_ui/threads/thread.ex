@@ -28,6 +28,7 @@ defmodule FactoryHarnessUi.Threads.Thread do
     field :archived_at, :utc_datetime
     field :last_read_at, :utc_datetime
     field :alert_cleared_at, :utc_datetime
+    field :alert_revision, :string, default: "0"
     field :pr_url, :string
     field :pr_number, :integer
 
@@ -71,7 +72,6 @@ defmodule FactoryHarnessUi.Threads.Thread do
       :status,
       :archived_at,
       :last_read_at,
-      :alert_cleared_at,
       :pr_url,
       :pr_number
     ])

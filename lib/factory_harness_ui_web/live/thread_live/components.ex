@@ -2887,10 +2887,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                   {if @thread.status == "waiting_decision", do: "Needs answer", else: "Blocked"}
                 </span>
                 <button
-                  :if={not @run_active?}
                   id="thread-header-clear-alert"
                   type="button"
                   phx-click="clear_thread_alert"
+                  phx-value-revision={@thread.alert_revision}
                   phx-value-id={@thread.id}
                   phx-disable-with="Clearing…"
                   class="inline-flex h-5 shrink-0 cursor-pointer items-center rounded-pill border border-hairline-med bg-white px-2 text-[11px] font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-ink disabled:opacity-60"
@@ -2902,7 +2902,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                   id="thread-header-cleared-pill"
                   class="inline-flex h-5 shrink-0 items-center rounded-pill bg-surface-2 px-2.5 text-[11.5px] font-medium text-muted"
                 >
-                  {if @thread.status == "waiting_decision", do: "Stopped", else: "Blocked"}
+                  {if @thread.status == "waiting_decision",
+                    do: "Waiting for decision",
+                    else: "Blocked"}
                 </span>
               <% end %>
             <% @thread.status == "pr_open" -> %>
@@ -2921,6 +2923,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 id="thread-header-clear-alert"
                 type="button"
                 phx-click="clear_thread_alert"
+                phx-value-revision={@thread.alert_revision}
                 phx-value-id={@thread.id}
                 phx-disable-with="Clearing…"
                 class="inline-flex h-5 shrink-0 cursor-pointer items-center rounded-pill border border-hairline-med bg-white px-2 text-[11px] font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-ink disabled:opacity-60"
@@ -3454,6 +3457,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             id="blocked-banner-clear-alert"
             type="button"
             phx-click="clear_thread_alert"
+            phx-value-revision={@thread.alert_revision}
             phx-value-id={@thread.id}
             phx-disable-with="Clearing…"
             class="inline-flex h-8 cursor-pointer items-center rounded-control border border-caution-border bg-white px-3 text-[12.5px] font-semibold text-ink-2 transition-colors hover:bg-surface hover:text-ink disabled:opacity-60"

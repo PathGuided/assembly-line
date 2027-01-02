@@ -236,11 +236,20 @@ defmodule FactoryHarnessUi.Threads do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
     exclude = Keyword.get(opts, :exclude)
 
-    from(t in Thread, where: t.id == ^id)
-    |> Repo.update_all(set: [alert_cleared_at: now, last_read_at: now])
+    query =
+      from t in Thread,
+        where:
+          t.id == ^id and t.alert_revision == ^thread.alert_revision and
+            t.status == ^thread.status and is_nil(t.alert_cleared_at)
 
-    broadcast_thread_alert_cleared(id, workspace_id, exclude)
-    {:ok, %{thread | alert_cleared_at: now, last_read_at: now}}
+    case Repo.update_all(query, set: [alert_cleared_at: now, last_read_at: now]) do
+      {1, _} ->
+        broadcast_thread_alert_cleared(id, workspace_id, exclude)
+        {:ok, %{thread | alert_cleared_at: now, last_read_at: now}}
+
+      {0, _} ->
+        {:error, :stale_alert}
+    end
   end
 
   def clear_thread_alert(thread_id, opts) when is_integer(thread_id) or is_binary(thread_id) do
@@ -258,42 +267,55 @@ defmodule FactoryHarnessUi.Threads do
   def clear_thread_alerts([], _opts), do: :ok
 
   def clear_thread_alerts(threads_or_ids, opts) when is_list(threads_or_ids) do
-    ids =
-      threads_or_ids
-      |> Enum.map(fn
-        %Thread{id: id} -> id
-        id when is_integer(id) -> id
-        _ -> nil
-      end)
-      |> Enum.reject(&is_nil/1)
-      |> Enum.uniq()
+    {:ok, _} = clear_current_alerts(threads_or_ids, opts)
+    :ok
+  end
 
-    if ids == [] do
-      :ok
-    else
-      now = DateTime.utc_now() |> DateTime.truncate(:second)
-      exclude = Keyword.get(opts, :exclude)
-
-      affected =
-        from(t in Thread,
-          where: t.id in ^ids and is_nil(t.alert_cleared_at),
-          select: {t.id, t.workspace_id}
-        )
-        |> Repo.all()
-
-      if affected != [] do
-        affected_ids = Enum.map(affected, &elem(&1, 0))
-
-        from(t in Thread, where: t.id in ^affected_ids)
-        |> Repo.update_all(set: [alert_cleared_at: now, last_read_at: now])
-
-        Enum.each(affected, fn {id, workspace_id} ->
-          broadcast_thread_alert_cleared(id, workspace_id, exclude)
-        end)
+  # Match the displayed revisions while holding the write lock. Another tab
+  # can clear an alert, or a new one can arrive, before the click is handled.
+  def clear_current_alerts(threads_or_ids, opts) do
+    expected =
+      for item <- threads_or_ids, into: %{} do
+        case item do
+          %Thread{} = thread -> {thread.id, thread.alert_revision}
+          id when is_integer(id) -> {id, :current}
+          _ -> {nil, nil}
+        end
       end
 
-      :ok
-    end
+    ids = Map.keys(expected) -- [nil]
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    {:ok, affected} =
+      Repo.transact(
+        fn ->
+          affected =
+            from(t in Thread,
+              where:
+                t.id in ^ids and is_nil(t.alert_cleared_at) and
+                  is_nil(t.archived_at) and t.status in ["blocked", "review", "waiting_decision"],
+              select: {t.id, t.workspace_id, t.alert_revision}
+            )
+            |> Repo.all()
+            |> Enum.filter(fn {id, _, revision} -> expected[id] in [:current, revision] end)
+
+          affected_ids = Enum.map(affected, &elem(&1, 0))
+
+          if affected_ids != [] do
+            from(t in Thread, where: t.id in ^affected_ids)
+            |> Repo.update_all(set: [alert_cleared_at: now, last_read_at: now])
+          end
+
+          {:ok, affected}
+        end,
+        mode: :immediate
+      )
+
+    Enum.each(affected, fn {id, workspace_id, _} ->
+      broadcast_thread_alert_cleared(id, workspace_id, opts[:exclude])
+    end)
+
+    {:ok, Enum.map(affected, &elem(&1, 0))}
   end
 
   @doc """
@@ -304,8 +326,8 @@ defmodule FactoryHarnessUi.Threads do
 
   def reset_thread_alert(%Thread{id: id, workspace_id: workspace_id}) do
     {count, _} =
-      from(t in Thread, where: t.id == ^id and not is_nil(t.alert_cleared_at))
-      |> Repo.update_all(set: [alert_cleared_at: nil])
+      from(t in Thread, where: t.id == ^id)
+      |> Repo.update_all(set: [alert_cleared_at: nil, alert_revision: Ecto.UUID.generate()])
 
     if count > 0, do: broadcast_thread_updated(id, workspace_id, nil)
     :ok
@@ -716,14 +738,7 @@ defmodule FactoryHarnessUi.Threads do
   end
 
   def update_thread_status(%Thread{} = thread, status) when is_binary(status) do
-    attrs =
-      if thread.status != status do
-        %{"status" => status, "alert_cleared_at" => nil}
-      else
-        %{"status" => status}
-      end
-
-    update_thread(thread, attrs)
+    update_thread(thread, %{"status" => status})
   end
 
   @doc """

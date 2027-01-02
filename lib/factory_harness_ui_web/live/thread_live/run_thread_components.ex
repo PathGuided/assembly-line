@@ -1117,6 +1117,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
           id="run-pane-clear-alert"
           type="button"
           phx-click="clear_thread_alert"
+          phx-value-revision={@thread.alert_revision}
           phx-value-id={@thread.id}
           phx-disable-with="Clearing…"
           class="inline-flex h-8 cursor-pointer items-center rounded-[7px] border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-ink disabled:opacity-60"
@@ -1228,6 +1229,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
             id="run-pane-clear-alert"
             type="button"
             phx-click="clear_thread_alert"
+            phx-value-revision={@thread.alert_revision}
             phx-value-id={@thread.id}
             phx-disable-with="Clearing…"
             class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink-2 transition-colors hover:bg-surface hover:text-ink disabled:opacity-60"
@@ -1505,6 +1507,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
           id="run-pane-clear-alert"
           type="button"
           phx-click="clear_thread_alert"
+          phx-value-revision={@thread.alert_revision}
           phx-value-id={@thread.id}
           phx-disable-with="Clearing…"
           class="inline-flex h-9 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-semibold text-ink-2 transition-colors hover:bg-surface hover:text-ink disabled:opacity-60"

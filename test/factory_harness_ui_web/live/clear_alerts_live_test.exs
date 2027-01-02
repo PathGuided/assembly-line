@@ -58,10 +58,14 @@ defmodule FactoryHarnessUiWeb.ClearAlertsLiveTest do
     {thread, run}
   end
 
+  # mix test --only alert_refresh test/factory_harness_ui_web/live/clear_alerts_live_test.exs
+  @tag :alert_refresh
   test "clearing an alert from the run pane clears the banner, header, sidebar, rail, and epic lane and persists across reload",
        %{conn: conn} do
     {:ok, ws} = Workspaces.create_workspace(%{name: "Alert Ops", repo_paths: ["/tmp/alert-ops"]})
     {thread, run} = create_blocked_thread_with_run!(ws)
+    {:ok, epic} = Epics.create_epic(ws, %{title: "Review"})
+    {:ok, thread} = Epics.attach_thread_to_epic(epic, thread)
 
     {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}?run=#{run.id}")
     render_async(view)
@@ -72,6 +76,7 @@ defmodule FactoryHarnessUiWeb.ClearAlertsLiveTest do
     assert has_element?(view, "#run-pane-clear-alert")
     assert has_element?(view, "#rail-needs-badge")
     assert state(view).global_needs_count == 1
+    assert [%{needs_you_count: 1}] = state(view).epic_rollups
     assert Epics.status_lane(thread, latest_run: run, check_live: false) == :needs_you
 
     view |> element("#run-pane-clear-alert") |> render_click()
@@ -88,6 +93,7 @@ defmodule FactoryHarnessUiWeb.ClearAlertsLiveTest do
     refute has_element?(view, "#rail-needs-badge")
     assert has_element?(view, "#thread-header-cleared-pill")
     assert state(view).global_needs_count == 0
+    assert [%{needs_you_count: 0}] = state(view).epic_rollups
     refute thread.id in state(view).unread_thread_ids
 
     # Persists across a fresh mount
@@ -98,6 +104,25 @@ defmodule FactoryHarnessUiWeb.ClearAlertsLiveTest do
     refute has_element?(reloaded_view, "#blocked-run-banner")
     refute has_element?(reloaded_view, "#rail-needs-badge")
     assert state(reloaded_view).global_needs_count == 0
+  end
+
+  # mix test --only alert_refresh test/factory_harness_ui_web/live/clear_alerts_live_test.exs
+  @tag :alert_refresh
+  test "a run holding the pre-clear decision still raises its next alert" do
+    {:ok, ws} = Workspaces.create_workspace(%{name: "Decisions", repo_paths: ["/tmp/decisions"]})
+    {:ok, waiting} = Threads.create_thread(ws, %{title: "Decision", status: "waiting_decision"})
+    {:ok, cleared} = Threads.clear_thread_alert(waiting)
+
+    {:ok, _} = Threads.update_thread_status(waiting, "waiting_decision")
+    assert Threads.get_thread!(waiting.id).alert_cleared_at == cleared.alert_cleared_at
+
+    {:ok, working} = Threads.update_thread_status(waiting, "working")
+    {:ok, _} = Threads.update_thread_status(working, "blocked")
+    assert Helpers.needs_attention?(Threads.get_thread!(waiting.id))
+    {:ok, cleared_again} = Threads.clear_thread_alert(waiting.id)
+    {:ok, duplicate} = Threads.update_thread_status(working, "blocked")
+    assert duplicate.alert_revision == cleared_again.alert_revision
+    assert Threads.get_thread!(waiting.id).alert_cleared_at == cleared_again.alert_cleared_at
   end
 
   test "clearing an alert from the blocked banner works and re-alerts automatically on a new status transition",
@@ -193,6 +218,44 @@ defmodule FactoryHarnessUiWeb.ClearAlertsLiveTest do
     assert %DateTime{} = Threads.get_thread!(t3.id).alert_cleared_at
     assert state(view).global_needs_count == 0
     refute has_element?(view, "#rail-needs-badge")
+  end
+
+  test "a delayed clear cannot mark a newer alert read", %{conn: conn} do
+    {:ok, ws} = Workspaces.create_workspace(%{name: "Waiting", repo_paths: ["/tmp/waiting"]})
+    {old, _} = create_blocked_thread_with_run!(ws)
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{old.id}")
+    render_async(view)
+    render_click(view, "open_activity")
+    {:ok, working} = Threads.update_thread_status(old, "working")
+    {:ok, _new_block} = Threads.update_thread_status(working, "blocked")
+    render_async(view)
+    before_click = Threads.get_thread!(old.id)
+
+    render_click(view, "clear_activity_alert", %{
+      "id" => to_string(old.id),
+      "revision" => old.alert_revision
+    })
+
+    current = Threads.get_thread!(old.id)
+    assert current.last_read_at == before_click.last_read_at
+    assert Helpers.needs_attention?(current)
+
+    render_click(view, "clear_all_activity_alerts", %{
+      "alerts" => "#{old.id}:#{old.alert_revision}"
+    })
+
+    assert Helpers.needs_attention?(Threads.get_thread!(old.id))
+  end
+
+  test "a stale thread struct cannot dismiss a new review" do
+    {:ok, ws} = Workspaces.create_workspace(%{name: "Review", repo_paths: ["/tmp/review"]})
+    {old, _} = create_blocked_thread_with_run!(ws)
+    {:ok, _} = Threads.update_thread_status(old, "review")
+    assert {:error, :stale_alert} = Threads.clear_thread_alert(old)
+    :ok = Threads.clear_thread_alerts([old])
+    current = Threads.get_thread!(old.id)
+    assert current.last_read_at == old.last_read_at
+    assert Helpers.needs_attention?(current)
   end
 
   test "inline repo retarget and builder error alerts can be dismissed", %{conn: conn} do

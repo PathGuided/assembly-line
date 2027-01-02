@@ -22,6 +22,68 @@ defmodule FactoryHarnessUi.WorkspaceEventsTest do
     assert Events.toggle_reaction(message, "👍") == {:error, :forbidden}
   end
 
+  # mix test --only alert_refresh test/factory_harness_ui/sync/workspace_events_test.exs
+  @tag :alert_refresh
+  test "peer status changes and new unsafe verdicts supersede local dismissals" do
+    alice = actor("Alice")
+    bob = actor("Bob")
+    ws = linked("Alerts", Id.generate(), alice, "/local/a")
+
+    {thread, verification} =
+      signed_in_as(alice, fn ->
+        {:ok, thread} = Threads.create_thread(ws, %{title: "Shared", status: "blocked"})
+        {:ok, run} = Threads.create_run(thread, %{builder_model: "builder", status: "finished"})
+        {:ok, verification} = Threads.create_verification(thread, %{run_id: run.id})
+        {thread, verification}
+      end)
+
+    {:ok, _} = Threads.clear_thread_alert(thread)
+
+    event =
+      Map.merge(manifest(bob), %{
+        "v" => 1,
+        "event_id" => Id.generate(),
+        "workspace_id" => ws.cloud_workspace_id,
+        "hlc" => FactoryHarnessUi.Sync.HLC.next(ws.id, bob.device_id),
+        "kind" => "thread.updated",
+        "entity_id" => thread.sync_id,
+        "payload" => %{"status" => "review"}
+      })
+
+    assert :ok = Events.project(ws, [event], manifest(bob), 1)
+    assert %{status: "review", alert_cleared_at: nil} = thread = Repo.reload!(thread)
+
+    {:ok, _} = Threads.clear_thread_alert(thread)
+    id = verification.sync_id
+
+    snapshot = %{
+      "version" => 1,
+      "workspace" => ws.cloud_workspace_id,
+      "seq" => 2,
+      "rows" => [
+        %{"kind" => "verification.recorded", "id" => id, "payload" => %{"status" => "unsafe"}}
+      ],
+      "clocks" => %{id => %{"status" => FactoryHarnessUi.Sync.HLC.next(ws.id, bob.device_id)}},
+      "reactions" => []
+    }
+
+    assert :ok = Events.project_snapshot(ws, snapshot, 2)
+    assert Repo.reload!(verification).status == "unsafe"
+    assert is_nil(Repo.reload!(thread).alert_cleared_at)
+
+    assert {:error, :stale_alert} = Threads.clear_thread_alert(thread)
+    {:ok, cleared} = Threads.clear_thread_alert(Repo.reload!(thread))
+
+    repeated = %{
+      snapshot
+      | "seq" => 3,
+        "clocks" => %{id => %{"status" => FactoryHarnessUi.Sync.HLC.next(ws.id, bob.device_id)}}
+    }
+
+    assert :ok = Events.project_snapshot(ws, repeated, 3)
+    assert Repo.reload!(thread).alert_cleared_at == cleared.alert_cleared_at
+  end
+
   @tag :tmp_dir
   test "shared timeline converges for concurrent offline fields, messages and duplicate deliveries",
        %{tmp_dir: scratch} do
@@ -223,7 +285,11 @@ defmodule FactoryHarnessUi.WorkspaceEventsTest do
       assert [replica] = Threads.list_threads(workspace.id)
       assert [message, reply] = Threads.list_messages(replica.id)
       refute message.id == parent.id
-      assert reply.metadata == %{"reply_to_message_id" => message.id, "also_send_to_channel" => false}
+
+      assert reply.metadata == %{
+               "reply_to_message_id" => message.id,
+               "also_send_to_channel" => false
+             }
 
       assert %{id: run_id} = Threads.get_run(message.metadata["run_id"])
 

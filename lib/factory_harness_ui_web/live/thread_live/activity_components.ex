@@ -240,7 +240,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
     total_unread_count =
       Enum.count(assigns.activity_items, &MapSet.member?(assigns.unread_thread_ids, &1.id))
 
-    total_needs_count = Enum.count(scoped_items, &Helpers.needs_attention?/1)
+    alerts = Enum.filter(scoped_items, &Helpers.needs_attention?/1)
 
     filtered? = assigns.filter != "all" or not is_nil(assigns.workspace_filter_id)
 
@@ -255,7 +255,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
       |> assign(:mobile_counts, mobile_counts)
       |> assign(:scope, List.first(scoped_items))
       |> assign(:total_unread_count, total_unread_count)
-      |> assign(:total_needs_count, total_needs_count)
+      |> assign(:total_needs_count, length(alerts))
+      |> assign(:alert_keys, Enum.map_join(alerts, ",", &"#{&1.id}:#{&1.alert_revision}"))
       |> assign(:filtered?, filtered?)
 
     ~H"""
@@ -281,6 +282,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
               id="activity-clear-all-alerts-btn"
               type="button"
               phx-click="clear_all_activity_alerts"
+              phx-value-alerts={@alert_keys}
               phx-disable-with="Clearing…"
               class="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas disabled:opacity-60 md:h-8 md:min-h-0"
             >
@@ -536,6 +538,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
                     id="activity-clear-alert-btn"
                     type="button"
                     phx-click="clear_activity_alert"
+                    phx-value-revision={@selected.alert_revision}
                     phx-value-id={@selected.id}
                     phx-disable-with="Clearing…"
                     class="inline-flex min-h-[36px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas disabled:opacity-60 md:h-8 md:min-h-0"

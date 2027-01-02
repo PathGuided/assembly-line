@@ -3366,57 +3366,34 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   def handle_event("clear_thread_alert", params, socket) do
-    target_id = parse_int(params["id"])
+    id = parse_int(params["id"])
+    target = socket.assigns.active_thread
 
-    target =
-      cond do
-        match?(%Thread{id: id} when id == target_id, socket.assigns.active_thread) ->
-          socket.assigns.active_thread
-
-        is_nil(target_id) and match?(%Thread{}, socket.assigns.active_thread) ->
-          socket.assigns.active_thread
-
-        is_integer(target_id) and not is_nil(socket.assigns.active_workspace) ->
-          Enum.find(socket.assigns.threads || [], &(&1.id == target_id))
-
-        true ->
-          nil
-      end
-
-    case target do
-      %Thread{} = thread ->
-        {:ok, _updated} = Threads.clear_thread_alert(thread, exclude: self())
-        {:noreply, apply_cleared_alerts(socket, [thread.id])}
-
-      _ ->
-        {:noreply, socket}
+    if match?(%Thread{id: ^id}, target) do
+      {:noreply, clear_displayed_alert(socket, target, params["revision"])}
+    else
+      {:noreply, socket}
     end
   end
 
-  def handle_event("clear_activity_alert", %{"id" => id_str}, socket) do
-    case selected_activity_thread(socket, parse_int(id_str)) do
-      %Thread{} = thread ->
-        {:ok, _updated} = Threads.clear_thread_alert(thread, exclude: self())
-        {:noreply, apply_cleared_alerts(socket, [thread.id])}
-
-      _ ->
-        {:noreply, socket}
-    end
+  def handle_event("clear_activity_alert", params, socket) do
+    thread = selected_activity_thread(socket, parse_int(params["id"]))
+    {:noreply, clear_displayed_alert(socket, thread, params["revision"])}
   end
 
-  def handle_event("clear_all_activity_alerts", _params, socket) do
-    if socket.assigns.view_mode == :activity do
-      active_ids = MapSet.new(Threads.list_all_active_threads(), & &1.id)
+  def handle_event("clear_all_activity_alerts", params, socket) do
+    if socket.assigns.view_mode == :activity and is_binary(params["alerts"]) do
+      shown = params["alerts"] |> String.split(",") |> MapSet.new()
       ws_filter = socket.assigns.activity_workspace_id
 
-      ids =
-        for t <- socket.assigns.global_activity_items,
-            t.id in active_ids,
-            is_nil(ws_filter) or t.workspace_id == ws_filter,
-            Helpers.needs_attention?(t),
-            do: t.id
+      targets =
+        for thread <- Threads.list_all_active_threads(),
+            is_nil(ws_filter) or thread.workspace_id == ws_filter,
+            Helpers.needs_attention?(thread),
+            MapSet.member?(shown, "#{thread.id}:#{thread.alert_revision}"),
+            do: thread
 
-      :ok = Threads.clear_thread_alerts(ids, exclude: self())
+      {:ok, ids} = Threads.clear_current_alerts(targets, exclude: self())
       {:noreply, apply_cleared_alerts(socket, ids)}
     else
       {:noreply, socket}
@@ -9432,6 +9409,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     end
   end
 
+  defp clear_displayed_alert(socket, %Thread{alert_revision: revision} = thread, revision) do
+    case Threads.clear_thread_alert(thread, exclude: self()) do
+      {:ok, _} -> apply_cleared_alerts(socket, [thread.id])
+      {:error, :stale_alert} -> socket
+    end
+  end
+
+  defp clear_displayed_alert(socket, _, _), do: socket
+
   defp apply_cleared_alerts(socket, ids) do
     id_set = MapSet.new(ids)
 
@@ -9441,7 +9427,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> refresh_workspace_threads()
 
     socket =
-      if socket.assigns.active_workspace && socket.assigns.view_mode in [:epics, :epic] do
+      if socket.assigns.active_workspace && socket.assigns.epic_rollups != [] do
         refresh_epics_state(socket, socket.assigns.active_workspace.id)
       else
         socket
