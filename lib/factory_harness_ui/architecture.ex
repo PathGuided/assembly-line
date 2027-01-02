@@ -2,7 +2,7 @@ defmodule FactoryHarnessUi.Architecture do
   @moduledoc """
   Repository documents, published architecture and on-demand module guides.
   """
-  alias FactoryHarnessUi.{Credentials, UtilityModel, WorkspaceFiles, Workspaces}
+  alias FactoryHarnessUi.{Credentials, Reasoning, UtilityModel, WorkspaceFiles, Workspaces}
   alias FactoryHarnessUi.Architecture.{Citations, Publication, Snapshot, Store}
   alias FactoryHarnessUi.LocalSearch.Settings, as: SearchSettings
 
@@ -136,12 +136,7 @@ defmodule FactoryHarnessUi.Architecture do
     :global.trans(
       {lock, self()},
       fn ->
-        with :ok <- confirmed_branch(checkout),
-             {:ok, files} <- WorkspaceFiles.entries(checkout),
-             %{id: _} = ws <- Workspaces.get_workspace(checkout.workspace_id),
-             sources when is_list(sources) <- modules(files)[name],
-             current = entry(checkout, name, sources, provider(ws)),
-             true <- selected[:consent] == current.consent do
+        with {:ok, ws, current, sources} <- approved_module(checkout, name, selected) do
           if current.status == :current do
             :ok
           else
@@ -277,6 +272,21 @@ defmodule FactoryHarnessUi.Architecture do
       else: {:error, :scope_changed}
   end
 
+  defp approved_module(checkout, name, selected) do
+    with :ok <- confirmed_branch(checkout),
+         true <-
+           Enum.any?(WorkspaceFiles.checkouts(checkout.workspace_id), &(&1.id == checkout.id)),
+         {:ok, files} <- WorkspaceFiles.entries(checkout),
+         %{id: _} = ws <- Workspaces.get_workspace(checkout.workspace_id),
+         sources when is_list(sources) <- modules(files)[name],
+         current = entry(checkout, name, sources, provider(ws)),
+         true <- selected[:consent] == current.consent do
+      {:ok, ws, current, sources}
+    else
+      _ -> {:error, :scope_changed}
+    end
+  end
+
   defp generate(checkout, ws, guide, sources) do
     # A cancelled process leaves a retryable marker and the previous guide.
     prior = Store.load(checkout, guide.id) || %{"fingerprint" => nil}
@@ -285,7 +295,7 @@ defmodule FactoryHarnessUi.Architecture do
     with :ok <- Store.save(checkout, guide.id, Map.put(prior, "failed", true)),
          {:ok, excerpts} <- excerpts(checkout, sources, guide.paths),
          :ok <- confirmed_branch(checkout),
-         {:ok, content, limits} <- complete(ws, guide.title, excerpts) do
+         {:ok, content, limits} <- complete(checkout, ws, guide, excerpts) do
       hashes = Map.new(excerpts, &{&1.path, %{"hash" => &1.hash, "stat" => &1.stat}})
 
       record = %{
@@ -341,13 +351,45 @@ defmodule FactoryHarnessUi.Architecture do
     end
   end
 
-  defp complete(ws, name, excerpts) do
+  defp complete(checkout, ws, guide, excerpts) do
+    name = guide.title
+
     prompt =
       Jason.encode!(%{module: name, files: Enum.map(excerpts, &Map.take(&1, [:path, :text]))})
 
     limits = Map.new(excerpts, &{&1.path, length(String.split(&1.text, "\n"))})
+    opts = [max_tokens: 12_288, timeout_ms: 90_000]
 
-    case UtilityModel.complete(ws, @instructions, prompt) do
+    result =
+      case UtilityModel.complete(ws, @instructions, prompt, opts) do
+        {:error, reason} when reason in [:invalid_response, :empty_response] ->
+          requested = Workspaces.effective_utility_reasoning(ws)
+          model = Workspaces.effective_utility_model(ws)
+
+          case Reasoning.support(:utility, model) do
+            {:selectable, levels} when is_binary(requested) and requested not in ["", "none"] ->
+              if "none" in levels do
+                with {:ok, current_ws, _, _} <- approved_module(checkout, name, guide) do
+                  UtilityModel.complete(
+                    current_ws,
+                    @instructions,
+                    prompt,
+                    Keyword.put(opts, :reasoning, "none")
+                  )
+                end
+              else
+                {:error, reason}
+              end
+
+            _ ->
+              {:error, reason}
+          end
+
+        other ->
+          other
+      end
+
+    case result do
       {:ok, %{content: content}} when byte_size(content) <= 32_768 ->
         if Citations.extract(content, limits) == [],
           do: {:error, :invalid_guide},
@@ -356,8 +398,22 @@ defmodule FactoryHarnessUi.Architecture do
       {:ok, _} ->
         {:error, :invalid_guide}
 
+      {:error, :scope_changed} ->
+        {:error, :scope_changed}
+
       {:error, {:missing_api_key, _}} ->
         {:error, :missing_api_key}
+
+      {:error, {:http_error, status, _}} when status in [401, 403] ->
+        {:error, :missing_api_key}
+
+      {:error, reason} when reason in [:invalid_response, :empty_response] ->
+        {:error, :invalid_response}
+
+      {:error, {:request_failed, detail}} when is_binary(detail) ->
+        if String.contains?(String.downcase(detail), "timeout"),
+          do: {:error, :timeout},
+          else: {:error, :provider_unavailable}
 
       _ ->
         {:error, :provider_unavailable}

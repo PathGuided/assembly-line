@@ -140,6 +140,32 @@ defmodule FactoryHarnessUi.ArchitectureTest do
     assert_received {:request, _}
   end
 
+  test "a guide retry stops when the approved file list changes during generation", %{
+    checkout: c,
+    ws: ws,
+    root: root
+  } do
+    {:ok, _} =
+      Workspaces.update_workspace_defaults(ws, %{
+        default_utility: "tencent/hy4.1-flash",
+        default_utility_reasoning: "low"
+      })
+
+    target = guide(c, "module:lib/catalog")
+
+    env(:utility_http_fun, fn _, _, _ ->
+      send(self(), :guide_request)
+      write(root, "lib/catalog/added.ex", "defmodule Added do\nend")
+
+      {:ok, 200,
+       %{"choices" => [%{"finish_reason" => "length", "message" => %{"content" => nil}}]}}
+    end)
+
+    assert {:error, :scope_changed} = Architecture.refresh(c, target)
+    assert_received :guide_request
+    refute_received :guide_request
+  end
+
   test "a changed provider or file selection requires fresh disclosure", %{
     checkout: checkout,
     root: root,
@@ -429,6 +455,113 @@ defmodule FactoryHarnessUi.ArchitectureTest do
     assert :published = finish_analysis(c)
     assert_received {:bytes, 48_000}
     assert {:ok, %{trimmed: 1, citations: [_, _]}} = Architecture.read(c, %{id: "component:shop"})
+  end
+
+  test "analysis disables reasoning for mapping, raises token headroom, and retries truncated component guides without reasoning",
+       %{root: root, checkout: c, ws: ws} do
+    {:ok, _} =
+      Workspaces.update_workspace_defaults(ws, %{
+        default_utility: "tencent/hy4.1-flash",
+        default_utility_reasoning: "low"
+      })
+
+    git(root, ~w(branch -M main))
+    git(root, ~w(add .))
+    git(root, ~w(commit -qm initial))
+    parent = self()
+    start_supervised!(Maintenance)
+    {:ok, attempts} = Agent.start_link(fn -> 0 end)
+
+    env(:utility_http_fun, fn _, _, payload ->
+      input = List.last(payload["messages"])["content"] |> Jason.decode!()
+
+      case input do
+        %{"component" => "shop", "files" => files} ->
+          attempt = Agent.get_and_update(attempts, fn n -> {n + 1, n + 1} end)
+          send(parent, {:component_req, attempt, payload["max_tokens"], payload["reasoning"]})
+
+          if attempt == 1 do
+            {:ok, 200,
+             %{
+               "choices" => [
+                 %{"finish_reason" => "length", "message" => %{"content" => nil}}
+               ]
+             }}
+          else
+            first = hd(files)["path"]
+            response(Jason.encode!(%{guide: "Read `#{first}:1`.", dependencies: []}))
+          end
+
+        _ ->
+          send(parent, {:map_req, payload["max_tokens"], payload["reasoning"]})
+          response(~s({"targets":[{"slug":"shop","name":"Shop","files":[0,1]}]}))
+      end
+    end)
+
+    assert {:ok, approval} = Maintenance.review(c)
+    assert :ok = Maintenance.change(c, {:enable, approval.consent})
+    assert :published = finish_analysis(c)
+
+    assert_received {:map_req, map_max_tokens, %{"effort" => "none"}}
+    assert map_max_tokens >= 8_192
+
+    assert_received {:component_req, 1, comp_max_tokens, %{"effort" => "low"}}
+    assert comp_max_tokens >= 16_384
+
+    assert_received {:component_req, 2, retry_max_tokens, %{"effort" => "none"}}
+    assert retry_max_tokens >= 16_384
+  end
+
+  test "analysis surfaces :invalid_response and :timeout accurately instead of :provider_unavailable",
+       %{root: root, checkout: c} do
+    git(root, ~w(branch -M main))
+    git(root, ~w(add .))
+    git(root, ~w(commit -qm initial))
+    start_supervised!(Maintenance)
+
+    env(:utility_http_fun, fn _, _, _ ->
+      {:ok, 200,
+       %{"choices" => [%{"finish_reason" => "length", "message" => %{"content" => nil}}]}}
+    end)
+
+    assert {:ok, approval} = Maintenance.review(c)
+    assert :ok = Maintenance.change(c, {:enable, approval.consent})
+    assert {:error, :invalid_response} = finish_analysis(c)
+
+    parent = self()
+
+    env(:utility_http_fun, fn _, _, _ ->
+      send(parent, :paid_attempt)
+      {:error, :timeout}
+    end)
+
+    assert :ok = Maintenance.change(c, :check)
+    assert {:error, :timeout} = finish_analysis(c)
+    assert_received :paid_attempt
+    send(Maintenance, :poll)
+    assert {:error, :timeout} = Maintenance.status(c).state
+    refute_received :paid_attempt
+  end
+
+  test "utility diagnostics do not log provider-echoed source", %{root: root, checkout: c} do
+    git(root, ~w(branch -M main))
+    git(root, ~w(add .))
+    git(root, ~w(commit -qm initial))
+    start_supervised!(Maintenance)
+
+    env(:utility_http_fun, fn _, _, _ ->
+      {:ok, 400, %{"error" => %{"message" => "echoed-source-sentinel"}}}
+    end)
+
+    assert {:ok, approval} = Maintenance.review(c)
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert :ok = Maintenance.change(c, {:enable, approval.consent})
+        assert {:error, :provider_unavailable} = finish_analysis(c)
+      end)
+
+    refute log =~ "echoed-source-sentinel"
   end
 
   defp finish_analysis(c) do
