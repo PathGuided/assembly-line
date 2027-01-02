@@ -562,6 +562,54 @@ defmodule FactoryHarnessUi.Toolbox do
       %{
         "type" => "function",
         "function" => %{
+          "name" => "list_workspace_repos",
+          "description" =>
+            "List all repositories bound to this workspace with their basename, path, existence on disk, current git branch, and origin remote URL.",
+          "parameters" => %{
+            "type" => "object",
+            "properties" => %{}
+          }
+        }
+      },
+      %{
+        "type" => "function",
+        "function" => %{
+          "name" => "git_status",
+          "description" =>
+            "Inspect bounded read-only `git status --short --branch` for one of the workspace's bound repositories.",
+          "parameters" => %{
+            "type" => "object",
+            "properties" => %{
+              "repo" => %{
+                "type" => "string",
+                "description" =>
+                  "Repository folder basename or bound path (optional; defaults to the thread or first workspace repo)"
+              }
+            }
+          }
+        }
+      },
+      %{
+        "type" => "function",
+        "function" => %{
+          "name" => "list_git_worktrees",
+          "description" =>
+            "List git worktrees (`git worktree list --porcelain`) for one of the workspace's bound repositories.",
+          "parameters" => %{
+            "type" => "object",
+            "properties" => %{
+              "repo" => %{
+                "type" => "string",
+                "description" =>
+                  "Repository folder basename or bound path (optional; defaults to the thread or first workspace repo)"
+              }
+            }
+          }
+        }
+      },
+      %{
+        "type" => "function",
+        "function" => %{
           "name" => "read_attachment_summary",
           "description" =>
             "Read the cached Vision summary or text content of an attachment in this thread.",
@@ -787,6 +835,84 @@ defmodule FactoryHarnessUi.Toolbox do
       {:ok, %{repo: Path.basename(repo_root), dir: args["dir"] || ".", entries: filtered}}
     else
       {:error, reason} -> {:error, reason}
+    end
+  end
+
+  def execute_read_tool("list_workspace_repos", _args, %{workspace: ws}) do
+    repos =
+      (ws.repo_paths || [])
+      |> Enum.map(fn path ->
+        expanded = Path.expand(path)
+        exists? = File.dir?(expanded)
+
+        {branch, remote_url} =
+          if exists? do
+            {
+              read_git_output(expanded, ["rev-parse", "--abbrev-ref", "HEAD"]),
+              read_git_output(expanded, ["remote", "get-url", "origin"]) |> sanitize_remote_url()
+            }
+          else
+            {nil, nil}
+          end
+
+        %{
+          name: Path.basename(expanded),
+          path: expanded,
+          exists: exists?,
+          branch: branch,
+          remote_url: remote_url
+        }
+      end)
+
+    {:ok, %{repos: repos, count: length(repos)}}
+  end
+
+  def execute_read_tool("git_status", args, %{workspace: ws} = ctx) when is_map(args) do
+    with {:ok, repo_root} <- resolve_bound_repo(ws, args["repo"], ctx[:thread]),
+         true <- File.dir?(repo_root) || {:error, :repo_not_found},
+         {:ok, raw} <- run_git_command(repo_root, ["status", "--short", "--branch"]) do
+      lines = String.split(raw, "\n", trim: true)
+
+      {branch, entry_lines} =
+        case lines do
+          ["## " <> branch_line | rest] -> {String.trim(branch_line), rest}
+          other -> {nil, other}
+        end
+
+      max_entries = 100
+      entries = Enum.take(entry_lines, max_entries)
+      truncated? = length(entry_lines) > max_entries or byte_size(raw) > 8_000
+      bounded_raw = binary_part(raw, 0, min(byte_size(raw), 8_000))
+
+      {:ok,
+       %{
+         repo: Path.basename(repo_root),
+         path: repo_root,
+         branch: branch,
+         clean: entry_lines == [],
+         entries: entries,
+         truncated: truncated?,
+         raw: bounded_raw
+       }}
+    end
+  end
+
+  def execute_read_tool("list_git_worktrees", args, %{workspace: ws} = ctx) when is_map(args) do
+    with {:ok, repo_root} <- resolve_bound_repo(ws, args["repo"], ctx[:thread]),
+         true <- File.dir?(repo_root) || {:error, :repo_not_found},
+         {:ok, raw} <- run_git_command(repo_root, ["worktree", "list", "--porcelain"]) do
+      worktrees =
+        raw
+        |> parse_git_worktrees_porcelain()
+        |> Enum.take(50)
+
+      {:ok,
+       %{
+         repo: Path.basename(repo_root),
+         path: repo_root,
+         worktrees: worktrees,
+         count: length(worktrees)
+       }}
     end
   end
 
@@ -1270,6 +1396,97 @@ defmodule FactoryHarnessUi.Toolbox do
       [] -> {:ok, repo_root}
       relative -> {:ok, Path.join(repo_root, relative)}
     end
+  end
+
+  defp run_git_command(repo_root, args) do
+    case System.find_executable("git") do
+      nil ->
+        {:error, :git_not_found}
+
+      git ->
+        case System.cmd(git, args, cd: repo_root, stderr_to_stdout: true) do
+          {output, 0} ->
+            {:ok, output}
+
+          {output, _status} ->
+            {:error, {:git_error, output |> String.trim() |> String.slice(0, 300)}}
+        end
+    end
+  rescue
+    e -> {:error, {:git_error, Exception.message(e)}}
+  end
+
+  defp read_git_output(repo_root, args) do
+    case run_git_command(repo_root, args) do
+      {:ok, output} ->
+        case String.trim(output) do
+          "" -> nil
+          trimmed -> trimmed
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  defp sanitize_remote_url(nil), do: nil
+
+  defp sanitize_remote_url(url) when is_binary(url) do
+    Regex.replace(~r{(https?://)[^/@]+@}, url, "\\1")
+  end
+
+  defp parse_git_worktrees_porcelain(raw) when is_binary(raw) do
+    raw
+    |> String.split(~r/\r?\n\r?\n/, trim: true)
+    |> Enum.map(&parse_worktree_stanza/1)
+    |> Enum.reject(&is_nil(&1.path))
+  end
+
+  defp parse_worktree_stanza(stanza) do
+    base = %{
+      path: nil,
+      head: nil,
+      branch: nil,
+      bare: false,
+      detached: false,
+      locked: false,
+      prunable: false
+    }
+
+    stanza
+    |> String.split(~r/\r?\n/, trim: true)
+    |> Enum.reduce(base, fn line, acc ->
+      cond do
+        String.starts_with?(line, "worktree ") ->
+          %{acc | path: String.trim_leading(line, "worktree ")}
+
+        String.starts_with?(line, "HEAD ") ->
+          %{acc | head: String.trim_leading(line, "HEAD ")}
+
+        String.starts_with?(line, "branch ") ->
+          branch =
+            line
+            |> String.trim_leading("branch ")
+            |> String.replace_prefix("refs/heads/", "")
+
+          %{acc | branch: branch}
+
+        line == "bare" ->
+          %{acc | bare: true}
+
+        line == "detached" ->
+          %{acc | detached: true}
+
+        line == "locked" or String.starts_with?(line, "locked ") ->
+          %{acc | locked: true}
+
+        line == "prunable" or String.starts_with?(line, "prunable ") ->
+          %{acc | prunable: true}
+
+        true ->
+          acc
+      end
+    end)
   end
 
   defp discover_workspace_skills(nil), do: []

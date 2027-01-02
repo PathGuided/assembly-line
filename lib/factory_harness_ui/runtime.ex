@@ -48,6 +48,19 @@ defmodule FactoryHarnessUi.Runtime do
   end
 
   @doc """
+  Starts an asynchronous hands-on implementation turn using the thread's configured
+  Implementation (Builder) model with full coding and terminal tools.
+
+  Executes in `:implement` mode without overwriting `spec.md` or changing the
+  thread's spec lifecycle status, streaming live progress via `PlannerStream`
+  and attributing the final message to `role: "builder"`.
+  """
+  @spec run_implementation(Thread.t(), String.t(), keyword()) :: {:ok, pid()} | {:error, term()}
+  def run_implementation(%Thread{} = thread, prompt, opts \\ []) when is_binary(prompt) do
+    PlannerRunner.run_implementation(thread, prompt, opts)
+  end
+
+  @doc """
   Cancels an active planning turn for `thread_id`, if one is running.
   """
   @spec cancel_planner(integer()) :: :ok | {:error, term()}
