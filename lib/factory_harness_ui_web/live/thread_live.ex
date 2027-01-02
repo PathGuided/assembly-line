@@ -58,6 +58,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     SearchComponents,
     SharedComponents,
     ThreadTypeComponents,
+    WorkspaceReposComponents,
     WorkspaceSurfacesComponents
   }
 
@@ -125,6 +126,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:thread_compaction, nil)
       |> assign(:chat_thinking, nil)
       |> assign(:workspace_secrets, [])
+      |> assign(:repo_statuses, [])
+      |> assign(:repo_feedback, nil)
+      |> assign(:replacing_repo_path, nil)
+      |> assign(:replace_repo_form, %{"new_path" => "", "retarget_threads" => "true"})
+      |> assign(:replace_repo_error, nil)
+      |> assign(:confirming_remove_path, nil)
+      |> assign(:add_repo_input, "")
+      |> assign(:add_repo_error, nil)
+      |> assign(:thread_repo_status, nil)
+      |> assign(:thread_repo_target, nil)
+      |> assign(:thread_repo_error, nil)
       |> reset_workspace_documents()
       |> allow_upload(:chat_attachments,
         accept: :any,
@@ -347,6 +359,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     epic_route? = socket.assigns.live_action == :epic
     general_route? = socket.assigns.live_action == :general
     environment_route? = socket.assigns.live_action == :environment
+    repositories_route? = socket.assigns.live_action == :repositories
     handoff_id = socket.assigns.inspector_handoff_id
     keep_files = socket.assigns[:keep_files_on_thread_delete] == true
 
@@ -449,7 +462,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
         thread =
           cond do
-            epics_route? or epic_route? or environment_route? ->
+            epics_route? or epic_route? or environment_route? or repositories_route? ->
               nil
 
             general_route? ->
@@ -486,6 +499,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
             environment_route? ->
               {:environment, nil, :status, false}
+
+            repositories_route? ->
+              {:repositories, nil, :status, false}
 
             epics_route? ->
               {:epics, nil, :status, false}
@@ -544,6 +560,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           |> load_workspace_documents(workspace, thread, view_mode)
           |> maybe_assign_env_tab(view_mode, params["tab"])
           |> maybe_assign_models_params(view_mode, params)
+          |> maybe_assign_repositories_state(
+            workspace,
+            view_mode,
+            socket.assigns.view_mode,
+            previous_workspace_id,
+            params
+          )
           |> assign(:workspace_secrets, WorkspaceSecrets.list(workspace))
           |> assign(:epics, epics)
           |> assign(:epic_rollups, epic_rollups)
@@ -590,6 +613,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 cond do
                   accounts_route? -> "Accounts & credentials"
                   models_route? -> "Models"
+                  view_mode == :repositories -> "Repositories"
                   view_mode == :files -> "Files"
                   view_mode == :epics -> "Epics"
                   view_mode == :epic and active_epic_view != nil -> active_epic_view.epic.title
@@ -597,6 +621,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 end
               )
               |> assign(:active_thread, nil)
+              |> assign(:thread_repo_status, nil)
+              |> assign(:thread_repo_target, nil)
+              |> assign(:thread_repo_error, nil)
               |> assign(:source_thread, nil)
               |> assign(:spawned_threads, [])
               |> assign(:lineage_chain, [])
@@ -856,6 +883,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           :models -> :models
           :accounts -> :accounts
           :environment -> :environment
+          :repositories -> :settings
           :activity -> :activity
           _ -> :threads
         end %>
@@ -912,7 +940,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
         <:sidebar>
           <%= cond do %>
-            <% @view_mode in [:models, :accounts, :environment] -> %>
+            <% @view_mode in [:models, :accounts, :environment, :repositories] -> %>
               <Components.settings_sidebar
                 workspace={@active_workspace}
                 active_thread={@active_thread}
@@ -987,6 +1015,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 >
                   <span>Epics</span>
                   <span class="font-mono text-[11px] text-chrome-muted">{length(@epics)}</span>
+                </.link>
+                <.link
+                  id="mobile-drawer-repositories-link"
+                  patch={~p"/workspaces/#{@active_workspace.id}/repositories"}
+                  phx-click={close_mobile_drawer}
+                  class="flex min-h-[40px] items-center justify-between rounded-[8px] px-3 text-[14px] text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
+                >
+                  <span>Repositories</span>
+                  <span class="font-mono text-[11px] text-chrome-muted">
+                    {length(@active_workspace.repo_paths)}
+                  </span>
                 </.link>
                 <button
                   type="button"
@@ -1110,6 +1149,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 planner_other_value={@planner_other_value}
                 planner_other_error={@planner_other_error}
                 planner_other_location={@planner_other_location}
+              />
+            <% @view_mode == :repositories -> %>
+              <WorkspaceReposComponents.workspace_repositories_view
+                workspace={@active_workspace}
+                repo_statuses={@repo_statuses}
+                repo_feedback={@repo_feedback}
+                replacing_repo_path={@replacing_repo_path}
+                replace_repo_form={@replace_repo_form}
+                replace_repo_error={@replace_repo_error}
+                confirming_remove_path={@confirming_remove_path}
+                add_repo_input={@add_repo_input}
+                add_repo_error={@add_repo_error}
               />
             <% @view_mode == :environment -> %>
               <WorkspaceSurfacesComponents.workspace_environment_view
@@ -1295,6 +1346,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                     shared_policy={@active_workspace.org_policy || %{}}
                   />
               <% end %>
+
+              <Components.thread_repo_retarget_banner
+                :if={@thread_repo_status != nil}
+                thread={@active_thread}
+                workspace={@active_workspace}
+                status={@thread_repo_status}
+                selected_repo={@thread_repo_target}
+                run_active?={@run_active?}
+                error={@thread_repo_error}
+              />
 
               <div class={[
                 @design_stage && "studio-split",
@@ -2853,6 +2914,237 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
          socket
          |> assign(:workspace_form, %{"name" => name, "repo_path" => raw_paths})
          |> assign(:workspace_error, error_msg)}
+    end
+  end
+
+  # --- Workspace Repositories Management & Thread Retargeting ---
+
+  def handle_event("dismiss_repo_feedback", _params, socket) do
+    {:noreply, assign(socket, :repo_feedback, nil)}
+  end
+
+  def handle_event("refresh_repo_statuses", _params, socket) do
+    case socket.assigns.active_workspace do
+      %Workspace{} = ws ->
+        fresh_ws = Workspaces.get_workspace!(ws.id)
+
+        {:noreply,
+         socket
+         |> assign(:active_workspace, fresh_ws)
+         |> assign(:repo_statuses, Workspaces.list_repo_statuses(fresh_ws))
+         |> assign(:repo_feedback, %{tone: :success, message: "Repository statuses refreshed."})}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("change_add_repo", %{"repo" => %{"path" => path}}, socket) do
+    {:noreply,
+     socket
+     |> assign(:add_repo_input, path)
+     |> assign(:add_repo_error, nil)}
+  end
+
+  def handle_event("add_workspace_repo", %{"repo" => %{"path" => raw_path}}, socket) do
+    case socket.assigns.active_workspace do
+      %Workspace{} = ws ->
+        fresh_ws = Workspaces.get_workspace!(ws.id)
+
+        case Workspaces.add_repo_path(fresh_ws, raw_path) do
+          {:ok, updated_ws} ->
+            added_path = List.last(updated_ws.repo_paths)
+
+            {:noreply,
+             socket
+             |> assign(:active_workspace, updated_ws)
+             |> assign(:workspaces, Workspaces.list_workspaces())
+             |> assign(:repo_statuses, Workspaces.list_repo_statuses(updated_ws))
+             |> assign(:add_repo_input, "")
+             |> assign(:add_repo_error, nil)
+             |> assign(:repo_feedback, %{
+               tone: :success,
+               message: "Added #{Helpers.repo_basename(added_path)} to #{updated_ws.name}."
+             })}
+
+          {:error, reason} ->
+            {:noreply,
+             socket
+             |> assign(:add_repo_input, raw_path)
+             |> assign(:add_repo_error, format_repo_error(reason))}
+        end
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("open_replace_repo", %{"path" => path}, socket) do
+    {:noreply,
+     socket
+     |> assign(:replacing_repo_path, path)
+     |> assign(:replace_repo_form, %{"new_path" => "", "retarget_threads" => "true"})
+     |> assign(:replace_repo_error, nil)
+     |> assign(:confirming_remove_path, nil)}
+  end
+
+  def handle_event("cancel_replace_repo", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:replacing_repo_path, nil)
+     |> assign(:replace_repo_form, %{"new_path" => "", "retarget_threads" => "true"})
+     |> assign(:replace_repo_error, nil)}
+  end
+
+  def handle_event("change_replace_repo", %{"replace" => params}, socket) do
+    form = %{
+      "new_path" => Map.get(params, "new_path", ""),
+      "retarget_threads" => Map.get(params, "retarget_threads", "true")
+    }
+
+    {:noreply,
+     socket
+     |> assign(:replace_repo_form, form)
+     |> assign(:replace_repo_error, nil)}
+  end
+
+  def handle_event("submit_replace_repo", %{"replace" => params}, socket) do
+    case socket.assigns.active_workspace do
+      %Workspace{} = ws ->
+        fresh_ws = Workspaces.get_workspace!(ws.id)
+        old_path = params["old_path"] || socket.assigns.replacing_repo_path || ""
+        new_path = params["new_path"] || ""
+        retarget_threads? = params["retarget_threads"] != "false"
+
+        case Workspaces.replace_repo_path(fresh_ws, old_path, new_path,
+               retarget_threads: retarget_threads?
+             ) do
+          {:ok, updated_ws, retargeted_count} ->
+            new_base = Helpers.repo_basename(String.trim(new_path))
+            old_base = Helpers.repo_basename(old_path)
+
+            retarget_note =
+              cond do
+                retargeted_count == 1 -> " Retargeted 1 open thread."
+                retargeted_count > 1 -> " Retargeted #{retargeted_count} open threads."
+                true -> ""
+              end
+
+            {:noreply,
+             socket
+             |> assign(:active_workspace, updated_ws)
+             |> assign(:workspaces, Workspaces.list_workspaces())
+             |> assign(:threads, Threads.list_threads(updated_ws.id))
+             |> assign(:repo_statuses, Workspaces.list_repo_statuses(updated_ws))
+             |> assign(:replacing_repo_path, nil)
+             |> assign(:replace_repo_form, %{"new_path" => "", "retarget_threads" => "true"})
+             |> assign(:replace_repo_error, nil)
+             |> assign(:repo_feedback, %{
+               tone: :success,
+               message: "Replaced #{old_base} with #{new_base}.#{retarget_note}"
+             })}
+
+          {:error, reason} ->
+            {:noreply,
+             socket
+             |> assign(:replace_repo_form, %{
+               "new_path" => new_path,
+               "retarget_threads" => if(retarget_threads?, do: "true", else: "false")
+             })
+             |> assign(:replace_repo_error, format_repo_error(reason))}
+        end
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("request_remove_repo", %{"path" => path}, socket) do
+    case socket.assigns.active_workspace do
+      %Workspace{} = ws ->
+        fresh_ws = Workspaces.get_workspace!(ws.id)
+        statuses = Workspaces.list_repo_statuses(fresh_ws)
+        entry = Enum.find(statuses, &(&1.path == path))
+
+        cond do
+          is_nil(entry) ->
+            {:noreply,
+             socket
+             |> assign(:repo_statuses, statuses)
+             |> assign(:repo_feedback, %{
+               tone: :error,
+               message: format_repo_error(:not_found)
+             })}
+
+          length(statuses) <= 1 ->
+            {:noreply,
+             socket
+             |> assign(:repo_statuses, statuses)
+             |> assign(:repo_feedback, %{
+               tone: :error,
+               message: format_repo_error(:last_repository)
+             })}
+
+          entry.active_thread_count > 0 ->
+            {:noreply,
+             socket
+             |> assign(:repo_statuses, statuses)
+             |> assign(:confirming_remove_path, path)
+             |> assign(:replacing_repo_path, nil)
+             |> assign(:replace_repo_error, nil)}
+
+          true ->
+            {:noreply, do_remove_workspace_repo(socket, fresh_ws, path)}
+        end
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("cancel_remove_repo", _params, socket) do
+    {:noreply, assign(socket, :confirming_remove_path, nil)}
+  end
+
+  def handle_event("confirm_remove_repo", %{"path" => path}, socket) do
+    case socket.assigns.active_workspace do
+      %Workspace{} = ws ->
+        fresh_ws = Workspaces.get_workspace!(ws.id)
+        {:noreply, do_remove_workspace_repo(socket, fresh_ws, path)}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("change_thread_repo_target", %{"repo_path" => path}, socket) do
+    {:noreply,
+     socket
+     |> assign(:thread_repo_target, path)
+     |> assign(:thread_repo_error, nil)}
+  end
+
+  def handle_event("retarget_thread_repo", %{"repo_path" => new_repo_path}, socket) do
+    case socket.assigns.active_thread do
+      %Thread{} = thread ->
+        case Threads.retarget_repo(thread, new_repo_path) do
+          {:ok, updated_thread} ->
+            {:noreply,
+             socket
+             |> assign(:thread_repo_error, nil)
+             |> load_thread_details(updated_thread.id)
+             |> refresh_sidebar_git_changes()
+             |> put_flash(
+               :info,
+               "Thread retargeted to #{Helpers.repo_basename(updated_thread.repo_path)}."
+             )}
+
+          {:error, reason} ->
+            {:noreply, assign(socket, :thread_repo_error, format_repo_error(reason))}
+        end
+
+      _ ->
+        {:noreply, socket}
     end
   end
 
@@ -7554,8 +7846,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           s
           |> assign(:active_workspace, ws)
           |> then(fn s ->
+            if s.assigns.view_mode == :repositories do
+              assign(s, :repo_statuses, Workspaces.list_repo_statuses(ws))
+            else
+              s
+            end
+          end)
+          |> then(fn s ->
             if s.assigns.active_thread do
-              DesignStudio.load(s, s.assigns.active_thread, s.assigns.design_package)
+              s
+              |> DesignStudio.load(s.assigns.active_thread, s.assigns.design_package)
+              |> assign_thread_repo_state(s.assigns.active_thread, ws)
             else
               s
             end
@@ -8937,6 +9238,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       socket
       |> assign(:page_title, page_title)
       |> assign(:active_thread, thread)
+      |> assign_thread_repo_state(thread, socket.assigns.active_workspace)
       |> assign(:unread_thread_ids, unread_ids)
       |> assign(:source_thread, source_thread)
       |> assign(:spawned_threads, spawned_threads)
@@ -10850,4 +11152,152 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   defp merge_spawn_epic_rows(prev_rows, _other), do: prev_rows
+
+  defp maybe_assign_repositories_state(
+         socket,
+         %Workspace{} = workspace,
+         :repositories,
+         prev_view_mode,
+         prev_workspace_id,
+         params
+       ) do
+    statuses = Workspaces.list_repo_statuses(workspace)
+
+    requested_replace =
+      case params["replace"] do
+        path when is_binary(path) ->
+          if path in (workspace.repo_paths || []), do: path, else: nil
+
+        _ ->
+          nil
+      end
+
+    if prev_view_mode != :repositories or prev_workspace_id != workspace.id do
+      socket
+      |> assign(:repo_statuses, statuses)
+      |> assign(:repo_feedback, nil)
+      |> assign(:replacing_repo_path, requested_replace)
+      |> assign(:replace_repo_form, %{"new_path" => "", "retarget_threads" => "true"})
+      |> assign(:replace_repo_error, nil)
+      |> assign(:confirming_remove_path, nil)
+      |> assign(:add_repo_input, "")
+      |> assign(:add_repo_error, nil)
+    else
+      socket
+      |> assign(:repo_statuses, statuses)
+      |> then(fn s ->
+        if requested_replace, do: assign(s, :replacing_repo_path, requested_replace), else: s
+      end)
+    end
+  end
+
+  defp maybe_assign_repositories_state(
+         socket,
+         _workspace,
+         _view_mode,
+         _prev_mode,
+         _prev_ws_id,
+         _params
+       ),
+       do: socket
+
+  defp do_remove_workspace_repo(socket, %Workspace{} = workspace, path) do
+    case Workspaces.remove_repo_path(workspace, path) do
+      {:ok, updated_ws} ->
+        socket
+        |> assign(:active_workspace, updated_ws)
+        |> assign(:workspaces, Workspaces.list_workspaces())
+        |> assign(:repo_statuses, Workspaces.list_repo_statuses(updated_ws))
+        |> assign(:confirming_remove_path, nil)
+        |> assign(:replacing_repo_path, nil)
+        |> assign(:replace_repo_error, nil)
+        |> assign(:repo_feedback, %{
+          tone: :success,
+          message: "Removed #{Helpers.repo_basename(path)} from #{updated_ws.name}."
+        })
+
+      {:error, reason} ->
+        socket
+        |> assign(:confirming_remove_path, nil)
+        |> assign(:repo_feedback, %{
+          tone: :error,
+          message: format_repo_error(reason)
+        })
+    end
+  end
+
+  defp assign_thread_repo_state(socket, %Thread{} = thread, %Workspace{} = workspace) do
+    status = compute_thread_repo_status(thread, workspace)
+    repo_paths = workspace.repo_paths || []
+
+    same_thread? =
+      match?(%Thread{id: id} when id == thread.id, socket.assigns[:active_thread])
+
+    target =
+      cond do
+        is_nil(status) ->
+          nil
+
+        same_thread? and socket.assigns[:thread_repo_target] in repo_paths ->
+          socket.assigns[:thread_repo_target]
+
+        true ->
+          Enum.find(repo_paths, &File.dir?/1) || List.first(repo_paths)
+      end
+
+    socket
+    |> assign(:thread_repo_status, status)
+    |> assign(:thread_repo_target, target)
+    |> then(fn s ->
+      if is_nil(status) or not same_thread?, do: assign(s, :thread_repo_error, nil), else: s
+    end)
+  end
+
+  defp assign_thread_repo_state(socket, _thread, _workspace) do
+    socket
+    |> assign(:thread_repo_status, nil)
+    |> assign(:thread_repo_target, nil)
+    |> assign(:thread_repo_error, nil)
+  end
+
+  defp compute_thread_repo_status(%Thread{thread_type: "general"}, _workspace), do: nil
+
+  defp compute_thread_repo_status(%Thread{repo_path: repo_path}, %Workspace{} = workspace)
+       when is_binary(repo_path) and repo_path != "" do
+    repo_paths = workspace.repo_paths || []
+    unbound? = repo_path not in repo_paths
+    missing? = not File.dir?(repo_path)
+
+    cond do
+      unbound? and missing? -> :missing_and_unbound
+      unbound? -> :unbound
+      missing? -> :missing_on_disk
+      true -> nil
+    end
+  end
+
+  defp compute_thread_repo_status(_, _), do: nil
+
+  defp format_repo_error(:blank_path), do: "Enter a local directory path."
+  defp format_repo_error(:not_a_directory), do: "That directory does not exist on disk."
+
+  defp format_repo_error(:already_linked),
+    do: "That repository is already linked to this workspace."
+
+  defp format_repo_error(:not_found), do: "That repository is no longer bound to this workspace."
+
+  defp format_repo_error(:last_repository),
+    do: "Cannot remove the last repository from a workspace."
+
+  defp format_repo_error(:repo_not_in_workspace),
+    do: "Selected repository is not bound to this workspace."
+
+  defp format_repo_error(:run_active),
+    do: "Cannot retarget while a run is active on this thread."
+
+  defp format_repo_error(:cannot_retarget_general),
+    do: "The #general channel is not bound to a single repository."
+
+  defp format_repo_error(%Ecto.Changeset{} = changeset), do: format_changeset_errors(changeset)
+  defp format_repo_error(other), do: "Could not update repository: #{inspect(other)}"
 end

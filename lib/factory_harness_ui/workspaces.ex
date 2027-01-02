@@ -122,6 +122,330 @@ defmodule FactoryHarnessUi.Workspaces do
     end
   end
 
+  # --- Workspace Repository Management ---
+
+  @git_status_timeout_ms 2_000
+  @git_output_limit_bytes 262_144
+
+  @doc """
+  Inspects every local repository path bound to `workspace` and returns status
+  metadata (filesystem existence, Git state, branch, origin remote, dirty flag,
+  and open/total thread counts). Safe and bounded even when paths are missing.
+  """
+  @spec list_repo_statuses(Workspace.t()) :: [map()]
+  def list_repo_statuses(%Workspace{} = workspace) do
+    counts_by_path = thread_counts_by_repo_path(workspace.id)
+
+    Enum.map(workspace.repo_paths || [], fn path ->
+      exists? = is_binary(path) and path != "" and File.dir?(path)
+      git_info = if exists?, do: inspect_git_repo(path), else: missing_git_info()
+      {active_count, total_count} = Map.get(counts_by_path, path, {0, 0})
+
+      %{
+        path: path,
+        basename: repo_basename(path),
+        exists?: exists?,
+        git_repo?: git_info.git_repo?,
+        branch: git_info.branch,
+        remote_url: git_info.remote_url,
+        dirty?: git_info.dirty?,
+        active_thread_count: active_count,
+        total_thread_count: total_count
+      }
+    end)
+  end
+
+  @doc """
+  Normalizes and adds `raw_path` to `workspace.repo_paths` after validating
+  that the directory exists on disk and is not already linked.
+  """
+  @spec add_repo_path(Workspace.t(), String.t()) ::
+          {:ok, Workspace.t()} | {:error, atom() | Ecto.Changeset.t()}
+  def add_repo_path(%Workspace{} = workspace, raw_path) do
+    existing = workspace.repo_paths || []
+
+    with {:ok, path} <- normalize_local_path(raw_path),
+         :ok <- validate_directory_exists(path),
+         :ok <- validate_not_linked(path, existing) do
+      update_workspace(workspace, %{repo_paths: existing ++ [path]})
+    end
+  end
+
+  @doc """
+  Atomically replaces `old_path` with `new_path` in `workspace.repo_paths`
+  (preserving position). When `retarget_threads: true` (the default), all
+  non-archived non-general threads in `workspace` pointing at `old_path` are
+  updated to `new_path` in the same transaction.
+  """
+  @spec replace_repo_path(Workspace.t(), String.t(), String.t(), keyword()) ::
+          {:ok, Workspace.t(), non_neg_integer()} | {:error, atom() | Ecto.Changeset.t()}
+  def replace_repo_path(%Workspace{} = workspace, old_path, new_path, opts \\ []) do
+    existing = workspace.repo_paths || []
+    retarget_threads? = Keyword.get(opts, :retarget_threads, true)
+
+    with :ok <- validate_present_in_workspace(old_path, existing),
+         {:ok, normalized_new} <- normalize_local_path(new_path),
+         :ok <- validate_directory_exists(normalized_new),
+         :ok <- validate_not_linked(normalized_new, List.delete(existing, old_path)) do
+      updated_paths =
+        Enum.map(existing, fn
+          ^old_path -> normalized_new
+          other -> other
+        end)
+
+      result =
+        Repo.transaction(fn ->
+          case workspace |> Workspace.changeset(%{repo_paths: updated_paths}) |> Repo.update() do
+            {:ok, updated_workspace} ->
+              retargeted_ids =
+                if retarget_threads? and old_path != normalized_new do
+                  retarget_open_threads_in_tx(workspace.id, old_path, normalized_new)
+                else
+                  []
+                end
+
+              {updated_workspace, retargeted_ids}
+
+            {:error, changeset} ->
+              Repo.rollback(changeset)
+          end
+        end)
+
+      case result do
+        {:ok, {updated_workspace, retargeted_ids}} ->
+          broadcast(updated_workspace.id, {:workspace_updated, updated_workspace.id})
+
+          Enum.each(retargeted_ids, fn thread_id ->
+            FactoryHarnessUi.Threads.broadcast_thread_updated({thread_id, updated_workspace.id})
+          end)
+
+          {:ok, updated_workspace, length(retargeted_ids)}
+
+        {:error, reason} ->
+          {:error, reason}
+      end
+    end
+  end
+
+  @doc """
+  Removes `target_path` from `workspace.repo_paths`, refusing with
+  `{:error, :last_repository}` when only one repository remains.
+  """
+  @spec remove_repo_path(Workspace.t(), String.t()) ::
+          {:ok, Workspace.t()} | {:error, atom() | Ecto.Changeset.t()}
+  def remove_repo_path(%Workspace{} = workspace, target_path) do
+    existing = workspace.repo_paths || []
+
+    cond do
+      not is_binary(target_path) or target_path not in existing ->
+        {:error, :not_found}
+
+      length(existing) <= 1 ->
+        {:error, :last_repository}
+
+      true ->
+        update_workspace(workspace, %{repo_paths: List.delete(existing, target_path)})
+    end
+  end
+
+  defp thread_counts_by_repo_path(workspace_id) do
+    from(t in FactoryHarnessUi.Threads.Thread,
+      where: t.workspace_id == ^workspace_id and t.thread_type != "general",
+      group_by: t.repo_path,
+      select: {
+        t.repo_path,
+        count(t.id),
+        fragment("SUM(CASE WHEN ? IS NULL THEN 1 ELSE 0 END)", t.archived_at)
+      }
+    )
+    |> Repo.all()
+    |> Map.new(fn {path, total, active} ->
+      {path, {active || 0, total || 0}}
+    end)
+  end
+
+  defp retarget_open_threads_in_tx(workspace_id, old_path, new_path) do
+    query =
+      from(t in FactoryHarnessUi.Threads.Thread,
+        where:
+          t.workspace_id == ^workspace_id and
+            t.repo_path == ^old_path and
+            is_nil(t.archived_at) and
+            t.thread_type != "general"
+      )
+
+    thread_ids = query |> select([t], t.id) |> Repo.all()
+
+    if thread_ids != [] do
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+      from(t in FactoryHarnessUi.Threads.Thread, where: t.id in ^thread_ids)
+      |> Repo.update_all(set: [repo_path: new_path, updated_at: now])
+    end
+
+    thread_ids
+  end
+
+  defp normalize_local_path(raw) when is_binary(raw) do
+    case String.trim(raw) do
+      "" ->
+        {:error, :blank_path}
+
+      trimmed ->
+        expanded = Path.expand(trimmed)
+        normalized = if expanded == "/", do: "/", else: String.trim_trailing(expanded, "/")
+        {:ok, normalized}
+    end
+  end
+
+  defp normalize_local_path(_), do: {:error, :blank_path}
+
+  defp validate_directory_exists(path) do
+    if File.dir?(path), do: :ok, else: {:error, :not_a_directory}
+  end
+
+  defp validate_not_linked(path, existing) do
+    if path in existing, do: {:error, :already_linked}, else: :ok
+  end
+
+  defp validate_present_in_workspace(path, existing) do
+    if is_binary(path) and path in existing, do: :ok, else: {:error, :not_found}
+  end
+
+  defp repo_basename(path) when is_binary(path) and path != "" do
+    path |> String.trim_trailing("/") |> Path.basename()
+  end
+
+  defp repo_basename(_), do: ""
+
+  defp missing_git_info do
+    %{git_repo?: false, branch: nil, remote_url: nil, dirty?: false}
+  end
+
+  defp inspect_git_repo(path) do
+    case run_git_bounded(path, ["rev-parse", "--is-inside-work-tree"]) do
+      {:ok, out} ->
+        if String.trim(out) == "true" do
+          %{
+            git_repo?: true,
+            branch: git_branch(path),
+            remote_url: git_remote_url(path),
+            dirty?: git_dirty?(path)
+          }
+        else
+          missing_git_info()
+        end
+
+      _ ->
+        missing_git_info()
+    end
+  end
+
+  defp git_branch(path) do
+    case run_git_bounded(path, ["symbolic-ref", "--short", "HEAD"]) do
+      {:ok, out} ->
+        case String.trim(out) do
+          "" -> git_detached_head(path)
+          branch -> branch
+        end
+
+      _ ->
+        git_detached_head(path)
+    end
+  end
+
+  defp git_detached_head(path) do
+    case run_git_bounded(path, ["rev-parse", "--short", "HEAD"]) do
+      {:ok, out} ->
+        case String.trim(out) do
+          "" -> nil
+          sha -> "detached@" <> sha
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  defp git_remote_url(path) do
+    case run_git_bounded(path, ["remote", "get-url", "origin"]) do
+      {:ok, out} ->
+        case String.trim(out) do
+          "" -> nil
+          url -> url
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  defp git_dirty?(path) do
+    case run_git_bounded(path, ["status", "--porcelain=v1", "--ignore-submodules=all"]) do
+      {:ok, out} -> String.trim(out) != ""
+      _ -> false
+    end
+  end
+
+  defp run_git_bounded(path, args, timeout \\ @git_status_timeout_ms) do
+    case System.find_executable("git") do
+      nil ->
+        {:error, :git_missing}
+
+      git_bin ->
+        port =
+          Port.open({:spawn_executable, git_bin}, [
+            :binary,
+            :exit_status,
+            :stderr_to_stdout,
+            args: [
+              "--no-pager",
+              "--no-optional-locks",
+              "-c",
+              "core.fsmonitor=false",
+              "-c",
+              "core.hooksPath=/dev/null",
+              "-C",
+              path
+              | args
+            ],
+            env: [{~c"GIT_TERMINAL_PROMPT", ~c"0"}, {~c"GIT_NO_LAZY_FETCH", ~c"1"}]
+          ])
+
+        try do
+          collect_git_output(
+            port,
+            @git_output_limit_bytes,
+            System.monotonic_time(:millisecond) + timeout,
+            []
+          )
+        after
+          if Port.info(port), do: Port.close(port)
+        end
+    end
+  rescue
+    _ -> {:error, :git_failed}
+  end
+
+  defp collect_git_output(port, remaining, deadline, chunks) do
+    receive do
+      {^port, {:data, bytes}} when byte_size(bytes) <= remaining ->
+        collect_git_output(port, remaining - byte_size(bytes), deadline, [bytes | chunks])
+
+      {^port, {:data, _bytes}} ->
+        {:error, :too_large}
+
+      {^port, {:exit_status, 0}} ->
+        {:ok, chunks |> Enum.reverse() |> IO.iodata_to_binary()}
+
+      {^port, {:exit_status, _code}} ->
+        {:error, :git_failed}
+    after
+      max(0, deadline - System.monotonic_time(:millisecond)) ->
+        {:error, :timeout}
+    end
+  end
+
   @doc "Returns the normalized `%SandboxPolicy{}` for `workspace`."
   @spec sandbox_policy(Workspace.t() | nil, keyword()) :: SandboxPolicy.t()
   def sandbox_policy(workspace, opts \\ [])
