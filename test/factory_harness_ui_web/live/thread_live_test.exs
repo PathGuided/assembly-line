@@ -11,6 +11,15 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
       {:ok, self()}
     end
 
+    def run_implementation(thread, prompt, opts \\ []) do
+      notify({:run_implementation, thread.id, prompt, opts})
+
+      case Application.get_env(:factory_harness_ui, :fake_implementation_result) do
+        {:error, reason} -> {:error, reason}
+        _ -> {:ok, self()}
+      end
+    end
+
     def planner_active?(thread_id) do
       case Application.get_env(:factory_harness_ui, :fake_active_planners, []) do
         list when is_list(list) -> thread_id in list
@@ -3690,6 +3699,61 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
     view |> element("#message-thread-bar-#{claude_msg.id}") |> render_click()
     assert has_element?(view, "#message-thread-pane [data-provider='anthropic'] svg")
     assert has_element?(view, "#message-thread-replies [data-provider='deepseek'] svg")
+  end
+
+  test "DecisionRouter {:implement, ...} decision dispatches run_implementation cleanly in ThreadLive",
+       %{conn: conn} do
+    tmp = Path.join(System.tmp_dir!(), "fh_live_impl_#{System.unique_integer([:positive])}")
+    repo = Path.join(tmp, "target-repo")
+    File.mkdir_p!(repo)
+    on_exit(fn -> File.rm_rf!(tmp) end)
+
+    prev_impl_result = Application.get_env(:factory_harness_ui, :fake_implementation_result)
+
+    on_exit(fn ->
+      restore_env(:fake_implementation_result, prev_impl_result)
+    end)
+
+    {:ok, ws} = Workspaces.create_workspace(%{name: "Impl Live WS", repo_paths: [repo]})
+
+    {:ok, thread} =
+      Threads.create_thread(ws, %{
+        title: "Hands-on task",
+        repo_path: repo,
+        planner: "claude:opus",
+        builder: "tencent/hy4.1-flash"
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
+
+    # Offline/fallback heuristic classifies explicit git cherry-pick into {:implement, ...}
+    # and ThreadLive dispatches Runtime.run_implementation/3 (not run_planner).
+    view
+    |> form("#thread-composer-form", composer: %{body: "Cherry-pick feat/auth onto target-repo"})
+    |> render_submit()
+
+    thread_id = thread.id
+
+    assert_receive {:fake_runtime,
+                    {:run_implementation, ^thread_id, "Cherry-pick feat/auth onto target-repo",
+                     opts}},
+                   2_000
+
+    assert opts[:workspace].id == ws.id
+    refute_received {:fake_runtime, {:run_planner, ^thread_id, _, _}}
+
+    # Error from run_implementation surfaces cleanly as flash without crashing LiveView
+    Application.put_env(
+      :factory_harness_ui,
+      :fake_implementation_result,
+      {:error, :already_running}
+    )
+
+    view
+    |> form("#thread-composer-form", composer: %{body: "Run mix test and fix the error"})
+    |> render_submit()
+
+    assert render(view) =~ "An agent turn is already running on this thread."
   end
 
   defp open_search_and_wait(view) do

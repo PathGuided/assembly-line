@@ -8232,6 +8232,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     dispatch_planner_message(socket, thread, DesignStudio.prompt(msg.body, chips))
   end
 
+  defp apply_chat_decision(socket, thread, msg, {:implement, data}, chips) do
+    dispatch_implementation_message(socket, thread, DesignStudio.prompt(msg.body, chips), data)
+  end
+
   defp apply_chat_decision(socket, thread, msg, {:summon_model, data}, _) do
     start_reply(socket, thread, msg, data.directives,
       model: data.model,
@@ -8407,6 +8411,24 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
       {:error, reason} ->
         put_flash(socket, :error, planner_start_error(reason))
+    end
+  end
+
+  defp dispatch_implementation_message(socket, thread, body, _data) do
+    opts =
+      credentials_opts()
+      |> Keyword.merge(local_env_opts())
+      |> Keyword.put(:workspace, Workspaces.get_workspace(thread.workspace_id))
+
+    case runtime_mod().run_implementation(thread, body, opts) do
+      {:ok, _pid} ->
+        socket
+
+      {:error, :already_running} ->
+        put_flash(socket, :error, "An agent turn is already running on this thread.")
+
+      {:error, reason} ->
+        put_flash(socket, :error, "Builder could not start: #{format_runtime_error(reason)}")
     end
   end
 

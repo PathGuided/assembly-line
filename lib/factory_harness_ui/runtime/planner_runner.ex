@@ -28,6 +28,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     DesignArtifacts,
     DesignSystems,
     Journeys,
+    Models,
     PlannerSelection,
     Repo,
     SpecFiles,
@@ -40,6 +41,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
   alias FactoryHarnessUi.LocalSearch.Agent, as: SearchAgent
   alias FactoryHarnessUi.Runtime.{PlannerStream, PlannerTrace, RunServer}
   alias FactoryHarnessUi.Threads.{Message, Thread}
+  alias FactoryHarnessUi.WorkspaceFiles.Git
 
   @registry FactoryHarnessUi.RunRegistry
   @supervisor FactoryHarnessUi.RunSupervisor
@@ -67,6 +69,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     :worker_ref,
     :planner_selection,
     :planner_reasoning,
+    :builder_model,
     :redactor,
     :replaced_status,
     manages_status?: true,
@@ -88,13 +91,12 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
 
   @spec run(Thread.t(), String.t(), keyword()) :: {:ok, pid()} | {:error, term()}
   def run(%Thread{} = thread, prompt, opts \\ []) when is_binary(prompt) do
-    with :ok <- validate_thread(thread),
+    with {:ok, mode} <- resolve_mode(thread, opts),
+         :ok <- validate_thread(thread, mode),
          :ok <- FactoryHarnessUi.Sync.Policy.permit_local_execution(thread),
          :ok <- ensure_not_running(thread.id),
-         {:ok, mode} <- resolve_mode(thread, opts),
          :ok <- validate_discovery(thread, mode, opts[:journey_root]),
-         {:ok, _path} <- SpecFiles.safe_path(thread, "spec.md"),
-         {:ok, _dir} <- SpecFiles.ensure_dir(thread) do
+         :ok <- ensure_spec_storage(thread, mode) do
       case DynamicSupervisor.start_child(@supervisor, {__MODULE__, {thread, prompt, mode, opts}}) do
         {:ok, pid} ->
           {:ok, pid}
@@ -106,6 +108,15 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
           {:error, reason}
       end
     end
+  end
+
+  @doc """
+  Starts an asynchronous `:implement` turn using the thread's Implementation
+  (Builder) model with full coding and terminal tools.
+  """
+  @spec run_implementation(Thread.t(), String.t(), keyword()) :: {:ok, pid()} | {:error, term()}
+  def run_implementation(%Thread{} = thread, prompt, opts \\ []) when is_binary(prompt) do
+    run(thread, prompt, Keyword.put(opts, :mode, :implement))
   end
 
   defp validate_discovery(_, _, nil), do: :ok
@@ -257,9 +268,27 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     level_args = reasoning_args(selection.harness, reasoning)
 
     output_dirs =
-      case opts[:journey_root] do
-        nil -> design_package_dir_args(thread)
-        root -> Enum.flat_map(["surfaces", "journeys"], &["--add-dir", Path.join(root, &1)])
+      cond do
+        opts[:mode] == :implement ->
+          implement_dir_args(thread, opts)
+
+        opts[:journey_root] != nil ->
+          Enum.flat_map(
+            ["surfaces", "journeys"],
+            &["--add-dir", Path.join(opts[:journey_root], &1)]
+          )
+
+        true ->
+          design_package_dir_args(thread)
+      end
+
+    spec_dir_args =
+      if opts[:mode] == :implement do
+        if is_binary(thread.spec_dir) and thread.spec_dir != "" and File.dir?(thread.spec_dir),
+          do: ["--add-dir", thread.spec_dir],
+          else: []
+      else
+        ["--add-dir", thread.spec_dir]
       end
 
     search_args = Keyword.get(opts, :search_args, [])
@@ -276,7 +305,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
         ] ++
           model_args ++
           level_args ++
-          ["--add-dir", thread.spec_dir] ++
+          spec_dir_args ++
           output_dirs ++
           search_args ++
           ["--", full_prompt]
@@ -288,18 +317,23 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
             _ -> []
           end
 
+        codex_cd =
+          cond do
+            opts[:mode] == :implement ->
+              Keyword.fetch!(opts, :cd)
+
+            opts[:journey_root] || thread.thread_type == "design" ->
+              thread.spec_dir
+
+            true ->
+              thread.repo_path
+          end
+
         ["exec"] ++
           model_args ++
           level_args ++
-          [
-            "--cd",
-            if(opts[:journey_root] || thread.thread_type == "design",
-              do: thread.spec_dir,
-              else: thread.repo_path
-            ),
-            "--add-dir",
-            thread.spec_dir
-          ] ++
+          ["--cd", codex_cd] ++
+          spec_dir_args ++
           output_dirs ++
           search_args ++
           [
@@ -317,7 +351,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
         # --print consumes its next argument, so pass the prompt last.
         model_args ++
           level_args ++
-          ["--add-dir", thread.spec_dir] ++
+          spec_dir_args ++
           output_dirs ++
           search_args ++
           [
@@ -331,7 +365,11 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
           ]
 
       "pi" ->
-        tools = "read,grep,find,ls,edit,write"
+        tools =
+          if opts[:mode] == :implement,
+            do: "read,bash,edit,write,grep,find,ls",
+            else: "read,grep,find,ls,edit,write"
+
         tools = if search_args == [], do: tools, else: tools <> ",local_search"
 
         # JSON mode is noninteractive. Leave project trust to Pi's saved decisions.
@@ -344,6 +382,17 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
       _other ->
         ["-p", full_prompt]
     end
+  end
+
+  defp implement_dir_args(%Thread{} = thread, opts) do
+    workspace = Keyword.get(opts, :workspace) || Workspaces.get_workspace(thread.workspace_id)
+    cd = opts[:cd] && Path.expand(opts[:cd])
+
+    ((workspace && workspace.repo_paths) || [])
+    |> Enum.map(&Path.expand/1)
+    |> Enum.uniq()
+    |> Enum.filter(&(File.dir?(&1) and &1 != cd))
+    |> Enum.flat_map(&["--add-dir", &1])
   end
 
   defp design_package_dir_args(%Thread{
@@ -506,16 +555,34 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
   end
 
   @impl true
+  def init({%Thread{id: id, workspace_id: ws_id}, user_prompt, :implement, opts}) do
+    with %Thread{workspace_id: ^ws_id} = thread <- Threads.get_thread(id),
+         %{} = workspace <- Workspaces.get_workspace(ws_id),
+         dir when is_binary(dir) <- implement_working_dir(thread, workspace) do
+      opts = Keyword.merge(opts, workspace: workspace, cd: dir)
+      init_runner(thread, thread, user_prompt, :implement, opts)
+    else
+      _ -> {:stop, :repo_not_found}
+    end
+  end
+
   def init({thread, user_prompt, mode, opts}) do
-    before_spec = snapshot_spec(thread)
+    init_runner(thread, Threads.get_thread(thread.id) || thread, user_prompt, mode, opts)
+  end
+
+  defp init_runner(thread, current_thread, user_prompt, mode, opts) do
+    before_spec =
+      if mode == :implement,
+        do: %{exists?: false, hash: nil, content: ""},
+        else: snapshot_spec(thread)
+
     steps = steps_for_mode(mode)
     first_step = hd(steps)
 
-    current_thread = Threads.get_thread(thread.id) || thread
     run_active? = RunServer.active?(thread.id)
 
     {updated_thread, replaced_status, manages_status?} =
-      if run_active? do
+      if run_active? or mode == :implement do
         {current_thread, nil, false}
       else
         replaced = current_thread.status
@@ -529,49 +596,71 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
         {updated, replaced, true}
       end
 
-    selection = PlannerSelection.parse!(thread.planner)
-    support = FactoryHarnessUi.Reasoning.support(:planner, thread.planner)
-    reasoning = FactoryHarnessUi.Reasoning.clamp(thread.planner_reasoning, support)
-    trace_id = Ecto.UUID.generate()
+    {selection, reasoning, builder_model} =
+      if mode == :implement do
+        resolved_builder = resolve_builder_model(current_thread, opts)
+        sel = resolve_implementation_selection(resolved_builder)
+        support = FactoryHarnessUi.Reasoning.support(:builder, resolved_builder)
+        requested = Keyword.get(opts, :builder_reasoning) || current_thread.builder_reasoning
+        {sel, FactoryHarnessUi.Reasoning.clamp(requested, support), resolved_builder}
+      else
+        sel = PlannerSelection.parse!(thread.planner)
+        support = FactoryHarnessUi.Reasoning.support(:planner, thread.planner)
+        {sel, FactoryHarnessUi.Reasoning.clamp(thread.planner_reasoning, support), nil}
+      end
 
-    lifecycle_meta = %{
-      "kind" => "spec_lifecycle",
-      "trace_id" => trace_id,
-      "planner" => selection.harness,
-      "model" => selection.model,
-      "reasoning" => reasoning,
-      "mode" => Atom.to_string(mode),
-      "state" => "running",
-      "current_step_id" => first_step.id,
-      "started_at" => iso8601_now(),
-      "finished_at" => nil,
-      "error" => nil,
-      "active_activity" => nil,
-      "live_preview" => nil,
-      "tool_activities" => [],
-      "tool_count" => 0,
-      "failed_tool_count" => 0,
-      "has_trace" => true,
-      "outputs" => [],
-      "steps" =>
-        Enum.map(steps, fn s ->
-          %{
-            "id" => s.id,
-            "index" => s.index,
-            "label" => s.label,
-            "description" => s.description,
-            "output_file" => s.output_file,
-            "status" => "pending",
-            "duration_ms" => nil,
-            "file_written" => false
-          }
-        end)
-    }
+    trace_id = Ecto.UUID.generate()
+    display_model = if mode == :implement, do: builder_model, else: selection.model
+
+    lifecycle_meta =
+      %{
+        "kind" => "spec_lifecycle",
+        "trace_id" => trace_id,
+        "planner" => selection.harness,
+        "model" => display_model,
+        "reasoning" => reasoning,
+        "mode" => Atom.to_string(mode),
+        "state" => "running",
+        "current_step_id" => first_step.id,
+        "started_at" => iso8601_now(),
+        "finished_at" => nil,
+        "error" => nil,
+        "active_activity" => nil,
+        "live_preview" => nil,
+        "tool_activities" => [],
+        "tool_count" => 0,
+        "failed_tool_count" => 0,
+        "has_trace" => true,
+        "outputs" => [],
+        "steps" =>
+          Enum.map(steps, fn s ->
+            %{
+              "id" => s.id,
+              "index" => s.index,
+              "label" => s.label,
+              "description" => s.description,
+              "output_file" => s.output_file,
+              "status" => "pending",
+              "duration_ms" => nil,
+              "file_written" => false
+            }
+          end)
+      }
+      |> then(fn meta ->
+        if mode == :implement, do: Map.put(meta, "implementation_task", true), else: meta
+      end)
+
+    msg_role = if mode == :implement, do: "builder", else: "planner"
+
+    msg_author =
+      if mode == :implement,
+        do: Models.display_name(builder_model),
+        else: planner_author(selection.harness)
 
     progress_message_id =
       case Threads.create_message(updated_thread, %{
-             role: "planner",
-             author: planner_author(selection.harness),
+             role: msg_role,
+             author: msg_author,
              kind: "progress",
              body: progress_body(mode, lifecycle_meta),
              metadata: lifecycle_meta
@@ -591,6 +680,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
       before_spec: before_spec,
       planner_selection: selection,
       planner_reasoning: reasoning,
+      builder_model: builder_model,
       progress_message_id: progress_message_id,
       trace_id: trace_id,
       lifecycle_meta: lifecycle_meta,
@@ -794,7 +884,11 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
   # --- Step execution ---
 
   defp start_step(state, step) do
-    thread = Threads.get_thread(state.thread.id) || state.thread
+    # Keep the single Builder step on the target captured at launch.
+    thread =
+      if state.mode == :implement,
+        do: state.thread,
+        else: Threads.get_thread(state.thread.id) || state.thread
 
     output_check =
       if is_binary(step.output_file) do
@@ -857,18 +951,21 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     parent = self()
     selection = captured_selection(state)
     cli = selection.harness
+    cd = run_directory(state)
 
     args =
       selection_args(selection, state.thread, full_prompt, state.planner_reasoning,
+        mode: state.mode,
+        cd: cd,
+        workspace: Keyword.get(state.opts, :workspace),
         journey_root: state.opts[:journey_root]
       )
-
-    cd = run_directory(state)
 
     context = %{
       thread: state.thread,
       cli: cli,
       model: selection.model,
+      builder_model: state.builder_model,
       planner: selection.harness,
       args: args,
       cd: cd,
@@ -886,6 +983,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
       thread: state.thread,
       cli: cli,
       model: selection.model,
+      builder_model: state.builder_model,
       prompt: state.user_prompt,
       full_prompt: full_prompt,
       mode: state.mode,
@@ -950,14 +1048,17 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
                 nil
               end
 
+            cd = run_directory(state)
+
             args =
               selection_args(selection, state.thread, search.prompt, state.planner_reasoning,
+                mode: state.mode,
+                cd: cd,
+                workspace: Keyword.get(state.opts, :workspace),
                 journey_root: state.opts[:journey_root],
                 search_args: search.args,
                 output_file: codex_output_file
               )
-
-            cd = run_directory(state)
 
             # Redirect stdin from /dev/null via `exec "$@"` so non-interactive CLIs
             # never block waiting for stdin EOF, while keeping the child OS PID for cancel.
@@ -1017,15 +1118,86 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
 
   defp port_env(_state, %{harness: harness}) when harness != "pi", do: {:ok, [], []}
 
-  defp port_env(state, %{harness: "pi"}) do
-    case pi_openrouter_key(state.opts) do
-      key when is_binary(key) and key != "" ->
-        # The key travels only through the Port :env, as in RunServer.
-        {:ok, [{~c"OPENROUTER_API_KEY", String.to_charlist(key)}], [key]}
+  defp port_env(state, %{harness: "pi", model: model}) do
+    provider = pi_provider_for_model(model)
+    cred_opts = pi_credential_opts(state.opts)
 
-      _ ->
-        {:error, missing_openrouter_message(pi_credential_opts(state.opts))}
+    case provider do
+      :openrouter ->
+        case pi_openrouter_key(state.opts) do
+          key when is_binary(key) and key != "" ->
+            # The key travels only through the Port :env, as in RunServer.
+            {:ok, [{~c"OPENROUTER_API_KEY", String.to_charlist(key)}], [key]}
+
+          _ ->
+            {:error, missing_openrouter_message(cred_opts)}
+        end
+
+      other_provider ->
+        info = Credentials.provider_info(other_provider)
+
+        case pi_provider_key(other_provider, info.env_var, state.opts, cred_opts) do
+          key when is_binary(key) and key != "" ->
+            {:ok, [{String.to_charlist(info.env_var), String.to_charlist(key)}], [key]}
+
+          _ ->
+            {:error, missing_provider_message(info, cred_opts)}
+        end
     end
+  end
+
+  defp pi_provider_for_model(nil), do: :openrouter
+
+  defp pi_provider_for_model(model) when is_binary(model) do
+    trimmed = String.trim(model)
+
+    cond do
+      trimmed == "" or String.starts_with?(trimmed, "openrouter/") ->
+        :openrouter
+
+      String.starts_with?(trimmed, "subq/") ->
+        :subq
+
+      String.starts_with?(trimmed, "opencode-go/") ->
+        :opencode_go
+
+      String.starts_with?(trimmed, "deepseek/") ->
+        :deepseek
+
+      true ->
+        case String.split(trimmed, "/", parts: 2) do
+          [prefix, rest] when prefix != "" and rest != "" ->
+            if Map.has_key?(Credentials.known_external_providers(), prefix) or
+                 Map.has_key?(FactoryHarnessUi.ModelCatalog.registered_providers(), prefix) do
+              prefix
+            else
+              :openrouter
+            end
+
+          _ ->
+            :openrouter
+        end
+    end
+  end
+
+  defp pi_provider_for_model(_), do: :openrouter
+
+  defp pi_provider_key(provider, env_var, opts, cred_opts) do
+    case Credentials.get_key(provider, cred_opts) do
+      {:ok, key, _source} -> key
+      _ -> custom_env_key(Keyword.get(opts, :env, []), env_var)
+    end
+  end
+
+  defp missing_provider_message(info, cred_opts) do
+    store_desc =
+      try do
+        Credentials.storage_description(cred_opts)
+      rescue
+        _ -> "the credential store"
+      end
+
+    "No #{info.name} API key found in #{store_desc}, Pi settings (~/.pi/agent/auth.json or models.json), or #{info.env_var}. Open Accounts & Credentials to connect #{info.name}."
   end
 
   defp pi_credential_opts(opts) do
@@ -1122,12 +1294,13 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
        when is_binary(output) and is_integer(exit_code) do
     trimmed = String.trim(output)
     planner = captured_selection(state).harness
+    actor = if state.mode == :implement, do: "Builder", else: "Planner"
 
     err_text =
       if trimmed == "" do
-        "Planner (#{planner}) exited with status #{exit_code}."
+        "#{actor} (#{planner}) exited with status #{exit_code}."
       else
-        "Planner (#{planner}) exited with status #{exit_code}:\n#{trimmed}"
+        "#{actor} (#{planner}) exited with status #{exit_code}:\n#{trimmed}"
       end
 
     finalize_step_failed(state, err_text, %{"exit_code" => exit_code})
@@ -1135,7 +1308,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
   end
 
   defp handle_step_finished(state, {:error, reason}) do
-    err_text = format_error(captured_selection(state).harness, reason)
+    err_text = format_error(captured_selection(state).harness, reason, state.mode)
     finalize_step_failed(state, err_text, %{"reason" => inspect(reason)})
     {:stop, :normal, state}
   end
@@ -1219,21 +1392,32 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     state = persist_progress(state, updated_meta)
     thread = restore_thread_status(state)
     selection = captured_selection(state)
-    author = planner_author(selection.harness)
-    body = build_completion_summary(state.step_outputs) <> revision_summary(thread, revisions)
+    role = message_role(state)
+    author = message_author(state, selection)
+    model = message_model(state, selection)
+
+    body =
+      build_completion_summary(state.step_outputs, state.mode) <>
+        revision_summary(thread, revisions)
+
+    meta =
+      %{
+        "planner" => selection.harness,
+        "model" => model,
+        "mode" => Atom.to_string(state.mode),
+        "exit_code" => 0
+      }
+      |> then(fn m ->
+        if state.mode == :implement, do: Map.put(m, "implementation_task", true), else: m
+      end)
 
     _ =
       Threads.create_message(thread, %{
-        role: "planner",
+        role: role,
         author: author,
         kind: "chat",
         body: body,
-        metadata: %{
-          "planner" => selection.harness,
-          "model" => selection.model,
-          "mode" => Atom.to_string(state.mode),
-          "exit_code" => 0
-        }
+        metadata: meta
       })
 
     if state.mode in [:full, :fast, :revise] do
@@ -1288,24 +1472,29 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     state = persist_progress(state, updated_meta)
     thread = restore_thread_status(state)
     selection = captured_selection(state)
-    author = planner_author(selection.harness)
+    role = message_role(state)
+    author = message_author(state, selection)
+    model = message_model(state, selection)
+
+    meta =
+      %{
+        "planner" => selection.harness,
+        "model" => model,
+        "mode" => Atom.to_string(state.mode),
+        "step_id" => step && step.id
+      }
+      |> then(fn m ->
+        if state.mode == :implement, do: Map.put(m, "implementation_task", true), else: m
+      end)
+      |> Map.merge(extra_meta)
 
     _ =
       Threads.create_message(thread, %{
-        role: "planner",
+        role: role,
         author: author,
         kind: "error",
         body: err_text,
-        metadata:
-          Map.merge(
-            %{
-              "planner" => selection.harness,
-              "model" => selection.model,
-              "mode" => Atom.to_string(state.mode),
-              "step_id" => step && step.id
-            },
-            extra_meta
-          )
+        metadata: meta
       })
 
     broadcast_planner_change(thread, :error)
@@ -1828,18 +2017,39 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     end
   end
 
-  defp validate_thread(%Thread{id: id, workspace_id: ws_id, spec_dir: spec_dir})
+  defp validate_thread(%Thread{id: id, workspace_id: ws_id}, :implement)
+       when is_integer(id) and is_integer(ws_id) do
+    :ok
+  end
+
+  defp validate_thread(%Thread{id: id, workspace_id: ws_id, spec_dir: spec_dir}, _mode)
        when is_integer(id) and is_integer(ws_id) and is_binary(spec_dir) and spec_dir != "" do
     :ok
   end
 
-  defp validate_thread(_), do: {:error, :invalid_thread}
+  defp validate_thread(_, _), do: {:error, :invalid_thread}
+
+  defp ensure_spec_storage(_thread, :implement), do: :ok
+
+  defp ensure_spec_storage(thread, _mode) do
+    with {:ok, _path} <- SpecFiles.safe_path(thread, "spec.md"),
+         {:ok, _dir} <- SpecFiles.ensure_dir(thread) do
+      :ok
+    end
+  end
 
   defp ensure_not_running(thread_id) do
     if active?(thread_id), do: {:error, :already_running}, else: :ok
   end
 
-  defp resolve_mode(%Thread{thread_type: "research"}, opts) do
+  defp resolve_mode(thread, opts) when is_list(opts) do
+    case Keyword.get(opts, :mode) do
+      mode when mode in [:implement, "implement"] -> {:ok, :implement}
+      _ -> resolve_mode_for_thread(thread, opts)
+    end
+  end
+
+  defp resolve_mode_for_thread(%Thread{thread_type: "research"}, opts) do
     case Keyword.get(opts, :mode) do
       nil -> {:ok, :research}
       :research -> {:ok, :research}
@@ -1848,7 +2058,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     end
   end
 
-  defp resolve_mode(%Thread{thread_type: "design"}, opts) do
+  defp resolve_mode_for_thread(%Thread{thread_type: "design"}, opts) do
     case Keyword.get(opts, :mode) do
       nil -> {:ok, :design}
       :design -> {:ok, :design}
@@ -1857,7 +2067,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     end
   end
 
-  defp resolve_mode(thread, opts) do
+  defp resolve_mode_for_thread(thread, opts) do
     raw =
       case Keyword.get(opts, :mode) do
         nil -> if SpecFiles.spec_ready?(thread), do: :revise, else: :full
@@ -1869,6 +2079,18 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     rescue
       ArgumentError -> {:error, {:invalid_mode, raw}}
     end
+  end
+
+  defp steps_for_mode(:implement) do
+    [
+      %{
+        id: "implement",
+        index: 1,
+        label: "Implement",
+        description: "Execute coding & terminal task with Builder model",
+        output_file: nil
+      }
+    ]
   end
 
   defp steps_for_mode(:research) do
@@ -1897,15 +2119,20 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
 
   defp steps_for_mode(mode), do: SpecSkills.steps(mode)
 
-  defp step_for_mode(mode, step_id) when mode in [:research, :design] do
+  defp step_for_mode(mode, step_id) when mode in [:research, :design, :implement] do
     Enum.find(steps_for_mode(mode), &(&1.id == step_id)) || hd(steps_for_mode(mode))
   end
 
   defp step_for_mode(mode, step_id), do: SpecSkills.step(mode, step_id)
 
+  defp mode_label(:implement), do: "Implementation"
   defp mode_label(:research), do: "Research"
   defp mode_label(:design), do: "Design exploration"
   defp mode_label(mode), do: SpecSkills.mode_label(mode)
+
+  defp run_prompt(:implement, _step, thread, prompt, opts) do
+    build_implement_prompt(thread, prompt, opts)
+  end
 
   defp run_prompt(:research, step, thread, prompt, opts) do
     if root = opts[:journey_root] do
@@ -2128,9 +2355,155 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
 
   defp recent_chat_context(_), do: ""
 
+  defp build_implement_prompt(%Thread{} = thread, user_prompt, opts) do
+    workspace = implementation_workspace(thread, opts)
+    cwd = opts[:cd] || implement_working_dir(thread, workspace)
+    repo_lines = format_workspace_repos_for_prompt(workspace)
+    git_context = format_active_git_context(cwd)
+    history_context = recent_chat_context(thread)
+
+    [
+      """
+      # PathGuided Assembly Line — Implementation Task (Builder)
+
+      - **Thread:** #{thread.title} (`##{thread.slug}`, type: `#{thread.thread_type}`)
+      - **Working directory:** `#{cwd}`
+      - **Thread repository:** `#{thread.repo_path || "(none — workspace-level channel)"}`
+      #{git_context}
+
+      ## Bound Workspace Repositories
+      #{repo_lines}
+
+      ## Execution Instructions
+      1. Execute the user's coding, terminal, git, worktree, refactoring, or verification request directly using your available tools.
+      2. Stay strictly within the workspace repositories, worktrees, and paths relevant to the request.
+      3. Do NOT overwrite or create `spec.md` unless the user explicitly asked to edit it.
+      4. Verify your changes before reporting back (for example with `git status`, `git diff`, or relevant tests/checks).
+      5. In your final response, concisely report:
+         - Exact commands run
+         - Files changed or git/worktree operations completed
+         - Verification results and any remaining caveats
+      """,
+      history_context,
+      "## User Request\n\n" <> String.trim(user_prompt)
+    ]
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.join("\n\n---\n\n")
+  end
+
+  defp format_workspace_repos_for_prompt(nil), do: "- (no bound repositories)"
+
+  defp format_workspace_repos_for_prompt(%{repo_paths: []}), do: "- (no bound repositories)"
+
+  defp format_workspace_repos_for_prompt(%{repo_paths: paths}) when is_list(paths) do
+    Enum.map_join(paths, "\n", fn path ->
+      expanded = Path.expand(path)
+      exists? = File.dir?(expanded)
+
+      branch_note =
+        if exists? do
+          case git_cmd(expanded, ["rev-parse", "--abbrev-ref", "HEAD"]) do
+            {:ok, branch} -> " (branch: `#{branch}`)"
+            :error -> ""
+          end
+        else
+          " (missing on disk)"
+        end
+
+      "- **#{Path.basename(expanded)}**: `#{expanded}`#{branch_note}"
+    end)
+  end
+
+  defp format_active_git_context(target) do
+    if is_binary(target) and File.dir?(target) do
+      branch =
+        case git_cmd(target, ["rev-parse", "--abbrev-ref", "HEAD"]) do
+          {:ok, b} -> "- **Active git branch:** `#{b}`"
+          :error -> nil
+        end
+
+      worktree_note =
+        case git_cmd(target, ["rev-parse", "--show-toplevel"]) do
+          {:ok, top} -> "- **Git top-level:** `#{top}`"
+          :error -> nil
+        end
+
+      [branch, worktree_note]
+      |> Enum.reject(&is_nil/1)
+      |> Enum.join("\n")
+    else
+      ""
+    end
+  end
+
+  defp git_cmd(dir, args) do
+    case Git.run(dir, args) do
+      {:ok, out} -> {:ok, String.trim(out)}
+      _ -> :error
+    end
+  end
+
+  defp resolve_builder_model(%Thread{} = thread, opts) do
+    workspace = Keyword.get(opts, :workspace) || Workspaces.get_workspace(thread.workspace_id)
+
+    non_blank(Keyword.get(opts, :builder_model)) ||
+      non_blank(thread.builder) ||
+      non_blank(workspace && workspace.default_builder) ||
+      Workspaces.Workspace.default_models().builder
+  end
+
+  @doc false
+  def resolve_implementation_selection(builder_model) when is_binary(builder_model) do
+    trimmed = String.trim(builder_model)
+
+    cond do
+      trimmed == "" ->
+        %{harness: "pi", model: "openrouter/" <> Workspaces.Workspace.default_models().builder}
+
+      trimmed in PlannerSelection.all_harnesses() or
+          String.starts_with?(trimmed, ["claude:", "codex:", "agy:", "pi:"]) ->
+        PlannerSelection.parse!(trimmed)
+
+      Models.direct_provider_key?(trimmed) ->
+        [provider, model_id] = String.split(trimmed, ":", parts: 2)
+        %{harness: "pi", model: "#{provider}/#{model_id}"}
+
+      String.starts_with?(trimmed, ["openrouter/", "subq/", "opencode-go/"]) ->
+        %{harness: "pi", model: trimmed}
+
+      true ->
+        %{harness: "pi", model: "openrouter/" <> trimmed}
+    end
+  end
+
+  def resolve_implementation_selection(_) do
+    %{harness: "pi", model: "openrouter/" <> Workspaces.Workspace.default_models().builder}
+  end
+
+  defp run_directory(%{mode: :implement, opts: opts}), do: Keyword.fetch!(opts, :cd)
+
   defp run_directory(state) do
     if state.opts[:journey_root], do: state.thread.spec_dir, else: working_dir(state.thread)
   end
+
+  defp implementation_workspace(%Thread{workspace_id: id}, opts) do
+    case opts[:workspace] do
+      %{id: ^id} = workspace -> workspace
+      _ -> Workspaces.get_workspace(id)
+    end
+  end
+
+  defp implement_working_dir(%Thread{thread_type: "general"}, %{repo_paths: paths}) do
+    Enum.find(paths, &File.dir?/1)
+  end
+
+  defp implement_working_dir(%Thread{repo_path: path}, %{repo_paths: paths})
+       when is_binary(path) and path != "" do
+    target = Path.expand(path)
+    if Enum.any?(paths, &(Path.expand(&1) == target)) and File.dir?(target), do: target
+  end
+
+  defp implement_working_dir(_, _), do: nil
 
   defp working_dir(%Thread{thread_type: "design", spec_dir: dir}), do: dir
 
@@ -2168,13 +2541,13 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     end
   end
 
-  defp build_completion_summary(step_outputs) do
+  defp build_completion_summary(step_outputs, mode) do
     step_outputs
     |> Enum.find_value(fn {_step, output} ->
       if is_binary(output) and output != "", do: output, else: nil
     end)
     |> case do
-      nil -> "Planning finished."
+      nil -> if mode == :implement, do: "Implementation finished.", else: "Planning finished."
       text -> text
     end
   end
@@ -2219,21 +2592,44 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
   defp count_lines(""), do: 0
   defp count_lines(content), do: content |> String.split("\n") |> length()
 
+  defp message_role(%{mode: :implement}), do: "builder"
+  defp message_role(_state), do: "planner"
+
+  defp message_author(%{mode: :implement, builder_model: model}, _selection),
+    do: Models.display_name(model)
+
+  defp message_author(_state, selection), do: planner_author(selection.harness)
+
+  defp message_model(%{mode: :implement, builder_model: model}, _selection), do: model
+  defp message_model(_state, selection), do: selection.model
+
   defp planner_author("claude"), do: "Claude"
   defp planner_author("codex"), do: "Codex"
   defp planner_author("agy"), do: "Antigravity"
   defp planner_author(other) when is_binary(other) and other != "", do: String.capitalize(other)
   defp planner_author(_), do: "Planner"
 
-  defp format_error(_planner, {:cli_not_found, cli}) do
+  defp format_error(_planner, {:cli_not_found, cli}, :implement) do
+    "Builder CLI `#{cli}` was not found on PATH or in ~/.local/bin. Install it or choose another Implementation (Builder) model."
+  end
+
+  defp format_error(_planner, {:cli_not_found, cli}, _mode) do
     "Planning CLI `#{cli}` was not found on PATH or in ~/.local/bin. Install it or choose another planner in the composer."
   end
 
-  defp format_error(planner, reason) when is_binary(reason) do
+  defp format_error(planner, reason, :implement) when is_binary(reason) do
+    "Builder (#{planner}) failed: #{reason}"
+  end
+
+  defp format_error(planner, reason, _mode) when is_binary(reason) do
     "Planner (#{planner}) failed: #{reason}"
   end
 
-  defp format_error(planner, reason) do
+  defp format_error(planner, reason, :implement) do
+    "Builder (#{planner}) failed: #{inspect(reason)}"
+  end
+
+  defp format_error(planner, reason, _mode) do
     "Planner (#{planner}) failed: #{inspect(reason)}"
   end
 end

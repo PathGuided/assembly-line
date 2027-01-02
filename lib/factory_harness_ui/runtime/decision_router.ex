@@ -6,6 +6,7 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
   - `:invoke_skill` — dispatch an explicitly tagged `/skill`
   - `:propose_action` — render an in-channel interactive card / pre-populated modal (Create Spec / Design / Epic or edit a workspace document)
   - `:stay_quiet` — remain silent for standalone comments or human-to-human discussion (recoverable via 1-click "Ask AI to reply")
+  - `:implement` — execute hands-on coding, file edits, git/worktree operations, or terminal/shell work with the Implementation (Builder) model
   - `:plan` — continue a planning task or preserve the planner when no Decision model is configured
   - `:reply` — answer with the thread's Conversation model
   """
@@ -28,7 +29,7 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
   You are the fast Decision Router for PathGuided Assembly Line, a Slack-like developer workspace.
   Classify the user's latest message into strict JSON with NO markdown fences:
   {
-    "disposition": "reply" | "plan" | "stay_quiet" | "propose_action",
+    "disposition": "reply" | "implement" | "plan" | "stay_quiet" | "propose_action",
     "confidence": 0.0-1.0,
     "reason": "short explanation",
     "action": null | {
@@ -43,8 +44,9 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
   - Choose "propose_action" when the user asks to create/start a spec, design, or epic (e.g. "create a spec about...", "make a design for...", "let's start an epic for...").
   - Choose "propose_action" with "edit_todo" or "edit_containerfile" for explicit requests to change workspace todo.md or the workspace Containerfile. Put the requested changes in summary. Use "reply" for questions about these documents.
   - Choose "stay_quiet" ONLY when the message is clearly addressed to another human teammate (e.g., "@alex can you review?", "fyi I pushed a fix", "brb") or is a pure side comment not expecting an AI answer.
+  - Choose "implement" when the user explicitly asks the assistant to actually execute hands-on coding, file edits, git operations (cherry-pick, rebase, branch/worktree migration, commit, patch), run terminal commands/tests/scripts, or apply changes in a repository/workspace (rather than merely discussing, answering a question, or writing a spec).
   - Choose "plan" for explicit requests to run the planner, revise the current spec, perform research or change a design.
-  - Choose "reply" whenever the user asks a question, requests analysis, gives feedback to the AI, or is unclear.
+  - Choose "reply" whenever the user asks a question, requests analysis or code review without changing files, gives feedback to the AI, or is unclear.
   """
 
   @doc """
@@ -189,7 +191,16 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
 
     if Models.decision_model?(decision_model) do
       state = build_decision_state(workspace, thread, body, directives)
-      classify_with_decisions_api(workspace, thread, body, directives, state, decision_model, opts)
+
+      classify_with_decisions_api(
+        workspace,
+        thread,
+        body,
+        directives,
+        state,
+        decision_model,
+        opts
+      )
     else
       classify_with_chat_json(workspace, body, directives, user_prompt, decision_model, opts)
     end
@@ -249,15 +260,30 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
         "instructions" =>
           "If `latest_message` asks to perform a concrete workspace or channel action, which kind is it? Otherwise choose none.",
         "criteria" => %{
-          "none" => "No artifact creation, workspace doc edit, run start, verification, or archive requested.",
+          "none" =>
+            "No artifact creation, workspace doc edit, run start, verification, or archive requested.",
           "create_spec" => "Create, start, or draft a new specification.",
           "create_design" => "Create, start, or draft a new UI/UX design.",
           "create_epic" => "Create or start a new multi-spec epic.",
           "edit_todo" => "Modify, add items to, or update workspace todo.md.",
-          "edit_containerfile" => "Modify, install packages in, or update the workspace Containerfile.",
-          "start_run" => "Start or kick off the builder/implementation run for the current spec thread.",
-          "run_verification" => "Plan or run post-review verification gates for the current spec thread.",
+          "edit_containerfile" =>
+            "Modify, install packages in, or update the workspace Containerfile.",
+          "start_run" =>
+            "Start or kick off the builder/implementation run for the current spec thread.",
+          "run_verification" =>
+            "Plan or run post-review verification gates for the current spec thread.",
           "archive_thread" => "Archive or close out the current channel/thread."
+        }
+      },
+      "run_implementation" => %{
+        "type" => "noul",
+        "instructions" =>
+          "Does `latest_message` ask the assistant to actually execute coding, terminal, git, file-editing, worktree, refactoring, or shell work in the repository/workspace (rather than merely discussing, answering a question, or writing a spec)?",
+        "criteria" => %{
+          "true" =>
+            "Explicitly asks to perform hands-on coding, file edits, git operations (cherry-pick, rebase, branch/worktree migration, commit, patch), run commands/tests/scripts, or apply changes in a repository.",
+          "false" =>
+            "Questions, explanations, brainstorming, reading/reviewing code without changing it, drafting/revising a spec or design, creating a new artifact card, or human-to-human notes."
         }
       },
       "run_planner" => %{
@@ -289,8 +315,7 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
         "criteria" => %{
           "true" =>
             "Asks what is on the workspace todo list, what packages/base image are in the Containerfile, or asks to review workspace docs.",
-          "false" =>
-            "Does not reference todo.md, the workspace checklist, or Containerfile."
+          "false" => "Does not reference todo.md, the workspace checklist, or Containerfile."
         }
       },
       "needs_thread_history" => %{
@@ -307,7 +332,15 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
     }
   end
 
-  defp classify_with_decisions_api(workspace, thread, body, directives, state, decision_model, opts) do
+  defp classify_with_decisions_api(
+         workspace,
+         thread,
+         body,
+         directives,
+         state,
+         decision_model,
+         opts
+       ) do
     case UtilityModel.decide(
            workspace,
            state,
@@ -346,7 +379,9 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
     with {:ok, stay_quiet} <- extract_noul(answers["stay_quiet"]),
          {:ok, propose_action} <- extract_noul(answers["propose_action"]),
          {:ok, run_planner} <- extract_noul(answers["run_planner"]),
-         {:ok, {action_kind, action_prob}} <- extract_choice(answers["action_kind"], @action_kinds) do
+         {:ok, {action_kind, action_prob}} <-
+           extract_choice(answers["action_kind"], @action_kinds) do
+      run_implementation = extract_optional_noul(answers["run_implementation"], 0.0)
       needs_code_search = extract_optional_noul(answers["needs_code_search"], 1.0)
       needs_workspace_docs = extract_optional_noul(answers["needs_workspace_docs"], 0.0)
       needs_thread_history = extract_optional_noul(answers["needs_thread_history"], 1.0)
@@ -354,6 +389,7 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
       scores = %{
         stay_quiet: stay_quiet,
         propose_action: propose_action,
+        run_implementation: run_implementation,
         run_planner: run_planner,
         action_prob: action_prob,
         needs_code_search: needs_code_search,
@@ -374,6 +410,11 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
           [] -> workspace.repo_paths |> List.first() |> then(&if(&1, do: Path.basename(&1)))
         end
 
+      valid_proposal? =
+        propose_action >= @route_threshold and action_kind != "none" and
+          action_prob >= @action_choice_threshold and
+          action_allowed_for_thread?(action_kind, thread)
+
       result =
         cond do
           stay_quiet >= @route_threshold ->
@@ -385,12 +426,9 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
                directives: directives
              }}
 
-          run_planner >= @route_threshold and run_planner > propose_action ->
-            {:plan, %{confidence: run_planner, scores: scores, directives: directives}}
-
-          propose_action >= @route_threshold and action_kind != "none" and
-              action_prob >= @action_choice_threshold and
-              action_allowed_for_thread?(action_kind, thread) ->
+          valid_proposal? and
+              not (run_planner >= @route_threshold and run_planner > propose_action and
+                       run_implementation < @route_threshold) ->
             {title, repo_alias} =
               case action_kind do
                 "edit_todo" -> {"Update todo.md", nil}
@@ -411,6 +449,15 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
                summary: String.trim(body),
                reason: "Detected action request",
                confidence: min(propose_action, action_prob),
+               scores: scores,
+               directives: directives
+             }}
+
+          run_implementation >= @route_threshold ->
+            {:implement,
+             %{
+               reason: "Detected coding/terminal implementation request",
+               confidence: run_implementation,
                scores: scores,
                directives: directives
              }}
@@ -518,6 +565,14 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
       |> String.replace(~r/\s*```\z/, "")
 
     case Jason.decode(cleaned) do
+      {:ok, %{"disposition" => "implement"} = data} ->
+        {:implement,
+         %{
+           reason: data["reason"] || "Detected coding/terminal implementation request",
+           confidence: data["confidence"],
+           directives: directives
+         }}
+
       {:ok, %{"disposition" => "plan"}} ->
         {:plan, %{directives: directives}}
 
@@ -623,9 +678,70 @@ defmodule FactoryHarnessUi.Runtime.DecisionRouter do
          }}
 
       nil ->
-        {:reply, %{reason: "fallback_reply", directives: directives}}
+        if implementation_request?(body) do
+          {:implement,
+           %{
+             reason: "Detected coding/terminal implementation request",
+             directives: directives
+           }}
+        else
+          {:reply, %{reason: "fallback_reply", directives: directives}}
+        end
     end
   end
+
+  defp implementation_request?(body) when is_binary(body) do
+    trimmed = String.trim(body)
+
+    cond do
+      trimmed == "" ->
+        false
+
+      String.ends_with?(trimmed, "?") ->
+        false
+
+      Regex.match?(
+        ~r/\b(spec\.md|the\s+spec|this\s+spec|current\s+spec|design\s+screen|brief\.md)\b/i,
+        trimmed
+      ) ->
+        false
+
+      Regex.match?(
+        ~r/^(?:please\s+)?(cherry[- ]?pick|rebase|git\s+(?:merge|cherry-pick|rebase|commit|push|pull|checkout|switch|apply|format-patch|worktree|stash|reset|revert)|apply\s+(?:the\s+|this\s+)?patch|migrate\s+(?:the\s+|this\s+)?(?:branch|worktree|commits?)|transplant\s+(?:the\s+|this\s+)?(?:branch|worktree|changes|commits?))\b/i,
+        trimmed
+      ) ->
+        true
+
+      Regex.match?(
+        ~r/^(?:please\s+)?(?:run|execute)\s+(?:the\s+)?(?:`[^`]+`|(?:mix\s+\w+|npm\s+\w+|pnpm\s+\w+|yarn\s+\w+|cargo\s+\w+|pytest|rspec|jest|vitest|go\s+test|git\s+\w+|tests?|test\s+suite|migrations?|scripts?|commands?|linter|formatter|build)\b)/i,
+        trimmed
+      ) ->
+        true
+
+      Regex.match?(
+        ~r/^(?:please\s+)?(?:fix|repair|patch|refactor|edit|modify|update|change|add|remove|delete|implement|write|commit|merge)\s+(?:the\s+|this\s+|that\s+)?(?:failing\s+tests?|broken\s+tests?|tests?|bug|error|issue|code|file|files|function|module|script|migration|branch|worktree|commit|patch|dependency|imports?)\b/i,
+        trimmed
+      ) ->
+        true
+
+      Regex.match?(
+        ~r/^(?:please\s+)?fix\s+(?:the\s+|this\s+|that\s+)?(?:failing\s+test|broken\s+test|bug|error|type\s+error|compile\s+error|lint\s+error)\b/i,
+        trimmed
+      ) ->
+        true
+
+      Regex.match?(
+        ~r{^(?:please\s+)?(?:edit|update|modify|patch|fix|delete|remove|refactor)\s+`?[\w./-]+\.(?:ex|exs|ts|tsx|js|jsx|py|rb|rs|go|sql|json|yaml|yml|toml|html|css|sh)`?\b}i,
+        trimmed
+      ) ->
+        true
+
+      true ->
+        false
+    end
+  end
+
+  defp implementation_request?(_), do: false
 
   defp extract_title(body, fallback) do
     case Regex.run(~r/(?:about|for)\s+(.{3,64})/i, body) do
