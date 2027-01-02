@@ -9,6 +9,8 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
   """
   use FactoryHarnessUiWeb, :live_view
 
+  on_mount FactoryHarnessUiWeb.WorkspaceSidebarHook
+
   alias FactoryHarnessUi.{Journeys, Qa, Runtime, Threads, Workspaces}
   alias FactoryHarnessUi.Journeys.{Graph, Handoffs, Maintenance, MapLayout, Parity, State}
   alias FactoryHarnessUi.Sync.DocBridge
@@ -24,8 +26,6 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
   def mount(%{"workspace_id" => raw_id}, _session, socket) do
     with {id, ""} when id in 1..9_223_372_036_854_775_807 <- Integer.parse(raw_id),
          %{} = workspace <- Workspaces.get_workspace(id) do
-      if connected?(socket), do: Workspaces.subscribe(workspace.id)
-
       socket =
         socket
         |> assign(
@@ -1289,6 +1289,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
       active_nav={:journeys}
       workspace_switch_suffix="/journeys"
       sidebar_counts={%{journeys: length(@all_journeys)}}
+      workspace_sidebar={@workspace_sidebar}
       provider_usage={@provider_usage}
     >
       <!-- Main Column -->

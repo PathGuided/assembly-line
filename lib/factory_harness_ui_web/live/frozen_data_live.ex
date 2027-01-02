@@ -14,6 +14,8 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
   """
   use FactoryHarnessUiWeb, :live_view
 
+  on_mount FactoryHarnessUiWeb.WorkspaceSidebarHook
+
   alias FactoryHarnessUi.{FrozenData, Qa, Runtime, Skills, Threads, Workspaces}
   alias FactoryHarnessUi.Sync.DocBridge
   alias FactoryHarnessUiWeb.FrozenDataLive.Components, as: FrozenComponents
@@ -36,8 +38,6 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
   def mount(%{"workspace_id" => raw_id}, _session, socket) do
     with {id, ""} when id in 1..9_223_372_036_854_775_807 <- Integer.parse(raw_id),
          %{} = workspace <- Workspaces.get_workspace(id) do
-      if connected?(socket), do: Workspaces.subscribe(workspace.id)
-
       socket =
         socket
         |> assign(
@@ -737,6 +737,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
       active_nav={:frozen_data}
       workspace_switch_suffix="/frozen-data"
       sidebar_counts={%{frozen_data: @total_dataset_count}}
+      workspace_sidebar={@workspace_sidebar}
       settings_path={~p"/models?workspace_id=#{@workspace.id}"}
       accounts_path={~p"/accounts?workspace_id=#{@workspace.id}"}
       provider_usage={@provider_usage}

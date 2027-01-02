@@ -3,7 +3,7 @@ defmodule FactoryHarnessUiWeb.QaLiveTest do
 
   import Phoenix.LiveViewTest
 
-  alias FactoryHarnessUi.{Journeys, Qa, Repo, Workspaces}
+  alias FactoryHarnessUi.{Epics, Journeys, Qa, Repo, Threads, Workspaces}
   alias FactoryHarnessUi.Qa.Runner
 
   @moduletag :tmp_dir
@@ -413,6 +413,26 @@ defmodule FactoryHarnessUiWeb.QaLiveTest do
 
     test "Concept A shell: native PAL 3-column navigation, zero flash toasts, strict CSP, and single h1/CTA",
          %{conn: conn, ws: ws} do
+      repo_path = List.first(ws.repo_paths)
+      {:ok, _epic} = Epics.create_epic(ws, %{title: "QA Rollout", slug: "qa-rollout"})
+
+      {:ok, active_thread} =
+        Threads.create_thread(ws, %{
+          title: "Checkout Triage",
+          slug: "checkout-triage",
+          thread_type: "spec",
+          repo_path: repo_path
+        })
+
+      {:ok, finished_thread} =
+        Threads.create_thread(ws, %{
+          title: "Fixed Auth",
+          slug: "fixed-auth",
+          thread_type: "spec",
+          status: "merged",
+          repo_path: repo_path
+        })
+
       # Empty suites state
       {:ok, view, html} = live(conn, ~p"/workspaces/#{ws.id}/qa")
       refute html =~ ~r/\sstyle=/i
@@ -430,13 +450,40 @@ defmodule FactoryHarnessUiWeb.QaLiveTest do
 
       assert has_element?(
                view,
-               "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/qa']"
+               "nav[aria-label='Workspaces'] a#rail-qa[href='/workspaces/#{ws.id}/qa'][aria-current='page']"
              )
 
       assert has_element?(
                view,
-               "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/journeys']"
+               "nav[aria-label='Workspaces'] a#rail-journeys[href='/workspaces/#{ws.id}/journeys']"
              )
+
+      assert has_element?(
+               view,
+               "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/general']"
+             )
+
+      assert has_element?(
+               view,
+               "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/epics']"
+             )
+
+      assert has_element?(
+               view,
+               "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/threads/#{active_thread.id}']"
+             )
+
+      assert has_element?(
+               view,
+               "aside[aria-label='Workspace navigation'] details#sidebar-finished-threads a[href='/workspaces/#{ws.id}/threads/#{finished_thread.id}']"
+             )
+
+      assert has_element?(
+               view,
+               "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}?view=changes']"
+             )
+
+      refute html =~ "Workspace Tools"
 
       assert_single_h1_and_cta(html)
 

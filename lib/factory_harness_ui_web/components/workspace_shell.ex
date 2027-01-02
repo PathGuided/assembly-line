@@ -22,6 +22,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
   use FactoryHarnessUiWeb, :html
 
   alias FactoryHarnessUiWeb.ProviderUsageCapsule
+  alias FactoryHarnessUiWeb.ThreadLive.Helpers
 
   attr :id, :string, required: true
   attr :hook, :string, default: nil
@@ -58,6 +59,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
   attr :global_needs_count, :integer, default: 0
   attr :unread_workspace_ids, :any, default: MapSet.new()
   attr :sidebar_counts, :map, default: %{}
+  attr :workspace_sidebar, :map, default: nil
   attr :search_active?, :boolean, default: false
   attr :provider_usage, :map, default: nil
 
@@ -77,6 +79,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
     workspace_name = (assigns.workspace && assigns.workspace.name) || "workspace"
     drawer_id = "#{assigns.id}-mobile-drawer"
     menu_btn_id = "#{assigns.id}-mobile-menu-btn"
+    sidebar_state = build_sidebar_state(assigns.workspace_sidebar)
 
     assigns =
       assigns
@@ -88,6 +91,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
       |> assign(:workspace_name, workspace_name)
       |> assign(:drawer_id, drawer_id)
       |> assign(:menu_btn_id, menu_btn_id)
+      |> assign(:sidebar_state, sidebar_state)
 
     ~H"""
     <div
@@ -220,7 +224,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
               :if={@workspace}
               workspace={@workspace}
               active_nav={@active_nav}
-              sidebar_counts={@sidebar_counts}
+              sidebar_state={@sidebar_state}
               sidebar_extra={@sidebar_extra}
             />
           <% end %>
@@ -238,10 +242,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
         class="fixed inset-0 z-50 hidden md:hidden"
       >
         <div
-          phx-click={
-            JS.add_class("hidden", to: "##{@drawer_id}")
-            |> JS.set_attribute({"aria-expanded", "false"}, to: "##{@menu_btn_id}")
-          }
+          phx-click={close_drawer_js(@drawer_id, @menu_btn_id)}
           class="fixed inset-0 bg-black/55 backdrop-blur-[2px]"
           aria-hidden="true"
         >
@@ -262,10 +263,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
             </div>
             <button
               type="button"
-              phx-click={
-                JS.add_class("hidden", to: "##{@drawer_id}")
-                |> JS.set_attribute({"aria-expanded", "false"}, to: "##{@menu_btn_id}")
-              }
+              phx-click={close_drawer_js(@drawer_id, @menu_btn_id)}
               aria-label="Close navigation drawer"
               class="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-[8px] text-chrome-muted hover:bg-white/10 hover:text-white"
             >
@@ -283,6 +281,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
                 <.link
                   :for={ws <- @workspaces}
                   navigate={workspace_tile_path(ws.id, @workspace_switch_suffix)}
+                  phx-click={close_drawer_js(@drawer_id, @menu_btn_id)}
                   class={[
                     "inline-flex min-h-[40px] items-center gap-2 rounded-[8px] px-3 text-[13px] font-semibold transition-colors",
                     @workspace && @workspace.id == ws.id &&
@@ -299,32 +298,103 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
               </div>
             </section>
 
-            <!-- Mobile Channels & Threads Slot (ThreadLive) or Default Links -->
+            <!-- Mobile Channels & Threads Slot (ThreadLive) or Canonical Sidebar Snapshot -->
             <div :if={@mobile_drawer_extra != []}>
               {render_slot(@mobile_drawer_extra)}
             </div>
 
-            <section :if={@workspace && @mobile_drawer_extra == []}>
-              <div class="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wide text-chrome-muted">
-                Workspace
+            <section :if={@workspace && @mobile_drawer_extra == []} class="space-y-4">
+              <div>
+                <div class="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wide text-chrome-muted">
+                  Channels
+                </div>
+                <div class="space-y-1">
+                  <.link
+                    navigate={~p"/workspaces/#{@workspace.id}/general"}
+                    phx-click={close_drawer_js(@drawer_id, @menu_btn_id)}
+                    class="flex min-h-[40px] items-center justify-between rounded-[8px] px-3 text-[14px] text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
+                  >
+                    <span><span class="mr-1.5 font-mono text-chrome-muted">#</span>general</span>
+                    <span class="font-mono text-[11px] text-chrome-muted">Plan</span>
+                  </.link>
+                  <.link
+                    navigate={~p"/workspaces/#{@workspace.id}/epics"}
+                    phx-click={close_drawer_js(@drawer_id, @menu_btn_id)}
+                    class="flex min-h-[40px] items-center justify-between rounded-[8px] px-3 text-[14px] text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
+                  >
+                    <span>Epics</span>
+                    <span
+                      :if={@sidebar_state.epics_count > 0}
+                      class="font-mono text-[11px] text-chrome-muted"
+                    >
+                      {@sidebar_state.epics_count}
+                    </span>
+                  </.link>
+                </div>
               </div>
-              <div class="space-y-1">
-                <.link
-                  navigate={~p"/workspaces/#{@workspace.id}/general"}
-                  class="flex min-h-[40px] items-center rounded-[8px] px-3 text-[14px] text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
-                >
-                  <span class="mr-2 font-mono text-chrome-muted">#</span>general
-                </.link>
-                <.link
-                  navigate={~p"/workspaces/#{@workspace.id}/epics"}
-                  class="flex min-h-[40px] items-center rounded-[8px] px-3 text-[14px] text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
-                >
-                  Epics
-                </.link>
+
+              <div :if={@sidebar_state.active_threads != []}>
+                <div class="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wide text-chrome-muted">
+                  Active threads ({length(@sidebar_state.active_threads)})
+                </div>
+                <div class="space-y-1">
+                  <.link
+                    :for={t <- @sidebar_state.active_threads}
+                    navigate={~p"/workspaces/#{@workspace.id}/threads/#{t.id}"}
+                    phx-click={close_drawer_js(@drawer_id, @menu_btn_id)}
+                    class={[
+                      "flex min-h-[40px] items-center justify-between gap-2 rounded-[8px] px-3 text-[14px] transition-colors",
+                      Helpers.needs_attention?(t) &&
+                        "font-semibold text-white hover:bg-white/[0.08]",
+                      !Helpers.needs_attention?(t) &&
+                        "text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
+                    ]}
+                  >
+                    <% {prefix, name} = Helpers.display_thread_parts(t) %>
+                    <span class="flex min-w-0 items-center gap-1.5">
+                      <span class="shrink-0 font-mono text-[12px] opacity-65">#</span>
+                      <span class="truncate">
+                        <span class="font-normal opacity-75">{prefix}</span>{name}
+                      </span>
+                    </span>
+                    <span
+                      :if={Helpers.needs_attention?(t)}
+                      class="shrink-0 rounded-pill bg-waypoint px-1.5 py-0.5 text-[10.5px] font-bold leading-none text-white"
+                    >
+                      {Helpers.status_label(
+                        Helpers.effective_thread_status(t, @sidebar_state.live_working_ids)
+                      )}
+                    </span>
+                  </.link>
+                </div>
+              </div>
+
+              <div :if={@sidebar_state.finished_threads != []}>
+                <div class="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wide text-chrome-muted">
+                  Finished ({length(@sidebar_state.finished_threads)})
+                </div>
+                <div class="space-y-1">
+                  <.link
+                    :for={t <- @sidebar_state.finished_threads}
+                    navigate={~p"/workspaces/#{@workspace.id}/threads/#{t.id}"}
+                    phx-click={close_drawer_js(@drawer_id, @menu_btn_id)}
+                    title={"#{t.slug || t.title} · #{Helpers.status_label(t.status)}"}
+                    aria-label={"#{t.slug || t.title} (#{Helpers.status_label(t.status)})"}
+                    class="flex min-h-[40px] items-center truncate rounded-[8px] px-3 text-[13.5px] text-chrome-muted transition-colors hover:bg-white/[0.08] hover:text-white"
+                  >
+                    <% {prefix, name} = Helpers.display_thread_parts(t) %>
+                    <span class="mr-1.5 font-mono text-[12px] opacity-70" aria-hidden="true">
+                      {if t.status == "merged", do: "✓", else: "#"}
+                    </span>
+                    <span class="truncate">
+                      <span class="opacity-80">{prefix}</span>{name}
+                    </span>
+                  </.link>
+                </div>
               </div>
             </section>
 
-            <!-- Mobile-Friendly Workspace Tools (Desktop-only Files/Diff & Design Studio omitted on mobile) -->
+            <%!-- Mobile-Friendly Tools (Desktop-only Files/Diff & Design Studio omitted on mobile) --%>
             <section :if={@workspace}>
               <div class="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wide text-chrome-muted">
                 Tools
@@ -343,6 +413,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
                     ]
                   }
                   navigate={path}
+                  phx-click={close_drawer_js(@drawer_id, @menu_btn_id)}
                   class={[
                     "flex min-h-[40px] items-center justify-between rounded-[8px] px-3 text-[14px] transition-colors",
                     @active_nav == nav_key &&
@@ -374,6 +445,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
               <div class="space-y-1">
                 <.link
                   navigate={@settings_path}
+                  phx-click={close_drawer_js(@drawer_id, @menu_btn_id)}
                   class={[
                     "flex min-h-[40px] items-center gap-2.5 rounded-[8px] px-3 text-[14px] transition-colors",
                     @settings_active? &&
@@ -387,6 +459,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
                 </.link>
                 <.link
                   navigate={@accounts_path}
+                  phx-click={close_drawer_js(@drawer_id, @menu_btn_id)}
                   class={[
                     "flex min-h-[40px] items-center gap-2.5 rounded-[8px] px-3 text-[14px] transition-colors",
                     @accounts_active? &&
@@ -803,103 +876,345 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
     """
   end
 
-  # --- Default 240px Borderless Slate Ink Sidebar (for Standalone Workspace LiveViews) ---
+  # --- Canonical 240px Borderless Slate Ink Sidebar (for Standalone Workspace LiveViews) ---
 
   attr :workspace, :map, required: true
   attr :active_nav, :atom, required: true
-  attr :sidebar_counts, :map, default: %{}
+  attr :sidebar_state, :map, required: true
   attr :sidebar_extra, :list, default: []
 
   defp default_sidebar(assigns) do
     ~H"""
     <aside
+      id="left-sidebar"
       aria-label="Workspace navigation"
-      class="hidden w-[240px] shrink-0 flex-col bg-chrome-sidebar text-chrome-ink md:flex"
+      class="relative hidden w-[240px] shrink-0 flex-col overflow-hidden bg-chrome-sidebar text-[13.5px] text-chrome-ink md:flex"
     >
+      <!-- Zone 1: Workspace Name + New Thread -->
       <div class="flex h-[52px] shrink-0 items-center justify-between gap-2 px-4">
         <.link
           navigate={~p"/workspaces/#{@workspace.id}"}
-          class="truncate font-display text-[16px] font-bold tracking-[-0.01em] text-white hover:text-chrome-ink"
+          title={@workspace.name}
+          class="truncate font-display text-[16.5px] font-bold tracking-[-0.01em] text-white hover:text-chrome-ink"
         >
           {@workspace.name}
         </.link>
-        <span class="shrink-0 rounded-pill bg-white/10 px-2 py-0.5 font-mono text-[10.5px] text-chrome-muted">
-          {length(@workspace.repo_paths)} {if length(@workspace.repo_paths) == 1,
-            do: "repo",
-            else: "repos"}
-        </span>
+        <.link
+          id="sidebar-new-thread-link"
+          navigate={~p"/workspaces/#{@workspace.id}"}
+          aria-label="New spec thread"
+          title="New thread"
+          class="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[8px] bg-white/[0.11] text-white transition-colors hover:bg-white/[0.18]"
+        >
+          <.plus_icon />
+        </.link>
       </div>
 
-      <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-2.5 pb-4 text-[13.5px]">
-        <div class="space-y-0.5">
-          <.link
-            navigate={~p"/workspaces/#{@workspace.id}/general"}
-            class="flex h-[31px] items-center justify-between rounded-[7px] px-2.5 text-chrome-ink/90 transition-colors hover:bg-white/[0.08] hover:text-white"
-          >
-            <span class="truncate">
-              <span class="mr-1.5 font-mono text-[12px] opacity-65">#</span>general
-            </span>
-            <span class="font-mono text-[11px] text-chrome-muted">Plan</span>
-          </.link>
-          <.link
-            navigate={~p"/workspaces/#{@workspace.id}/epics"}
-            class="flex h-[31px] items-center rounded-[7px] px-2.5 text-chrome-ink/90 transition-colors hover:bg-white/[0.08] hover:text-white"
-          >
-            Epics
-          </.link>
-        </div>
-
-        <div>
-          <div class="mb-1 px-2.5 text-[11.5px] font-semibold text-chrome-muted">
-            Workspace Tools
-          </div>
-          <div class="space-y-0.5">
+      <!-- Zone 2: Scrollable Channels, Active Threads, Inline Epics & Finished Disclosure -->
+      <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-2.5 pb-3 pt-0.5">
+        <ul class="space-y-0.5">
+          <li>
             <.link
-              :for={
-                {nav_key, label, path} <- [
-                  {:journeys, "Journeys", ~p"/workspaces/#{@workspace.id}/journeys"},
-                  {:design_systems, "Design Systems",
-                   ~p"/workspaces/#{@workspace.id}/design-systems"},
-                  {:skills, "Skills", ~p"/workspaces/#{@workspace.id}/skills"},
-                  {:frozen_data, "Frozen Data", ~p"/workspaces/#{@workspace.id}/frozen-data"},
-                  {:qa, "QA Suites", ~p"/workspaces/#{@workspace.id}/qa"},
-                  {:environment, "Environment", ~p"/workspaces/#{@workspace.id}/environment"}
-                ]
-              }
-              navigate={path}
-              aria-current={if @active_nav == nav_key, do: "page", else: nil}
-              class={[
-                "flex h-[31px] items-center justify-between rounded-[7px] px-2.5 transition-colors",
-                @active_nav == nav_key &&
-                  "bg-chrome-active-bg font-semibold text-chrome-active-fg shadow-[0_1px_4px_rgba(0,0,0,0.14)]",
-                @active_nav != nav_key &&
-                  "text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
-              ]}
+              id="sidebar-general-link"
+              navigate={~p"/workspaces/#{@workspace.id}/general"}
+              class="flex h-[31px] items-center justify-between rounded-[7px] px-2.5 text-chrome-ink/90 transition-colors hover:bg-white/[0.08] hover:text-white"
             >
-              <span class="truncate">{label}</span>
-              <span
-                :if={is_integer(Map.get(@sidebar_counts, nav_key))}
-                class={[
-                  "font-mono text-[11px]",
-                  @active_nav == nav_key && "text-pine-fg",
-                  @active_nav != nav_key && "text-chrome-muted"
-                ]}
-              >
-                {Map.get(@sidebar_counts, nav_key)}
+              <span class="flex items-center gap-1.5">
+                <span class="font-mono text-[12px] opacity-65">#</span>
+                <span>general</span>
               </span>
+              <span class="font-mono text-[11px] text-chrome-muted">Plan</span>
             </.link>
+          </li>
+        </ul>
+
+        <!-- Active Threads -->
+        <section>
+          <div class="mb-1 flex items-center justify-between gap-1 px-2.5">
+            <h3 class="text-[12px] font-semibold text-chrome-muted">Active threads</h3>
+            <span
+              :if={@sidebar_state.needs_count > 0}
+              id="sidebar-needs-count"
+              class="inline-flex h-4 min-w-4 items-center justify-center rounded-pill bg-waypoint px-1 font-mono text-[10px] font-bold leading-none text-white"
+              title={"#{@sidebar_state.needs_count} thread(s) need attention"}
+            >
+              {@sidebar_state.needs_count}
+            </span>
           </div>
-        </div>
+
+          <%= if @sidebar_state.threads == [] do %>
+            <div class="mx-1 border-l-[3px] border-l-white/25 bg-white/[0.06] px-3 py-2 text-[12px] leading-[1.45] text-chrome-muted">
+              No threads yet. Start one with <span class="font-semibold text-white">+</span> above.
+            </div>
+          <% else %>
+            <p
+              :if={@sidebar_state.active_threads == []}
+              class="px-2.5 py-1 text-[12.5px] text-chrome-muted"
+            >
+              No active threads.
+            </p>
+            <ul :if={@sidebar_state.active_threads != []} class="space-y-0.5">
+              <li :for={t <- @sidebar_state.active_threads}>
+                <% {prefix, name} = Helpers.display_thread_parts(t) %>
+                <% effective_status =
+                  Helpers.effective_thread_status(t, @sidebar_state.live_working_ids) %>
+                <% needs? = Helpers.needs_attention?(t) %>
+                <% working? = Helpers.working_thread?(t, @sidebar_state.live_working_ids) %>
+                <.link
+                  navigate={~p"/workspaces/#{@workspace.id}/threads/#{t.id}"}
+                  title={"##{prefix}#{name} · #{Helpers.repo_basename(t.repo_path)}"}
+                  class={[
+                    "flex h-[31px] items-center justify-between gap-2 rounded-[7px] px-2.5 -outline-offset-2 transition-colors",
+                    needs? && "font-semibold text-white hover:bg-white/[0.08]",
+                    !needs? && "text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
+                  ]}
+                >
+                  <span class="flex min-w-0 items-center gap-1.5">
+                    <span class="shrink-0 font-mono text-[12px] opacity-65">#</span>
+                    <span class="truncate">
+                      <span class="font-normal opacity-75">{prefix}</span>{name}
+                    </span>
+                  </span>
+
+                  <%= cond do %>
+                    <% needs? -> %>
+                      <span class="shrink-0 rounded-pill bg-waypoint px-1.5 py-0.5 text-[10.5px] font-bold leading-none text-white">
+                        {Helpers.status_label(effective_status)}
+                      </span>
+                    <% working? -> %>
+                      <span class="inline-flex shrink-0 items-center gap-1 rounded-pill bg-white/[0.12] px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-[#7DE5BA]">
+                        <span class="h-1.5 w-1.5 rounded-pill bg-[#52D19A]"></span>Run
+                      </span>
+                    <% effective_status == "pr_open" -> %>
+                      <span class="shrink-0 rounded-[4px] bg-white/[0.12] px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-chrome-ink">
+                        PR
+                      </span>
+                    <% true -> %>
+                  <% end %>
+                </.link>
+              </li>
+            </ul>
+          <% end %>
+        </section>
+
+        <!-- Inline Epics Section -->
+        <section>
+          <div class="mb-1 flex items-center justify-between px-2.5">
+            <.link
+              id="sidebar-epics-link"
+              navigate={~p"/workspaces/#{@workspace.id}/epics"}
+              class="text-[12px] font-semibold text-chrome-muted transition-colors hover:text-white"
+            >
+              Epics
+            </.link>
+            <span
+              :if={@sidebar_state.epics_count > 0}
+              id="sidebar-epics-count"
+              class="font-mono text-[11px] text-chrome-muted"
+            >
+              {@sidebar_state.epics_count}
+            </span>
+          </div>
+          <ul :if={@sidebar_state.epic_rollups != []} class="space-y-0.5 text-[13px]">
+            <li :for={r <- @sidebar_state.epic_rollups}>
+              <.link
+                navigate={~p"/workspaces/#{@workspace.id}/epics/#{r.epic.slug}"}
+                class="flex h-[30px] items-center justify-between gap-2 rounded-[7px] px-2.5 text-chrome-ink/90 transition-colors hover:bg-white/[0.08] hover:text-white"
+              >
+                <span class="truncate">{r.epic.title || r.epic.slug}</span>
+                <%= cond do %>
+                  <% r.needs_you_count > 0 -> %>
+                    <span class="shrink-0 rounded-pill bg-waypoint px-1.5 text-[10.5px] font-bold leading-4 text-white">
+                      {r.needs_you_count}
+                    </span>
+                  <% r.specs_total_count > 0 -> %>
+                    <span class="shrink-0 font-mono text-[11px] text-chrome-muted">
+                      {r.specs_merged_count}/{r.specs_total_count}
+                    </span>
+                  <% true -> %>
+                <% end %>
+              </.link>
+            </li>
+          </ul>
+        </section>
+
+        <!-- Collapsible Finished Threads Disclosure (Native HTML <details>, Quiet Checkmarks) -->
+        <section
+          :if={@sidebar_state.finished_threads != []}
+          class="space-y-1 border-t border-white/[0.08] pt-2.5"
+        >
+          <details id="sidebar-finished-threads" class="group">
+            <summary class="flex h-[28px] w-full cursor-pointer list-none items-center justify-between rounded-[7px] px-2.5 text-[12px] font-semibold text-chrome-muted transition-colors hover:bg-white/[0.08] hover:text-white [&::-webkit-details-marker]:hidden">
+              <span class="flex items-center gap-1">
+                <span class="group-open:hidden" aria-hidden="true">▸</span>
+                <span class="hidden group-open:inline" aria-hidden="true">▾</span>
+                <span>Finished</span>
+              </span>
+              <span class="font-mono text-[11px]">
+                {length(@sidebar_state.finished_threads)}
+              </span>
+            </summary>
+            <ul id="finished-threads-list" class="mt-0.5 space-y-0.5">
+              <li :for={t <- @sidebar_state.finished_threads}>
+                <% {prefix, name} = Helpers.display_thread_parts(t) %>
+                <.link
+                  navigate={~p"/workspaces/#{@workspace.id}/threads/#{t.id}"}
+                  title={"##{prefix}#{name} · #{Helpers.status_label(t.status)}"}
+                  aria-label={"#{prefix}#{name} (#{Helpers.status_label(t.status)})"}
+                  class="flex h-[30px] items-center justify-between gap-2 rounded-[7px] px-2.5 text-[13px] text-chrome-muted transition-colors hover:bg-white/[0.08] hover:text-white"
+                >
+                  <span class="truncate">
+                    <span class="mr-1 font-mono text-[12px] opacity-70" aria-hidden="true">
+                      {if t.status == "merged", do: "✓", else: "#"}
+                    </span>
+                    <span class="opacity-80">{prefix}</span>{name}
+                  </span>
+                  <%= if t.status == "merged" do %>
+                    <span class="sr-only">Merged</span>
+                  <% else %>
+                    <span class="shrink-0 font-mono text-[10.5px] opacity-75">
+                      {Helpers.status_label(t.status)}
+                    </span>
+                  <% end %>
+                </.link>
+              </li>
+            </ul>
+          </details>
+        </section>
 
         <div :if={@sidebar_extra != []} class="border-t border-white/[0.08] pt-3">
           {render_slot(@sidebar_extra)}
         </div>
+      </div>
+
+      <!-- Zone 3: Quiet Translucent Footer (Git Changes + Active-Only Builds Running) -->
+      <div class="shrink-0 space-y-1.5 p-2.5">
+        <section
+          id="sidebar-git-changes"
+          aria-label="Git changes"
+          class="overflow-hidden rounded-[8px] bg-white/[0.10]"
+        >
+          <.link
+            id="sidebar-git-changes-link"
+            navigate={~p"/workspaces/#{@workspace.id}?view=changes"}
+            class="flex h-[34px] w-full items-center justify-between gap-1.5 px-2.5 text-left text-[12px] font-semibold text-white transition-colors hover:bg-white/[0.06]"
+          >
+            <span class="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+              <svg
+                class="h-3.5 w-3.5 shrink-0 text-chrome-ink/80"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                aria-hidden="true"
+              >
+                <path d="M4.5 9.5 8 6l3.5 3.5" />
+              </svg>
+              <span class="shrink-0">Git Changes</span>
+              <%= if @sidebar_state.git_count > 0 do %>
+                <span class="shrink-0 font-mono text-[11px] font-semibold text-chrome-ink/90">
+                  · {@sidebar_state.git_count}
+                </span>
+              <% else %>
+                <span class="shrink-0 font-mono text-[11px] font-normal text-chrome-ink/80">
+                  Clean
+                </span>
+              <% end %>
+            </span>
+            <span
+              :if={
+                @sidebar_state.git_count > 0 and
+                  (@sidebar_state.git_changes.total_add > 0 or
+                     @sidebar_state.git_changes.total_del > 0)
+              }
+              class="shrink-0 whitespace-nowrap font-mono text-[10.5px] font-medium"
+            >
+              <span class="text-[#6AD1A3]">+{@sidebar_state.git_changes.total_add}</span>
+              <span
+                :if={@sidebar_state.git_changes.total_del > 0}
+                class="ml-0.5 text-[#F08A7E]"
+              >
+                −{@sidebar_state.git_changes.total_del}
+              </span>
+            </span>
+          </.link>
+        </section>
+
+        <%= if @sidebar_state.working_count > 0 and @sidebar_state.first_working_thread do %>
+          <.link
+            id="sidebar-working-link"
+            navigate={
+              ~p"/workspaces/#{@workspace.id}/threads/#{@sidebar_state.first_working_thread.id}"
+            }
+            class="flex items-center justify-between rounded-[7px] px-2.5 py-1 text-[11.5px] font-medium text-[#7DE5BA] transition-colors hover:bg-white/[0.08]"
+            title="Jump to active run"
+          >
+            <span class="flex items-center gap-1.5">
+              <span class="h-1.5 w-1.5 rounded-pill bg-[#52D19A]"></span>
+              <span>
+                <span id="sidebar-working-count">{@sidebar_state.working_count}</span>
+                {if @sidebar_state.working_count == 1, do: "build running", else: "builds running"}
+              </span>
+            </span>
+            <span aria-hidden="true">→</span>
+          </.link>
+        <% end %>
       </div>
     </aside>
     """
   end
 
   # --- Helpers ---
+
+  defp close_drawer_js(drawer_id, menu_btn_id) do
+    JS.add_class("hidden", to: "##{drawer_id}")
+    |> JS.set_attribute({"aria-expanded", "false"}, to: "##{menu_btn_id}")
+  end
+
+  defp build_sidebar_state(nil), do: build_sidebar_state(%{})
+
+  defp build_sidebar_state(%{} = raw) do
+    threads = Map.get(raw, :threads, [])
+    epic_rollups = Map.get(raw, :epic_rollups, [])
+    epics_count = Map.get(raw, :epics_count, length(epic_rollups))
+    live_working_ids = Map.get(raw, :live_working_ids, MapSet.new())
+
+    non_general_threads = Enum.reject(threads, &Helpers.general_thread?/1)
+    active_threads = Enum.reject(non_general_threads, &Helpers.finished_thread?/1)
+    finished_threads = Enum.filter(non_general_threads, &Helpers.finished_thread?/1)
+    needs_count = Enum.count(threads, &Helpers.needs_attention?/1)
+
+    working_threads =
+      Enum.filter(threads, &Helpers.working_thread?(&1, live_working_ids))
+
+    git_changes =
+      case Map.get(raw, :git_changes) do
+        %{} = gc ->
+          Map.merge(
+            %{files: [], count: 0, branch: nil, total_add: 0, total_del: 0, source: nil},
+            gc
+          )
+
+        _ ->
+          %{files: [], count: 0, branch: nil, total_add: 0, total_del: 0, source: nil}
+      end
+
+    git_count = Map.get(git_changes, :count, length(Map.get(git_changes, :files, [])))
+
+    %{
+      threads: threads,
+      active_threads: active_threads,
+      finished_threads: finished_threads,
+      epic_rollups: epic_rollups,
+      epics_count: epics_count,
+      live_working_ids: live_working_ids,
+      needs_count: needs_count,
+      working_count: length(working_threads),
+      first_working_thread: List.first(working_threads),
+      git_changes: git_changes,
+      git_count: git_count
+    }
+  end
 
   def workspace_initials(name) when is_binary(name) do
     words =
@@ -1158,6 +1473,23 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
       aria-hidden="true"
     >
       <path d="M18 6 6 18M6 6l12 12" />
+    </svg>
+    """
+  end
+
+  defp plus_icon(assigns) do
+    ~H"""
+    <svg
+      class="h-4 w-4 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M8 3.5v9M3.5 8h9" />
     </svg>
     """
   end

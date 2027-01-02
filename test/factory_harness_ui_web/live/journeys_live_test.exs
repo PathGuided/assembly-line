@@ -3,7 +3,7 @@ defmodule FactoryHarnessUiWeb.JourneysLiveTest do
 
   import Phoenix.LiveViewTest
 
-  alias FactoryHarnessUi.{DesignArtifacts, Journeys, Workspaces}
+  alias FactoryHarnessUi.{DesignArtifacts, Epics, Journeys, Threads, Workspaces}
 
   @moduletag :tmp_dir
 
@@ -305,7 +305,26 @@ defmodule FactoryHarnessUiWeb.JourneysLiveTest do
   end
 
   test "Concept A shell: PAL 3-column navigation, zero floating toasts, stateful refresh/drift, and single h1/CTA",
-       %{conn: conn, workspace: ws} do
+       %{conn: conn, workspace: ws, repo_web: repo_web} do
+    {:ok, _epic} = Epics.create_epic(ws, %{title: "Journey Audit", slug: "journey-audit"})
+
+    {:ok, active_thread} =
+      Threads.create_thread(ws, %{
+        title: "Checkout Seam",
+        slug: "checkout-seam",
+        thread_type: "spec",
+        repo_path: repo_web
+      })
+
+    {:ok, finished_thread} =
+      Threads.create_thread(ws, %{
+        title: "Old Onboarding",
+        slug: "old-onboarding",
+        thread_type: "spec",
+        status: "merged",
+        repo_path: repo_web
+      })
+
     # Empty state: PAL shell + zero flash toasts + single h1 + single primary CTA
     {:ok, empty_view, empty_html} = live(conn, ~p"/workspaces/#{ws.id}/journeys")
 
@@ -321,18 +340,46 @@ defmodule FactoryHarnessUiWeb.JourneysLiveTest do
 
     assert has_element?(
              empty_view,
-             "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/journeys']"
+             "nav[aria-label='Workspaces'] a#rail-journeys[href='/workspaces/#{ws.id}/journeys'][aria-current='page']"
            )
 
     assert has_element?(
              empty_view,
-             "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/design-systems']"
+             "nav[aria-label='Workspaces'] a#rail-design-systems[href='/workspaces/#{ws.id}/design-systems']"
            )
 
     assert has_element?(
              empty_view,
-             "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/qa']"
+             "nav[aria-label='Workspaces'] a#rail-qa[href='/workspaces/#{ws.id}/qa']"
            )
+
+    # Canonical 240px Slate Ink sidebar matches ThreadLive (no duplicate Workspace Tools)
+    assert has_element?(
+             empty_view,
+             "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/general']"
+           )
+
+    assert has_element?(
+             empty_view,
+             "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/epics']"
+           )
+
+    assert has_element?(
+             empty_view,
+             "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/threads/#{active_thread.id}']"
+           )
+
+    assert has_element?(
+             empty_view,
+             "aside[aria-label='Workspace navigation'] details#sidebar-finished-threads a[href='/workspaces/#{ws.id}/threads/#{finished_thread.id}']"
+           )
+
+    assert has_element?(
+             empty_view,
+             "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}?view=changes']"
+           )
+
+    refute empty_html =~ "Workspace Tools"
 
     refute has_element?(empty_view, "#flash-group")
     assert_single_h1_and_cta(empty_html)

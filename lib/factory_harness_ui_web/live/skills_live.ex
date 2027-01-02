@@ -11,6 +11,8 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
   """
   use FactoryHarnessUiWeb, :live_view
 
+  on_mount FactoryHarnessUiWeb.WorkspaceSidebarHook
+
   alias FactoryHarnessUi.{Skills, Workspaces}
   alias FactoryHarnessUi.Sync.DocBridge
   alias FactoryHarnessUiWeb.SkillsLive.Components, as: SkillComponents
@@ -164,6 +166,9 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
          )}
     end
   end
+
+  @impl true
+  def handle_info(_msg, socket), do: {:noreply, socket}
 
   # --- Inline Notice Dismissal --------------------------------------------
 
@@ -1392,6 +1397,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
       active_nav={:skills}
       workspace_switch_suffix="/skills"
       sidebar_counts={%{skills: @counts.all}}
+      workspace_sidebar={@workspace_sidebar}
       settings_path={~p"/models?workspace_id=#{@workspace.id}"}
       accounts_path={~p"/accounts?workspace_id=#{@workspace.id}"}
       provider_usage={@provider_usage}

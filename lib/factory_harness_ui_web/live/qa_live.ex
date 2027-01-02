@@ -14,6 +14,8 @@ defmodule FactoryHarnessUiWeb.QaLive do
   """
   use FactoryHarnessUiWeb, :live_view
 
+  on_mount FactoryHarnessUiWeb.WorkspaceSidebarHook
+
   alias FactoryHarnessUi.{Journeys, Qa, Workspaces}
   alias FactoryHarnessUi.Journeys.Graph
   alias FactoryHarnessUi.Sync.DocBridge
@@ -38,8 +40,6 @@ defmodule FactoryHarnessUiWeb.QaLive do
   def mount(%{"workspace_id" => raw_id}, _session, socket) do
     with {id, ""} when id in 1..9_223_372_036_854_775_807 <- Integer.parse(raw_id),
          %{} = workspace <- Workspaces.get_workspace(id) do
-      if connected?(socket), do: Workspaces.subscribe(workspace.id)
-
       socket =
         socket
         |> assign(
@@ -799,6 +799,7 @@ defmodule FactoryHarnessUiWeb.QaLive do
       active_nav={:qa}
       workspace_switch_suffix="/qa"
       sidebar_counts={%{qa: length(@suite_entries)}}
+      workspace_sidebar={@workspace_sidebar}
       provider_usage={@provider_usage}
     >
       <!-- Main Column -->
