@@ -11,6 +11,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     EpicComponents,
     Helpers,
     ModelComponents,
+    PlannerThreadComponents,
     RunThreadComponents,
     ThreadTypeComponents,
     VerificationComponents
@@ -3480,12 +3481,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
 
   attr :message, :map, required: true
   attr :spec_files, :list, default: []
+  attr :sidebar_mode, :atom, default: nil
+  attr :sidebar_planner_message_id, :integer, default: nil
 
   def spec_lifecycle_card(assigns) do
     meta = assigns.message.metadata || %{}
     mode = meta["mode"] || "full"
     state = meta["state"] || "running"
     steps = if is_list(meta["steps"]), do: meta["steps"], else: []
+    outputs = if is_list(meta["outputs"]), do: meta["outputs"], else: []
     error = meta["error"]
     existing_names = MapSet.new(assigns.spec_files, & &1.name)
 
@@ -3493,6 +3497,20 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       if is_list(meta["tool_activities"]),
         do: Enum.filter(meta["tool_activities"], &is_map/1),
         else: []
+
+    tool_count =
+      if is_integer(meta["tool_count"]) and meta["tool_count"] > 0 do
+        meta["tool_count"]
+      else
+        length(tool_activities)
+      end
+
+    failed_tool_count =
+      if is_integer(meta["failed_tool_count"]) and meta["failed_tool_count"] > 0 do
+        meta["failed_tool_count"]
+      else
+        Enum.count(tool_activities, &(&1["status"] == "failed"))
+      end
 
     active_activity =
       case meta["active_activity"] do
@@ -3504,29 +3522,49 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           nil
       end
 
-    live_preview =
-      case meta["live_preview"] do
-        val when is_binary(val) ->
-          trimmed = String.trim(val)
-          if trimmed == "", do: nil, else: trimmed
+    planner_label =
+      case meta["planner"] do
+        h when is_binary(h) and h != "" ->
+          base = FactoryHarnessUi.PlannerSelection.harness_name(h)
+          model = meta["model"]
+          reasoning = meta["reasoning"]
+
+          base = if is_binary(model) and model != "", do: "#{base} · #{model}", else: base
+          if is_binary(reasoning) and reasoning != "", do: "#{base} (#{reasoning})", else: base
 
         _ ->
           nil
       end
 
-    failed_tool_count = Enum.count(tool_activities, &(&1["status"] == "failed"))
+    stream_open? =
+      assigns.sidebar_mode == :planner_thread and
+        assigns.sidebar_planner_message_id == assigns.message.id
+
+    step_output_files =
+      steps
+      |> Enum.map(& &1["output_file"])
+      |> Enum.filter(&(is_binary(&1) and &1 != ""))
+      |> MapSet.new()
+
+    extra_outputs =
+      Enum.reject(outputs, fn out ->
+        out["kind"] == "spec_file" and MapSet.member?(step_output_files, out["filename"])
+      end)
 
     assigns =
       assigns
       |> assign(:mode, mode)
       |> assign(:state, state)
       |> assign(:steps, steps)
+      |> assign(:outputs, outputs)
+      |> assign(:extra_outputs, extra_outputs)
       |> assign(:error, error)
       |> assign(:existing_names, existing_names)
-      |> assign(:tool_activities, tool_activities)
-      |> assign(:active_activity, active_activity)
-      |> assign(:live_preview, live_preview)
+      |> assign(:tool_count, tool_count)
       |> assign(:failed_tool_count, failed_tool_count)
+      |> assign(:active_activity, active_activity)
+      |> assign(:planner_label, planner_label)
+      |> assign(:stream_open?, stream_open?)
       |> assign(:title, Helpers.lifecycle_mode_title(mode))
       |> assign(:stop_label, Helpers.lifecycle_stop_label(mode))
 
@@ -3537,7 +3575,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       class="mt-2 border-l-[3px] border-pine bg-canvas/45 pl-4 pr-3.5 py-2.5 text-[14px]"
     >
       <div class="flex flex-wrap items-center justify-between gap-2 pb-2">
-        <div class="flex flex-wrap items-center gap-2">
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
+          <span
+            class={[
+              "h-2 w-2 shrink-0 rounded-full",
+              @state == "running" && "bg-[#52D19A] animate-pulse",
+              @state == "completed" && "bg-pine",
+              @state == "failed" && "bg-error-fg",
+              @state not in ["running", "completed", "failed"] && "bg-waypoint"
+            ]}
+            aria-hidden="true"
+          ></span>
           <h4 class="text-[14.5px] font-semibold text-ink">
             {@title}
           </h4>
@@ -3547,16 +3595,50 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           ]}>
             {Helpers.lifecycle_state_label(@state)}
           </span>
+          <span
+            :if={@planner_label}
+            class="truncate font-mono text-[11.5px] text-muted"
+          >
+            {@planner_label}
+          </span>
         </div>
 
-        <button
-          :if={@state == "running"}
-          type="button"
-          phx-click="stop_planning"
-          class="text-[13px] font-semibold text-error-fg hover:underline"
-        >
-          {@stop_label}
-        </button>
+        <div class="flex shrink-0 items-center gap-2.5">
+          <button
+            id={"spec-lifecycle-open-stream-#{@message.id}"}
+            type="button"
+            phx-click="open_planner_thread"
+            phx-value-id={@message.id}
+            aria-pressed={to_string(@stream_open?)}
+            class={[
+              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-control border px-2.5 text-[12px] font-semibold transition-colors",
+              @stream_open? && "border-pine-border bg-pine-bg text-pine-fg",
+              not @stream_open? && "border-border bg-white text-ink-2 hover:bg-surface hover:text-ink"
+            ]}
+          >
+            <span
+              :if={@state == "running"}
+              class="h-1.5 w-1.5 rounded-full bg-[#52D19A] animate-pulse"
+              aria-hidden="true"
+            ></span>
+            <span>
+              {cond do
+                @stream_open? -> "Stream open"
+                @state == "running" -> "Open live stream →"
+                true -> "Open stream →"
+              end}
+            </span>
+          </button>
+
+          <button
+            :if={@state == "running"}
+            type="button"
+            phx-click="stop_planning"
+            class="cursor-pointer text-[13px] font-semibold text-error-fg hover:underline"
+          >
+            {@stop_label}
+          </button>
+        </div>
       </div>
 
       <ol class="divide-y divide-border border-t border-border">
@@ -3593,7 +3675,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               type="button"
               phx-click="open_file"
               phx-value-filename={step["output_file"]}
-              class="inline-flex h-7 items-center gap-1 rounded-control border border-pine-border bg-pine-bg px-2 font-mono text-[12px] font-semibold text-pine-fg hover:underline"
+              class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-control border border-pine-border bg-pine-bg px-2 font-mono text-[12px] font-semibold text-pine-fg hover:underline"
             >
               {step["output_file"]}
             </button>
@@ -3602,97 +3684,89 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       </ol>
 
       <div
-        :if={@state == "running" and @active_activity != nil}
-        id={"spec-lifecycle-active-#{@message.id}"}
-        class="flex items-center gap-2 border-t border-border bg-canvas px-4 py-2 text-[12.5px]"
+        :if={@extra_outputs != []}
+        id={"spec-lifecycle-outputs-#{@message.id}"}
+        class="flex flex-wrap items-center gap-2 border-t border-border bg-canvas px-4 py-2 text-[12.5px]"
       >
-        <span class="shrink-0 font-mono font-bold text-caution-fg" aria-hidden="true">●</span>
-        <span
-          :if={@active_activity not in ["Thinking...", "Drafting reply..."]}
-          class="shrink-0 font-medium text-muted"
-        >
-          Running:
-        </span>
-        <span class="min-w-0 flex-1 truncate font-mono text-[12px] text-ink">
-          {@active_activity}
-        </span>
-      </div>
-
-      <div
-        :if={@tool_activities != []}
-        id={"spec-lifecycle-tools-#{@message.id}"}
-        class="border-t border-border bg-white"
-      >
-        <details
-          id={"spec-lifecycle-tools-details-#{@message.id}-#{if @state == "running", do: "live", else: "done"}"}
-          open={@state == "running"}
-          phx-mounted={JS.ignore_attributes("open")}
-        >
-          <summary class="flex cursor-pointer items-center justify-between gap-2 bg-canvas px-4 py-2 text-[12.5px] font-medium text-ink-2 hover:bg-surface">
-            <span class="flex min-w-0 items-center gap-2">
-              <span class="font-mono text-muted" aria-hidden="true">✱</span>
-              <span>
-                {if @state == "running", do: "Ran", else: "Used"} {length(@tool_activities)} tool {if length(
-                                                                                                        @tool_activities
-                                                                                                      ) ==
-                                                                                                        1,
-                                                                                                      do:
-                                                                                                        "step",
-                                                                                                      else:
-                                                                                                        "steps"}
-              </span>
-              <span
-                :if={@failed_tool_count > 0}
-                class="rounded-badge bg-error-bg px-1.5 py-0.5 font-mono text-[11px] font-semibold text-error-fg"
+        <span class="font-mono text-[11px] font-medium text-muted">Outputs:</span>
+        <%= for output <- @extra_outputs do %>
+          <%= cond do %>
+            <% output["kind"] == "spec_file" and is_binary(output["filename"]) -> %>
+              <button
+                type="button"
+                phx-click="open_file"
+                phx-value-filename={output["filename"]}
+                class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-control border border-pine-border bg-pine-bg px-2 font-mono text-[12px] font-semibold text-pine-fg hover:underline"
               >
-                {@failed_tool_count} failed
-              </span>
-            </span>
-            <span class="shrink-0 font-mono text-[11.5px] text-pine-fg">Details</span>
-          </summary>
-
-          <ul class="max-h-56 divide-y divide-border overflow-y-auto border-t border-border bg-white">
-            <li
-              :for={activity <- @tool_activities}
-              class="flex items-start gap-2 px-4 py-2 text-[12.5px]"
-            >
-              <.tool_activity_glyph status={activity["status"]} kind={activity["kind"]} />
-              <span class="mt-0.5 shrink-0 rounded-badge bg-surface px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-muted">
-                {Helpers.tool_activity_kind_label(activity["kind"])}
-              </span>
-              <div class="min-w-0 flex-1">
-                <p class="truncate font-mono text-[12px] text-ink" title={activity["label"]}>
-                  {activity["label"]}
-                </p>
-                <p
-                  :if={
-                    is_binary(activity["summary"]) and String.trim(activity["summary"]) != "" and
-                      String.trim(activity["summary"]) != String.trim(activity["label"] || "")
-                  }
-                  class="mt-0.5 truncate text-[11.5px] text-muted"
-                >
-                  {activity["summary"]}
-                </p>
-              </div>
-              <.tool_activity_status
-                status={activity["status"]}
-                exit_code={activity["exit_code"]}
-              />
-            </li>
-          </ul>
-        </details>
+                {output["label"] || output["filename"]}
+              </button>
+            <% is_binary(output["url"]) -> %>
+              <.link
+                patch={output["url"]}
+                class="inline-flex h-7 items-center gap-1 rounded-control border border-pine-border bg-pine-bg px-2 font-mono text-[12px] font-semibold text-pine-fg hover:underline"
+              >
+                {output["label"] || "Output"}
+              </.link>
+            <% true -> %>
+          <% end %>
+        <% end %>
       </div>
 
       <div
-        :if={@state == "running" and @live_preview != nil}
-        id={"spec-lifecycle-preview-#{@message.id}"}
-        class="border-t border-border bg-canvas px-4 py-2.5"
+        :if={@state == "running"}
+        id={"spec-lifecycle-active-#{@message.id}"}
+        class="flex items-center justify-between gap-2 border-t border-border bg-canvas px-4 py-2 text-[12.5px]"
       >
-        <p class="font-mono text-[11px] font-medium text-muted">Live preview</p>
-        <p
-          class="mt-1 whitespace-pre-wrap break-words text-[13px] leading-[1.5] text-ink-2"
-          phx-no-format
-        >{@live_preview}</p>
+        <div class="flex min-w-0 items-center gap-2">
+          <span class="h-2 w-2 shrink-0 rounded-full bg-[#52D19A] animate-pulse" aria-hidden="true"></span>
+          <span
+            :if={@active_activity != nil and @active_activity not in ["Thinking...", "Drafting reply..."]}
+            class="shrink-0 font-medium text-muted"
+          >
+            Running:
+          </span>
+          <span class="min-w-0 truncate font-mono text-[12px] text-ink">
+            {@active_activity || "Working…"}
+          </span>
+        </div>
+        <div class="flex shrink-0 items-center gap-2 font-mono text-[11.5px] text-muted">
+          <span :if={@tool_count > 0} class="tabular-nums">
+            {if @tool_count == 1, do: "1 tool step", else: "#{@tool_count} tool steps"}
+          </span>
+          <span
+            :if={@failed_tool_count > 0}
+            class="rounded-badge bg-error-bg px-1.5 py-0.5 font-semibold text-error-fg"
+          >
+            {@failed_tool_count} failed
+          </span>
+        </div>
+      </div>
+
+      <div
+        :if={@state != "running" and @tool_count > 0}
+        id={"spec-lifecycle-summary-#{@message.id}"}
+        class="flex items-center justify-between gap-2 border-t border-border bg-canvas px-4 py-2 text-[12.5px] text-ink-2"
+      >
+        <span class="flex min-w-0 items-center gap-2">
+          <span class="font-mono text-muted" aria-hidden="true">✱</span>
+          <span>
+            Used {@tool_count} tool {if @tool_count == 1, do: "step", else: "steps"}
+          </span>
+          <span
+            :if={@failed_tool_count > 0}
+            class="rounded-badge bg-error-bg px-1.5 py-0.5 font-mono text-[11px] font-semibold text-error-fg"
+          >
+            {@failed_tool_count} failed
+          </span>
+        </span>
+        <button
+          type="button"
+          phx-click="open_planner_thread"
+          phx-value-id={@message.id}
+          class="cursor-pointer font-mono text-[11.5px] font-semibold text-pine-fg hover:underline"
+        >
+          {if @stream_open?, do: "Viewing stream", else: "View stream →"}
+        </button>
       </div>
 
       <div
@@ -3703,58 +3777,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         {@error}
       </div>
     </section>
-    """
-  end
-
-  defp tool_activity_glyph(assigns) do
-    ~H"""
-    <%= cond do %>
-      <% @status == "running" -> %>
-        <span
-          class="mt-0.5 w-3.5 shrink-0 text-center font-mono text-[12px] font-bold text-caution-fg"
-          aria-label="Running"
-        >
-          ●
-        </span>
-      <% @status == "failed" -> %>
-        <span
-          class="mt-0.5 w-3.5 shrink-0 text-center font-mono text-[12px] font-bold text-error-fg"
-          aria-label="Failed"
-        >
-          ✕
-        </span>
-      <% @kind == "edit" -> %>
-        <span
-          class="mt-0.5 w-3.5 shrink-0 text-center font-mono text-[12px] font-bold text-pine-fg"
-          aria-label="Edited"
-        >
-          +
-        </span>
-      <% true -> %>
-        <span
-          class="mt-0.5 w-3.5 shrink-0 text-center font-mono text-[12px] font-bold text-pine-fg"
-          aria-label="Completed"
-        >
-          ✓
-        </span>
-    <% end %>
-    """
-  end
-
-  defp tool_activity_status(assigns) do
-    ~H"""
-    <%= case @status do %>
-      <% "running" -> %>
-        <span class="shrink-0 rounded-badge bg-caution-bg px-1.5 py-0.5 font-mono text-[11px] font-semibold text-caution-fg">
-          running
-        </span>
-      <% "failed" -> %>
-        <span class="shrink-0 rounded-badge bg-error-bg px-1.5 py-0.5 font-mono text-[11px] font-semibold text-error-fg">
-          {if is_integer(@exit_code) and @exit_code != 0, do: "exit #{@exit_code}", else: "failed"}
-        </span>
-      <% _ -> %>
-        <span class="shrink-0 font-mono text-[11px] font-medium text-pine-fg">done</span>
-    <% end %>
     """
   end
 
@@ -3943,6 +3965,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :sidebar_mode, :atom, default: nil
   attr :sidebar_file, :string, default: nil
   attr :sidebar_message_id, :integer, default: nil
+  attr :sidebar_planner_message_id, :integer, default: nil
   attr :primary_cta, :atom, required: true
   attr :pr_form_open, :boolean, default: false
   attr :verification_pr_form_open, :boolean, default: false
@@ -4332,7 +4355,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 </div>
               <% "progress" -> %>
                 <%= if Helpers.spec_lifecycle_card?(@message) do %>
-                  <.spec_lifecycle_card message={@message} spec_files={@spec_files} />
+                  <.spec_lifecycle_card
+                    message={@message}
+                    spec_files={@spec_files}
+                    sidebar_mode={@sidebar_mode}
+                    sidebar_planner_message_id={@sidebar_planner_message_id}
+                  />
                 <% else %>
                   <div class="mt-0.5 text-[14px] leading-[1.5] text-ink-2">
                     <p>{@message.body}</p>
@@ -5711,6 +5739,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :shared_doc, :map, default: nil
   attr :verification_active?, :boolean, default: false
   attr :sidebar_message_id, :integer, default: nil
+  attr :sidebar_planner_message_id, :integer, default: nil
+  attr :planner_stream_entries, :list, default: []
   attr :thread_reply_body, :string, default: ""
   attr :thread_reply_broadcast, :boolean, default: false
   attr :custom_emojis, :list, default: []
@@ -5813,6 +5843,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             reply_broadcast={@thread_reply_broadcast}
             custom_emojis={@custom_emojis}
           />
+        <% @sidebar_mode == :planner_thread -> %>
+          <% planner_msg = Enum.find(@messages, &(&1.id == @sidebar_planner_message_id)) %>
+          <PlannerThreadComponents.planner_thread_pane
+            :if={planner_msg}
+            thread={@thread}
+            message={planner_msg}
+            entries={@planner_stream_entries}
+            planner_active?={@planner_active?}
+            spec_files={@spec_files}
+            now={@now}
+          />
         <% @sidebar_mode == :run_thread -> %>
           <RunThreadComponents.run_thread_pane
             :if={@run}
@@ -5856,6 +5897,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   defp sidebar_aria_label(:diff, _), do: "Diff viewer"
   defp sidebar_aria_label(:verification_plan, _), do: "Verification plan drawer"
   defp sidebar_aria_label(:message_thread, _), do: "Message Thread"
+  defp sidebar_aria_label(:planner_thread, _), do: "Planner Stream"
   defp sidebar_aria_label(:run_thread, _), do: "Run Thread"
 
   attr :thread, :map, required: true

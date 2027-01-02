@@ -39,7 +39,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   }
 
   alias FactoryHarnessUi.LocalSearch.{IndexManager, Settings}
-  alias FactoryHarnessUi.Runtime.{ConversationRunner, DecisionRouter, SandboxPolicy}
+  alias FactoryHarnessUi.Runtime.{ConversationRunner, DecisionRouter, PlannerTrace, SandboxPolicy}
   alias FactoryHarnessUi.Workspaces.Workspace
   alias FactoryHarnessUi.Sync.{Attachments, Connection, DocBridge, Events, Link, RunMirror}
   alias FactoryHarnessUi.Threads.{Compaction, Message, Proposal, Thread}
@@ -219,6 +219,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:sidebar_file, nil)
       |> assign(:sidebar_run_id, nil)
       |> assign(:sidebar_message_id, nil)
+      |> assign(:sidebar_planner_message_id, nil)
+      |> assign(:planner_stream_entries, [])
       |> assign(:thread_reply_body, "")
       |> assign(:thread_reply_broadcast, false)
       |> assign(:open_reaction_picker_id, nil)
@@ -625,6 +627,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
               |> assign(:planner_active?, false)
               |> assign(:run_active?, false)
               |> assign(:sidebar_mode, nil)
+              |> assign(:sidebar_planner_message_id, nil)
+              |> assign(:planner_stream_entries, [])
               |> assign(:pr_form_open, false)
               |> assign(:follow_up_form_open, false)
               |> assign(:follow_up_prompt, "")
@@ -668,6 +672,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                     socket
                     |> assign(:sidebar_mode, nil)
                     |> assign(:sidebar_run_id, nil)
+                    |> assign(:sidebar_planner_message_id, nil)
+                    |> assign(:planner_stream_entries, [])
                     |> assign(:pane_checkout_info, nil)
                     |> assign(:pr_form_open, false)
                     |> assign(:pr_form_location, :channel)
@@ -1528,6 +1534,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                                 sidebar_mode={@sidebar_mode}
                                 sidebar_file={@sidebar_file}
                                 sidebar_message_id={@sidebar_message_id}
+                                sidebar_planner_message_id={@sidebar_planner_message_id}
                                 primary_cta={@primary_cta}
                                 pr_form_open={@channel_pr_form_open}
                                 verification_pr_form_open={@verification_pr_form_open}
@@ -1852,6 +1859,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           verification_plan_error={@verification_plan_error}
           verification_active?={@verification_active?}
           sidebar_message_id={@sidebar_message_id}
+          sidebar_planner_message_id={@sidebar_planner_message_id}
+          planner_stream_entries={@planner_stream_entries}
           thread_reply_body={@thread_reply_body}
           thread_reply_broadcast={@thread_reply_broadcast}
           custom_emojis={@custom_emojis}
@@ -2699,9 +2708,51 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
          |> close_run_thread_if_open()
          |> assign(:sidebar_mode, :message_thread)
          |> assign(:sidebar_message_id, parent_id)
+         |> assign(:sidebar_planner_message_id, nil)
+         |> assign(:planner_stream_entries, [])
          |> assign(:thread_reply_body, "")
          |> assign(:thread_reply_broadcast, false)}
     end
+  end
+
+  def handle_event("open_planner_thread", %{"id" => id}, socket) do
+    msg_id = parse_int(id)
+    thread = socket.assigns.active_thread
+
+    cond do
+      is_nil(msg_id) or is_nil(thread) ->
+        {:noreply, socket}
+
+      socket.assigns.sidebar_mode == :planner_thread and
+          socket.assigns.sidebar_planner_message_id == msg_id ->
+        {:noreply,
+         socket
+         |> assign(:sidebar_mode, nil)
+         |> assign(:sidebar_planner_message_id, nil)
+         |> assign(:planner_stream_entries, [])}
+
+      true ->
+        msg = Enum.find(socket.assigns.messages, &(&1.id == msg_id))
+        trace_id = msg && is_map(msg.metadata) && msg.metadata["trace_id"]
+        entries = if is_binary(trace_id), do: PlannerTrace.load_entries(trace_id), else: []
+
+        {:noreply,
+         socket
+         |> clear_run_param()
+         |> close_run_thread_if_open()
+         |> assign(:sidebar_mode, :planner_thread)
+         |> assign(:sidebar_message_id, nil)
+         |> assign(:sidebar_planner_message_id, msg_id)
+         |> assign(:planner_stream_entries, entries)}
+    end
+  end
+
+  def handle_event("close_planner_thread", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:sidebar_mode, nil)
+     |> assign(:sidebar_planner_message_id, nil)
+     |> assign(:planner_stream_entries, [])}
   end
 
   def handle_event("thread_reply_change", %{"reply" => params}, socket) do
@@ -3825,6 +3876,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
          |> assign(:sidebar_message_id, nil)
          |> assign(:thread_reply_body, "")
          |> assign(:thread_reply_broadcast, false)}
+
+      socket.assigns.sidebar_mode == :planner_thread ->
+        {:noreply,
+         socket
+         |> assign(:sidebar_mode, nil)
+         |> assign(:sidebar_planner_message_id, nil)
+         |> assign(:planner_stream_entries, [])}
 
       socket.assigns.sidebar_mode == :run_thread ->
         {:noreply,
@@ -7450,6 +7508,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply, handle_thread_pubsub_update(socket, thread_id)}
   end
 
+  def handle_info({:planner_stream_event, thread_id, progress_message_id, event}, socket) do
+    if socket.assigns.active_thread &&
+         socket.assigns.active_thread.id == thread_id &&
+         socket.assigns.sidebar_mode == :planner_thread &&
+         socket.assigns.sidebar_planner_message_id == progress_message_id do
+      entries = PlannerTrace.apply_event(socket.assigns.planner_stream_entries, event)
+      {:noreply, assign(socket, :planner_stream_entries, entries)}
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_info({event, thread_id, _payload}, socket)
       when event in [
              :planner_status,
@@ -9175,6 +9245,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     |> assign(:sidebar_mode, nil)
     |> assign(:sidebar_file, nil)
     |> assign(:sidebar_verification_id, nil)
+    |> assign(:sidebar_planner_message_id, nil)
+    |> assign(:planner_stream_entries, [])
     |> assign(:verification_plan_error, nil)
     |> assign(:editor_new?, false)
     |> assign(:editor_content, "")

@@ -87,6 +87,7 @@ defmodule FactoryHarnessUi.Design.StudioRuntimeTest do
     agent = fn ctx ->
       if ctx.cd == thread.repo_path, do: raise("planner started in writable repository")
       File.write!(file, "<p>Edited</p>")
+      File.write!(Path.join(path, "screens/two.html"), "<p>Second screen</p>")
       {:ok, "Done"}
     end
 
@@ -94,6 +95,12 @@ defmodule FactoryHarnessUi.Design.StudioRuntimeTest do
     ref = Process.monitor(pid)
     assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2000
     assert [] == Revisions.observe(ws, path)
+    progress = Enum.find(Threads.list_messages(thread.id), &(&1.kind == "progress"))
+    assert progress.metadata["state"] == "completed"
+
+    assert Enum.sort(Enum.map(progress.metadata["outputs"], & &1["screen_rel"])) ==
+             [@rel, "screens/two.html"]
+
     assert [second, first] = Revisions.list(ws, path, @rel)
     assert second.source == "agent"
     assert {second.added_lines, second.removed_lines} == {1, 1}

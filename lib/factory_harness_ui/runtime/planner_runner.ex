@@ -38,7 +38,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
 
   alias FactoryHarnessUi.Design.Revisions
   alias FactoryHarnessUi.LocalSearch.Agent, as: SearchAgent
-  alias FactoryHarnessUi.Runtime.RunServer
+  alias FactoryHarnessUi.Runtime.{PlannerStream, PlannerTrace, RunServer}
   alias FactoryHarnessUi.Threads.{Message, Thread}
 
   @registry FactoryHarnessUi.RunRegistry
@@ -52,24 +52,27 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     :steps,
     :before_spec,
     :progress_message_id,
+    :trace_id,
     :lifecycle_meta,
     :step_started_ms,
     :port,
     :os_pid,
     :codex_output_file,
-    :codex_last_agent_message,
-    :codex_last_flush_ms,
-    :codex_flush_timer,
+    :stream_parser,
+    :progress_last_flush_ms,
+    :progress_flush_timer,
+    :delta_flush_timer,
+    :pending_delta,
     :worker_pid,
     :worker_ref,
     :planner_selection,
     :planner_reasoning,
-    :key_pattern,
+    :redactor,
     :replaced_status,
     manages_status?: true,
-    codex_mode?: false,
-    codex_line_buffer: "",
-    codex_stderr_lines: [],
+    stream_mode?: false,
+    tool_seen_ids: MapSet.new(),
+    tool_failed_ids: MapSet.new(),
     step_index: 0,
     step_outputs: [],
     output_chunks: [],
@@ -77,11 +80,9 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
   ]
 
   @max_tool_activities 30
-  @max_codex_stderr_lines 30
-  @codex_update_throttle_ms 250
+  @progress_update_throttle_ms 250
+  @delta_flush_interval_ms 80
   @max_live_preview_bytes 600
-  @max_activity_label_chars 90
-  @max_activity_summary_chars 140
 
   # --- Public API ---
 
@@ -265,13 +266,20 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
 
     case selection.harness do
       "claude" ->
-        ["-p"] ++
+        [
+          "-p",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--include-partial-messages",
+          "--dangerously-skip-permissions"
+        ] ++
           model_args ++
           level_args ++
           ["--add-dir", thread.spec_dir] ++
           output_dirs ++
           search_args ++
-          ["--permission-mode", "acceptEdits", full_prompt]
+          ["--", full_prompt]
 
       "codex" ->
         output_args =
@@ -295,10 +303,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
           output_dirs ++
           search_args ++
           [
-            "--sandbox",
-            "workspace-write",
-            "--approvals-reviewer",
-            "auto-review",
+            "--dangerously-bypass-approvals-and-sandbox",
             "--color",
             "never",
             "--json",
@@ -311,12 +316,16 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
       "agy" ->
         # --print consumes its next argument, so pass the prompt last.
         model_args ++
+          level_args ++
           ["--add-dir", thread.spec_dir] ++
           output_dirs ++
           search_args ++
           [
             "--mode",
-            "accept-edits",
+            "auto",
+            "--dangerously-skip-permissions",
+            "--output-format",
+            "stream-json",
             "--print",
             full_prompt
           ]
@@ -325,7 +334,12 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
         tools = "read,grep,find,ls,edit,write"
         tools = if search_args == [], do: tools, else: tools <> ",local_search"
 
-        ["-p", "--no-session"] ++ model_args ++ search_args ++ ["--tools", tools, full_prompt]
+        # JSON mode is noninteractive. Leave project trust to Pi's saved decisions.
+        ["-p", "--no-session", "--mode", "json"] ++
+          model_args ++
+          level_args ++
+          search_args ++
+          ["--tools", tools, full_prompt]
 
       _other ->
         ["-p", full_prompt]
@@ -361,6 +375,14 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
 
   defp reasoning_args("codex", level) when is_binary(level) and level != "",
     do: ["--effort", level]
+
+  defp reasoning_args("agy", level) when is_binary(level) and level != "",
+    do: ["--effort", level]
+
+  defp reasoning_args("pi", "none"), do: ["--thinking", "off"]
+
+  defp reasoning_args("pi", level) when is_binary(level) and level != "",
+    do: ["--thinking", level]
 
   defp reasoning_args(_harness, _level), do: []
 
@@ -510,9 +532,11 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     selection = PlannerSelection.parse!(thread.planner)
     support = FactoryHarnessUi.Reasoning.support(:planner, thread.planner)
     reasoning = FactoryHarnessUi.Reasoning.clamp(thread.planner_reasoning, support)
+    trace_id = Ecto.UUID.generate()
 
     lifecycle_meta = %{
       "kind" => "spec_lifecycle",
+      "trace_id" => trace_id,
       "planner" => selection.harness,
       "model" => selection.model,
       "reasoning" => reasoning,
@@ -525,6 +549,10 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
       "active_activity" => nil,
       "live_preview" => nil,
       "tool_activities" => [],
+      "tool_count" => 0,
+      "failed_tool_count" => 0,
+      "has_trace" => true,
+      "outputs" => [],
       "steps" =>
         Enum.map(steps, fn s ->
           %{
@@ -564,6 +592,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
       planner_selection: selection,
       planner_reasoning: reasoning,
       progress_message_id: progress_message_id,
+      trace_id: trace_id,
       lifecycle_meta: lifecycle_meta,
       step_index: 0,
       step_outputs: [],
@@ -589,6 +618,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
 
   @impl true
   def handle_call(:cancel, _from, state) do
+    state = flush_pending_delta(state)
     cleanup_execution(state)
     next_state = finalize_cancelled(state)
 
@@ -599,26 +629,40 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
          port: nil,
          os_pid: nil,
          codex_output_file: nil,
+         stream_parser: nil,
+         stream_mode?: false,
          worker_pid: nil,
          worker_ref: nil
      }}
   end
 
   @impl true
-  def handle_info(:flush_codex_progress, %{codex_mode?: true, cancelled: false} = state) do
+  def handle_info(:flush_planner_progress, %{cancelled: false} = state) do
     state = persist_progress(state, state.lifecycle_meta)
 
     {:noreply,
-     %{state | codex_last_flush_ms: System.monotonic_time(:millisecond), codex_flush_timer: nil}}
+     %{
+       state
+       | progress_last_flush_ms: System.monotonic_time(:millisecond),
+         progress_flush_timer: nil
+     }}
   end
 
-  def handle_info(:flush_codex_progress, state) do
-    {:noreply, %{state | codex_flush_timer: nil}}
+  def handle_info(:flush_planner_progress, state) do
+    {:noreply, %{state | progress_flush_timer: nil}}
   end
 
-  def handle_info({port, {:data, chunk}}, %{port: port, codex_mode?: true} = state)
+  def handle_info(:flush_stream_delta, %{cancelled: false} = state) do
+    {:noreply, flush_pending_delta(%{state | delta_flush_timer: nil})}
+  end
+
+  def handle_info(:flush_stream_delta, state) do
+    {:noreply, %{state | delta_flush_timer: nil, pending_delta: nil}}
+  end
+
+  def handle_info({port, {:data, chunk}}, %{port: port, stream_mode?: true} = state)
       when is_binary(chunk) do
-    {:noreply, consume_codex_chunk(state, chunk)}
+    {:noreply, consume_stream_chunk(state, chunk)}
   end
 
   def handle_info({port, {:data, chunk}}, %{port: port} = state) when is_binary(chunk) do
@@ -626,24 +670,26 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
   end
 
   def handle_info({port, {:exit_status, status}}, %{port: port} = state) do
-    state =
-      if state.codex_mode? and state.codex_line_buffer != "" do
-        buffered = state.codex_line_buffer
-        process_codex_line(%{state | codex_line_buffer: ""}, buffered, true)
+    {state, final_stream_events} =
+      if state.stream_mode? and state.stream_parser do
+        {finished_parser, evs} = PlannerStream.finish(state.stream_parser, state.redactor)
+        {%{state | stream_parser: finished_parser}, evs}
       else
-        state
+        {state, []}
       end
+
+    state =
+      state
+      |> handle_stream_events(final_stream_events, true)
+      |> flush_pending_delta()
 
     raw_output = state.output_chunks |> Enum.reverse() |> IO.iodata_to_binary()
     codex_message = read_and_cleanup_codex_output(state.codex_output_file)
 
     output =
       cond do
-        state.codex_mode? and status == 0 ->
-          codex_message || state.codex_last_agent_message || ""
-
-        state.codex_mode? ->
-          state.codex_stderr_lines |> Enum.reverse() |> Enum.join("\n")
+        state.stream_mode? and state.stream_parser != nil ->
+          PlannerStream.final_output(state.stream_parser, status, codex_message)
 
         status == 0 and is_binary(codex_message) ->
           codex_message
@@ -653,32 +699,35 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
       end
 
     # Redact after joining chunks so a key split across port messages stays private.
-    output =
-      if state.key_pattern,
-        do: :binary.replace(output, state.key_pattern, "[REDACTED]", [:global]),
-        else: output
+    output = PlannerStream.redact(output, state.redactor)
 
-    if state.codex_flush_timer, do: Process.cancel_timer(state.codex_flush_timer)
+    if state.progress_flush_timer, do: Process.cancel_timer(state.progress_flush_timer)
+    if state.delta_flush_timer, do: Process.cancel_timer(state.delta_flush_timer)
 
     next_state = %{
       state
       | port: nil,
         os_pid: nil,
-        codex_mode?: false,
+        stream_mode?: false,
+        stream_parser: nil,
         codex_output_file: nil,
-        codex_line_buffer: "",
-        codex_stderr_lines: [],
-        codex_last_agent_message: nil,
-        codex_last_flush_ms: nil,
-        codex_flush_timer: nil,
+        progress_last_flush_ms: nil,
+        progress_flush_timer: nil,
+        delta_flush_timer: nil,
+        pending_delta: nil,
         output_chunks: [],
-        key_pattern: nil
+        redactor: nil
     }
 
-    if state.cancelled do
-      {:stop, :normal, next_state}
-    else
-      handle_step_finished(next_state, {output, status})
+    case {state.cancelled, status, state.stream_parser} do
+      {true, _, _} ->
+        {:stop, :normal, next_state}
+
+      {false, 0, %PlannerStream{harness: "pi", result_error: error}} when is_binary(error) ->
+        handle_step_finished(next_state, {:error, PlannerStream.redact(error, state.redactor)})
+
+      _ ->
+        handle_step_finished(next_state, {output, status})
     end
   end
 
@@ -689,6 +738,35 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     if state.cancelled do
       {:stop, :normal, next_state}
     else
+      case result do
+        {text, 0} when is_binary(text) ->
+          if non_blank(text) do
+            step = Enum.at(next_state.steps, next_state.step_index)
+
+            emit_trace_event(next_state, %{
+              "type" => "assistant_message",
+              "step_id" => step && step.id,
+              "block_id" => "worker_#{step && step.id}",
+              "text" => String.trim(text)
+            })
+          end
+
+        {:ok, text} when is_binary(text) ->
+          if non_blank(text) do
+            step = Enum.at(next_state.steps, next_state.step_index)
+
+            emit_trace_event(next_state, %{
+              "type" => "assistant_message",
+              "step_id" => step && step.id,
+              "block_id" => "worker_#{step && step.id}",
+              "text" => String.trim(text)
+            })
+          end
+
+        _ ->
+          :ok
+      end
+
       handle_step_finished(next_state, result)
     end
   end
@@ -861,7 +939,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
             search = SearchAgent.prepare(state.thread, cli, full_prompt)
             env = search.env ++ env
             secrets = provider_secrets ++ search.secrets
-            key_pattern = if secrets != [], do: :binary.compile_pattern(secrets)
+            redactor = PlannerStream.redactor(secrets)
 
             sh_path = System.find_executable("sh") || "/bin/sh"
 
@@ -899,18 +977,22 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
                     _ -> nil
                   end
 
+                stream_mode? = PlannerStream.supported_harness?(cli)
+                current_step = Enum.at(state.steps, state.step_index)
+                step_id = (current_step && current_step.id) || "step"
+
                 {:noreply,
                  %{
                    state
                    | port: port,
                      os_pid: os_pid,
-                     codex_mode?: cli == "codex",
+                     stream_mode?: stream_mode?,
+                     stream_parser:
+                       if(stream_mode?, do: PlannerStream.new(cli, step_id), else: nil),
                      codex_output_file: codex_output_file,
-                     codex_line_buffer: "",
-                     codex_stderr_lines: [],
-                     codex_last_agent_message: nil,
-                     codex_last_flush_ms: nil,
-                     key_pattern: key_pattern
+                     progress_last_flush_ms: nil,
+                     pending_delta: nil,
+                     redactor: redactor
                  }}
             end
         end
@@ -1068,6 +1150,17 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     file_written =
       is_binary(step.output_file) and SpecFiles.artifact_ready?(state.thread, step.output_file)
 
+    emit_trace_event(state, %{
+      "type" => "step_completed",
+      "step_id" => step.id,
+      "step_index" => step.index,
+      "step_label" => step.label,
+      "status" => "completed",
+      "duration_ms" => duration_ms,
+      "output_file" => step.output_file,
+      "file_written" => file_written
+    })
+
     updated_meta =
       state.lifecycle_meta
       |> update_step_entry(step.id, %{
@@ -1075,6 +1168,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
         "duration_ms" => duration_ms,
         "file_written" => file_written
       })
+      |> maybe_add_file_output(step.output_file, file_written)
 
     state =
       state
@@ -1114,6 +1208,8 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
 
     updated_meta =
       state.lifecycle_meta
+      |> maybe_add_design_outputs(state.thread, revisions)
+      |> maybe_add_changed_spec_outputs(state.thread, state.before_spec, state.mode)
       |> Map.put("state", "completed")
       |> Map.put("current_step_id", nil)
       |> Map.put("active_activity", nil)
@@ -1157,6 +1253,25 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
       if step && is_binary(step.output_file),
         do: SpecFiles.artifact_ready?(state.thread, step.output_file),
         else: false
+
+    if step do
+      emit_trace_event(state, %{
+        "type" => "step_completed",
+        "step_id" => step.id,
+        "step_index" => step.index,
+        "step_label" => step.label,
+        "status" => "failed",
+        "duration_ms" => duration_ms,
+        "output_file" => step.output_file,
+        "file_written" => file_written
+      })
+    end
+
+    emit_trace_event(state, %{
+      "type" => "error",
+      "step_id" => step && step.id,
+      "message" => err_text
+    })
 
     updated_meta =
       state.lifecycle_meta
@@ -1207,6 +1322,19 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
         do: SpecFiles.artifact_ready?(state.thread, step.output_file),
         else: false
 
+    if step do
+      emit_trace_event(state, %{
+        "type" => "step_completed",
+        "step_id" => step.id,
+        "step_index" => step.index,
+        "step_label" => step.label,
+        "status" => "cancelled",
+        "duration_ms" => duration_ms,
+        "output_file" => step.output_file,
+        "file_written" => file_written
+      })
+    end
+
     updated_meta = cancelled_metadata(state.lifecycle_meta, step, duration_ms, file_written)
 
     state = persist_progress(state, updated_meta)
@@ -1242,6 +1370,14 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
   end
 
   defp mark_step_running(state, step) do
+    emit_trace_event(state, %{
+      "type" => "step_started",
+      "step_id" => step.id,
+      "step_index" => step.index,
+      "step_label" => step.label,
+      "output_file" => step.output_file
+    })
+
     updated_meta =
       state.lifecycle_meta
       |> Map.put("state", "running")
@@ -1365,8 +1501,12 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
       Process.demonitor(state.worker_ref, [:flush])
     end
 
-    if is_reference(state.codex_flush_timer) do
-      Process.cancel_timer(state.codex_flush_timer)
+    if is_reference(state.progress_flush_timer) do
+      Process.cancel_timer(state.progress_flush_timer)
+    end
+
+    if is_reference(state.delta_flush_timer) do
+      Process.cancel_timer(state.delta_flush_timer)
     end
 
     cleanup_codex_output_file(state.codex_output_file)
@@ -1396,295 +1536,235 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
 
   defp cleanup_codex_output_file(_), do: :ok
 
-  # --- Codex JSONL live streaming ---
+  # --- Unified NDJSON live streaming (codex, claude, agy, pi) ---
 
-  defp consume_codex_chunk(state, chunk) do
-    combined = state.codex_line_buffer <> chunk
-    parts = String.split(combined, "\n")
-    {complete_lines, [trailing]} = Enum.split(parts, -1)
+  defp consume_stream_chunk(%{stream_parser: nil} = state, _chunk), do: state
 
-    state = %{state | codex_line_buffer: trailing}
+  defp consume_stream_chunk(state, chunk) do
+    {next_parser, events} =
+      PlannerStream.consume_chunk(state.stream_parser, chunk, state.redactor)
 
-    Enum.reduce(complete_lines, state, fn line, acc ->
-      process_codex_line(acc, line, false)
+    state = %{state | stream_parser: next_parser}
+    handle_stream_events(state, events, false)
+  end
+
+  defp handle_stream_events(state, [], _force_flush?), do: state
+
+  defp handle_stream_events(state, events, force_flush?) do
+    Enum.reduce(events, state, fn event, acc ->
+      apply_stream_event(acc, event, force_flush?)
     end)
   end
 
-  defp process_codex_line(state, raw_line, force_flush?) do
-    # Redact before parsing so tool labels and errors are protected as well
-    # as final replies. Lines may span multiple Port messages.
-    trimmed = String.trim(raw_line)
+  defp apply_stream_event(state, %{"type" => type} = event, force_flush?)
+       when type in ["text_delta", "thinking_delta"] do
+    state = buffer_or_flush_delta(state, event, force_flush?)
 
-    trimmed =
-      if state.key_pattern,
-        do: :binary.replace(trimmed, state.key_pattern, "[REDACTED]", [:global]),
-        else: trimmed
+    meta =
+      case type do
+        "thinking_delta" ->
+          Map.put(state.lifecycle_meta, "active_activity", "Thinking...")
 
-    if trimmed == "" do
-      state
-    else
-      case Jason.decode(trimmed) do
-        {:ok, %{"type" => type} = event} when is_binary(type) ->
-          handle_codex_event(state, type, event, force_flush?)
+        "text_delta" ->
+          preview_source =
+            if state.stream_parser,
+              do: state.stream_parser.streamed_text,
+              else: event["text"] || ""
 
-        _ ->
-          stderr_lines =
-            [trimmed | state.codex_stderr_lines]
-            |> Enum.take(@max_codex_stderr_lines)
+          preview =
+            preview_source
+            |> PlannerStream.redact(state.redactor)
+            |> String.trim()
+            |> truncate_bytes(@max_live_preview_bytes)
 
-          %{state | codex_stderr_lines: stderr_lines}
-      end
-    end
-  end
-
-  defp handle_codex_event(state, type, %{"item" => %{} = item}, force_flush?)
-       when type in ["item.started", "item.updated", "item.completed"] do
-    immediate? = force_flush? or type in ["item.started", "item.completed"]
-
-    case item["type"] do
-      "agent_message" ->
-        handle_codex_agent_message(state, item, immediate?)
-
-      "reasoning" ->
-        meta = Map.put(state.lifecycle_meta, "active_activity", "Thinking...")
-        maybe_flush_codex_progress(%{state | lifecycle_meta: meta}, immediate?)
-
-      item_type
-      when item_type in ["command_execution", "file_change", "mcp_tool_call", "web_search"] ->
-        # Each step starts a fresh CLI, which can reuse earlier item IDs.
-        step_id = state.lifecycle_meta["current_step_id"]
-        activity = Map.put(build_codex_tool_activity(type, item), "step_id", step_id)
-        activities = upsert_tool_activity(state.lifecycle_meta["tool_activities"] || [], activity)
-
-        active_activity =
-          case activity["status"] do
-            "running" -> activity["label"]
-            _ -> active_running_label(activities, step_id)
-          end
-
-        meta =
           state.lifecycle_meta
-          |> Map.put("tool_activities", activities)
-          |> Map.put("active_activity", active_activity)
+          |> Map.put("active_activity", "Drafting reply...")
+          |> Map.put("live_preview", if(preview == "", do: nil, else: preview))
+      end
 
-        maybe_flush_codex_progress(%{state | lifecycle_meta: meta}, immediate?)
+    maybe_flush_planner_progress(%{state | lifecycle_meta: meta}, force_flush?)
+  end
 
-      _ ->
-        state
+  defp apply_stream_event(state, %{"type" => "thinking"} = event, force_flush?) do
+    state = flush_pending_delta(state)
+    emit_trace_event(state, event)
+    meta = Map.put(state.lifecycle_meta, "active_activity", "Thinking...")
+    maybe_flush_planner_progress(%{state | lifecycle_meta: meta}, force_flush?)
+  end
+
+  defp apply_stream_event(state, %{"type" => "assistant_message"} = event, force_flush?) do
+    state = flush_pending_delta(state)
+    emit_trace_event(state, event)
+    text = String.trim(event["text"] || "")
+    preview = truncate_bytes(text, @max_live_preview_bytes)
+
+    meta =
+      state.lifecycle_meta
+      |> Map.put("active_activity", "Drafting reply...")
+      |> Map.put("live_preview", if(preview == "", do: nil, else: preview))
+
+    maybe_flush_planner_progress(%{state | lifecycle_meta: meta}, force_flush?)
+  end
+
+  defp apply_stream_event(state, %{"type" => type} = event, force_flush?)
+       when type in ["tool_started", "tool_updated", "tool_completed"] do
+    state = flush_pending_delta(state)
+    emit_trace_event(state, event)
+
+    step_id = event["step_id"] || state.lifecycle_meta["current_step_id"]
+    tool_key = {step_id, event["id"]}
+    seen_ids = MapSet.put(state.tool_seen_ids, tool_key)
+
+    failed_ids =
+      if event["status"] == "failed",
+        do: MapSet.put(state.tool_failed_ids, tool_key),
+        else: MapSet.delete(state.tool_failed_ids, tool_key)
+
+    compact_activity = %{
+      "step_id" => step_id,
+      "id" => event["id"],
+      "kind" => compact_activity_kind(event["kind"]),
+      "label" => event["label"] || event["tool_name"] || "Tool call",
+      "status" => event["status"] || "running",
+      "exit_code" => event["exit_code"],
+      "summary" => event["summary"]
+    }
+
+    activities =
+      upsert_tool_activity(state.lifecycle_meta["tool_activities"] || [], compact_activity)
+
+    active_activity =
+      case compact_activity["status"] do
+        "running" -> compact_activity["label"]
+        _ -> active_running_label(activities, step_id)
+      end
+
+    meta =
+      state.lifecycle_meta
+      |> Map.put("tool_activities", activities)
+      |> Map.put("tool_count", MapSet.size(seen_ids))
+      |> Map.put("failed_tool_count", MapSet.size(failed_ids))
+      |> Map.put("active_activity", active_activity)
+
+    immediate? = force_flush? or type in ["tool_started", "tool_completed"]
+
+    maybe_flush_planner_progress(
+      %{state | lifecycle_meta: meta, tool_seen_ids: seen_ids, tool_failed_ids: failed_ids},
+      immediate?
+    )
+  end
+
+  defp apply_stream_event(state, %{"type" => "error"} = event, _force_flush?) do
+    state = flush_pending_delta(state)
+    emit_trace_event(state, event)
+    state
+  end
+
+  defp apply_stream_event(state, _event, _force_flush?), do: state
+
+  defp buffer_or_flush_delta(state, event, true) do
+    state = flush_pending_delta(state)
+    emit_trace_event(state, event)
+    state
+  end
+
+  defp buffer_or_flush_delta(state, event, false) do
+    key = {event["type"], event["step_id"], event["block_id"]}
+
+    case state.pending_delta do
+      {^key, existing} ->
+        merged = Map.put(existing, "text", (existing["text"] || "") <> (event["text"] || ""))
+        %{state | pending_delta: {key, merged}}
+
+      nil ->
+        timer =
+          state.delta_flush_timer ||
+            Process.send_after(self(), :flush_stream_delta, @delta_flush_interval_ms)
+
+        %{state | pending_delta: {key, event}, delta_flush_timer: timer}
+
+      _different ->
+        state = flush_pending_delta(state)
+        timer = Process.send_after(self(), :flush_stream_delta, @delta_flush_interval_ms)
+        %{state | pending_delta: {key, event}, delta_flush_timer: timer}
     end
   end
 
-  defp handle_codex_event(state, "turn.failed", %{"error" => %{"message" => msg}}, _force_flush?)
-       when is_binary(msg) and msg != "" do
-    record_codex_error_line(state, msg)
+  defp flush_pending_delta(%{pending_delta: nil} = state), do: state
+
+  defp flush_pending_delta(%{pending_delta: {_key, event}} = state) do
+    if is_reference(state.delta_flush_timer), do: Process.cancel_timer(state.delta_flush_timer)
+    emit_trace_event(state, event)
+    %{state | pending_delta: nil, delta_flush_timer: nil}
   end
 
-  defp handle_codex_event(state, "error", %{"message" => msg}, _force_flush?)
-       when is_binary(msg) and msg != "" do
-    record_codex_error_line(state, msg)
+  defp emit_trace_event(
+         %{progress_message_id: msg_id, trace_id: trace_id, thread: %Thread{id: thread_id}},
+         event
+       )
+       when is_integer(msg_id) and is_binary(trace_id) and is_integer(thread_id) and is_map(event) do
+    stamped = Map.put_new(event, "ts", iso8601_now())
+    _ = PlannerTrace.append(trace_id, stamped)
+    _ = Threads.broadcast_planner_stream_event(thread_id, msg_id, stamped)
+    :ok
   end
 
-  defp handle_codex_event(state, _type, _event, _force_flush?), do: state
+  defp emit_trace_event(_, _), do: :ok
 
-  defp record_codex_error_line(state, msg) do
-    stderr_lines =
-      [String.trim(msg) | state.codex_stderr_lines]
-      |> Enum.take(@max_codex_stderr_lines)
+  defp compact_activity_kind("file"), do: "edit"
+  defp compact_activity_kind("mcp"), do: "tool"
+  defp compact_activity_kind(other) when is_binary(other), do: other
+  defp compact_activity_kind(_), do: "tool"
 
-    %{state | codex_stderr_lines: stderr_lines}
+  defp maybe_add_file_output(meta, filename, true) when is_binary(filename) and filename != "" do
+    entry = %{"kind" => "spec_file", "label" => filename, "filename" => filename}
+    append_unique_output(meta, entry)
   end
 
-  defp handle_codex_agent_message(state, item, immediate?) do
-    text = extract_codex_item_text(item)
+  defp maybe_add_file_output(meta, _filename, _written?), do: meta
 
-    if is_binary(text) and String.trim(text) != "" do
-      redacted =
-        if state.key_pattern,
-          do: :binary.replace(text, state.key_pattern, "[REDACTED]", [:global]),
-          else: text
+  defp maybe_add_changed_spec_outputs(meta, thread, before_spec, mode)
+       when mode in [:full, :fast, :revise] do
+    after_spec = snapshot_spec(thread)
 
-      preview = truncate_bytes(String.trim(redacted), @max_live_preview_bytes)
-
-      meta =
-        state.lifecycle_meta
-        |> Map.put("active_activity", "Drafting reply...")
-        |> Map.put("live_preview", preview)
-
-      state = %{state | codex_last_agent_message: redacted, lifecycle_meta: meta}
-      maybe_flush_codex_progress(state, immediate?)
+    if SpecFiles.spec_ready?(thread) and
+         (not before_spec.exists? or after_spec.hash != before_spec.hash) do
+      append_unique_output(meta, %{
+        "kind" => "spec_file",
+        "label" => "spec.md",
+        "filename" => "spec.md"
+      })
     else
-      state
+      meta
     end
   end
 
-  defp extract_codex_item_text(%{"text" => text}) when is_binary(text), do: text
+  defp maybe_add_changed_spec_outputs(meta, _thread, _before_spec, _mode), do: meta
 
-  defp extract_codex_item_text(%{"content" => content}) when is_list(content) do
-    content
-    |> Enum.flat_map(fn
-      %{"text" => t} when is_binary(t) -> [t]
-      _ -> []
+  defp maybe_add_design_outputs(meta, _thread, []), do: meta
+
+  defp maybe_add_design_outputs(meta, thread, revisions) do
+    Enum.reduce(revisions, meta, fn r, acc ->
+      entry = %{
+        "kind" => "design_revision",
+        "label" => "#{r.screen_rel} v#{r.version}",
+        "url" => "/workspaces/#{thread.workspace_id}/threads/#{thread.id}?revision=#{r.id}",
+        "screen_rel" => r.screen_rel,
+        "version" => r.version
+      }
+
+      append_unique_output(acc, entry)
     end)
-    |> Enum.join("\n")
   end
 
-  defp extract_codex_item_text(_), do: nil
+  defp append_unique_output(meta, entry) do
+    existing = if is_list(meta["outputs"]), do: meta["outputs"], else: []
 
-  defp build_codex_tool_activity(event_type, %{"type" => "command_execution"} = item) do
-    raw_cmd = item["command"] || "command"
-    cleaned = clean_shell_command(raw_cmd)
-    exit_code = if is_integer(item["exit_code"]), do: item["exit_code"], else: nil
-    status = codex_item_status(event_type, item["status"], exit_code)
+    key = if entry["kind"] == "design_revision", do: "url", else: "filename"
 
-    summary =
-      case {status, exit_code} do
-        {"running", _} -> nil
-        {"completed", 0} -> "Exit 0"
-        {"completed", nil} -> "Completed"
-        {"failed", code} when is_integer(code) -> "Exit #{code}"
-        {"failed", _} -> "Failed"
-        _ -> nil
-      end
+    dup? = Enum.any?(existing, &(&1["kind"] == entry["kind"] and &1[key] == entry[key]))
 
-    %{
-      "id" => codex_item_id(item, "cmd"),
-      "kind" => "command",
-      "label" => truncate_chars(cleaned, @max_activity_label_chars),
-      "status" => status,
-      "exit_code" => exit_code,
-      "summary" => summary
-    }
-  end
-
-  defp build_codex_tool_activity(event_type, %{"type" => "file_change"} = item) do
-    changes = if is_list(item["changes"]), do: item["changes"], else: []
-    status = codex_item_status(event_type, item["status"], nil)
-
-    paths =
-      changes
-      |> Enum.flat_map(fn
-        %{"path" => p} when is_binary(p) and p != "" -> [Path.basename(p)]
-        _ -> []
-      end)
-      |> Enum.uniq()
-
-    label =
-      case paths do
-        [] -> "Update files"
-        [single] -> "Edit #{single}"
-        many -> "Edit #{length(many)} files (#{Enum.take(many, 2) |> Enum.join(", ")})"
-      end
-
-    summary =
-      case {status, paths} do
-        {"running", _} ->
-          nil
-
-        {"failed", _} ->
-          "File change failed"
-
-        {_, []} ->
-          "Updated"
-
-        {_, list} ->
-          truncate_chars("Changed #{Enum.join(list, ", ")}", @max_activity_summary_chars)
-      end
-
-    %{
-      "id" => codex_item_id(item, "edit"),
-      "kind" => "edit",
-      "label" => truncate_chars(label, @max_activity_label_chars),
-      "status" => status,
-      "exit_code" => nil,
-      "summary" => summary
-    }
-  end
-
-  defp build_codex_tool_activity(event_type, %{"type" => "web_search"} = item) do
-    query = non_blank(item["query"]) || "web search"
-    status = codex_item_status(event_type, item["status"], nil)
-
-    %{
-      "id" => codex_item_id(item, "search"),
-      "kind" => "search",
-      "label" => truncate_chars("Search: #{query}", @max_activity_label_chars),
-      "status" => status,
-      "exit_code" => nil,
-      "summary" => if(status == "completed", do: "Done", else: nil)
-    }
-  end
-
-  defp build_codex_tool_activity(event_type, %{"type" => "mcp_tool_call"} = item) do
-    server = non_blank(item["server"])
-    tool = non_blank(item["tool"]) || "tool"
-    label = if server, do: "#{server}: #{tool}", else: tool
-    status = codex_item_status(event_type, item["status"], nil)
-
-    error_text =
-      case item["error"] do
-        %{"message" => m} when is_binary(m) -> non_blank(m)
-        m when is_binary(m) -> non_blank(m)
-        _ -> nil
-      end
-
-    summary =
-      cond do
-        error_text -> truncate_chars(first_line(error_text), @max_activity_summary_chars)
-        status == "completed" -> "Completed"
-        status == "failed" -> "Failed"
-        true -> nil
-      end
-
-    %{
-      "id" => codex_item_id(item, "tool"),
-      "kind" => "tool",
-      "label" => truncate_chars(label, @max_activity_label_chars),
-      "status" => status,
-      "exit_code" => nil,
-      "summary" => summary
-    }
-  end
-
-  defp codex_item_id(%{"id" => id}, _prefix) when is_binary(id) and id != "", do: id
-  defp codex_item_id(_item, prefix), do: "#{prefix}_#{System.unique_integer([:positive])}"
-
-  defp codex_item_status("item.started", _raw, _exit_code), do: "running"
-  defp codex_item_status(_event_type, "failed", _exit_code), do: "failed"
-
-  defp codex_item_status(_event_type, _raw, exit_code)
-       when is_integer(exit_code) and exit_code != 0,
-       do: "failed"
-
-  defp codex_item_status("item.completed", _raw, _exit_code), do: "completed"
-  defp codex_item_status(_event_type, "completed", _exit_code), do: "completed"
-  defp codex_item_status(_event_type, _raw, _exit_code), do: "running"
-
-  defp clean_shell_command(cmd) when is_binary(cmd) do
-    cmd
-    |> String.trim()
-    |> strip_shell_wrapper()
-    |> first_line()
-    |> String.trim()
-  end
-
-  defp strip_shell_wrapper(cmd) do
-    case Regex.run(~r/^(?:\/(?:usr\/)?bin\/)?(?:ba|z|da)?sh\s+-[a-z]*c\s+(.+)$/s, cmd) do
-      [_, inner] -> unquote_outer(String.trim(inner))
-      _ -> cmd
-    end
-  end
-
-  defp unquote_outer(text) do
-    cond do
-      byte_size(text) >= 2 and String.starts_with?(text, "'") and String.ends_with?(text, "'") ->
-        String.slice(text, 1, String.length(text) - 2)
-
-      byte_size(text) >= 2 and String.starts_with?(text, "\"") and String.ends_with?(text, "\"") ->
-        String.slice(text, 1, String.length(text) - 2)
-
-      true ->
-        text
-    end
+    if dup?, do: meta, else: Map.put(meta, "outputs", existing ++ [entry])
   end
 
   defp upsert_tool_activity(activities, %{"step_id" => step_id, "id" => id} = activity) do
@@ -1705,37 +1785,27 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     end)
   end
 
-  defp maybe_flush_codex_progress(state, immediate?) do
+  defp maybe_flush_planner_progress(state, immediate?) do
     now = System.monotonic_time(:millisecond)
 
     should_flush? =
-      immediate? or is_nil(state.codex_last_flush_ms) or
-        now - state.codex_last_flush_ms >= @codex_update_throttle_ms
+      immediate? or is_nil(state.progress_last_flush_ms) or
+        now - state.progress_last_flush_ms >= @progress_update_throttle_ms
 
     if should_flush? do
-      if is_reference(state.codex_flush_timer), do: Process.cancel_timer(state.codex_flush_timer)
+      if is_reference(state.progress_flush_timer),
+        do: Process.cancel_timer(state.progress_flush_timer)
+
       state = persist_progress(state, state.lifecycle_meta)
-      %{state | codex_last_flush_ms: now, codex_flush_timer: nil}
+      %{state | progress_last_flush_ms: now, progress_flush_timer: nil}
     else
-      if is_nil(state.codex_flush_timer) do
-        delay = max(@codex_update_throttle_ms - (now - state.codex_last_flush_ms), 1)
-        timer = Process.send_after(self(), :flush_codex_progress, delay)
-        %{state | codex_flush_timer: timer}
+      if is_nil(state.progress_flush_timer) do
+        delay = max(@progress_update_throttle_ms - (now - state.progress_last_flush_ms), 1)
+        timer = Process.send_after(self(), :flush_planner_progress, delay)
+        %{state | progress_flush_timer: timer}
       else
         state
       end
-    end
-  end
-
-  defp first_line(text) when is_binary(text) do
-    text |> String.split(~r/\r?\n/, parts: 2) |> hd() |> String.trim()
-  end
-
-  defp truncate_chars(text, max_len) when is_binary(text) do
-    if String.length(text) <= max_len do
-      text
-    else
-      String.slice(text, 0, max_len - 1) <> "…"
     end
   end
 

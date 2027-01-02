@@ -697,24 +697,31 @@ defmodule FactoryHarnessUiWeb.MultiTypeThreadsLiveTest do
     refute has_element?(view, "#spec-lifecycle-#{progress_msg.id}", "Write spec")
     refute has_element?(view, "#spec-lifecycle-#{progress_msg.id}", "Stop planning")
 
-    # Live status line, open tool activity list, and live preview
+    # Sidebar stays closed by default; channel shows live status indicator & stream trigger
+    refute has_element?(view, "#planner-thread-pane")
     assert has_element?(view, "#spec-lifecycle-active-#{progress_msg.id}", ~s(rg "rotate" lib/))
-    assert has_element?(view, "#spec-lifecycle-tools-#{progress_msg.id}", "Ran 2 tool steps")
-    assert has_element?(view, "#spec-lifecycle-tools-#{progress_msg.id}", "Search")
-    assert has_element?(view, "#spec-lifecycle-tools-#{progress_msg.id}", "Command")
-    assert has_element?(view, "#spec-lifecycle-tools-#{progress_msg.id}", "session_store.ex")
-    assert has_element?(view, "#spec-lifecycle-tools-details-#{progress_msg.id}-live[open]")
+    assert has_element?(view, "#spec-lifecycle-active-#{progress_msg.id}", "2 tool steps")
+    assert has_element?(view, "#spec-lifecycle-open-stream-#{progress_msg.id}", "Open live stream")
+
+    # Opening the sidebar renders the streamed tools and preview inside the dark terminal pane
+    view |> element("#spec-lifecycle-open-stream-#{progress_msg.id}") |> render_click()
+    assert has_element?(view, "#planner-thread-pane")
+    assert has_element?(view, "#planner-stream-#{progress_msg.id}", "session_store.ex")
+    assert has_element?(view, "#planner-stream-#{progress_msg.id}", ~s(rg "rotate" lib/))
 
     assert has_element?(
              view,
-             "#spec-lifecycle-preview-#{progress_msg.id}",
+             "#planner-stream-#{progress_msg.id}",
              "Found SessionStore.rotate/2 revoking parent token family."
            )
 
     assert length(Regex.scan(~r/<h1\b/, html)) == 1
     assert length(Regex.scan(~r/bg-cta text-white/, html)) <= 1
 
-    # Transition progress card to completed -> collapses tool disclosure & clears active/preview
+    # Close sidebar and transition progress card to completed
+    view |> element("#planner-thread-close") |> render_click()
+    refute has_element?(view, "#planner-thread-pane")
+
     Application.put_env(:factory_harness_ui, :fake_active_planners, [])
     {:ok, _} = Threads.update_thread_status(thread, "draft")
 
@@ -760,10 +767,8 @@ defmodule FactoryHarnessUiWeb.MultiTypeThreadsLiveTest do
     _ = render(view)
 
     refute has_element?(view, "#spec-lifecycle-active-#{progress_msg.id}")
-    refute has_element?(view, "#spec-lifecycle-preview-#{progress_msg.id}")
-    assert has_element?(view, "#spec-lifecycle-tools-#{progress_msg.id}", "Used 2 tool steps")
-    assert has_element?(view, "#spec-lifecycle-tools-details-#{progress_msg.id}-done")
-    refute has_element?(view, "#spec-lifecycle-tools-details-#{progress_msg.id}-done[open]")
+    assert has_element?(view, "#spec-lifecycle-summary-#{progress_msg.id}", "Used 2 tool steps")
+    assert has_element?(view, "#spec-lifecycle-open-stream-#{progress_msg.id}", "Open stream")
   end
 
   test "design progress card shows Design exploration and Stop design", %{conn: conn} do

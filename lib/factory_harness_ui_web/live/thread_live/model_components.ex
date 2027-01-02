@@ -524,12 +524,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
             "Low–Max"
 
           selection.harness == "agy" ->
-            last =
-              if selection.model,
-                do: selection.model |> String.split("-") |> List.last(),
-                else: nil
+            "None–Max"
 
-            if Reasoning.valid_level?(last), do: "Fixed · #{level_label(last)}", else: "Fixed"
+          selection.harness == "pi" ->
+            "None–Max"
 
           true ->
             # Codex levels are read from the cached model; row already carries label only.

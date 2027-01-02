@@ -56,9 +56,12 @@ defmodule FactoryHarnessUi.ReasoningTest do
     assert Reasoning.support(:planner, "codex", missing) == :unknown
   end
 
-  test "planner on agy uses last dash segment" do
-    assert Reasoning.support(:planner, "agy:gemini-2.5-high", %{}) == {:fixed, "high"}
-    assert Reasoning.support(:planner, "agy:gemini-2.5-pro", %{}) == {:fixed, nil}
+  test "planner on agy has selectable effort levels" do
+    assert Reasoning.support(:planner, "agy:gemini-2.5-high", %{}) ==
+             {:selectable, ["none", "low", "medium", "high", "xhigh", "max"]}
+
+    assert Reasoning.support(:planner, "agy:gemini-2.5-pro", %{}) ==
+             {:selectable, ["none", "low", "medium", "high", "xhigh", "max"]}
   end
 
   test "builder and reviewer use Models.standard reasoning levels" do
@@ -69,8 +72,10 @@ defmodule FactoryHarnessUi.ReasoningTest do
              {:selectable, ["minimal", "low", "medium", "high", "max"]}
   end
 
-  test "unknown support" do
-    assert Reasoning.support(:planner, "pi:openrouter/acme/model", %{}) == :unknown
+  test "planner on pi has selectable thinking levels and unknown builder model stays unknown" do
+    assert Reasoning.support(:planner, "pi:openrouter/acme/model", %{}) ==
+             {:selectable, ["none", "minimal", "low", "medium", "high", "xhigh", "max"]}
+
     assert Reasoning.support(:builder, "acme/model", %{}) == :unknown
   end
 end
