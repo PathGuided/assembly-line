@@ -462,14 +462,17 @@ export const ProfileImage = {
         clearCandidate(this, "")
       })
     }
-    const remove = q(this.el, "[data-profile-image-remove]")
-    if (remove) {
-      remove.addEventListener("click", () => {
+    // LiveView can add these controls after the first save or a read error.
+    this._onPickerClick = (event) => {
+      if (event.target.closest("[data-profile-image-remove]")) {
         if (this._pending || this._uncertain || this._disconnected) return
         const confirm = q(this.el, "[data-profile-image-remove-confirm]")
         if (confirm) confirm.hidden = false
-      })
+      } else if (event.target.closest("[data-profile-image-reload]")) {
+        window.location.reload()
+      }
     }
+    this.el.addEventListener("click", this._onPickerClick)
     const keep = q(this.el, "[data-profile-image-remove-cancel]")
     if (keep) {
       keep.addEventListener("click", () => {
@@ -484,12 +487,6 @@ export const ProfileImage = {
         submitMutation(this, "remove_profile_image", {}, "remove")
       })
     }
-    this.el.querySelectorAll("[data-profile-image-reload]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        if (typeof window !== "undefined" && window.location) window.location.reload()
-      })
-    })
-
     bindFallbackImages(this)
     refreshButtons(this)
   },
@@ -537,6 +534,7 @@ export const ProfileImage = {
   },
 
   destroyed() {
+    if (this._onPickerClick) this.el.removeEventListener("click", this._onPickerClick)
     this._destroyed = true
     this._generation = (this._generation || 0) + 1
     this._candidateBase64 = null

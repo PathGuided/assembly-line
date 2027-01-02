@@ -844,8 +844,8 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
         {[item | _], remaining} ->
           deliver_opts =
             opts
-            |> Keyword.put_new(:author, item.author)
-            |> Keyword.put_new(:author_profile_id, Map.get(item, :author_profile_id))
+            |> Keyword.put(:author, item.author)
+            |> Keyword.put(:author_profile_id, Map.get(item, :author_profile_id))
 
           case deliver_builder_message(state, "steer", item.body, deliver_opts) do
             {:ok, message} ->

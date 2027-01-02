@@ -84,11 +84,27 @@ function fakeEl(dataset = {}) {
   return {
     dataset: {profileImageMode: "accounts", profileEditable: "true", ...dataset},
     _listeners: listeners,
+    addEventListener(name, fn) { listeners[name] = fn },
+    removeEventListener(name) { delete listeners[name] },
     _children: children,
     querySelector(sel) { return children[sel] || null },
     querySelectorAll(sel) { return sel.includes("reload") ? [] : [] },
   }
 }
+
+test("remove can be used after the first save without remounting", () => {
+  const el = fakeEl()
+  const button = el._children["[data-profile-image-remove]"]
+  delete el._children["[data-profile-image-remove]"]
+  const confirm = el._children["[data-profile-image-remove-confirm]"] = {hidden: true}
+  const hook = Object.assign(Object.create(ProfileImage), {el})
+  hook.mounted()
+  el._children["[data-profile-image-remove]"] = button
+  hook.updated()
+  el._listeners.click({target: {closest: sel => el.querySelector(sel)}})
+  assert.equal(confirm.hidden, false)
+  hook.destroyed()
+})
 
 test("hook discards stale selection results after cancel/destroy", async () => {
   const el = fakeEl()

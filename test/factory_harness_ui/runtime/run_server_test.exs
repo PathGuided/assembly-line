@@ -2040,19 +2040,28 @@ defmodule FactoryHarnessUi.Runtime.RunServerTest do
     assert {:error, :not_found} = Runtime.cancel_queued_follow_up(tid, rid, cancelled_item.id)
 
     # 2) Enqueue second follow-up with secret -> Send now (interrupt) promotes via steer & clears queue
+    queued_profile = Ecto.UUID.generate()
+
     assert {:ok, interrupt_item} =
              Runtime.enqueue_follow_up(
                tid,
                rid,
                "Check #{test_api_key} fallback immediately",
-               author: "@ryan"
+               author: "@ryan",
+               author_profile_id: queued_profile
              )
 
     assert interrupt_item.body == "Check [REDACTED] fallback immediately"
     assert_receive {:queued_follow_ups_updated, ^tid, ^rid, [_]}, 1000
 
     assert {:ok, steered_msg} =
-             Runtime.promote_queued_follow_up(tid, rid, interrupt_item.id, author: "@ryan")
+             Runtime.promote_queued_follow_up(tid, rid, interrupt_item.id,
+               author: "Promoter",
+               author_profile_id: Ecto.UUID.generate()
+             )
+
+    assert steered_msg.author == "@ryan"
+    assert steered_msg.author_profile_id == queued_profile
 
     assert steered_msg.body == "Check [REDACTED] fallback immediately"
     assert steered_msg.metadata["delivery_mode"] == "steer"

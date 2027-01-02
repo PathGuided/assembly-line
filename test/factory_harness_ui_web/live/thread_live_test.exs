@@ -3797,6 +3797,27 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
   end
 
   @tag :profile_image
+  test "activity attributes a message from a different browser to a participant", %{conn: conn} do
+    {:ok, ws} = Workspaces.create_workspace(%{name: "Preview", repo_paths: ["/tmp/preview"]})
+    {:ok, thread} = Threads.create_thread(ws, %{title: "Review", status: "blocked"})
+
+    {:ok, _} =
+      Threads.create_message(thread, %{
+        role: "user",
+        author: "You",
+        author_profile_id: Ecto.UUID.generate(),
+        body: "from another browser",
+        kind: "chat"
+      })
+
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
+    render_click(view, "open_activity")
+
+    assert :sys.get_state(view.pid).socket.assigns.activity_previews[thread.id].actor ==
+             "Participant"
+  end
+
+  @tag :profile_image
   test "accounts profile image save/remove authorization and Participant display", %{conn: conn} do
     {:ok, ws} = Workspaces.create_workspace(%{name: "PI Live", repo_paths: ["/tmp/pi-live"]})
     {:ok, thread} = Threads.create_thread(ws, %{title: "PI Live thread"})

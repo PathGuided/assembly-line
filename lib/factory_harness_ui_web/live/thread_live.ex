@@ -5916,7 +5916,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                      id: "q-#{Map.get(msg, :id) || System.unique_integer([:positive])}",
                      run_id: run_id,
                      body: String.trim(body),
-                     author: author
+                     author: author,
+                     author_profile_id: socket.assigns.profile_id
                    }}
 
                 {:error, reason} ->
@@ -6000,17 +6001,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     run_id = parse_int(run_id_param)
     queue_id_str = to_string(queue_id)
     mod = runtime_mod()
-    author = current_user_author(socket)
 
     cond do
       is_nil(thread) or not pending_follow_up?(socket, run_id, queue_id_str) ->
         {:noreply, socket}
 
       function_exported?(mod, :promote_queued_follow_up, 4) ->
-        case mod.promote_queued_follow_up(thread.id, run_id, queue_id_str,
-               author: author,
-               author_profile_id: socket.assigns.profile_id
-             ) do
+        case mod.promote_queued_follow_up(thread.id, run_id, queue_id_str, []) do
           {:ok, _msg} ->
             remaining =
               Enum.reject(
@@ -6040,8 +6037,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             result =
               if function_exported?(mod, :send_builder_message, 5) do
                 mod.send_builder_message(thread.id, run_id, "steer", item.body,
-                  author: author,
-                  author_profile_id: socket.assigns.profile_id
+                  author: item.author,
+                  author_profile_id: Map.get(item, :author_profile_id)
                 )
               else
                 {:error, :not_running}
@@ -9568,7 +9565,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       end)
 
     global_needs = Enum.count(all_active, &Helpers.needs_attention?/1)
-    previews = load_activity_previews(items)
+    previews = load_activity_previews(items, socket.assigns.profile_id)
 
     socket
     |> assign(:workspaces, workspaces)
@@ -9581,9 +9578,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     |> select_visible_activity()
   end
 
-  defp load_activity_previews([]), do: %{}
+  defp load_activity_previews([], _viewer_id), do: %{}
 
-  defp load_activity_previews(items) do
+  defp load_activity_previews(items, viewer_id) do
     import Ecto.Query
     ids = Enum.map(items, & &1.id)
 
@@ -9591,7 +9588,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       from m in Message,
         where: m.thread_id in ^ids and is_nil(m.deleted_at),
         order_by: [desc: m.inserted_at, desc: m.id],
-        select: %{thread_id: m.thread_id, author: m.author, role: m.role, body: m.body}
+        select: map(m, [:thread_id, :author, :author_profile_id, :role, :body])
     )
     |> Enum.reduce(%{}, fn row, acc ->
       if Map.has_key?(acc, row.thread_id) do
@@ -9603,7 +9600,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           acc
         else
           Map.put(acc, row.thread_id, %{
-            actor: row.author || String.capitalize(row.role || "Agent"),
+            actor:
+              Helpers.display_author(row, viewer_id) || String.capitalize(row.role || "Agent"),
             body: String.slice(body, 0, 800)
           })
         end
