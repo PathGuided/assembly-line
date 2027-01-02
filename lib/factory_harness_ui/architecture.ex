@@ -2,7 +2,7 @@ defmodule FactoryHarnessUi.Architecture do
   @moduledoc """
   Repository documents, published architecture and on-demand module guides.
   """
-  alias FactoryHarnessUi.{Credentials, UtilityModel, WorkspaceFiles, Workspaces}
+  alias FactoryHarnessUi.{Credentials, Reasoning, UtilityModel, WorkspaceFiles, Workspaces}
   alias FactoryHarnessUi.Architecture.{Citations, Publication, Snapshot, Store}
   alias FactoryHarnessUi.LocalSearch.Settings, as: SearchSettings
 
@@ -346,8 +346,36 @@ defmodule FactoryHarnessUi.Architecture do
       Jason.encode!(%{module: name, files: Enum.map(excerpts, &Map.take(&1, [:path, :text]))})
 
     limits = Map.new(excerpts, &{&1.path, length(String.split(&1.text, "\n"))})
+    opts = [max_tokens: 12_288, timeout_ms: 90_000]
 
-    case UtilityModel.complete(ws, @instructions, prompt) do
+    result =
+      case UtilityModel.complete(ws, @instructions, prompt, opts) do
+        {:error, reason} when reason in [:invalid_response, :empty_response] ->
+          requested = Workspaces.effective_utility_reasoning(ws)
+          model = Workspaces.effective_utility_model(ws)
+
+          case Reasoning.support(:utility, model) do
+            {:selectable, levels} when is_binary(requested) and requested not in ["", "none"] ->
+              if "none" in levels do
+                UtilityModel.complete(
+                  ws,
+                  @instructions,
+                  prompt,
+                  Keyword.put(opts, :reasoning, "none")
+                )
+              else
+                {:error, reason}
+              end
+
+            _ ->
+              {:error, reason}
+          end
+
+        other ->
+          other
+      end
+
+    case result do
       {:ok, %{content: content}} when byte_size(content) <= 32_768 ->
         if Citations.extract(content, limits) == [],
           do: {:error, :invalid_guide},
@@ -358,6 +386,17 @@ defmodule FactoryHarnessUi.Architecture do
 
       {:error, {:missing_api_key, _}} ->
         {:error, :missing_api_key}
+
+      {:error, {:http_error, status, _}} when status in [401, 403] ->
+        {:error, :missing_api_key}
+
+      {:error, reason} when reason in [:invalid_response, :empty_response] ->
+        {:error, :invalid_response}
+
+      {:error, {:request_failed, detail}} when is_binary(detail) ->
+        if String.contains?(String.downcase(detail), "timeout"),
+          do: {:error, :timeout},
+          else: {:error, :provider_unavailable}
 
       _ ->
         {:error, :provider_unavailable}
