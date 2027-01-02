@@ -14,7 +14,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
   """
   use FactoryHarnessUiWeb, :live_view
 
-  alias FactoryHarnessUi.{FrozenData, Runtime, Skills, Threads, Workspaces}
+  alias FactoryHarnessUi.{FrozenData, Qa, Runtime, Skills, Threads, Workspaces}
   alias FactoryHarnessUi.Sync.DocBridge
   alias FactoryHarnessUiWeb.FrozenDataLive.Components, as: FrozenComponents
   alias FactoryHarnessUiWeb.WorkspaceShell
@@ -53,6 +53,8 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
           diagnostics: [],
           capped?: false,
           active_runs: [],
+          qa_sites: [],
+          qa_suites: [],
           settings: nil,
           resolved_root: nil,
           # Editorial Integrity Workbench state
@@ -60,6 +62,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
           selected_revision: nil,
           detail_tab: :docs,
           drawer_open?: true,
+          mobile_drawer_open?: false,
           selected_doc_path: nil,
           selected_doc: nil,
           doc_error: nil,
@@ -315,7 +318,16 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
   # --- Detail Events ------------------------------------------------------
 
   def handle_event("toggle_drawer", _params, socket) do
-    {:noreply, assign(socket, drawer_open?: not socket.assigns.drawer_open?)}
+    {:noreply,
+     assign(socket, drawer_open?: not socket.assigns.drawer_open?, mobile_drawer_open?: false)}
+  end
+
+  def handle_event("toggle_mobile_drawer", _params, socket) do
+    {:noreply, assign(socket, mobile_drawer_open?: not socket.assigns.mobile_drawer_open?)}
+  end
+
+  def handle_event("close_drawer", _params, socket) do
+    {:noreply, assign(socket, drawer_open?: false, mobile_drawer_open?: false)}
   end
 
   def handle_event("select_tab", %{"tab" => tab}, socket) do
@@ -526,6 +538,8 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
       end
 
     active_runs = FrozenData.list_active_runs(ws.id)
+    qa_sites = Qa.list_sites(ws.id)
+    qa_suites = Qa.list_suites(ws.id)
     last_run = socket.assigns.last_booted_run
 
     resolved_root =
@@ -544,6 +558,8 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
       diagnostics: catalog.diagnostics,
       capped?: catalog.capped?,
       active_runs: active_runs,
+      qa_sites: qa_sites,
+      qa_suites: qa_suites,
       last_booted_run: last_run && Enum.find(active_runs, &(&1.id == last_run.id))
     )
   end
@@ -575,6 +591,8 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
           dataset: dataset,
           selected_revision: selected,
           detail_tab: default_tab,
+          mobile_drawer_open?:
+            if(same_dir?, do: Map.get(socket.assigns, :mobile_drawer_open?, false), else: false),
           page_title: "#{dataset.id} · Frozen Data · #{ws.name}",
           selected_doc_path: nil,
           selected_doc: nil,
@@ -710,25 +728,25 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
     >
       <!-- Main Column -->
       <main class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
-        <header class="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-border px-6">
-          <div class="flex min-w-0 items-center gap-2.5">
+        <header class="flex min-h-[52px] shrink-0 flex-col justify-center gap-2 border-b border-hairline px-4 py-2.5 md:h-[52px] md:flex-row md:items-center md:justify-between md:gap-3 md:px-6 md:py-0">
+          <div class="flex min-w-0 items-center gap-2 md:flex-1 md:gap-2.5">
             <%= if @detail? do %>
               <.link
                 patch={~p"/workspaces/#{@workspace.id}/frozen-data"}
-                class="inline-flex h-7 shrink-0 items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-canvas hover:text-ink"
+                class="inline-flex h-10 shrink-0 items-center rounded-control border border-hairline-med bg-white px-2.5 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-ink md:h-7"
               >
                 ← Frozen Data
               </.link>
-              <h1 class="truncate font-mono text-[16px] font-semibold tracking-[-0.02em] text-ink">
+              <h1 class="min-w-0 truncate font-mono text-[15px] font-semibold tracking-[-0.02em] text-ink md:text-[16px]">
                 {@dataset.id}
               </h1>
-              <span class="shrink-0 whitespace-nowrap rounded-pill border border-border bg-canvas px-2 py-0.5 font-mono text-[10.5px] font-semibold text-ink-2">
+              <span class="hidden shrink-0 whitespace-nowrap rounded-pill border border-hairline bg-canvas px-2 py-0.5 font-mono text-[10.5px] font-semibold text-ink-2 sm:inline-flex">
                 @{@selected_revision.revision}
               </span>
               <span
                 :if={@is_default?}
                 id="revision-default-badge"
-                class="shrink-0 whitespace-nowrap rounded-pill border border-pine-border bg-pine-bg px-2 py-0.5 font-mono text-[10.5px] font-semibold text-pine-fg"
+                class="hidden shrink-0 whitespace-nowrap rounded-pill border border-pine-border bg-pine-bg px-2 py-0.5 font-mono text-[10.5px] font-semibold text-pine-fg sm:inline-flex"
               >
                 Workspace default
               </span>
@@ -736,7 +754,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
               <h1 class="truncate text-[17px] font-semibold tracking-[-0.02em] text-ink">
                 Frozen Data
               </h1>
-              <span class="hidden shrink-0 whitespace-nowrap rounded-pill bg-canvas px-2.5 py-0.5 font-mono text-[10.5px] text-muted ring-1 ring-border sm:inline">
+              <span class="hidden shrink-0 whitespace-nowrap rounded-pill bg-canvas px-2.5 py-0.5 font-mono text-[10.5px] text-ink-2 ring-1 ring-hairline sm:inline">
                 {@total_dataset_count} {if @total_dataset_count == 1, do: "dataset", else: "datasets"}
                 <span :if={@active_runs != []}>
                   · {length(@active_runs)} live {if length(@active_runs) == 1,
@@ -752,13 +770,13 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
               <form
                 id="frozen-revision-form"
                 phx-change="select_revision"
-                class="flex items-center gap-1.5"
+                class="flex min-w-0 flex-1 items-center gap-1.5 md:flex-initial"
               >
                 <label for="revision-select" class="sr-only">Select revision</label>
                 <select
                   id="revision-select"
                   name="revision"
-                  class="h-7 rounded-control border border-border-strong bg-white px-2 font-mono text-[11.5px] text-ink focus:border-pine focus:outline-none"
+                  class="h-10 w-full min-w-0 rounded-control border border-hairline-med bg-white px-2.5 font-mono text-[12px] text-ink focus:border-pine focus:outline-none md:h-7 md:w-auto md:px-2 md:text-[11.5px]"
                 >
                   <option
                     :for={rev <- @dataset.revisions}
@@ -775,10 +793,24 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
                 phx-click="toggle_drawer"
                 aria-pressed={to_string(@drawer_open?)}
                 class={[
-                  "inline-flex h-7 cursor-pointer items-center rounded-control border px-2.5 text-[12px] font-semibold transition-colors",
+                  "hidden h-7 cursor-pointer items-center rounded-control border px-2.5 text-[12px] font-semibold transition-colors lg:inline-flex",
                   @drawer_open? && "border-pine-border bg-pine-bg text-pine-fg",
                   not @drawer_open? &&
-                    "border-border-strong bg-white text-ink-2 hover:bg-canvas hover:text-ink"
+                    "border-hairline-med bg-white text-ink-2 hover:bg-canvas hover:text-ink"
+                ]}
+              >
+                Integrity &amp; Boot
+              </button>
+              <button
+                id="mobile-drawer-toggle-btn"
+                type="button"
+                phx-click="toggle_mobile_drawer"
+                aria-pressed={to_string(@mobile_drawer_open?)}
+                class={[
+                  "inline-flex h-10 shrink-0 cursor-pointer items-center rounded-control border px-3 text-[12px] font-semibold transition-colors lg:hidden",
+                  @mobile_drawer_open? && "border-pine-border bg-pine-bg text-pine-fg",
+                  not @mobile_drawer_open? &&
+                    "border-hairline-med bg-white text-ink-2 hover:bg-canvas hover:text-ink"
                 ]}
               >
                 Integrity &amp; Boot
@@ -789,7 +821,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
                 id="open-root-modal-btn"
                 type="button"
                 phx-click="open_root_modal"
-                class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12px] font-semibold text-ink-2 hover:bg-canvas hover:text-ink"
+                class="inline-flex h-10 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-ink md:h-8"
               >
                 Link folder
               </button>
@@ -802,13 +834,13 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
           :if={@error}
           id="frozen-inline-error"
           role="alert"
-          class="flex shrink-0 items-center justify-between gap-2 border-b border-border border-l-[3px] border-l-error bg-error-bg/75 px-6 py-2 text-[12.5px] font-medium text-error-fg"
+          class="flex shrink-0 items-center justify-between gap-2 border-b border-hairline border-l-[3px] border-l-error bg-error-bg/85 px-4 py-2 text-[12.5px] font-medium text-error-fg md:px-6"
         >
           <span>{@error}</span>
           <button
             type="button"
             phx-click="dismiss_notice"
-            class="shrink-0 cursor-pointer text-[11.5px] font-semibold underline"
+            class="inline-flex min-h-[32px] shrink-0 cursor-pointer items-center px-1 text-[11.5px] font-semibold underline"
           >
             Dismiss
           </button>
@@ -817,13 +849,13 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
           :if={@notice && !@error}
           id="frozen-inline-notice"
           role="status"
-          class="flex shrink-0 items-center justify-between gap-2 border-b border-border border-l-[3px] border-l-pine bg-pine-bg/60 px-6 py-2 text-[12.5px] font-medium text-pine-fg"
+          class="flex shrink-0 items-center justify-between gap-2 border-b border-hairline border-l-[3px] border-l-pine bg-pine-bg/75 px-4 py-2 text-[12.5px] font-medium text-pine-fg md:px-6"
         >
           <span>{@notice}</span>
           <button
             type="button"
             phx-click="dismiss_notice"
-            class="shrink-0 cursor-pointer text-[11.5px] font-semibold underline"
+            class="inline-flex min-h-[32px] shrink-0 cursor-pointer items-center px-1 text-[11.5px] font-semibold underline"
           >
             Dismiss
           </button>
@@ -837,9 +869,12 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
               writable?={@writable?}
               modal_open?={not is_nil(@modal)}
               drawer_open?={@drawer_open?}
+              mobile_drawer_open?={@mobile_drawer_open?}
               dataset={@dataset}
               revision={@selected_revision}
               active_runs={@active_runs}
+              qa_sites={@qa_sites}
+              qa_suites={@qa_suites}
               settings={@settings}
               detail_tab={@detail_tab}
               selected_doc_path={@selected_doc_path}
@@ -851,7 +886,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
             />
           </div>
         <% else %>
-          <div class="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+          <div class="min-h-0 flex-1 overflow-y-auto px-4 py-5 md:px-6 md:py-6">
             <div class="mx-auto max-w-[1060px]">
               <FrozenComponents.catalog_view
                 workspace={@workspace}
@@ -862,6 +897,8 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
                 diagnostics={@diagnostics}
                 capped?={@capped?}
                 active_runs={@active_runs}
+                qa_sites={@qa_sites}
+                qa_suites={@qa_suites}
                 settings={@settings}
                 resolved_root={@resolved_root}
                 query={@query}

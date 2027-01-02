@@ -360,4 +360,54 @@ defmodule FactoryHarnessUiWeb.SkillsLiveTest do
     assert has_element?(builtin_view, "#ai-candidate-diff")
     assert has_element?(builtin_view, "#apply-ai-candidate-btn")
   end
+
+  test "mobile drawer toggle preserves unsaved-draft guard and surfaces missing-secret and usage handoffs",
+       %{conn: conn, workspace: ws} do
+    {:ok, content} =
+      Skills.upsert_declared_secrets(
+        "deploy-check",
+        Skills.starter_template("deploy-check", "Verify deploy secrets before shipping",
+          argument_hint: "<env>"
+        ),
+        ["DEPLOY_API_KEY"]
+      )
+
+    {:ok, _} = Skills.create(ws, :workspace, "deploy-check", content)
+
+    # Catalog surfaces missing-secret callout + Environment/Accounts + #general usage links
+    {:ok, cat_view, cat_html} = live(conn, ~p"/workspaces/#{ws.id}/skills")
+    assert has_element?(cat_view, "#skills-missing-secrets-callout")
+    assert cat_html =~ "/workspaces/#{ws.id}/environment"
+    assert cat_html =~ "/accounts"
+    assert has_element?(cat_view, "#skills-catalog-general-link")
+
+    # Studio surfaces missing-secret handoff + usage link + clean mobile drawer toggle
+    {:ok, view, html} = live(conn, ~p"/workspaces/#{ws.id}/skills/workspace/deploy-check")
+    refute html =~ ~r/\sstyle=/
+    assert has_element?(view, "#skill-missing-secrets-handoff")
+    assert has_element?(view, "#skill-try-general-link")
+    assert has_element?(view, "#skills-page[data-file-dirty='false']")
+
+    # Open mobile drawer sheet and close it
+    view |> element("#mobile-drawer-toggle-btn") |> render_click()
+    assert has_element?(view, "#mobile-drawer-toggle-btn[aria-pressed='true']")
+    view |> element("#close-drawer-btn") |> render_click()
+    refute has_element?(view, "#skill-assistant-drawer")
+
+    # Reopen mobile drawer, dirty the draft, and verify unsaved-draft guard still holds
+    view |> element("#skill-tab-edit") |> render_click()
+
+    view
+    |> form("#skill-editor-form", %{"content" => content <> "\n- Extra check\n"})
+    |> render_change()
+
+    assert has_element?(view, "#skills-page[data-file-dirty='true']")
+
+    view |> element("#mobile-drawer-toggle-btn") |> render_click()
+    assert has_element?(view, "#skill-assistant-drawer")
+
+    view |> element("button[phx-click='select_file'][phx-value-rel='SKILL.md']") |> render_click()
+    assert render(view) =~ "Save or revert your changes to SKILL.md first."
+    assert has_element?(view, "#mobile-drawer-toggle-btn[aria-pressed='false']")
+  end
 end

@@ -60,17 +60,18 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
           :for={run <- @runs}
           id={"frozen-run-#{run.id}"}
           class={[
-            "min-w-0 overflow-hidden rounded-control border border-border bg-white text-[12px]",
-            @compact? && "flex flex-col gap-2 p-2.5",
-            not @compact? && "flex flex-wrap items-center justify-between gap-2.5 px-3 py-2"
+            "min-w-0 overflow-hidden rounded-control border border-hairline-med bg-white text-[12px]",
+            @compact? && "flex flex-col gap-2 p-3",
+            not @compact? &&
+              "flex flex-col gap-2.5 p-3 sm:flex-row sm:items-center sm:justify-between"
           ]}
         >
           <div class="min-w-0 flex-1 space-y-1">
             <div class="flex flex-wrap items-center gap-1.5">
-              <span class="max-w-full truncate font-mono text-[11.5px] font-semibold text-ink">
+              <span class="max-w-full break-all font-mono text-[11.5px] font-semibold text-ink sm:truncate">
                 frozen:{run.dataset_id}@{run.revision}
               </span>
-              <span class="rounded-pill border border-border bg-canvas px-1.5 py-0.5 font-mono text-[10px] text-ink-2">
+              <span class="rounded-pill border border-hairline bg-canvas px-1.5 py-0.5 font-mono text-[10px] text-ink-2">
                 {run.engine}
               </span>
               <span class={[
@@ -84,7 +85,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
             </div>
             <p
               title={run.database_url_redacted || "Preparing database…"}
-              class="max-w-full truncate font-mono text-[11px] text-muted"
+              class="max-w-full break-all font-mono text-[11px] text-ink-2 sm:truncate"
             >
               {run.database_url_redacted || "Preparing database…"}
             </p>
@@ -97,8 +98,9 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
             phx-click="release_run"
             phx-value-id={run.id}
             class={[
-              "inline-flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-control border border-error-border bg-white px-2.5 text-[11.5px] font-semibold text-error-fg hover:bg-error-bg",
-              @compact? && "w-full"
+              "inline-flex h-10 shrink-0 cursor-pointer items-center justify-center rounded-control border border-error-border bg-white px-3 text-[12px] font-semibold text-error-fg transition-colors hover:bg-error-bg md:h-7 md:px-2.5 md:text-[11.5px]",
+              @compact? && "w-full",
+              not @compact? && "w-full sm:w-auto"
             ]}
           >
             Stop &amp; clean up
@@ -119,6 +121,8 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
   attr :diagnostics, :list, required: true
   attr :capped?, :boolean, default: false
   attr :active_runs, :list, required: true
+  attr :qa_sites, :list, default: []
+  attr :qa_suites, :list, default: []
   attr :settings, :map, default: nil
   attr :resolved_root, :string, required: true
   attr :query, :string, default: ""
@@ -127,10 +131,21 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
     default_ref = assigns.settings && assigns.settings.default_dataset_ref
     hero_primary? = assigns.writable? and not assigns.modal_open?
 
+    bound_refs =
+      MapSet.new(
+        Enum.flat_map(assigns.qa_sites, fn s ->
+          if s.frozen_dataset_ref, do: [s.frozen_dataset_ref], else: []
+        end) ++
+          Enum.flat_map(assigns.qa_suites, fn s ->
+            if s.frozen_dataset_ref, do: [s.frozen_dataset_ref], else: []
+          end)
+      )
+
     assigns =
       assigns
       |> assign(:default_ref, default_ref)
       |> assign(:hero_primary?, hero_primary?)
+      |> assign(:bound_refs, bound_refs)
       |> assign(:starters, @freeze_starters)
 
     ~H"""
@@ -138,7 +153,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
       <%!-- Prompt-to-Freeze Hero --%>
       <div
         id="frozen-prompt-hero"
-        class="border-t-2 border-t-pine border-b border-border bg-canvas px-5 py-4"
+        class="border-t-2 border-t-pine border-b border-hairline bg-canvas px-4 py-4 md:px-5"
       >
         <div class="flex flex-wrap items-center justify-between gap-2">
           <strong class="text-[14px] font-semibold text-ink">
@@ -159,7 +174,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
           phx-submit="freeze_new_dataset"
           class="mt-3"
         >
-          <div class="flex flex-col gap-2.5 rounded-panel border border-border-strong bg-white p-2.5 focus-within:border-pine focus-within:ring-2 focus-within:ring-pine/15 sm:flex-row sm:items-end">
+          <div class="flex flex-col gap-2.5 rounded-panel border border-hairline-med bg-white p-2.5 shadow-[0_1px_2px_rgba(19,32,48,0.04)] focus-within:border-pine focus-within:ring-2 focus-within:ring-pine/15 sm:flex-row sm:items-end">
             <label for="freeze-prompt-input" class="sr-only">
               Describe the dataset state to freeze
             </label>
@@ -168,8 +183,8 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
               name="brief"
               rows="2"
               disabled={not @writable?}
-              placeholder="Describe the seeded accounts, billing states, or edge cases you want captured into an immutable test database…"
-              class="min-h-[42px] w-full flex-1 resize-none border-0 bg-transparent px-1 py-0.5 text-[13.5px] leading-relaxed text-ink placeholder:text-muted focus:outline-none disabled:opacity-60"
+              placeholder="Describe the seeded accounts, billing states, or edge cases to freeze…"
+              class="min-h-[44px] w-full flex-1 resize-none border-0 bg-transparent px-1 py-0.5 text-[14px] leading-relaxed text-ink placeholder:text-muted focus:outline-none disabled:text-muted sm:text-[13.5px]"
             >{@freeze_brief}</textarea>
             <button
               :if={@writable?}
@@ -178,10 +193,10 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
               phx-click="freeze_new_dataset"
               phx-disable-with="Starting…"
               class={[
-                "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-control px-3.5 text-[12.5px] font-semibold transition-colors",
+                "inline-flex h-10 w-full shrink-0 cursor-pointer items-center justify-center rounded-control px-4 text-[13px] font-semibold transition-colors sm:w-auto md:h-8 md:px-3.5 md:text-[12.5px]",
                 @hero_primary? && "bg-cta text-white hover:bg-cta-hover",
                 not @hero_primary? &&
-                  "border border-border-strong bg-white text-ink-2 hover:bg-canvas"
+                  "border border-hairline-med bg-white text-ink-2 hover:bg-canvas"
               ]}
             >
               Freeze dataset →
@@ -189,14 +204,14 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
           </div>
         </form>
 
-        <div :if={@writable?} class="mt-2.5 flex flex-wrap items-center gap-1.5">
-          <span class="font-mono text-[10.5px] text-muted">Common fixtures:</span>
+        <div :if={@writable?} class="mt-3 flex flex-wrap items-center gap-1.5">
+          <span class="font-mono text-[11px] font-medium text-ink-2">Common fixtures:</span>
           <button
             :for={{label, starter_brief} <- @starters}
             type="button"
             phx-click="pick_freeze_starter"
             phx-value-brief={starter_brief}
-            class="inline-flex h-6 cursor-pointer items-center rounded-pill border border-border-strong bg-white px-2.5 text-[11px] font-medium text-ink-2 transition-colors hover:border-pine-border hover:bg-pine-bg hover:text-pine-fg"
+            class="inline-flex min-h-[40px] cursor-pointer items-center rounded-pill border border-hairline-med bg-white px-3 text-[12px] font-medium text-ink-2 transition-colors hover:border-pine-border hover:bg-pine-bg hover:text-pine-fg md:min-h-0 md:h-7 md:px-2.5 md:text-[11px]"
           >
             {label}
           </button>
@@ -206,47 +221,63 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
       <%!-- Active Ephemeral Leases Rail --%>
       <.active_runs_strip runs={@active_runs} writable?={@writable?} />
 
-      <%!-- Store Root, Default Fixture & Search Strip --%>
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="flex min-w-0 flex-wrap items-center gap-2.5 text-[12px]">
-          <div class="min-w-0 truncate">
-            <span class="text-muted">Store root:</span>
-            <span id="frozen-root-path" class="ml-1 font-mono text-[11.5px] text-ink">
-              {@resolved_root}
-            </span>
+      <%!-- Store Root, Default Fixture, QA Handoff & Search Strip --%>
+      <div class="space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex min-w-0 max-w-full flex-wrap items-center gap-2.5 text-[12px]">
+            <div class="min-w-0 max-w-full truncate">
+              <span class="text-muted">Store root:</span>
+              <span id="frozen-root-path" class="ml-1 font-mono text-[11.5px] text-ink">
+                {@resolved_root}
+              </span>
+            </div>
+
+            <div
+              :if={@default_ref}
+              id="frozen-default-pill"
+              class="inline-flex max-w-full items-center gap-1.5 rounded-pill border border-pine-border bg-pine-bg py-0.5 pl-2.5 pr-1 text-[11px] font-semibold text-pine-fg"
+            >
+              <span>Default:</span>
+              <span class="truncate font-mono">{@default_ref}</span>
+              <button
+                :if={@writable?}
+                id="clear-default-fixture-btn"
+                type="button"
+                phx-click="clear_default"
+                class="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-pill text-[13px] hover:bg-white/70 md:h-5 md:w-5 md:text-[11px]"
+                aria-label="Clear default fixture"
+              >
+                ×
+              </button>
+            </div>
           </div>
 
-          <div
-            :if={@default_ref}
-            id="frozen-default-pill"
-            class="inline-flex items-center gap-1.5 rounded-pill border border-pine-border bg-pine-bg px-2.5 py-0.5 text-[11px] font-semibold text-pine-fg"
-          >
-            <span>Default:</span>
-            <span class="font-mono">{@default_ref}</span>
-            <button
-              :if={@writable?}
-              id="clear-default-fixture-btn"
-              type="button"
-              phx-click="clear_default"
-              class="ml-0.5 cursor-pointer rounded px-1 text-[11px] hover:bg-white/60"
-              aria-label="Clear default fixture"
-            >
-              ×
-            </button>
-          </div>
+          <form id="frozen-search-form" phx-change="search_datasets" class="w-full sm:w-64">
+            <label for="frozen-search-input" class="sr-only">Filter frozen datasets</label>
+            <input
+              id="frozen-search-input"
+              type="search"
+              name="q"
+              value={@query}
+              placeholder="Search ID, tag, format, or summary…"
+              class="h-10 w-full rounded-control border border-hairline-med bg-white px-3 text-[13px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15 md:h-8 md:text-[12.5px]"
+            />
+          </form>
         </div>
 
-        <form id="frozen-search-form" phx-change="search_datasets" class="w-full sm:w-64">
-          <label for="frozen-search-input" class="sr-only">Filter frozen datasets</label>
-          <input
-            id="frozen-search-input"
-            type="search"
-            name="q"
-            value={@query}
-            placeholder="Search ID, tag, format, or summary…"
-            class="h-8 w-full rounded-control border border-border-strong bg-white px-3 text-[12.5px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
-          />
-        </form>
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[12px] text-ink-2">
+          <span>
+            Bind any <code class="font-mono font-semibold text-ink">frozen:id@rev</code>
+            ref to a QA site or suite for deterministic browser tests.
+          </span>
+          <.link
+            id="frozen-catalog-qa-link"
+            navigate={~p"/workspaces/#{@workspace.id}/qa?tab=sites"}
+            class="font-semibold text-pine-fg hover:underline"
+          >
+            Bind in QA Sites &amp; Suites →
+          </.link>
+        </div>
       </div>
 
       <%!-- Honest Diagnostics Banner --%>
@@ -276,7 +307,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
       <div
         :if={@datasets == []}
         id="frozen-empty-state"
-        class="border-l-[3px] border-l-border-strong bg-canvas px-6 py-8"
+        class="border-l-[3px] border-l-hairline-med bg-canvas px-5 py-7 md:px-6 md:py-8"
       >
         <p class="text-[15px] font-semibold text-ink">
           {if @query != "", do: "No matching frozen datasets", else: "No frozen datasets yet"}
@@ -290,55 +321,72 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
         </p>
       </div>
 
-      <%!-- High-Density Hairline Datasets Table --%>
-      <div :if={@datasets != []} class="overflow-x-auto border-t border-border">
-        <table id="frozen-datasets-table" class="w-full border-collapse text-left text-[13px]">
-          <thead>
-            <tr class="border-b border-border bg-canvas font-mono text-[10.5px] font-semibold uppercase tracking-[0.04em] text-muted">
-              <th class="w-[215px] px-3 py-2.5">Dataset</th>
+      <%!-- High-Density Whisper-Hairline Datasets Table (Stacks cleanly into cards on < md) --%>
+      <div :if={@datasets != []} class="border-t border-hairline">
+        <table
+          id="frozen-datasets-table"
+          class="block w-full border-collapse text-left text-[13px] md:table"
+        >
+          <thead class="hidden md:table-header-group">
+            <tr class="border-b border-hairline bg-canvas/70 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-2">
+              <th class="w-[265px] px-3 py-2.5">Dataset</th>
               <th class="w-[175px] px-3 py-2.5">Status &amp; Engine</th>
               <th class="px-3 py-2.5">Seeded State</th>
-              <th class="w-[150px] px-3 py-2.5">Size &amp; Revs</th>
+              <th class="w-[135px] px-3 py-2.5">Size &amp; Revs</th>
               <th class="w-[175px] px-3 py-2.5 text-right">Actions</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-border">
+          <tbody class="block divide-y divide-hairline md:table-row-group">
             <tr
               :for={item <- @datasets}
               id={"frozen-card-#{item.id}"}
-              class="transition-colors hover:bg-canvas/70"
+              class="block py-3.5 transition-colors hover:bg-canvas/60 md:table-row md:py-0"
             >
-              <td class="px-3 py-3 align-middle">
-                <.link
-                  patch={~p"/workspaces/#{@workspace.id}/frozen-data/#{item.id}"}
-                  class="font-mono text-[13px] font-bold text-ink hover:text-pine-fg hover:underline"
-                >
-                  {item.id}
-                </.link>
-                <div class="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-muted">
+              <td class="block px-0 py-0.5 align-middle md:table-cell md:px-3 md:py-3">
+                <div class="flex flex-wrap items-center justify-between gap-2 md:block">
+                  <.link
+                    patch={~p"/workspaces/#{@workspace.id}/frozen-data/#{item.id}"}
+                    class="font-mono text-[13.5px] font-bold text-ink hover:text-pine-fg hover:underline md:text-[13px]"
+                  >
+                    {item.id}
+                  </.link>
+                  <div class="flex items-center gap-1.5 md:hidden">
+                    <.verification_badge status={item.verification_status} />
+                  </div>
+                </div>
+                <div class="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11px] text-ink-2">
                   <span>@{item.latest_revision}</span>
                   <span
                     :if={@default_ref == item.latest_ref}
-                    class="font-semibold text-pine-fg"
+                    class="whitespace-nowrap font-semibold text-pine-fg"
                   >
                     · Default
                   </span>
+                  <.link
+                    :if={MapSet.member?(@bound_refs, item.latest_ref)}
+                    navigate={~p"/workspaces/#{@workspace.id}/qa?tab=sites"}
+                    class="whitespace-nowrap font-semibold text-pine-fg hover:underline"
+                  >
+                    · Bound to QA
+                  </.link>
                 </div>
               </td>
 
-              <td class="px-3 py-3 align-middle">
+              <td class="block px-0 py-1 align-middle md:table-cell md:px-3 md:py-3">
                 <div class="flex flex-wrap items-center gap-1.5">
-                  <.verification_badge status={item.verification_status} />
+                  <span class="hidden md:inline-flex">
+                    <.verification_badge status={item.verification_status} />
+                  </span>
                   <span
                     :for={fmt <- Enum.take(item.formats, 2)}
-                    class="whitespace-nowrap rounded-pill border border-border bg-canvas px-2 py-0.5 font-mono text-[10.5px] text-ink-2"
+                    class="whitespace-nowrap rounded-pill border border-hairline bg-canvas px-2 py-0.5 font-mono text-[10.5px] text-ink-2"
                   >
                     {fmt}
                   </span>
                 </div>
               </td>
 
-              <td class="px-3 py-3 align-middle text-ink-2">
+              <td class="block px-0 py-1 align-middle text-ink-2 md:table-cell md:px-3 md:py-3">
                 <p :if={item.description} class="line-clamp-2 leading-relaxed">
                   {item.description}
                 </p>
@@ -350,15 +398,15 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
                 </div>
               </td>
 
-              <td class="whitespace-nowrap px-3 py-3 align-middle font-mono text-[11.5px] text-muted">
+              <td class="block whitespace-nowrap px-0 py-0.5 align-middle font-mono text-[11.5px] text-muted md:table-cell md:px-3 md:py-3">
                 {format_bytes(item.total_bytes)} · {item.revision_count} {if item.revision_count ==
                                                                                1,
                                                                              do: "rev",
                                                                              else: "revs"}
               </td>
 
-              <td class="px-3 py-3 text-right align-middle">
-                <div class="inline-flex items-center justify-end gap-1.5">
+              <td class="block px-0 pt-2 pb-0.5 align-middle md:table-cell md:px-3 md:py-3 md:text-right">
+                <div class="flex flex-wrap items-center gap-2 md:inline-flex md:justify-end md:gap-1.5">
                   <% bootable? = item.verification_status not in ["tampered", "incomplete"] %>
                   <button
                     :if={@writable?}
@@ -369,18 +417,18 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
                     disabled={not bootable?}
                     phx-disable-with="Booting…"
                     class={[
-                      "inline-flex h-7 items-center rounded-control border px-2.5 text-[11.5px] font-semibold transition-colors",
+                      "inline-flex h-10 items-center rounded-control border px-3 text-[12px] font-semibold transition-colors md:h-7 md:px-2.5 md:text-[11.5px]",
                       bootable? &&
                         "cursor-pointer border-pine-border bg-pine-bg text-pine-fg hover:bg-pine hover:text-white",
                       not bootable? &&
-                        "cursor-not-allowed border-border bg-canvas text-muted opacity-50"
+                        "cursor-not-allowed border-hairline-med bg-canvas text-muted"
                     ]}
                   >
                     Boot DB
                   </button>
                   <.link
                     patch={~p"/workspaces/#{@workspace.id}/frozen-data/#{item.id}"}
-                    class="inline-flex h-7 items-center rounded-control border border-border-strong bg-white px-2.5 text-[11.5px] font-semibold text-ink-2 hover:bg-canvas hover:text-ink"
+                    class="inline-flex h-10 items-center rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-ink md:h-7 md:px-2.5 md:text-[11.5px]"
                   >
                     Inspect
                   </.link>
@@ -400,9 +448,12 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
   attr :writable?, :boolean, default: true
   attr :modal_open?, :boolean, default: false
   attr :drawer_open?, :boolean, default: true
+  attr :mobile_drawer_open?, :boolean, default: false
   attr :dataset, :map, required: true
   attr :revision, :map, required: true
   attr :active_runs, :list, required: true
+  attr :qa_sites, :list, default: []
+  attr :qa_suites, :list, default: []
   attr :settings, :map, default: nil
   attr :detail_tab, :atom, default: :docs
   attr :selected_doc_path, :string, default: nil
@@ -418,19 +469,35 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
     bootable? = assigns.revision.verification_status not in ["tampered", "incomplete"]
     boot_primary? = assigns.writable? and bootable? and not assigns.modal_open?
 
+    bound_sites =
+      Enum.filter(assigns.qa_sites, &(&1.frozen_dataset_ref == assigns.revision.ref))
+
+    bound_suites =
+      Enum.filter(assigns.qa_suites, &(&1.frozen_dataset_ref == assigns.revision.ref))
+
+    capture_brief =
+      "Refresh dataset #{assigns.dataset.id} (currently #{assigns.revision.ref}) with updated seed data and verify checksums"
+
     assigns =
       assigns
       |> assign(:is_default?, is_default?)
       |> assign(:bootable?, bootable?)
       |> assign(:boot_primary?, boot_primary?)
+      |> assign(:bound_sites, bound_sites)
+      |> assign(:bound_suites, bound_suites)
+      |> assign(:capture_brief, capture_brief)
 
     ~H"""
     <section id="frozen-detail" class="flex min-h-0 min-w-0 flex-1 overflow-hidden">
       <%!-- Left/Center Editorial Reading & Inspection Column --%>
       <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-white">
-        <%!-- 42px Seam-Aligned Underline Tab Bar --%>
-        <div class="flex h-[42px] shrink-0 items-center justify-between gap-4 border-b border-border bg-canvas/60 px-6">
-          <div class="flex h-full items-stretch gap-5" role="tablist" aria-label="Revision views">
+        <%!-- Seam-Aligned Underline Tab Bar --%>
+        <div class="flex h-[44px] shrink-0 items-center justify-between gap-4 border-b border-hairline bg-canvas/50 px-4 md:px-6">
+          <div
+            class="no-scrollbar bookmarks-fade flex h-full min-w-0 items-stretch gap-3.5 overflow-x-auto pr-8 md:gap-5 md:pr-0"
+            role="tablist"
+            aria-label="Revision views"
+          >
             <.detail_tab_button
               tab={:docs}
               active={@detail_tab}
@@ -462,34 +529,79 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
         </div>
 
         <%!-- Scrollable Centered Content --%>
-        <div class="min-h-0 flex-1 overflow-y-auto px-6 py-7">
+        <div class="min-h-0 flex-1 overflow-y-auto px-4 py-5 md:px-6 md:py-7">
           <%!-- Tab 1: Usage & Accounts (USAGE.md first) --%>
           <div :if={@detail_tab == :docs} id="frozen-tab-docs" class="mx-auto max-w-[740px] space-y-5">
-            <div class="flex flex-wrap items-center gap-2 border-b border-border pb-4">
-              <span class="rounded-pill border border-border bg-canvas px-2.5 py-0.5 font-mono text-[11px] font-semibold text-ink">
+            <div class="flex flex-wrap items-center gap-2 border-b border-hairline pb-4">
+              <span class="max-w-full break-all rounded-pill border border-hairline bg-canvas px-2.5 py-0.5 font-mono text-[11px] font-semibold text-ink sm:break-normal">
                 {@revision.ref}
               </span>
               <span
                 :for={fmt <- @revision.formats}
-                class="rounded-pill border border-border bg-canvas px-2.5 py-0.5 font-mono text-[11px] text-ink-2"
+                class="rounded-pill border border-hairline bg-canvas px-2.5 py-0.5 font-mono text-[11px] text-ink-2"
               >
                 {fmt}
               </span>
               <span
                 :if={@revision.parameters["service_date"]}
-                class="rounded-pill border border-border bg-canvas px-2.5 py-0.5 font-mono text-[11px] text-muted"
+                class="rounded-pill border border-hairline bg-canvas px-2.5 py-0.5 font-mono text-[11px] text-muted"
               >
                 service_date: {@revision.parameters["service_date"]}
               </span>
             </div>
 
-            <p :if={@revision.description} class="text-[14.5px] font-medium leading-relaxed text-ink">
+            <%!-- Cross-Surface Handoff Bar: QA Suite Binding & Research Capture --%>
+            <div
+              id="frozen-handoffs-bar"
+              class="flex flex-col gap-2.5 border-l-[3px] border-l-pine bg-canvas px-4 py-3 text-[12.5px] sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div class="min-w-0 space-y-0.5">
+                <p class="font-semibold text-ink">
+                  <%= if @bound_sites != [] or @bound_suites != [] do %>
+                    Bound to {length(@bound_sites)} QA {if length(@bound_sites) == 1,
+                      do: "site",
+                      else: "sites"} &amp; {length(@bound_suites)} {if length(@bound_suites) == 1,
+                      do: "suite",
+                      else: "suites"}
+                  <% else %>
+                    Ready for QA Suites &amp; Research verification
+                  <% end %>
+                </p>
+                <p class="text-[12px] text-muted">
+                  Attach this immutable ref in QA Sites, or capture an updated revision in Research.
+                </p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <.link
+                  id="frozen-qa-handoff-link"
+                  navigate={~p"/workspaces/#{@workspace.id}/qa?tab=sites"}
+                  class="inline-flex h-10 items-center rounded-control border border-pine-border bg-pine-bg px-3 text-[12px] font-semibold text-pine-fg transition-colors hover:bg-pine hover:text-white md:h-7 md:px-2.5 md:text-[11.5px]"
+                >
+                  {if @bound_sites != [] or @bound_suites != [],
+                    do: "Open QA Bindings →",
+                    else: "Bind in QA Sites →"}
+                </.link>
+                <button
+                  :if={@writable?}
+                  id="capture-updated-revision-btn"
+                  type="button"
+                  phx-click="freeze_new_dataset"
+                  phx-value-brief={@capture_brief}
+                  phx-disable-with="Starting…"
+                  class="inline-flex h-10 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-ink md:h-7 md:px-2.5 md:text-[11.5px]"
+                >
+                  Capture revision →
+                </button>
+              </div>
+            </div>
+
+            <p :if={@revision.description} class="text-[15px] font-medium leading-relaxed text-ink">
               {@revision.description}
             </p>
 
             <div
               :if={length(@revision.usage_docs) > 1}
-              class="flex flex-wrap items-center gap-1.5 border-b border-border pb-3"
+              class="flex flex-wrap items-center gap-1.5 border-b border-hairline pb-3"
             >
               <button
                 :for={doc <- @revision.usage_docs}
@@ -497,11 +609,11 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
                 phx-click="select_doc"
                 phx-value-path={doc["path"]}
                 class={[
-                  "inline-flex h-7 cursor-pointer items-center rounded-control border px-2.5 font-mono text-[11.5px] transition-colors",
+                  "inline-flex h-10 cursor-pointer items-center rounded-control border px-3 font-mono text-[12px] transition-colors md:h-7 md:px-2.5 md:text-[11.5px]",
                   @selected_doc_path == doc["path"] &&
                     "border-pine-border bg-pine-bg font-semibold text-pine-fg",
                   @selected_doc_path != doc["path"] &&
-                    "border-border bg-white text-ink-2 hover:bg-canvas"
+                    "border-hairline-med bg-white text-ink-2 hover:bg-canvas"
                 ]}
               >
                 {doc["path"]}
@@ -519,14 +631,14 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
             <article
               :if={@selected_doc}
               id="frozen-usage-doc-body"
-              class="prose max-w-none text-[14px] leading-7 text-ink"
+              class="prose max-w-none text-[14.5px] leading-7 text-ink [&_table]:[overflow-wrap:normal] [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap"
             >
               <Markdown.markdown content={@selected_doc.content} />
             </article>
 
             <div
               :if={is_nil(@selected_doc) and is_nil(@doc_error)}
-              class="border-l-[3px] border-l-border-strong bg-canvas px-4 py-4 text-[13px] text-muted"
+              class="border-l-[3px] border-l-hairline-med bg-canvas px-4 py-4 text-[13px] text-muted"
             >
               No Markdown usage documents declared in this revision. Switch to
               <button
@@ -547,8 +659,8 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
             id="frozen-tab-lineage"
             class="mx-auto max-w-[780px] space-y-6"
           >
-            <div class="flex flex-wrap items-center gap-2 border-b border-border pb-4">
-              <span class="rounded-pill border border-border bg-canvas px-2.5 py-0.5 font-mono text-[11px] font-semibold text-ink">
+            <div class="flex flex-wrap items-center gap-2 border-b border-hairline pb-4">
+              <span class="max-w-full break-all rounded-pill border border-hairline bg-canvas px-2.5 py-0.5 font-mono text-[11px] font-semibold text-ink sm:break-normal">
                 {@revision.ref}
               </span>
               <span class="font-mono text-[11.5px] text-muted">
@@ -594,7 +706,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
               id="frozen-checksum-report"
               class={[
                 "border-l-[3px] px-4 py-2.5 text-[12.5px]",
-                @checksum_report.status == :verified && "border-l-pine bg-pine-bg/60 text-pine-fg",
+                @checksum_report.status == :verified && "border-l-pine bg-pine-bg/75 text-pine-fg",
                 @checksum_report.status != :verified && "border-l-error bg-error-bg text-error-fg"
               ]}
             >
@@ -602,10 +714,10 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
               <span class="ml-2 font-mono text-[11.5px]">({@checksum_report.verified_at})</span>
             </div>
 
-            <div class="overflow-x-auto border-t border-border">
-              <table class="w-full border-collapse text-left text-[12.5px]">
-                <thead>
-                  <tr class="border-b border-border bg-canvas font-mono text-[10.5px] font-semibold uppercase tracking-[0.04em] text-muted">
+            <div class="border-t border-hairline">
+              <table class="block w-full border-collapse text-left text-[12.5px] sm:table">
+                <thead class="hidden sm:table-header-group">
+                  <tr class="border-b border-hairline bg-canvas/70 font-mono text-[10.5px] font-semibold uppercase tracking-[0.04em] text-muted">
                     <th class="px-3 py-2.5">Path</th>
                     <th class="px-3 py-2.5">Role</th>
                     <th class="px-3 py-2.5">Format</th>
@@ -613,16 +725,29 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
                     <th class="px-3 py-2.5">SHA-256</th>
                   </tr>
                 </thead>
-                <tbody class="divide-y divide-border">
-                  <tr :for={file <- @revision.files} class="hover:bg-canvas/70">
-                    <td class="px-3 py-2.5 font-mono text-ink">{file["path"]}</td>
-                    <td class="px-3 py-2.5 font-mono text-[11.5px] text-ink-2">{file["role"]}</td>
-                    <td class="px-3 py-2.5 font-mono text-[11.5px] text-ink-2">{file["format"]}</td>
-                    <td class="whitespace-nowrap px-3 py-2.5 font-mono text-muted">
-                      {format_bytes(file["bytes"])}
+                <tbody class="block divide-y divide-hairline sm:table-row-group">
+                  <tr
+                    :for={file <- @revision.files}
+                    class="block py-3 hover:bg-canvas/60 sm:table-row sm:py-0"
+                  >
+                    <td class="block break-all px-0 py-0.5 font-mono font-medium text-ink sm:table-cell sm:break-normal sm:px-3 sm:py-2.5 sm:font-normal">
+                      {file["path"]}
                     </td>
-                    <td class="px-3 py-2.5 font-mono text-[11px] text-muted">
-                      {String.slice(file["sha256"] || "", 0, 16)}…
+                    <td class="block px-0 py-0.5 font-mono text-[11.5px] text-ink-2 sm:table-cell sm:px-3 sm:py-2.5">
+                      <span class="text-muted sm:hidden">role: </span>{file["role"]}
+                    </td>
+                    <td class="block px-0 py-0.5 font-mono text-[11.5px] text-ink-2 sm:table-cell sm:px-3 sm:py-2.5">
+                      <span class="text-muted sm:hidden">format: </span>{file["format"]}
+                    </td>
+                    <td class="block whitespace-nowrap px-0 py-0.5 font-mono text-muted sm:table-cell sm:px-3 sm:py-2.5">
+                      <span class="sm:hidden">size: </span>{format_bytes(file["bytes"])}
+                    </td>
+                    <td class="block px-0 py-0.5 font-mono text-[11px] text-muted sm:table-cell sm:px-3 sm:py-2.5">
+                      <span class="sm:hidden">sha256: </span>{String.slice(
+                        file["sha256"] || "",
+                        0,
+                        16
+                      )}…
                     </td>
                   </tr>
                 </tbody>
@@ -640,10 +765,10 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
             id="frozen-tab-revisions"
             class="mx-auto max-w-[820px]"
           >
-            <div class="overflow-x-auto border-t border-border">
-              <table class="w-full border-collapse text-left text-[12.5px]">
-                <thead>
-                  <tr class="border-b border-border bg-canvas font-mono text-[10.5px] font-semibold uppercase tracking-[0.04em] text-muted">
+            <div class="border-t border-hairline">
+              <table class="block w-full border-collapse text-left text-[12.5px] sm:table">
+                <thead class="hidden sm:table-header-group">
+                  <tr class="border-b border-hairline bg-canvas/70 font-mono text-[10.5px] font-semibold uppercase tracking-[0.04em] text-muted">
                     <th class="px-3 py-2.5">Revision</th>
                     <th class="px-3 py-2.5">Status</th>
                     <th class="px-3 py-2.5">Formats</th>
@@ -651,28 +776,30 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
                     <th class="px-3 py-2.5 text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody class="divide-y divide-border">
+                <tbody class="block divide-y divide-hairline sm:table-row-group">
                   <tr
                     :for={rev <- @dataset.revisions}
                     id={"revision-row-#{rev.revision}"}
-                    class="hover:bg-canvas/70"
+                    class="block py-3 hover:bg-canvas/60 sm:table-row sm:py-0"
                   >
-                    <td class="px-3 py-2.5 font-mono font-semibold text-ink">@{rev.revision}</td>
-                    <td class="px-3 py-2.5">
+                    <td class="block px-0 py-0.5 font-mono font-semibold text-ink sm:table-cell sm:px-3 sm:py-2.5">
+                      @{rev.revision}
+                    </td>
+                    <td class="block px-0 py-1 sm:table-cell sm:px-3 sm:py-2.5">
                       <.verification_badge status={rev.verification_status} />
                     </td>
-                    <td class="px-3 py-2.5 font-mono text-[12px] text-ink-2">
+                    <td class="block px-0 py-0.5 font-mono text-[12px] text-ink-2 sm:table-cell sm:px-3 sm:py-2.5">
                       {Enum.join(rev.formats, ", ")}
                     </td>
-                    <td class="whitespace-nowrap px-3 py-2.5 font-mono text-muted">
+                    <td class="block whitespace-nowrap px-0 py-0.5 font-mono text-muted sm:table-cell sm:px-3 sm:py-2.5">
                       {format_bytes(rev.total_bytes)}
                     </td>
-                    <td class="px-3 py-2.5 text-right">
+                    <td class="block px-0 pt-1.5 sm:table-cell sm:px-3 sm:py-2.5 sm:text-right">
                       <.link
                         patch={
                           ~p"/workspaces/#{@workspace.id}/frozen-data/#{@dataset.id}?revision=#{rev.revision}"
                         }
-                        class="font-semibold text-pine-fg hover:underline"
+                        class="inline-flex min-h-[36px] items-center font-semibold text-pine-fg hover:underline sm:min-h-0"
                       >
                         {if rev.revision == @revision.revision, do: "Viewing", else: "Select"}
                       </.link>
@@ -685,20 +812,26 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
         </div>
       </div>
 
-      <%!-- Right Slide-Over Integrity & Ephemeral Boot Drawer --%>
+      <%!-- Right Slide-Over Integrity & Ephemeral Boot Drawer (Side-by-side >= lg | Full-width sheet < lg) --%>
       <aside
-        :if={@drawer_open?}
+        :if={@drawer_open? or @mobile_drawer_open?}
         id="frozen-integrity-drawer"
         aria-label="Integrity verification and ephemeral database controls"
-        class="flex w-[350px] shrink-0 flex-col border-l border-border bg-canvas/40"
+        class={[
+          "flex-col bg-white lg:static lg:z-auto lg:w-[356px] lg:shrink-0 lg:border-l lg:border-hairline lg:bg-canvas/40",
+          @mobile_drawer_open? && "fixed inset-0 z-40 flex",
+          not @mobile_drawer_open? && "hidden lg:flex"
+        ]}
       >
-        <div class="flex h-[42px] shrink-0 items-center justify-between border-b border-border bg-canvas px-4">
-          <span class="text-[12px] font-bold text-ink">Integrity &amp; Ephemeral Boot</span>
+        <div class="flex h-12 shrink-0 items-center justify-between border-b border-hairline bg-canvas px-4 lg:h-[44px]">
+          <span class="text-[13px] font-bold text-ink lg:text-[12px]">
+            Integrity &amp; Ephemeral Boot
+          </span>
           <button
             id="close-drawer-btn"
             type="button"
-            phx-click="toggle_drawer"
-            class="inline-flex h-6 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2 text-[11px] font-semibold text-ink-2 hover:bg-canvas hover:text-ink"
+            phx-click="close_drawer"
+            class="inline-flex h-10 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-ink lg:h-6 lg:px-2 lg:text-[11px]"
           >
             Close
           </button>
@@ -715,10 +848,10 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
               disabled={not @bootable?}
               phx-disable-with="Booting DB…"
               class={[
-                "inline-flex h-9 w-full items-center justify-center rounded-control px-3 text-[12.5px] font-semibold transition-colors",
+                "inline-flex h-10 w-full items-center justify-center rounded-control px-3 text-[13px] font-semibold transition-colors lg:h-9 lg:text-[12.5px]",
                 @boot_primary? && "cursor-pointer bg-cta text-white hover:bg-cta-hover",
                 not @boot_primary? &&
-                  "cursor-not-allowed border border-border bg-canvas text-muted opacity-55"
+                  "cursor-not-allowed border border-hairline-med bg-canvas text-muted"
               ]}
             >
               Boot temporary DB
@@ -731,7 +864,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
                 phx-click="verify_checksums"
                 disabled={not @writable?}
                 phx-disable-with="Checking…"
-                class="inline-flex h-8 cursor-pointer items-center justify-center rounded-control border border-border-strong bg-white px-2.5 text-[11.5px] font-semibold text-ink hover:bg-canvas disabled:cursor-not-allowed disabled:opacity-50"
+                class="inline-flex h-10 cursor-pointer items-center justify-center rounded-control border border-hairline-med bg-white px-2.5 text-[12px] font-semibold text-ink transition-colors hover:bg-canvas disabled:cursor-not-allowed disabled:bg-canvas disabled:text-muted lg:h-8 lg:text-[11.5px]"
               >
                 Verify SHA-256
               </button>
@@ -741,7 +874,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
                 phx-click="dry_boot_verify"
                 disabled={not @writable?}
                 phx-disable-with="Testing…"
-                class="inline-flex h-8 cursor-pointer items-center justify-center rounded-control border border-border-strong bg-white px-2.5 text-[11.5px] font-semibold text-ink hover:bg-canvas disabled:cursor-not-allowed disabled:opacity-50"
+                class="inline-flex h-10 cursor-pointer items-center justify-center rounded-control border border-hairline-med bg-white px-2.5 text-[12px] font-semibold text-ink transition-colors hover:bg-canvas disabled:cursor-not-allowed disabled:bg-canvas disabled:text-muted lg:h-8 lg:text-[11.5px]"
               >
                 Dry-boot check
               </button>
@@ -754,10 +887,10 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
               phx-click="set_default"
               phx-value-ref={@revision.ref}
               class={[
-                "inline-flex h-8 w-full cursor-pointer items-center justify-center rounded-control border px-3 text-[12px] font-semibold transition-colors",
+                "inline-flex h-10 w-full cursor-pointer items-center justify-center rounded-control border px-3 text-[12.5px] font-semibold transition-colors lg:h-8 lg:text-[12px]",
                 @is_default? && "border-pine-border bg-pine-bg text-pine-fg",
                 not @is_default? &&
-                  "border-border-strong bg-white text-ink-2 hover:bg-canvas hover:text-ink"
+                  "border-hairline-med bg-white text-ink-2 hover:bg-canvas hover:text-ink"
               ]}
             >
               {if @is_default?, do: "Workspace default ✓", else: "Set as workspace default"}
@@ -802,33 +935,63 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
           <%!-- Active Ephemeral Leases inside Drawer --%>
           <.active_runs_strip runs={@active_runs} writable?={@writable?} compact?={true} />
 
+          <%!-- Cross-Surface Handoffs (QA Suite Binding & Research Capture) --%>
+          <div id="frozen-drawer-handoffs" class="space-y-2 border-t border-hairline pt-4">
+            <h3 class="font-mono text-[11px] font-semibold uppercase tracking-wide text-ink-2">
+              Use Across Workspace
+            </h3>
+            <div class="space-y-1.5">
+              <.link
+                navigate={~p"/workspaces/#{@workspace.id}/qa?tab=sites"}
+                class="flex min-h-[40px] items-center justify-between gap-2 rounded-control border border-hairline-med bg-white px-3 py-2 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-pine-fg lg:min-h-0"
+              >
+                <span>QA Site &amp; Suite Binding</span>
+                <span class="text-[11.5px] font-semibold text-pine-fg">
+                  {if @bound_sites != [] or @bound_suites != [],
+                    do: "#{length(@bound_sites) + length(@bound_suites)} bound →",
+                    else: "Bind →"}
+                </span>
+              </.link>
+              <button
+                :if={@writable?}
+                type="button"
+                phx-click="freeze_new_dataset"
+                phx-value-brief={@capture_brief}
+                class="flex min-h-[40px] w-full cursor-pointer items-center justify-between gap-2 rounded-control border border-hairline-med bg-white px-3 py-2 text-left text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-pine-fg lg:min-h-0"
+              >
+                <span>Capture updated revision</span>
+                <span class="text-[11.5px] font-semibold text-pine-fg">Research →</span>
+              </button>
+            </div>
+          </div>
+
           <%!-- Quick Reference Metadata --%>
-          <div class="space-y-2 border-t border-border pt-4">
-            <h3 class="font-mono text-[10.5px] font-semibold uppercase tracking-wide text-muted">
+          <div class="space-y-2 border-t border-hairline pt-4">
+            <h3 class="font-mono text-[11px] font-semibold uppercase tracking-wide text-ink-2">
               Revision Summary
             </h3>
-            <dl class="divide-y divide-border font-mono text-[11.5px]">
+            <dl class="divide-y divide-hairline font-mono text-[11.5px]">
               <div class="flex flex-col gap-0.5 py-1.5">
-                <dt class="text-[10.5px] text-muted">ref</dt>
-                <dd class="truncate font-semibold text-ink" title={@revision.ref}>
+                <dt class="text-[11px] font-medium text-ink-2">ref</dt>
+                <dd class="break-all font-semibold text-ink" title={@revision.ref}>
                   {@revision.ref}
                 </dd>
               </div>
               <div class="flex items-start justify-between gap-3 py-1.5">
-                <dt class="text-muted">generator</dt>
+                <dt class="shrink-0 font-medium text-ink-2">generator</dt>
                 <dd class="text-right text-ink">{@revision.generator_kind}</dd>
               </div>
               <div class="flex items-start justify-between gap-3 py-1.5">
-                <dt class="text-muted">size</dt>
+                <dt class="shrink-0 font-medium text-ink-2">size</dt>
                 <dd class="text-right text-ink">{format_bytes(@revision.total_bytes)}</dd>
               </div>
               <div class="flex items-start justify-between gap-3 py-1.5">
-                <dt class="text-muted">files</dt>
+                <dt class="shrink-0 font-medium text-ink-2">files</dt>
                 <dd class="text-right text-ink">{length(@revision.files)}</dd>
               </div>
-              <div :if={@revision.verified_at} class="flex items-start justify-between gap-3 py-1.5">
-                <dt class="text-muted">verified</dt>
-                <dd class="text-right text-ink">{@revision.verified_at}</dd>
+              <div :if={@revision.verified_at} class="flex flex-col gap-0.5 py-1.5">
+                <dt class="text-[11px] font-medium text-ink-2">verified</dt>
+                <dd class="text-ink">{@revision.verified_at}</dd>
               </div>
             </dl>
           </div>
@@ -852,9 +1015,9 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
       role="dialog"
       aria-modal="true"
       aria-labelledby="frozen-root-modal-title"
-      class="fixed inset-0 z-40 flex items-center justify-center bg-dark/50 p-6 backdrop-blur-xs"
+      class="fixed inset-0 z-40 flex items-center justify-center bg-dark/50 p-4 backdrop-blur-xs sm:p-6"
     >
-      <div class="w-full max-w-lg rounded-panel border border-border-strong bg-white p-6 shadow-2xl">
+      <div class="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-panel border border-hairline-med bg-white p-5 shadow-2xl sm:p-6">
         <h2 id="frozen-root-modal-title" class="font-display text-[18px] font-semibold text-ink">
           Link Frozen Data folder
         </h2>
@@ -882,7 +1045,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
               name="root_path"
               value={@root_input}
               placeholder={@resolved_root}
-              class="mt-1 h-9 w-full rounded-control border border-border-strong bg-white px-3 font-mono text-[12.5px] text-ink focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
+              class="mt-1 h-10 w-full rounded-control border border-hairline-med bg-white px-3 font-mono text-[12.5px] text-ink focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15 sm:h-9"
             />
           </div>
 
@@ -892,7 +1055,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
               id="reset-root-btn"
               type="button"
               phx-click="reset_root"
-              class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12px] font-semibold text-ink hover:bg-canvas"
+              class="inline-flex h-10 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink hover:bg-canvas sm:h-8"
             >
               Reset to default
             </button>
@@ -900,14 +1063,14 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
               <button
                 type="button"
                 phx-click="close_modal"
-                class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12px] font-semibold text-ink hover:bg-canvas"
+                class="inline-flex h-10 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink hover:bg-canvas sm:h-8"
               >
                 Cancel
               </button>
               <button
                 id="save-root-btn"
                 type="submit"
-                class="inline-flex h-8 cursor-pointer items-center rounded-control bg-cta px-3.5 text-[12px] font-semibold text-white hover:bg-cta-hover"
+                class="inline-flex h-10 cursor-pointer items-center rounded-control bg-cta px-3.5 text-[12px] font-semibold text-white hover:bg-cta-hover sm:h-8"
               >
                 Save folder
               </button>
@@ -931,7 +1094,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
       @status == "tampered" && "border-error-border bg-error-bg text-error-fg",
       @status == "incomplete" && "border-caution-border bg-caution-bg text-caution-fg",
       @status not in ~w(verified tampered incomplete) &&
-        "border-border bg-canvas text-muted"
+        "border-hairline bg-canvas text-ink-2"
     ]}>
       {@status}
     </span>
@@ -952,7 +1115,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
       phx-click="select_tab"
       phx-value-tab={Atom.to_string(@tab)}
       class={[
-        "flex h-full cursor-pointer items-center border-b-2 text-[12.5px] transition-colors",
+        "flex h-full shrink-0 cursor-pointer items-center whitespace-nowrap border-b-2 text-[12.5px] transition-colors",
         @tab == @active && "border-pine font-semibold text-pine-fg",
         @tab != @active && "border-transparent font-medium text-muted hover:text-ink"
       ]}
@@ -975,17 +1138,22 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive.Components do
 
     ~H"""
     <div>
-      <h3 class="font-mono text-[10.5px] font-semibold uppercase tracking-[0.05em] text-muted">
+      <h3 class="font-mono text-[11px] font-semibold uppercase tracking-[0.05em] text-ink-2">
         {@title}
       </h3>
       <p :if={@entries == []} class="mt-2 text-[12.5px] text-muted">{@empty}</p>
-      <dl :if={@entries != []} class="mt-2 divide-y divide-border border-t border-border text-[12px]">
+      <dl
+        :if={@entries != []}
+        class="mt-2 divide-y divide-hairline border-t border-hairline text-[12px]"
+      >
         <div
           :for={{k, v} <- @entries}
-          class="flex items-start justify-between gap-4 py-2"
+          class="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4"
         >
-          <dt class="font-mono text-muted">{to_string(k)}</dt>
-          <dd class="break-all text-right font-mono font-medium text-ink">{format_value(v)}</dd>
+          <dt class="shrink-0 font-mono font-medium text-ink-2">{to_string(k)}</dt>
+          <dd class="break-words font-mono font-medium text-ink sm:text-right">
+            {format_value(v)}
+          </dd>
         </div>
       </dl>
     </div>
