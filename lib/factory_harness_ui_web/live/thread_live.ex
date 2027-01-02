@@ -3365,6 +3365,72 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     end
   end
 
+  def handle_event("clear_thread_alert", params, socket) do
+    target_id = parse_int(params["id"])
+
+    target =
+      cond do
+        match?(%Thread{id: id} when id == target_id, socket.assigns.active_thread) ->
+          socket.assigns.active_thread
+
+        is_nil(target_id) and match?(%Thread{}, socket.assigns.active_thread) ->
+          socket.assigns.active_thread
+
+        is_integer(target_id) and not is_nil(socket.assigns.active_workspace) ->
+          Enum.find(socket.assigns.threads || [], &(&1.id == target_id))
+
+        true ->
+          nil
+      end
+
+    case target do
+      %Thread{} = thread ->
+        {:ok, _updated} = Threads.clear_thread_alert(thread, exclude: self())
+        {:noreply, apply_cleared_alerts(socket, [thread.id])}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("clear_activity_alert", %{"id" => id_str}, socket) do
+    case selected_activity_thread(socket, parse_int(id_str)) do
+      %Thread{} = thread ->
+        {:ok, _updated} = Threads.clear_thread_alert(thread, exclude: self())
+        {:noreply, apply_cleared_alerts(socket, [thread.id])}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("clear_all_activity_alerts", _params, socket) do
+    if socket.assigns.view_mode == :activity do
+      active_ids = MapSet.new(Threads.list_all_active_threads(), & &1.id)
+      ws_filter = socket.assigns.activity_workspace_id
+
+      ids =
+        for t <- socket.assigns.global_activity_items,
+            t.id in active_ids,
+            is_nil(ws_filter) or t.workspace_id == ws_filter,
+            Helpers.needs_attention?(t),
+            do: t.id
+
+      :ok = Threads.clear_thread_alerts(ids, exclude: self())
+      {:noreply, apply_cleared_alerts(socket, ids)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("dismiss_builder_error", _params, socket) do
+    {:noreply, assign(socket, :builder_error, nil)}
+  end
+
+  def handle_event("dismiss_thread_repo_error", _params, socket) do
+    {:noreply, assign(socket, :thread_repo_error, nil)}
+  end
+
   def handle_event(
         "send_activity_quick_reply",
         %{"reply" => %{"thread_id" => tid_str, "body" => raw_body}},
@@ -8098,6 +8164,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     end
   end
 
+  def handle_info({:workspace_alert_cleared, workspace_id, thread_id}, socket) do
+    case socket.assigns.active_workspace do
+      nil -> {:noreply, socket}
+      %{id: ^workspace_id} -> {:noreply, socket}
+      _ -> {:noreply, apply_cleared_alerts(socket, [thread_id])}
+    end
+  end
+
   def handle_info({:queued_follow_ups_updated, thread_id, run_id, items}, socket) do
     if match?(%Thread{id: ^thread_id}, socket.assigns.active_thread) and
          (is_nil(socket.assigns.sidebar_run_id) or socket.assigns.sidebar_run_id == run_id or
@@ -8111,6 +8185,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   def handle_info({event, thread_id}, socket)
       when event in [:thread_updated] do
     {:noreply, handle_thread_pubsub_update(socket, thread_id)}
+  end
+
+  def handle_info({:thread_alert_cleared, thread_id}, socket) do
+    {:noreply, apply_cleared_alerts(socket, [thread_id])}
   end
 
   def handle_info({:planner_stream_event, thread_id, progress_message_id, event}, socket) do
@@ -9346,6 +9424,37 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
   defp refresh_background_activity(socket, thread_id) do
     socket = update(socket, :unread_thread_ids, &MapSet.put(&1, thread_id))
+
+    case socket.assigns do
+      %{view_mode: :activity} -> refresh_global_activity(socket)
+      %{active_workspace: nil} -> socket
+      %{active_workspace: workspace} -> refresh_unread_and_global_counts(socket, workspace.id)
+    end
+  end
+
+  defp apply_cleared_alerts(socket, ids) do
+    id_set = MapSet.new(ids)
+
+    socket =
+      socket
+      |> update(:unread_thread_ids, &MapSet.difference(&1, id_set))
+      |> refresh_workspace_threads()
+
+    socket =
+      if socket.assigns.active_workspace && socket.assigns.view_mode in [:epics, :epic] do
+        refresh_epics_state(socket, socket.assigns.active_workspace.id)
+      else
+        socket
+      end
+
+    socket =
+      if socket.assigns.view_mode == :thread and
+           not is_nil(socket.assigns.active_thread) and
+           MapSet.member?(id_set, socket.assigns.active_thread.id) do
+        load_thread_details(socket, socket.assigns.active_thread.id)
+      else
+        socket
+      end
 
     case socket.assigns do
       %{view_mode: :activity} -> refresh_global_activity(socket)

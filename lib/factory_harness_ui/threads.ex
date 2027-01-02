@@ -65,6 +65,26 @@ defmodule FactoryHarnessUi.Threads do
     end)
   end
 
+  defp broadcast_thread_alert_cleared(thread_id, workspace_id, exclude) do
+    defer_broadcast(fn ->
+      broadcast_except(exclude, thread_topic(thread_id), {:thread_alert_cleared, thread_id})
+
+      broadcast_except(
+        exclude,
+        workspace_topic(workspace_id),
+        {:thread_alert_cleared, thread_id}
+      )
+
+      broadcast_except(
+        exclude,
+        "workspace_activity",
+        {:workspace_alert_cleared, workspace_id, thread_id}
+      )
+
+      :ok
+    end)
+  end
+
   defp broadcast_except(nil, topic, event), do: Phoenix.PubSub.broadcast(@pubsub, topic, event)
 
   defp broadcast_except(pid, topic, event),
@@ -197,6 +217,105 @@ defmodule FactoryHarnessUi.Threads do
     |> Repo.update_all(set: [last_read_at: now])
 
     :ok
+  end
+
+  @doc """
+  Clears the current attention alert (`blocked`, `review`, `waiting_decision`,
+  or blocked-run banner) on a thread by stamping `alert_cleared_at` and
+  `last_read_at` locally without mutating thread status or run history.
+
+  Any subsequent status transition (for example starting or resuming a run, or
+  entering a new `blocked`/`review`/`waiting_decision` state) automatically
+  clears `alert_cleared_at` so fresh alerts still surface.
+  """
+  def clear_thread_alert(thread_or_id, opts \\ [])
+
+  def clear_thread_alert(nil, _opts), do: {:error, :not_found}
+
+  def clear_thread_alert(%Thread{id: id, workspace_id: workspace_id} = thread, opts) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+    exclude = Keyword.get(opts, :exclude)
+
+    from(t in Thread, where: t.id == ^id)
+    |> Repo.update_all(set: [alert_cleared_at: now, last_read_at: now])
+
+    broadcast_thread_alert_cleared(id, workspace_id, exclude)
+    {:ok, %{thread | alert_cleared_at: now, last_read_at: now}}
+  end
+
+  def clear_thread_alert(thread_id, opts) when is_integer(thread_id) or is_binary(thread_id) do
+    case get_thread(thread_id) do
+      %Thread{} = thread -> clear_thread_alert(thread, opts)
+      nil -> {:error, :not_found}
+    end
+  end
+
+  @doc """
+  Bulk-clears attention alerts on a list of thread IDs or `%Thread{}` structs.
+  """
+  def clear_thread_alerts(threads_or_ids, opts \\ [])
+
+  def clear_thread_alerts([], _opts), do: :ok
+
+  def clear_thread_alerts(threads_or_ids, opts) when is_list(threads_or_ids) do
+    ids =
+      threads_or_ids
+      |> Enum.map(fn
+        %Thread{id: id} -> id
+        id when is_integer(id) -> id
+        _ -> nil
+      end)
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq()
+
+    if ids == [] do
+      :ok
+    else
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+      exclude = Keyword.get(opts, :exclude)
+
+      affected =
+        from(t in Thread,
+          where: t.id in ^ids and is_nil(t.alert_cleared_at),
+          select: {t.id, t.workspace_id}
+        )
+        |> Repo.all()
+
+      if affected != [] do
+        affected_ids = Enum.map(affected, &elem(&1, 0))
+
+        from(t in Thread, where: t.id in ^affected_ids)
+        |> Repo.update_all(set: [alert_cleared_at: now, last_read_at: now])
+
+        Enum.each(affected, fn {id, workspace_id} ->
+          broadcast_thread_alert_cleared(id, workspace_id, exclude)
+        end)
+      end
+
+      :ok
+    end
+  end
+
+  @doc """
+  Resets `alert_cleared_at` to `nil` when a new alertable event occurs on a
+  thread without changing its status (for example an `unsafe` verification).
+  """
+  def reset_thread_alert(nil), do: :ok
+
+  def reset_thread_alert(%Thread{id: id, workspace_id: workspace_id}) do
+    {count, _} =
+      from(t in Thread, where: t.id == ^id and not is_nil(t.alert_cleared_at))
+      |> Repo.update_all(set: [alert_cleared_at: nil])
+
+    if count > 0, do: broadcast_thread_updated(id, workspace_id, nil)
+    :ok
+  end
+
+  def reset_thread_alert(thread_id) when is_integer(thread_id) do
+    case get_thread(thread_id) do
+      %Thread{} = thread -> reset_thread_alert(thread)
+      nil -> :ok
+    end
   end
 
   @doc """
@@ -597,7 +716,14 @@ defmodule FactoryHarnessUi.Threads do
   end
 
   def update_thread_status(%Thread{} = thread, status) when is_binary(status) do
-    update_thread(thread, %{"status" => status})
+    attrs =
+      if thread.status != status do
+        %{"status" => status, "alert_cleared_at" => nil}
+      else
+        %{"status" => status}
+      end
+
+    update_thread(thread, attrs)
   end
 
   @doc """

@@ -939,14 +939,23 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
         </div>
       </div>
 
-      <p
+      <div
         :if={@error}
         id="builder-composer-error"
         role="alert"
-        class="border-l-[3px] border-l-error-fg bg-error-bg/70 px-3 py-1.5 text-[12px] font-medium text-error-fg"
+        class="flex items-center justify-between gap-2 border-l-[3px] border-l-error-fg bg-error-bg/70 px-3 py-1.5 text-[12px] font-medium text-error-fg"
       >
-        {@error}
-      </p>
+        <span class="min-w-0 flex-1">{@error}</span>
+        <button
+          id="dismiss-builder-error-btn"
+          type="button"
+          phx-click="dismiss_builder_error"
+          aria-label="Dismiss error"
+          class="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-badge px-1.5 text-[11px] font-semibold text-error-fg hover:bg-white/60"
+        >
+          <span>Dismiss</span>
+        </button>
+      </div>
     </form>
     """
   end
@@ -1087,18 +1096,34 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
           </div>
         </div>
       </form>
-      <button
-        :if={@can_open_pr_anyway?}
-        type="button"
-        phx-click="start_open_pr"
-        phx-value-run_id={@run.id}
-        phx-value-result_id={@latest_result_id}
-        phx-value-allow_blocked="true"
-        phx-value-location="pane"
-        class="inline-flex h-8 cursor-pointer items-center rounded-[7px] border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-canvas"
+      <div
+        :if={@can_open_pr_anyway? or (@thread != nil and Helpers.needs_attention?(@thread))}
+        class="flex flex-wrap items-center gap-2"
       >
-        Open PR anyway
-      </button>
+        <button
+          :if={@can_open_pr_anyway?}
+          type="button"
+          phx-click="start_open_pr"
+          phx-value-run_id={@run.id}
+          phx-value-result_id={@latest_result_id}
+          phx-value-allow_blocked="true"
+          phx-value-location="pane"
+          class="inline-flex h-8 cursor-pointer items-center rounded-[7px] border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-canvas"
+        >
+          Open PR anyway
+        </button>
+        <button
+          :if={@thread != nil and Helpers.needs_attention?(@thread)}
+          id="run-pane-clear-alert"
+          type="button"
+          phx-click="clear_thread_alert"
+          phx-value-id={@thread.id}
+          phx-disable-with="Clearing…"
+          class="inline-flex h-8 cursor-pointer items-center rounded-[7px] border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-ink disabled:opacity-60"
+        >
+          Clear alert
+        </button>
+      </div>
     </div>
     """
   end
@@ -1197,6 +1222,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
             class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-surface"
           >
             Start follow-up run
+          </button>
+          <button
+            :if={@thread != nil and Helpers.needs_attention?(@thread)}
+            id="run-pane-clear-alert"
+            type="button"
+            phx-click="clear_thread_alert"
+            phx-value-id={@thread.id}
+            phx-disable-with="Clearing…"
+            class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink-2 transition-colors hover:bg-surface hover:text-ink disabled:opacity-60"
+          >
+            Clear alert
           </button>
         </div>
 
@@ -1459,11 +1495,22 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
             phx-click="start_follow_up_run"
             phx-value-run_id={@run.id}
             phx-value-result_id={@latest_result_id}
-            class="inline-flex h-9 items-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-semibold text-ink hover:bg-surface"
+            class="inline-flex h-9 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-semibold text-ink hover:bg-surface"
           >
             Start follow-up run
           </button>
         <% end %>
+        <button
+          :if={@thread != nil and Helpers.needs_attention?(@thread)}
+          id="run-pane-clear-alert"
+          type="button"
+          phx-click="clear_thread_alert"
+          phx-value-id={@thread.id}
+          phx-disable-with="Clearing…"
+          class="inline-flex h-9 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-semibold text-ink-2 transition-colors hover:bg-surface hover:text-ink disabled:opacity-60"
+        >
+          Clear alert
+        </button>
       </div>
       <p :if={@no_pr_changed?} class="text-[12.5px] text-muted">
         Starts from the repository's current commit. Run #{@run.id}'s changes are not included. After it starts, you can no longer open a pull request for run #{@run.id} here.

@@ -397,6 +397,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Helpers do
   def needs_attention?(%Thread{thread_type: type}) when type in ["research", "design", "general"],
     do: false
 
+  def needs_attention?(%Thread{alert_cleared_at: %DateTime{}}), do: false
+
   def needs_attention?(%Thread{status: status}) do
     status in ["waiting_decision", "review", "blocked"]
   end
@@ -939,6 +941,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Helpers do
   def blocked_run_notice(%Thread{status: status}, _latest_run, _messages)
       when status in ["merged", "pr_open", "closed", "finished"],
       do: nil
+
+  def blocked_run_notice(%Thread{alert_cleared_at: %DateTime{}}, _latest_run, _messages), do: nil
 
   def blocked_run_notice(%Thread{} = thread, %Run{status: status} = run, messages)
       when status in ["blocked", "error"] or thread.status == "blocked" do
@@ -1486,6 +1490,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Helpers do
   defp channel_message?(%Message{} = msg, run_ids) do
     meta = Map.get(msg, :metadata) || %{}
     run_id = meta["run_id"]
+
     thread_reply_only? =
       is_integer(meta["reply_to_message_id"]) and meta["also_send_to_channel"] != true
 

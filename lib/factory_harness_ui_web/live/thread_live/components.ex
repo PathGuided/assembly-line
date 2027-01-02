@@ -2882,9 +2882,29 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 <span>Planning</span>
               </span>
             <% @thread.status in ["blocked", "waiting_decision"] -> %>
-              <span class="inline-flex h-5 shrink-0 items-center rounded-pill bg-caution-bg px-2.5 text-[11.5px] font-semibold text-caution-fg">
-                {if @thread.status == "waiting_decision", do: "Needs answer", else: "Blocked"}
-              </span>
+              <%= if Helpers.needs_attention?(@thread) do %>
+                <span class="inline-flex h-5 shrink-0 items-center rounded-pill bg-caution-bg px-2.5 text-[11.5px] font-semibold text-caution-fg">
+                  {if @thread.status == "waiting_decision", do: "Needs answer", else: "Blocked"}
+                </span>
+                <button
+                  :if={not @run_active?}
+                  id="thread-header-clear-alert"
+                  type="button"
+                  phx-click="clear_thread_alert"
+                  phx-value-id={@thread.id}
+                  phx-disable-with="Clearing…"
+                  class="inline-flex h-5 shrink-0 cursor-pointer items-center rounded-pill border border-hairline-med bg-white px-2 text-[11px] font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-ink disabled:opacity-60"
+                >
+                  Clear alert
+                </button>
+              <% else %>
+                <span
+                  id="thread-header-cleared-pill"
+                  class="inline-flex h-5 shrink-0 items-center rounded-pill bg-surface-2 px-2.5 text-[11.5px] font-medium text-muted"
+                >
+                  {if @thread.status == "waiting_decision", do: "Stopped", else: "Blocked"}
+                </span>
+              <% end %>
             <% @thread.status == "pr_open" -> %>
               <span class="inline-flex h-5 shrink-0 items-center rounded-pill bg-pine-bg px-2.5 text-[11.5px] font-semibold text-pine-fg">
                 PR #{@thread.pr_number || "open"} open
@@ -2896,6 +2916,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                   · {@cost_text}
                 </span>
               </span>
+              <button
+                :if={Helpers.needs_attention?(@thread) and not @run_active?}
+                id="thread-header-clear-alert"
+                type="button"
+                phx-click="clear_thread_alert"
+                phx-value-id={@thread.id}
+                phx-disable-with="Clearing…"
+                class="inline-flex h-5 shrink-0 cursor-pointer items-center rounded-pill border border-hairline-med bg-white px-2 text-[11px] font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-ink disabled:opacity-60"
+              >
+                Clear alert
+              </button>
             <% true -> %>
               <span class="hidden h-5 shrink-0 items-center rounded-pill bg-canvas px-2.5 text-[11.5px] font-medium text-muted @md:inline-flex">
                 {Helpers.header_status_text(
@@ -3253,14 +3284,24 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         Wait for the active run to finish before retargeting this thread.
       </p>
 
-      <p
+      <div
         :if={@error}
         id="thread-repo-retarget-error"
         role="alert"
-        class="mt-2 text-[12.5px] font-medium text-error-fg"
+        class="mt-2 flex items-center justify-between gap-2 border-l-[3px] border-l-error-fg bg-error-bg/75 px-3 py-1.5 text-[12.5px] font-medium text-error-fg"
       >
-        {@error}
-      </p>
+        <span class="min-w-0 flex-1">{@error}</span>
+        <button
+          id="dismiss-thread-repo-error-btn"
+          type="button"
+          phx-click="dismiss_thread_repo_error"
+          aria-label="Dismiss error"
+          class="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-badge px-2 text-[11.5px] font-semibold text-error-fg hover:bg-white/60"
+        >
+          <span>Dismiss</span>
+          <.close_icon />
+        </button>
+      </div>
     </div>
     """
   end
@@ -3407,6 +3448,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             class="inline-flex h-8 items-center rounded-control border border-caution-border bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-surface"
           >
             Open PR anyway
+          </button>
+          <button
+            :if={@thread != nil}
+            id="blocked-banner-clear-alert"
+            type="button"
+            phx-click="clear_thread_alert"
+            phx-value-id={@thread.id}
+            phx-disable-with="Clearing…"
+            class="inline-flex h-8 cursor-pointer items-center rounded-control border border-caution-border bg-white px-3 text-[12.5px] font-semibold text-ink-2 transition-colors hover:bg-surface hover:text-ink disabled:opacity-60"
+          >
+            Clear alert
           </button>
         </div>
       </div>
