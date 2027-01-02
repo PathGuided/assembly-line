@@ -2,6 +2,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SharedComponents do
   @moduledoc false
   use FactoryHarnessUiWeb, :html
 
+  alias FactoryHarnessUi.Emojis
+  alias FactoryHarnessUiWeb.ThreadLive.EmojiComponents
+
   attr :account, :map, default: nil
   attr :workspaces, :list, default: []
   attr :busy, :atom, default: false
@@ -179,20 +182,32 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SharedComponents do
   attr :user_id, :string, default: nil
   attr :linked?, :boolean, default: false
   attr :picker_open?, :boolean, default: false
+  attr :custom_emojis, :list, default: []
 
   def reactions(assigns) do
     effective_user_id = assigns.user_id || "local"
-    emojis = FactoryHarnessUi.Sync.Events.emojis()
+    custom_map = Emojis.custom_emojis_map(assigns.custom_emojis)
 
     grouped =
       assigns.reactions
       |> Enum.group_by(& &1.emoji)
       |> Enum.map(fn {emoji, entries} ->
+        custom =
+          case Emojis.parse_custom_token(emoji) do
+            nil -> nil
+            sc -> Map.get(custom_map, sc)
+          end
+
+        who = Enum.map_join(entries, ", ", & &1.actor_name)
+        label = Emojis.reaction_label(emoji)
+
         %{
           emoji: emoji,
+          custom: custom,
           entries: entries,
           count: length(entries),
-          active?: Enum.any?(entries, &(&1.actor_user_id == effective_user_id))
+          active?: Enum.any?(entries, &(&1.actor_user_id == effective_user_id)),
+          tooltip: if(who == "", do: label, else: "#{who} · #{label}")
         }
       end)
       |> Enum.sort_by(& &1.emoji)
@@ -200,12 +215,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SharedComponents do
     assigns =
       assigns
       |> assign(:grouped, grouped)
-      |> assign(:quick_emojis, if(assigns.linked?, do: emojis, else: emojis ++ ["🚀", "✅"]))
 
     ~H"""
     <div
       :if={@grouped != [] or @picker_open?}
-      class="mt-1.5 flex flex-wrap items-center gap-1.5"
+      class="relative mt-1.5 flex flex-wrap items-center gap-1.5"
       aria-label="Message reactions"
     >
       <button
@@ -217,14 +231,23 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SharedComponents do
         phx-value-emoji={item.emoji}
         aria-label={"React #{item.emoji}"}
         aria-pressed={to_string(item.active?)}
-        title={Enum.map_join(item.entries, ", ", & &1.actor_name)}
+        title={item.tooltip}
         class={[
           "inline-flex h-6 cursor-pointer items-center justify-center gap-1 rounded-pill border px-2 text-[11.5px] font-medium transition-colors disabled:cursor-default",
           item.active? && "border-pine-border bg-pine-bg text-pine-fg",
-          !item.active? && "border-border bg-white text-muted hover:border-border-strong hover:bg-canvas"
+          !item.active? &&
+            "border-border bg-white text-muted hover:border-border-strong hover:bg-canvas"
         ]}
       >
-        <span>{item.emoji}</span>
+        <%= if item.custom do %>
+          <img
+            src={"/custom-emojis/#{item.custom.id}"}
+            alt={":#{item.custom.shortcode}:"}
+            class="h-4 w-4 object-contain"
+          />
+        <% else %>
+          <span>{item.emoji}</span>
+        <% end %>
         <span class="tabular-nums">{item.count}</span>
       </button>
 
@@ -234,6 +257,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SharedComponents do
         phx-click="toggle_reaction_picker"
         phx-value-message={@message.id}
         aria-label="Add reaction"
+        aria-expanded={to_string(@picker_open?)}
         title="Add reaction"
         class="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-pill border border-border/80 bg-white text-muted transition-colors hover:border-border-strong hover:bg-canvas hover:text-ink"
       >
@@ -255,23 +279,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SharedComponents do
         </svg>
       </button>
 
-      <div
+      <EmojiComponents.reaction_picker
         :if={@picker_open? and @can_write}
-        id={"reaction-picker-#{@message.id}"}
-        class="inline-flex items-center gap-0.5 rounded-pill border border-border bg-white px-1.5 py-0.5 shadow-[0_2px_8px_rgba(19,32,48,0.1)]"
-      >
-        <button
-          :for={emoji <- Enum.uniq(@quick_emojis)}
-          type="button"
-          phx-click="toggle_reaction"
-          phx-value-message={@message.id}
-          phx-value-emoji={emoji}
-          aria-label={"React #{emoji}"}
-          class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-pill text-[13px] hover:bg-pine-bg"
-        >
-          {emoji}
-        </button>
-      </div>
+        message={@message}
+        custom_emojis={@custom_emojis}
+      />
     </div>
     """
   end

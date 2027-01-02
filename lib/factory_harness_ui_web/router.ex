@@ -66,6 +66,8 @@ defmodule FactoryHarnessUiWeb.Router do
     get "/verifications/:id/artifacts/*path",
         VerificationArtifactController,
         :show
+
+    get "/custom-emojis/:id", CustomEmojiController, :show, log: false
   end
 
   scope "/", FactoryHarnessUiWeb do

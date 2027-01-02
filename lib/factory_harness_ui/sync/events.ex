@@ -4,7 +4,7 @@ defmodule FactoryHarnessUi.Sync.Events do
   import Ecto.Query
   import Ecto.Changeset
 
-  alias FactoryHarnessUi.{CloudAuth, Repo, SpecFiles, Threads, Workspaces}
+  alias FactoryHarnessUi.{CloudAuth, Emojis, Repo, SpecFiles, Threads, Workspaces}
   alias FactoryHarnessUi.Epics.Epic
   alias FactoryHarnessUi.Sync.{Attachments, HLC, Id, Outbox, Reaction}
   alias FactoryHarnessUi.Threads.{Message, Run, Thread, Verification}
@@ -15,7 +15,8 @@ defmodule FactoryHarnessUi.Sync.Events do
     Epic => ~w(slug title goal)a,
     Thread =>
       ~w(slug title thread_type status archived_at pr_url pr_number conversation_model conversation_reasoning planner builder reviewer planner_reasoning builder_reasoning reviewer_reasoning repo_alias spec_rel_path)a,
-    Message => ~w(role author kind body metadata edited_at deleted_at actor_user_id actor_avatar_url)a,
+    Message =>
+      ~w(role author kind body metadata edited_at deleted_at actor_user_id actor_avatar_url)a,
     Run =>
       ~w(executor owner_user_id owner_device_id owner_name allow_team_control builder_model reviewer_model builder_reasoning reviewer_reasoning budget_usd status cost_usd decision_json result_json steps_json trace_manifest)a,
     Verification => ~w(status summary_markdown started_at finished_at)a
@@ -183,39 +184,43 @@ defmodule FactoryHarnessUi.Sync.Events do
     )
   end
 
-  def toggle_reaction(%Message{} = message, emoji) when emoji in @emoji do
-    workspace = workspace(change(message))
+  def toggle_reaction(%Message{} = message, emoji) when is_binary(emoji) do
+    if Emojis.valid_reaction_token?(emoji) do
+      workspace = workspace(change(message))
 
-    Repo.transact(
-      fn ->
-        workspace = workspace && Repo.get(Workspace, workspace.id)
+      Repo.transact(
+        fn ->
+          workspace = workspace && Repo.get(Workspace, workspace.id)
 
-        with %Workspace{sync_mode: "linked"} <- workspace,
-             {:ok, identity} <- write_identity(workspace, change(message)) do
-          reaction =
-            Repo.get_by(Reaction,
-              message_sync_id: message.sync_id,
-              actor_user_id: identity.user["id"],
-              emoji: emoji
-            )
+          with %Workspace{sync_mode: "linked"} <- workspace,
+               {:ok, identity} <- write_identity(workspace, change(message)) do
+            reaction =
+              Repo.get_by(Reaction,
+                message_sync_id: message.sync_id,
+                actor_user_id: identity.user["id"],
+                emoji: emoji
+              )
 
-          entity = reaction_entity(message.sync_id, identity.user["id"], emoji)
+            entity = reaction_entity(message.sync_id, identity.user["id"], emoji)
 
-          payload = %{
-            "message_sync_id" => message.sync_id,
-            "emoji" => emoji,
-            "active" => is_nil(reaction)
-          }
+            payload = %{
+              "message_sync_id" => message.sync_id,
+              "emoji" => emoji,
+              "active" => is_nil(reaction)
+            }
 
-          event = enqueue(workspace, "message.reaction_set", entity, payload, identity)
-          apply_reaction(workspace, event)
-          {:ok, message.thread_id}
-        else
-          _ -> {:error, :forbidden}
-        end
-      end,
-      mode: :immediate
-    )
+            event = enqueue(workspace, "message.reaction_set", entity, payload, identity)
+            apply_reaction(workspace, event)
+            {:ok, message.thread_id}
+          else
+            _ -> {:error, :forbidden}
+          end
+        end,
+        mode: :immediate
+      )
+    else
+      {:error, :invalid_reaction}
+    end
   end
 
   def toggle_reaction(_, _), do: {:error, :invalid_reaction}
@@ -466,20 +471,24 @@ defmodule FactoryHarnessUi.Sync.Events do
 
       {id, %{"active" => clock}} when is_binary(clock) ->
         case String.split(id, "/", parts: 3) do
-          [message, actor, emoji] when emoji in @emoji ->
-            reaction = active_reactions[id]
+          [message, actor, emoji] ->
+            if Emojis.valid_reaction_token?(emoji) do
+              reaction = active_reactions[id]
 
-            apply_reaction(workspace, %{
-              "entity_id" => id,
-              "actor_user_id" => actor,
-              "actor_name" => if(reaction, do: reaction["name"], else: ""),
-              "hlc" => clock,
-              "payload" => %{
-                "message_sync_id" => message,
-                "emoji" => emoji,
-                "active" => not is_nil(reaction)
-              }
-            })
+              apply_reaction(workspace, %{
+                "entity_id" => id,
+                "actor_user_id" => actor,
+                "actor_name" => if(reaction, do: reaction["name"], else: ""),
+                "hlc" => clock,
+                "payload" => %{
+                  "message_sync_id" => message,
+                  "emoji" => emoji,
+                  "active" => not is_nil(reaction)
+                }
+              })
+            else
+              Repo.rollback(:invalid_snapshot)
+            end
 
           _ ->
             Repo.rollback(:invalid_snapshot)
@@ -838,8 +847,9 @@ defmodule FactoryHarnessUi.Sync.Events do
          "hlc" => clock,
          "payload" => %{"message_sync_id" => message, "emoji" => emoji, "active" => active}
        })
-       when emoji in @emoji and is_boolean(active) and is_binary(name) do
-    if id != reaction_entity(message, actor, emoji), do: Repo.rollback(:invalid_reaction)
+       when is_binary(emoji) and is_boolean(active) and is_binary(name) do
+    if not Emojis.valid_reaction_token?(emoji) or id != reaction_entity(message, actor, emoji),
+      do: Repo.rollback(:invalid_reaction)
 
     with true <- HLC.wins?(workspace.id, id, "active", clock),
          %Message{} = row <- scoped_by_sync(Message, message, workspace.id) do
@@ -1073,12 +1083,23 @@ defmodule FactoryHarnessUi.Sync.Events do
         FactoryHarnessUi.Search.reindex_thread(row.thread_id)
         broadcast_thread(row.thread_id, {:message_updated, row.thread_id, row})
 
-      {Run, row} -> broadcast_thread(row.thread_id, {:run_updated, row.thread_id, row})
-      {Verification, row} -> Threads.broadcast_verification_updated(row)
-      {Thread, row} -> Threads.broadcast_thread_updated(row)
-      {:thread_deleted, id} -> Workspaces.broadcast(workspace.id, {:thread_deleted, id})
-      {:reaction, thread_id} -> reaction_updated(thread_id)
-      _ -> :ok
+      {Run, row} ->
+        broadcast_thread(row.thread_id, {:run_updated, row.thread_id, row})
+
+      {Verification, row} ->
+        Threads.broadcast_verification_updated(row)
+
+      {Thread, row} ->
+        Threads.broadcast_thread_updated(row)
+
+      {:thread_deleted, id} ->
+        Workspaces.broadcast(workspace.id, {:thread_deleted, id})
+
+      {:reaction, thread_id} ->
+        reaction_updated(thread_id)
+
+      _ ->
+        :ok
     end)
 
     if updates != [], do: Workspaces.broadcast(workspace.id, {:workspace_updated, workspace.id})

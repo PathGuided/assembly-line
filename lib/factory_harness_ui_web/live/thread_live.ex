@@ -15,6 +15,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     ContainerGenerator,
     Credentials,
     DesignArtifacts,
+    Emojis,
     Epics,
     EvidenceArtifacts,
     LocalEnv,
@@ -48,6 +49,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   alias FactoryHarnessUiWeb.ThreadLive.{
     Components,
     DesignStudio,
+    EmojiComponents,
     EpicComponents,
     FileWork,
     Helpers,
@@ -79,6 +81,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:shared_queued, 0)
       |> assign(:shared_typing, %{})
       |> assign(:shared_reactions, %{})
+      |> assign(:custom_emojis, [])
+      |> assign(:custom_emoji_modal_open?, false)
+      |> assign(:custom_emoji_shortcode, "")
+      |> assign(:custom_emoji_error, nil)
+      |> assign(:custom_emoji_notice, nil)
+      |> allow_upload(:custom_emoji,
+        accept: ~w(.png .jpg .jpeg .gif .webp),
+        max_entries: 1,
+        max_file_size: Emojis.max_bytes(),
+        auto_upload: true
+      )
       |> assign(:shared_attachments, [])
       |> assign(:shared_attachment_candidates, [])
       |> assign(:shared_last_typed_at, nil)
@@ -523,6 +536,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           socket
           |> assign(:workspaces, workspaces)
           |> assign(:active_workspace, workspace)
+          |> assign(:custom_emojis, Emojis.list_custom_emojis(workspace.id))
           |> assign(:threads, threads)
           |> assign(:archived_threads, archived_threads)
           |> load_workspace_documents(workspace, thread, view_mode)
@@ -1536,6 +1550,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                                     else: true
                                 }
                                 reaction_picker_open?={@open_reaction_picker_id == msg.id}
+                                custom_emojis={@custom_emojis}
                                 thread_replies={Map.get(message_threads, msg.id, [])}
                                 own_comment={
                                   Threads.own_comment?(
@@ -1674,7 +1689,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                             @shared_presence,
                             @cloud_account,
                             @threads,
-                            @archived_threads
+                            @archived_threads,
+                            @custom_emojis
                           )
                         }
                         chat_uploads={@uploads.chat_attachments}
@@ -1716,7 +1732,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                             @shared_presence,
                             @cloud_account,
                             @threads,
-                            @archived_threads
+                            @archived_threads,
+                            @custom_emojis
                           )
                         }
                         chat_uploads={@uploads.chat_attachments}
@@ -1837,6 +1854,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           sidebar_message_id={@sidebar_message_id}
           thread_reply_body={@thread_reply_body}
           thread_reply_broadcast={@thread_reply_broadcast}
+          custom_emojis={@custom_emojis}
+        />
+
+        <EmojiComponents.custom_emoji_modal
+          open?={@custom_emoji_modal_open?}
+          workspace={@active_workspace}
+          custom_emojis={@custom_emojis}
+          shortcode={@custom_emoji_shortcode}
+          error={@custom_emoji_error}
+          notice={@custom_emoji_notice}
+          upload={@uploads.custom_emoji}
         />
 
         <Components.create_workspace_modal
@@ -2453,11 +2481,151 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply, assign(socket, :open_reaction_picker_id, next_id)}
   end
 
+  def handle_event("close_reaction_picker", _params, socket) do
+    {:noreply, assign(socket, :open_reaction_picker_id, nil)}
+  end
+
+  def handle_event("open_custom_emoji_modal", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:open_reaction_picker_id, nil)
+     |> assign(:custom_emoji_modal_open?, true)
+     |> assign(:custom_emoji_shortcode, "")
+     |> assign(:custom_emoji_error, nil)
+     |> assign(:custom_emoji_notice, nil)}
+  end
+
+  def handle_event("close_custom_emoji_modal", _params, socket) do
+    socket =
+      socket.assigns.uploads.custom_emoji.entries
+      |> Enum.reduce(socket, fn entry, acc ->
+        cancel_upload(acc, :custom_emoji, entry.ref)
+      end)
+
+    {:noreply,
+     socket
+     |> assign(:custom_emoji_modal_open?, false)
+     |> assign(:custom_emoji_shortcode, "")
+     |> assign(:custom_emoji_error, nil)
+     |> assign(:custom_emoji_notice, nil)}
+  end
+
+  def handle_event("validate_custom_emoji", params, socket) do
+    shortcode =
+      get_in(params, ["custom_emoji", "shortcode"]) || socket.assigns.custom_emoji_shortcode
+
+    {:noreply,
+     socket
+     |> assign(:custom_emoji_shortcode, shortcode)
+     |> assign(:custom_emoji_error, nil)
+     |> assign(:custom_emoji_notice, nil)}
+  end
+
+  def handle_event("cancel_custom_emoji_upload", %{"ref" => ref}, socket) do
+    {:noreply, cancel_upload(socket, :custom_emoji, ref)}
+  end
+
+  def handle_event("save_custom_emoji", params, socket) do
+    workspace = socket.assigns.active_workspace
+    raw_shortcode = get_in(params, ["custom_emoji", "shortcode"]) || ""
+    shortcode = Emojis.normalize_shortcode(raw_shortcode)
+    entries = socket.assigns.uploads.custom_emoji.entries
+
+    cond do
+      is_nil(workspace) ->
+        {:noreply, assign(socket, :custom_emoji_error, "Select a workspace first.")}
+
+      not Emojis.valid_shortcode?(shortcode) ->
+        {:noreply,
+         socket
+         |> assign(:custom_emoji_shortcode, raw_shortcode)
+         |> assign(
+           :custom_emoji_error,
+           "Shortcode must start with a letter or number and use only lowercase letters, numbers, _ or - (max 32 chars)."
+         )}
+
+      entries == [] ->
+        {:noreply,
+         socket
+         |> assign(:custom_emoji_shortcode, raw_shortcode)
+         |> assign(:custom_emoji_error, "Choose a PNG, JPEG, GIF, or WebP image (max 512 KB).")}
+
+      Enum.any?(entries, &(not &1.done?)) ->
+        {:noreply, assign(socket, :custom_emoji_error, "Wait for the image upload to finish.")}
+
+      true ->
+        created_by = get_in(socket.assigns.cloud_account || %{}, ["user", "name"]) || "You"
+
+        results =
+          consume_uploaded_entries(socket, :custom_emoji, fn %{path: path}, entry ->
+            result =
+              Emojis.create_custom_emoji(workspace, %{
+                shortcode: shortcode,
+                filename: entry.client_name,
+                content_type: entry.client_type,
+                path: path,
+                created_by: created_by
+              })
+
+            {:ok, result}
+          end)
+
+        case results do
+          [{:ok, emoji}] ->
+            custom_emojis = Emojis.list_custom_emojis(workspace.id)
+
+            {:noreply,
+             socket
+             |> assign(:custom_emojis, custom_emojis)
+             |> push_event("custom_emojis:updated", %{
+               custom_emojis: Emojis.serialize_custom_emojis(custom_emojis)
+             })
+             |> assign(:custom_emoji_shortcode, "")
+             |> assign(:custom_emoji_error, nil)
+             |> assign(:custom_emoji_notice, "Added :#{emoji.shortcode}: to #{workspace.name}.")}
+
+          [{:error, reason}] ->
+            {:noreply,
+             socket
+             |> assign(:custom_emoji_shortcode, raw_shortcode)
+             |> assign(:custom_emoji_notice, nil)
+             |> assign(:custom_emoji_error, custom_emoji_error_message(reason))}
+
+          _ ->
+            {:noreply,
+             assign(socket, :custom_emoji_error, "Could not save custom emoji. Please try again.")}
+        end
+    end
+  end
+
+  def handle_event("delete_custom_emoji", %{"id" => raw_id}, socket) do
+    workspace = socket.assigns.active_workspace
+
+    case workspace && Emojis.delete_custom_emoji(workspace.id, raw_id) do
+      {:ok, deleted} ->
+        custom_emojis = Emojis.list_custom_emojis(workspace.id)
+
+        {:noreply,
+         socket
+         |> assign(:custom_emojis, custom_emojis)
+         |> push_event("custom_emojis:updated", %{
+           custom_emojis: Emojis.serialize_custom_emojis(custom_emojis)
+         })
+         |> assign(:custom_emoji_error, nil)
+         |> assign(:custom_emoji_notice, "Deleted :#{deleted.shortcode}:.")}
+
+      _ ->
+        {:noreply, assign(socket, :custom_emoji_error, "Could not delete custom emoji.")}
+    end
+  end
+
   def handle_event("toggle_reaction", %{"message" => id, "emoji" => emoji}, socket) do
-    %{active_thread: thread, active_workspace: workspace} = socket.assigns
+    %{active_thread: thread, active_workspace: workspace, custom_emojis: custom_emojis} =
+      socket.assigns
 
     with %Thread{id: thread_id} <- thread,
-         %Message{} = message <- Enum.find(socket.assigns.messages, &(to_string(&1.id) == id)) do
+         %Message{} = message <- Enum.find(socket.assigns.messages, &(to_string(&1.id) == id)),
+         true <- valid_reaction_for_toggle?(message, emoji, custom_emojis, socket.assigns) do
       if workspace.sync_mode == "linked" do
         case Events.toggle_reaction(message, emoji) do
           {:ok, ^thread_id} ->
@@ -7165,6 +7333,21 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       else: {:noreply, socket}
   end
 
+  def handle_info({:custom_emojis_updated, workspace_id}, socket) do
+    if match?(%{id: ^workspace_id}, socket.assigns.active_workspace) do
+      custom_emojis = Emojis.list_custom_emojis(workspace_id)
+
+      {:noreply,
+       socket
+       |> assign(:custom_emojis, custom_emojis)
+       |> push_event("custom_emojis:updated", %{
+         custom_emojis: Emojis.serialize_custom_emojis(custom_emojis)
+       })}
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_info({:shared_topic_frame, topic, "trace:chunk", {:binary, cipher}}, socket) do
     if topic == socket.assigns.shared_run_topic do
       workspace = socket.assigns.active_workspace
@@ -8065,7 +8248,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
          shared_presence,
          cloud_account,
          threads,
-         archived_threads
+         archived_threads,
+         custom_emojis
        ) do
     Jason.encode!(
       Toolbox.autocomplete_catalog(workspace,
@@ -8073,10 +8257,54 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         preferred_models: preferred_models,
         model_catalog: model_catalog,
         people: composer_people(workspace, shared_presence, cloud_account),
-        threads: threads ++ archived_threads
+        threads: threads ++ archived_threads,
+        custom_emojis: custom_emojis
       )
     )
   end
+
+  defp valid_reaction_for_toggle?(message, emoji, custom_emojis, assigns) when is_binary(emoji) do
+    if Emojis.valid_reaction_emoji?(emoji, custom_emojis) do
+      true
+    else
+      # Allow untoggling an existing reaction token (e.g. if a custom emoji was later removed)
+      if Emojis.valid_reaction_token?(emoji) do
+        local_exists? = Map.has_key?((message.metadata || %{})["local_reactions"] || %{}, emoji)
+
+        shared_exists? =
+          assigns.shared_reactions
+          |> Map.get(message.sync_id, [])
+          |> Enum.any?(&(&1.emoji == emoji))
+
+        local_exists? or shared_exists?
+      else
+        false
+      end
+    end
+  end
+
+  defp valid_reaction_for_toggle?(_, _, _, _), do: false
+
+  defp custom_emoji_error_message(:invalid_shortcode),
+    do:
+      "Shortcode must start with a letter or number and use only lowercase letters, numbers, _ or -."
+
+  defp custom_emoji_error_message(:empty_file), do: "Selected image file is empty."
+  defp custom_emoji_error_message(:file_too_large), do: "Image exceeds the 512 KB size limit."
+
+  defp custom_emoji_error_message(:unsupported_image_format),
+    do: "Unsupported format. Upload a PNG, JPEG, GIF, or WebP raster image (SVG is not allowed)."
+
+  defp custom_emoji_error_message(:content_type_mismatch),
+    do: "File contents do not match the declared image type."
+
+  defp custom_emoji_error_message(%Ecto.Changeset{} = changeset) do
+    changeset
+    |> Ecto.Changeset.traverse_errors(fn {msg, _opts} -> msg end)
+    |> Enum.map_join("; ", fn {field, msgs} -> "#{field} #{Enum.join(msgs, ", ")}" end)
+  end
+
+  defp custom_emoji_error_message(_), do: "Could not save custom emoji."
 
   defp clear_chat_thinking(%{assigns: %{chat_thinking: %{thread_id: tid}}} = socket, tid),
     do: assign(socket, :chat_thinking, nil)

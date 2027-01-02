@@ -1130,6 +1130,31 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
                 <path d="M10.5 3 5.5 13" />
               </svg>
             </button>
+            <button
+              type="button"
+              data-composer-emoji-trigger="true"
+              title="Insert emoji"
+              aria-label="Insert emoji"
+              aria-haspopup="dialog"
+              aria-expanded="false"
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+            >
+              <svg
+                class="h-3.5 w-3.5 shrink-0"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="8" cy="8" r="5.8" />
+                <path d="M5.7 9.4a2.7 2.7 0 0 0 4.6 0" />
+                <circle cx="6.2" cy="6.8" r="0.6" fill="currentColor" />
+                <circle cx="9.8" cy="6.8" r="0.6" fill="currentColor" />
+              </svg>
+            </button>
             <span class="mx-1 h-4 w-px bg-border" aria-hidden="true"></span>
             <.dictation_control
               id={"dictation-thread-#{@thread.id}"}
