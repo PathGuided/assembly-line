@@ -5968,6 +5968,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           />
         <% @sidebar_mode in [:file_view, :file_edit] -> %>
           <.sidebar_file
+            publish_new_note?={@publish_new_note?}
             filename={@sidebar_file}
             mode={@sidebar_mode}
             content={@editor_content}
@@ -6437,6 +6438,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             phx-hook="MarkdownEditor"
             phx-update="ignore"
             data-writable={to_string(@writable?)}
+            data-publish-new-note={to_string(@publish_new_note?)}
             data-sync-topic={@shared_doc && @shared_doc.topic}
             data-sync-ticket={@shared_doc && @shared_doc.token}
             data-revision={@revision}

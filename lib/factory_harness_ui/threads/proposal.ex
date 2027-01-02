@@ -152,7 +152,7 @@ defmodule FactoryHarnessUi.Threads.Proposal do
   defp current_document?(:initiatives, ws, previous) do
     case File.read(WorkspaceDocs.initiatives_path(ws)) do
       {:ok, content} -> content == previous
-      {:error, :enoent} -> previous == WorkspaceDocs.default_initiatives()
+      {:error, :enoent} -> is_nil(previous)
       _ -> false
     end
   end

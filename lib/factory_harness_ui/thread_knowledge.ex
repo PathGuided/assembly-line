@@ -194,7 +194,19 @@ defmodule FactoryHarnessUi.ThreadKnowledge do
            }}
           | {:error, term()}
   def refresh_summary(%Thread{} = thread, opts \\ []) do
-    previous = read_optional(thread, "summary.md")
+    with {:ok, previous} <- summary_revision(thread) do
+      refresh_summary(thread, previous, opts)
+    end
+  end
+
+  defp summary_revision(thread) do
+    case SpecFiles.read_file(thread, "summary.md") do
+      {:error, :enoent} -> {:ok, nil}
+      result -> result
+    end
+  end
+
+  defp refresh_summary(thread, previous, opts) do
     workspace = Keyword.get(opts, :workspace) || Workspaces.get_workspace(thread.workspace_id)
     apply? = Keyword.get(opts, :apply, false)
 
@@ -212,7 +224,7 @@ defmodule FactoryHarnessUi.ThreadKnowledge do
       end
 
     if apply? do
-      case SpecFiles.write_file(thread, "summary.md", proposed, :replace) do
+      case save_summary(thread, previous, proposed) do
         {:ok, _path} ->
           Search.Indexer.request_thread(thread.id)
           Threads.broadcast_thread_updated(thread)
@@ -224,6 +236,19 @@ defmodule FactoryHarnessUi.ThreadKnowledge do
       end
     else
       {:ok, %{previous: previous, proposed: proposed, model: used_model, source: source}}
+    end
+  end
+
+  defp save_summary(thread, previous, proposed) do
+    if FactoryHarnessUi.Sync.DocBridge.writable?(Workspaces.get_workspace(thread.workspace_id)) do
+      mode = if is_nil(previous), do: :create, else: {:replace, previous}
+
+      case SpecFiles.write_file(thread, "summary.md", proposed, mode) do
+        {:error, :eexist} -> {:error, :stale}
+        result -> result
+      end
+    else
+      {:error, :read_only}
     end
   end
 

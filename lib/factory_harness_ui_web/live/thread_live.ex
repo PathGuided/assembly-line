@@ -4166,16 +4166,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
          })}
 
       true ->
-        case ThreadKnowledge.ensure_file(thread, filename) do
-          {:ok, _status, _content} ->
-            {:noreply,
-             socket
-             |> load_thread_details(thread.id)
-             |> open_sidebar_file_socket(filename, :file_edit)}
-
-          {:error, _reason} ->
-            {:noreply, put_flash(socket, :error, "Could not create #{filename}.")}
-        end
+        {:noreply, open_knowledge_file(socket, filename)}
     end
   end
 
@@ -4188,6 +4179,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
       not workspace_writable?(thread) ->
         {:noreply, read_only_notice(socket)}
+
+      socket.assigns.sidebar_file != "summary.md" or editor_dirty?(socket.assigns) ->
+        {:noreply,
+         put_flash(socket, :error, "Save or discard your edits before refreshing summary.md.")}
 
       true ->
         opts =
@@ -4207,6 +4202,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
              |> load_thread_details(thread.id)
              |> open_sidebar_file_socket("summary.md", :file_view)
              |> put_flash(:info, msg)}
+
+          {:error, :stale} ->
+            {:noreply,
+             put_flash(socket, :error, "Summary changed during refresh. Reopen it and try again.")}
+
+          {:error, :read_only} ->
+            {:noreply, read_only_notice(socket)}
 
           {:error, _reason} ->
             {:noreply, put_flash(socket, :error, "Could not refresh summary.md.")}
@@ -4357,18 +4359,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             {:noreply, do_create_starter_spec(socket)}
 
           %{event: "ensure_thread_knowledge_file", params: %{"filename" => filename}} ->
-            thread = socket.assigns.active_thread
-
-            case thread && ThreadKnowledge.ensure_file(thread, filename) do
-              {:ok, _status, _content} ->
-                {:noreply,
-                 socket
-                 |> load_thread_details(thread.id)
-                 |> open_sidebar_file_socket(filename, :file_edit)}
-
-              _ ->
-                {:noreply, put_flash(socket, :error, "Could not create #{filename}.")}
-            end
+            {:noreply, open_knowledge_file(socket, filename)}
 
           %{event: "discard_file_edits"} ->
             perform_discard_file(socket)
@@ -5258,7 +5249,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           assign(
             s,
             :workspace_initiatives_content,
-            WorkspaceDocs.read_initiatives(s.assigns.active_workspace)
+            WorkspaceDocs.read_initiatives(s.assigns.active_workspace, missing: nil)
           )
         else
           s
@@ -7332,7 +7323,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       workspace_todo_ai_prompt: "",
       workspace_todo_ai_proposal: nil,
       workspace_todo_undo: nil,
-      workspace_initiatives_content: "",
+      workspace_initiatives_content: nil,
       workspace_initiatives_tab: "overview",
       workspace_initiatives_ai_open: false,
       workspace_initiatives_ai_error: nil,
@@ -7370,7 +7361,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
       mode == :thread and Helpers.general_thread?(thread) ->
         current_todo = WorkspaceDocs.read_todo(ws)
-        current_init = WorkspaceDocs.read_initiatives(ws)
+        current_init = WorkspaceDocs.read_initiatives(ws, missing: nil)
 
         socket
         |> then(fn s ->
@@ -7559,7 +7550,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   defp todo_event("create_starter_initiatives", _, socket, ws) do
     starter = WorkspaceDocs.default_initiatives()
 
-    case WorkspaceDocs.write_initiatives(ws, starter) do
+    case WorkspaceDocs.write_initiatives(ws, starter, expected: nil) do
       {:ok, saved} ->
         socket
         |> set_initiatives(saved)
@@ -7572,10 +7563,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   defp todo_event("save_workspace_initiatives", %{"content" => content}, socket, ws) do
-    expected =
-      if WorkspaceDocs.initiatives_exists?(ws),
-        do: socket.assigns.workspace_initiatives_content,
-        else: nil
+    expected = socket.assigns.workspace_initiatives_content
 
     case WorkspaceDocs.write_initiatives(ws, content, expected: expected) do
       {:ok, saved} ->
@@ -7617,9 +7605,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   defp todo_event("apply_initiatives_ai_proposal", _, socket, ws) do
     case socket.assigns.workspace_initiatives_ai_proposal do
       %{previous: previous, proposed: proposed} ->
-        expected = if WorkspaceDocs.initiatives_exists?(ws), do: previous, else: nil
-
-        case WorkspaceDocs.write_initiatives(ws, proposed, expected: expected) do
+        case WorkspaceDocs.write_initiatives(ws, proposed, expected: previous) do
           {:ok, saved} ->
             socket
             |> set_initiatives(saved)
@@ -7642,7 +7628,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   defp todo_event("undo_workspace_initiatives", _, socket, ws) do
     case socket.assigns.workspace_initiatives_undo do
       %{previous: previous, applied: applied} ->
-        case WorkspaceDocs.write_initiatives(ws, previous, expected: applied) do
+        case WorkspaceDocs.undo_initiatives(ws, previous, applied) do
           {:ok, saved} ->
             socket
             |> set_initiatives(saved)
@@ -9734,6 +9720,36 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
   defp read_only_notice(socket),
     do: put_flash(socket, :error, "Sign in with a workspace editor account to make changes.")
+
+  defp open_knowledge_file(socket, filename) do
+    thread = socket.assigns.active_thread
+    workspace = socket.assigns.active_workspace
+
+    cond do
+      not workspace_writable?(thread) ->
+        read_only_notice(socket)
+
+      Enum.any?(DocBridge.list_files(workspace, thread), &(&1.name == filename)) ->
+        socket |> refresh_spec_files(thread) |> open_sidebar_file_socket(filename, :file_view)
+
+      true ->
+        case ThreadKnowledge.ensure_file(thread, filename) do
+          {:ok, status, _content} ->
+            linked? = workspace.sync_mode == "linked"
+            mode = if linked?, do: :file_view, else: :file_edit
+
+            socket =
+              socket |> refresh_spec_files(thread) |> open_sidebar_file_socket(filename, mode)
+
+            if linked? and status == :created,
+              do: assign(socket, :new_shared_note_revision, socket.assigns.editor_revision),
+              else: socket
+
+          {:error, _reason} ->
+            put_flash(socket, :error, "Could not create #{filename}.")
+        end
+    end
+  end
 
   defp do_create_starter_spec(socket) do
     thread = socket.assigns.active_thread

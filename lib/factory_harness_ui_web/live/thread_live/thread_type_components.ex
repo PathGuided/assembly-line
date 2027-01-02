@@ -214,6 +214,21 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
     """
   end
 
+  defp knowledge_actions(assigns) do
+    ~H"""
+    <button
+      :for={std_file <- FactoryHarnessUi.ThreadKnowledge.missing_standard_files(@spec_files)}
+      id={"#{@kind}-create-knowledge-#{String.replace(std_file, ".", "-")}"}
+      type="button"
+      phx-click="ensure_thread_knowledge_file"
+      phx-value-filename={std_file}
+      class="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-control px-2 text-[12px] font-medium text-muted transition-colors hover:bg-surface-2 hover:text-pine-fg"
+    >
+      <span>+ {std_file}</span>
+    </button>
+    """
+  end
+
   defp chevron_down_icon(assigns) do
     ~H"""
     <svg
@@ -511,16 +526,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
             <span>New findings.md</span>
           </button>
 
-          <button
-            :for={std_file <- FactoryHarnessUi.ThreadKnowledge.missing_standard_files(@spec_files)}
-            id={"research-create-knowledge-#{String.replace(std_file, ".", "-")}"}
-            type="button"
-            phx-click="ensure_thread_knowledge_file"
-            phx-value-filename={std_file}
-            class="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-control px-2 text-[12px] font-medium text-muted transition-colors hover:bg-surface-2 hover:text-pine-fg"
-          >
-            <span>+ {std_file}</span>
-          </button>
+          <.knowledge_actions spec_files={@spec_files} kind="research" />
 
           <button
             id="research-notes-toggle"
@@ -857,6 +863,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ThreadTypeComponents do
           </button>
 
           <span class="mx-1 h-3.5 w-px shrink-0 bg-border" aria-hidden="true"></span>
+
+          <.knowledge_actions spec_files={@spec_files} kind="design" />
 
           <form id="studio-bind" phx-change="studio_bind" class="relative shrink-0">
             <select

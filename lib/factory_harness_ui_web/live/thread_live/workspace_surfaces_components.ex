@@ -63,7 +63,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
     initiatives_proposal_diff =
       case assigns.initiatives_ai_proposal do
         %{previous: previous, proposed: proposed} ->
-          WorkspaceDocs.diff_lines(previous, proposed)
+          WorkspaceDocs.diff_lines(previous || "", proposed)
 
         _ ->
           []
@@ -749,6 +749,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
           </p>
           <div class="flex flex-wrap items-center gap-2">
             <button
+              :if={is_nil(@initiatives_content)}
               id="create-starter-initiatives-btn"
               type="button"
               phx-click="create_starter_initiatives"

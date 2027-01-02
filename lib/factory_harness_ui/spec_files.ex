@@ -127,7 +127,33 @@ defmodule FactoryHarnessUi.SpecFiles do
   def write_file(thread_or_dir, filename, content),
     do: write_file(thread_or_dir, filename, content, :replace)
 
-  def write_file(thread_or_dir, filename, content, mode) when mode in [:create, :replace] do
+  def write_file(thread_or_dir, "summary.md", content, {:replace, expected})
+      when is_binary(expected),
+      do: replace_summary(thread_or_dir, content, expected)
+
+  def write_file(thread_or_dir, "summary.md", content, :replace),
+    do: replace_summary(thread_or_dir, content, :any)
+
+  def write_file(thread_or_dir, filename, content, mode) when mode in [:create, :replace],
+    do: do_write_file(thread_or_dir, filename, content, mode)
+
+  # Serialize refreshes with local and shared editor replacements. Creation
+  # already uses an exclusive link and cannot replace an existing summary.
+  defp replace_summary(thread_or_dir, content, expected) do
+    with {:ok, path} <- safe_path(thread_or_dir, "summary.md") do
+      :global.trans(
+        {{__MODULE__, path}, self()},
+        fn ->
+          if expected == :any or read_file(thread_or_dir, "summary.md") == {:ok, expected},
+            do: do_write_file(thread_or_dir, "summary.md", content, :replace),
+            else: {:error, :stale}
+        end,
+        [node()]
+      )
+    end
+  end
+
+  defp do_write_file(thread_or_dir, filename, content, mode) do
     with {:ok, path} <- safe_path(thread_or_dir, filename),
          {:ok, _dir} <- ensure_dir(thread_or_dir),
          :ok <- publish_file(path, content, mode) do

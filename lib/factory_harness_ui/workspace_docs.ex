@@ -330,7 +330,7 @@ defmodule FactoryHarnessUi.WorkspaceDocs do
         end
 
       {:error, :enoent} ->
-        ""
+        Keyword.get(opts, :missing, "")
 
       {:error, _} ->
         ""
@@ -339,6 +339,12 @@ defmodule FactoryHarnessUi.WorkspaceDocs do
 
   def write_initiatives(%Workspace{} = workspace, content, opts \\ []) when is_binary(content) do
     save(workspace, initiatives_path(workspace, opts), :initiatives, content, opts)
+  end
+
+  @doc "Undo an applied proposal only if the applied revision is still on disk."
+  def undo_initiatives(%Workspace{} = workspace, previous, applied)
+      when (is_nil(previous) or is_binary(previous)) and is_binary(applied) do
+    save(workspace, initiatives_path(workspace), :initiatives, previous, expected: applied)
   end
 
   @doc """
@@ -361,6 +367,9 @@ defmodule FactoryHarnessUi.WorkspaceDocs do
         {{:heading, 3, title}, idx}, {acc, section} ->
           entry = build_initiative_entry(title, "", section, idx)
           {[entry | acc], section}
+
+        {{:heading, _, _}, _}, state ->
+          state
 
         {line, idx}, {acc, section} ->
           trimmed = String.trim(line)
@@ -506,11 +515,11 @@ defmodule FactoryHarnessUi.WorkspaceDocs do
   """
   def ai_edit_initiatives(%Workspace{} = workspace, instruction, opts \\ [])
       when is_binary(instruction) do
+    # A missing file and a saved empty document are distinct revisions.
     previous =
-      case read_initiatives(workspace, opts) do
-        "" -> @default_initiatives
-        text -> text
-      end
+      read_initiatives(workspace, Keyword.merge(opts, missing: nil, create_if_missing: false))
+
+    seed = previous || @default_initiatives
 
     model = Keyword.get(opts, :model) || Workspaces.effective_conversation_model(workspace)
 
@@ -523,7 +532,7 @@ defmodule FactoryHarnessUi.WorkspaceDocs do
       |> String.trim()
 
     user =
-      "Current initiatives.md:\n\n#{previous}\n\n---\nRequested update:\n#{String.trim(instruction)}"
+      "Current initiatives.md:\n\n#{seed}\n\n---\nRequested update:\n#{String.trim(instruction)}"
 
     case UtilityModel.complete(
            workspace,
@@ -572,7 +581,12 @@ defmodule FactoryHarnessUi.WorkspaceDocs do
           version = if is_nil(expected), do: {:error, :enoent}, else: {:ok, expected}
 
           if expected == :any or File.read(path) == version do
-            RuntimeConfig.atomic_write_private!(path, content)
+            if kind == :initiatives and is_nil(content) do
+              File.rm!(path)
+            else
+              RuntimeConfig.atomic_write_private!(path, content)
+            end
+
             Workspaces.broadcast(workspace.id, {:workspace_doc_updated, workspace.id, kind})
 
             if kind in [:todo, :initiatives] do

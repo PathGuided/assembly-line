@@ -68,6 +68,9 @@ defmodule FactoryHarnessUi.KnowledgeStandardsTest do
         - Revisit if: false alarm rate exceeds 20%.
       - **Multi-model context sharing** (`exploring`) — Parallel `@model` fan-out and delta cursors.
 
+      #### Supporting evidence
+      More details here.
+
       ## Parked
       - **Cloud SQLite replication** (`parked`) — Wait until multi-user demand grows (#sync-v2).
 
@@ -175,6 +178,30 @@ defmodule FactoryHarnessUi.KnowledgeStandardsTest do
       assert parsed.gist =~ "Used cookie-only sessions for v1"
       assert length(parsed.assumptions) == 2
       assert "auth-v2" in parsed.linked_slugs
+    end
+
+    # mix test --only summary_conflict test/factory_harness_ui/knowledge_standards_test.exs
+    @tag :summary_conflict
+    test "a human edit during synthesis survives summary refresh", %{thread: thread} do
+      {:ok, _} = SpecFiles.write_file(thread, "summary.md", "Original")
+
+      http = fn _, _, _ ->
+        {:ok, _} = SpecFiles.write_file(thread, "summary.md", "Human edit")
+        {:ok, 200, %{"choices" => [%{"message" => %{"content" => "Generated"}}]}}
+      end
+
+      assert {:error, :stale} =
+               ThreadKnowledge.refresh_summary(thread,
+                 model: "deepseek:deepseek-chat",
+                 get_env: fn
+                   "DEEPSEEK_API_KEY" -> "fixture-only"
+                   _ -> nil
+                 end,
+                 http_fun: http,
+                 apply: true
+               )
+
+      assert {:ok, "Human edit"} = SpecFiles.read_file(thread, "summary.md")
     end
 
     test "refresh_summary synthesizes deterministic summary with PR, spec, and todo counts and applies to disk",

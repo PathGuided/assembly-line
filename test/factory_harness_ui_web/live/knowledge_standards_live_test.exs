@@ -85,6 +85,72 @@ defmodule FactoryHarnessUiWeb.KnowledgeStandardsLiveTest do
     assert has_element?(view, "#workspace-initiatives-overview a", "##{spec_thread.slug}")
   end
 
+  # mix test --only initiative_revision test/factory_harness_ui_web/live/knowledge_standards_live_test.exs
+  @tag :initiative_revision
+  test "a stale starter cannot replace another editor's prose", %{conn: conn, workspace: ws} do
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/general")
+    view |> element("#workspace-doc-tab-initiatives") |> render_click()
+    {:ok, _} = WorkspaceDocs.write_initiatives(ws, "Prioritize stability.")
+    render_click(view, "create_starter_initiatives")
+    assert WorkspaceDocs.read_initiatives(ws) == "Prioritize stability."
+  end
+
+  @tag :initiative_revision
+  test "applying and undoing the first proposal restores a missing or empty plan",
+       %{conn: conn, workspace: ws, spec_thread: thread, repo_dir: repo_dir} do
+    {:ok, ws} = Workspaces.update_workspace(ws, %{default_conversation: "deepseek:deepseek-chat"})
+    proposed = "- Improve search\n"
+
+    http = fn _, _, _ ->
+      {:ok, 200, %{"choices" => [%{"message" => %{"content" => proposed}}]}}
+    end
+
+    for {key, value} <- [
+          credential_store: {:local_file, Path.join(repo_dir, "test.json")},
+          utility_http_fun: http
+        ] do
+      previous = Application.fetch_env(:factory_harness_ui, key)
+      Application.put_env(:factory_harness_ui, key, value)
+
+      on_exit(fn ->
+        case previous do
+          {:ok, old} -> Application.put_env(:factory_harness_ui, key, old)
+          :error -> Application.delete_env(:factory_harness_ui, key)
+        end
+      end)
+    end
+
+    {:ok, :local_file} = FactoryHarnessUi.Credentials.put_key(:deepseek, "fixture-only")
+
+    for original <- [nil, ""] do
+      if original == "", do: WorkspaceDocs.write_initiatives(ws, "")
+      before = File.read(WorkspaceDocs.initiatives_path(ws))
+
+      {:ok, msg} =
+        Threads.create_message(thread, %{
+          role: "system",
+          author: "Decision Router",
+          kind: "action_proposal",
+          body: "Update initiatives.md",
+          metadata: %{
+            "kind" => "edit_initiatives",
+            "title" => "Improve search",
+            "summary" => "Improve search",
+            "proposal_status" => "pending"
+          }
+        })
+
+      {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
+      render_click(view, "accept_action_proposal", %{"id" => to_string(msg.id)})
+      assert_patch(view, ~p"/workspaces/#{ws.id}/general")
+      assert File.read(WorkspaceDocs.initiatives_path(ws)) == before
+      view |> element("[phx-click=apply_initiatives_ai_proposal]") |> render_click()
+      assert WorkspaceDocs.read_initiatives(ws) == proposed
+      view |> element("[phx-click=undo_workspace_initiatives]") |> render_click()
+      assert File.read(WorkspaceDocs.initiatives_path(ws)) == before
+    end
+  end
+
   test "spec thread surfaces + summary.md / + notes.md / + todo.md buttons, creates files on click, and refreshes summary.md",
        %{conn: conn, workspace: ws, spec_thread: thread} do
     {:ok, _} = SpecFiles.write_file(thread, "spec.md", "# Search Overhaul Spec\n\n- REQ-1\n")
