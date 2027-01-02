@@ -1169,6 +1169,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     presets = workspace_model_presets(catalog)
     active_preset_id = matching_preset_id(workspace, presets)
 
+    primary_banner_cta =
+      cond do
+        missing_openrouter? -> :openrouter
+        freshness_alerts != [] -> :freshness
+        prefs == [] -> :seed
+        true -> :none
+      end
+
     assigns =
       assigns
       |> assign(:rows, rows)
@@ -1181,6 +1189,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
       |> assign(:system_states, system_states)
       |> assign(:freshness_alerts, freshness_alerts)
       |> assign(:missing_openrouter?, missing_openrouter?)
+      |> assign(:primary_banner_cta, primary_banner_cta)
       |> assign(:trimmed_search, String.trim(assigns.search || ""))
       |> assign(:picker_options, picker_options)
       |> assign(:picker_preferred, picker_preferred)
@@ -1189,25 +1198,30 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
       |> assign(:active_preset_id, active_preset_id)
 
     ~H"""
-    <div class="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-white">
-      <div class="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
-        <header class="shrink-0 border-b border-border bg-white">
-          <div class="flex min-h-[52px] flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-6">
+    <div class="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-white">
+      <div class="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-white md:overflow-hidden">
+        <header class="shrink-0 border-b border-hairline bg-white">
+          <div class="flex min-h-[54px] flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 sm:px-6">
             <div class="flex min-w-0 items-center gap-2.5">
-              <h1 class="font-display text-[17px] font-semibold leading-tight tracking-[-0.015em] text-ink">
+              <h1 class="font-display text-[17px] font-semibold leading-tight tracking-[-0.015em] text-ink sm:text-[18px]">
                 Models
               </h1>
-              <span class="hidden truncate rounded-pill bg-canvas px-2 py-0.5 font-mono text-[11.5px] font-medium text-muted sm:inline">
+              <span class="truncate rounded-pill bg-canvas px-2.5 py-0.5 font-mono text-[11.5px] font-medium text-muted">
                 {@workspace.name}
               </span>
             </div>
-            <div class="flex shrink-0 items-center gap-2">
+            <div class="flex w-full shrink-0 flex-wrap items-center gap-2 sm:w-auto">
               <button
                 :if={@preferred_models == []}
                 type="button"
                 phx-click="seed_preferred_models"
                 phx-disable-with="Seeding…"
-                class="inline-flex h-8 shrink-0 cursor-pointer items-center rounded-control bg-cta px-3 text-[12.5px] font-semibold text-white transition-colors hover:bg-cta-hover disabled:opacity-60"
+                class={[
+                  "inline-flex min-h-[40px] shrink-0 cursor-pointer items-center rounded-control px-3 text-[12.5px] font-semibold transition-colors disabled:opacity-60 md:min-h-0 md:h-8",
+                  @primary_banner_cta == :seed && "bg-cta text-white hover:bg-cta-hover",
+                  @primary_banner_cta != :seed &&
+                    "border border-hairline-med bg-white text-ink hover:border-border-strong hover:bg-surface"
+                ]}
               >
                 Seed starter models
               </button>
@@ -1216,7 +1230,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                 type="button"
                 phx-click="refresh_model_catalog"
                 phx-disable-with="Refreshing…"
-                class="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-control border border-border bg-white px-2.5 text-[12.5px] font-medium text-ink-2 transition-colors hover:bg-surface-2 disabled:opacity-60 sm:px-3"
+                class="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 rounded-control border border-hairline-med bg-white px-2.5 text-[12.5px] font-medium text-ink-2 transition-colors hover:border-border-strong hover:bg-surface hover:text-ink disabled:opacity-60 sm:px-3 md:min-h-0 md:h-8"
               >
                 <svg
                   class="h-3.5 w-3.5 shrink-0"
@@ -1234,12 +1248,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                 <span class="sm:hidden">Refresh</span>
               </button>
               <button
+                id="models-accounts-btn"
                 type="button"
                 phx-click="open_accounts"
-                class="hidden h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink transition-colors hover:bg-surface-2 sm:inline-flex"
+                class="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 rounded-control border border-hairline-med bg-white px-2.5 text-[12.5px] font-semibold text-ink transition-colors hover:border-border-strong hover:bg-surface sm:px-3 md:min-h-0 md:h-8"
               >
                 <svg
-                  class="h-3.5 w-3.5 shrink-0"
+                  class="h-3.5 w-3.5 shrink-0 text-pine-fg"
                   viewBox="0 0 16 16"
                   fill="none"
                   stroke="currentColor"
@@ -1251,20 +1266,30 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                   <circle cx="5.5" cy="10.5" r="2.7" />
                   <path d="m7.5 8.5 5.8-5.8M11 5l1.8 1.8" />
                 </svg>
-                <span>Accounts &amp; keys</span>
+                <span class="hidden sm:inline">Accounts &amp; keys</span>
+                <span class="sm:hidden">Accounts</span>
               </button>
+              <.link
+                id="models-environment-link"
+                patch={~p"/workspaces/#{@workspace.id}/environment"}
+                class="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-control border border-hairline-med bg-white px-2.5 text-[12.5px] font-medium text-ink-2 transition-colors hover:border-border-strong hover:bg-surface hover:text-ink sm:px-3 md:min-h-0 md:h-8"
+              >
+                <span>Environment</span>
+                <span aria-hidden="true">→</span>
+              </.link>
             </div>
           </div>
 
-          <div class="flex h-[40px] items-center justify-between gap-3 border-t border-border/80 bg-canvas/55 px-6 text-[12.5px]">
-            <nav class="flex h-full items-stretch gap-5" aria-label="Models sections">
+          <div class="no-scrollbar flex min-h-[44px] items-center justify-between gap-3 overflow-x-auto border-t border-hairline bg-canvas/50 px-4 text-[13px] sm:px-6 md:h-[42px] md:min-h-0">
+            <nav class="flex h-full shrink-0 items-stretch gap-5" aria-label="Models sections">
               <button
                 id="models-tab-roles"
                 type="button"
                 phx-click="switch_models_tab"
                 phx-value-tab="roles"
+                aria-current={@models_tab == "roles" && "page"}
                 class={[
-                  "relative flex h-full cursor-pointer items-center gap-1.5 transition-colors",
+                  "relative flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap transition-colors md:min-h-0 md:h-full",
                   @models_tab == "roles" && "font-semibold text-pine-fg",
                   @models_tab != "roles" && "font-medium text-muted hover:text-ink"
                 ]}
@@ -1295,8 +1320,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                 type="button"
                 phx-click="switch_models_tab"
                 phx-value-tab="catalog"
+                aria-current={@models_tab == "catalog" && "page"}
                 class={[
-                  "relative flex h-full cursor-pointer items-center gap-1.5 transition-colors",
+                  "relative flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap transition-colors md:min-h-0 md:h-full",
                   @models_tab == "catalog" && "font-semibold text-pine-fg",
                   @models_tab != "catalog" && "font-medium text-muted hover:text-ink"
                 ]}
@@ -1313,7 +1339,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                   <path d="M8 1.8l1.9 3.8 4.2.6-3.05 3 .72 4.2L8 11.4l-3.77 2 .72-4.2L1.9 6.2l4.2-.6L8 1.8Z" />
                 </svg>
                 <span>Catalog &amp; Preferred</span>
-                <span class="rounded-pill bg-surface-2 px-1.5 font-mono text-[10.5px] text-ink-2 tabular-nums">
+                <span class="rounded-pill bg-surface px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-ink-2 tabular-nums">
                   {length(@preferred_models)} ★
                 </span>
                 <span
@@ -1323,7 +1349,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
               </button>
             </nav>
 
-            <span class="hidden truncate font-mono text-[11px] text-muted @xl:inline">
+            <span class="hidden shrink-0 truncate font-mono text-[11.5px] text-muted @xl:inline">
               Recommendations {@recommendations_updated_at}
             </span>
           </div>
@@ -1332,7 +1358,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
         <section
           :if={@missing_openrouter?}
           id="models-openrouter-onboarding"
-          class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border border-l-[3px] border-l-waypoint bg-caution-bg/70 px-6 py-2.5 text-[13px]"
+          class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-hairline border-l-[3px] border-l-waypoint bg-caution-bg/65 px-4 py-3 text-[13.5px] leading-[1.5] sm:px-6"
         >
           <div class="min-w-0">
             <span class="font-semibold text-ink">
@@ -1345,7 +1371,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
           <button
             type="button"
             phx-click="open_accounts"
-            class="inline-flex h-7 shrink-0 cursor-pointer items-center rounded-control bg-cta px-3 text-[12px] font-semibold text-white hover:bg-cta-hover"
+            class={[
+              "inline-flex min-h-[40px] shrink-0 cursor-pointer items-center rounded-control px-3.5 text-[12.5px] font-semibold transition-colors md:min-h-0 md:h-8 md:px-3",
+              @primary_banner_cta == :openrouter && "bg-cta text-white hover:bg-cta-hover",
+              @primary_banner_cta != :openrouter &&
+                "border border-hairline-med bg-white text-ink hover:border-border-strong hover:bg-surface"
+            ]}
           >
             Connect OpenRouter key
           </button>
@@ -1354,16 +1385,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
         <section
           :if={@freshness_alerts != []}
           id="models-freshness-banner"
-          class="shrink-0 border-b border-border border-l-[3px] border-l-waypoint bg-caution-bg/60 px-6 py-3 text-[13px]"
+          class="shrink-0 border-b border-hairline border-l-[3px] border-l-waypoint bg-caution-bg/55 px-4 py-3 text-[13.5px] sm:px-6 md:max-h-[30vh] md:overflow-y-auto"
         >
           <div class="flex flex-wrap items-center justify-between gap-3">
-            <div>
+            <div class="min-w-0">
               <p class="font-semibold text-ink">
                 {length(@freshness_alerts)} preferred or default {if length(@freshness_alerts) == 1,
                   do: "model needs",
                   else: "models need"} attention
               </p>
-              <p class="mt-0.5 text-[12.5px] text-ink-2">
+              <p class="mt-0.5 text-[13px] text-ink-2">
                 Background freshness checks detected outdated or delisted models in your catalog.
               </p>
             </div>
@@ -1371,18 +1402,23 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
               type="button"
               phx-click="upgrade_all_freshness_models"
               phx-disable-with="Upgrading…"
-              class="inline-flex h-7 shrink-0 cursor-pointer items-center rounded-control bg-cta px-3 text-[12px] font-semibold text-white hover:bg-cta-hover disabled:opacity-60"
+              class={[
+                "inline-flex min-h-[40px] shrink-0 cursor-pointer items-center rounded-control px-3.5 text-[12.5px] font-semibold transition-colors disabled:opacity-60 md:min-h-0 md:h-8 md:px-3",
+                @primary_banner_cta == :freshness && "bg-cta text-white hover:bg-cta-hover",
+                @primary_banner_cta != :freshness &&
+                  "border border-hairline-med bg-white text-ink hover:border-border-strong hover:bg-surface"
+              ]}
             >
               Upgrade flagged models
             </button>
           </div>
-          <ul class="mt-2 divide-y divide-caution-border/60 border-t border-caution-border/60 pt-1.5">
+          <ul class="mt-2.5 divide-y divide-caution-border/50 border-t border-caution-border/50 pt-1.5">
             <li
               :for={alert <- @freshness_alerts}
-              class="flex flex-wrap items-center justify-between gap-2 py-1.5 text-[12.5px]"
+              class="flex flex-wrap items-center justify-between gap-2 py-2 text-[13px]"
             >
               <div class="min-w-0">
-                <span class="font-mono font-medium text-ink">{alert.model_key}</span>
+                <span class="break-all font-mono font-medium text-ink">{alert.model_key}</span>
                 <span class="ml-1.5 text-caution-fg">· {alert.reason}</span>
               </div>
               <button
@@ -1392,7 +1428,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                 phx-value-old={alert.model_key}
                 phx-value-new={alert.recommended_key}
                 phx-disable-with="Upgrading…"
-                class="inline-flex h-7 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-surface-2 disabled:opacity-60"
+                class="inline-flex min-h-[38px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink transition-colors hover:border-border-strong hover:bg-surface disabled:opacity-60 md:min-h-0 md:h-7 md:px-2.5"
               >
                 Upgrade to {alert.recommended_label || alert.recommended_key}
               </button>
@@ -1401,7 +1437,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
         </section>
 
         <%= if @models_tab == "catalog" do %>
-          <div class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-canvas/55 px-6 py-2.5">
+          <div class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-hairline bg-canvas/50 px-4 py-3 sm:px-6">
             <div
               id="models-filter-bar"
               role="group"
@@ -1415,14 +1451,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                 phx-value-filter={value}
                 aria-pressed={to_string(@models_filter == value)}
                 class={[
-                  "inline-flex h-7 cursor-pointer items-center rounded-pill px-2.5 text-[12px] transition-colors",
+                  "inline-flex min-h-[36px] cursor-pointer items-center rounded-pill px-3 text-[12.5px] transition-colors md:min-h-0 md:h-7 md:px-2.5 md:text-[12px]",
                   @models_filter == value && "bg-pine-bg font-semibold text-pine-fg",
-                  @models_filter != value && "font-medium text-ink-2 hover:bg-surface-2"
+                  @models_filter != value && "font-medium text-ink-2 hover:bg-surface"
                 ]}
               >
                 {label}
               </button>
-              <span class="mx-1 h-4 w-px bg-border" aria-hidden="true" />
+              <span class="mx-1 hidden h-4 w-px bg-hairline-med sm:inline-block" aria-hidden="true" />
               <button
                 :for={{value, label} <- @provider_chips}
                 type="button"
@@ -1430,11 +1466,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                 phx-value-filter={value}
                 aria-pressed={to_string(@models_filter == value)}
                 class={[
-                  "inline-flex h-7 cursor-pointer items-center rounded-control border px-2 text-[12px] transition-colors",
+                  "inline-flex min-h-[36px] cursor-pointer items-center rounded-control border px-2.5 text-[12.5px] transition-colors md:min-h-0 md:h-7 md:px-2 md:text-[12px]",
                   @models_filter == value &&
                     "border-pine-border bg-pine-bg font-semibold text-pine-fg",
                   @models_filter != value &&
-                    "border-border bg-white font-medium text-ink-2 hover:bg-surface-2"
+                    "border-hairline-med bg-white font-medium text-ink-2 hover:border-border-strong hover:bg-surface"
                 ]}
               >
                 {label}
@@ -1445,11 +1481,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
               id="models-search-form"
               phx-change="models_search"
               phx-submit="models_search"
-              class="relative w-[240px]"
+              class="relative w-full sm:w-[248px]"
             >
               <label for="model-search" class="sr-only">Search local models</label>
               <svg
-                class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted"
+                class="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted"
                 viewBox="0 0 16 16"
                 fill="none"
                 stroke="currentColor"
@@ -1466,16 +1502,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                 type="search"
                 value={@search}
                 placeholder="Search models or providers…"
-                class="h-8 w-full rounded-control border border-border-strong bg-white pl-8 pr-2.5 text-[12.5px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
+                class="h-10 w-full rounded-control border border-hairline-med bg-white pl-8.5 pr-3 text-[13px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15 md:h-8 md:text-[12.5px]"
               />
             </form>
           </div>
 
-          <div id="models-page-scroll" class="min-h-0 flex-1 overflow-y-auto pb-8">
+          <div id="models-page-scroll" class="shrink-0 pb-8 md:min-h-0 md:flex-1 md:overflow-y-auto">
             <div
               :if={@preferred_models == []}
               id="models-empty-preferred"
-              class="border-b border-border border-l-[3px] border-l-pine bg-canvas px-6 py-3 text-[13px] text-ink-2"
+              class="border-b border-hairline border-l-[3px] border-l-pine bg-canvas px-4 py-3 text-[13.5px] leading-[1.5] text-ink-2 sm:px-6"
             >
               <strong class="font-semibold text-ink">No preferred models yet.</strong>
               Star any model below to pin it to the top of every thread’s model picker.
@@ -1484,26 +1520,26 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
             <div
               :if={@filtered_rows == []}
               id="models-no-match"
-              class="px-6 py-10 text-center"
+              class="px-4 py-12 text-center sm:px-6"
             >
-              <p class="text-[14px] font-semibold text-ink">
+              <p class="text-[15px] font-semibold text-ink">
                 No models match "{@trimmed_search}"
               </p>
-              <p class="mt-1 text-[13px] text-muted">
+              <p class="mt-1 text-[13.5px] text-muted">
                 Try a model name, model ID, or provider name.
               </p>
               <button
                 type="button"
                 phx-click="clear_models_search"
-                class="mt-3 inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-surface-2"
+                class="mt-3.5 inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3.5 text-[13px] font-semibold text-ink hover:border-border-strong hover:bg-surface md:min-h-0 md:h-8 md:text-[12.5px]"
               >
                 Clear search
               </button>
             </div>
 
-            <div :if={@filtered_rows != []} class="overflow-x-auto">
-              <table class="w-full border-collapse text-[13px]">
-                <thead class="border-b border-border bg-canvas/45 text-left text-[11.5px] font-semibold uppercase tracking-wide text-muted">
+            <div :if={@filtered_rows != []} class="min-w-0">
+              <table class="block w-full border-collapse text-[13.5px] md:table">
+                <thead class="hidden border-b border-hairline bg-canvas/45 text-left text-[11.5px] font-semibold uppercase tracking-[0.04em] text-muted md:table-header-group">
                   <tr>
                     <th scope="col" class="py-2.5 pl-6 pr-3">Model</th>
                     <th scope="col" class="px-3 py-2.5">Provider</th>
@@ -1511,19 +1547,22 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                     <th scope="col" class="py-2.5 pl-3 pr-6 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody class="divide-y divide-border">
+                <tbody class="block divide-y divide-hairline md:table-row-group">
                   <tr
                     :for={row <- @filtered_rows}
                     data-model-key={row.key}
-                    class="transition-colors hover:bg-canvas/65"
+                    class="block px-4 py-3.5 transition-colors hover:bg-canvas/65 md:table-row md:p-0"
                   >
-                    <th scope="row" class="py-3 pl-6 pr-3 text-left font-normal">
+                    <th
+                      scope="row"
+                      class="block text-left font-normal md:table-cell md:py-3.5 md:pl-6 md:pr-3"
+                    >
                       <div class="flex flex-wrap items-center gap-2">
-                        <span class="font-semibold text-ink">{row.label}</span>
+                        <span class="text-[14px] font-semibold text-ink">{row.label}</span>
                         <span class={[
-                          "shrink-0 rounded-badge px-1.5 py-0.5 font-mono text-[10px] font-semibold",
+                          "shrink-0 rounded-badge px-1.5 py-0.5 font-mono text-[10.5px] font-semibold",
                           row.tier == :premium && "bg-ink text-white",
-                          row.tier != :premium && "bg-surface-2 text-ink-2"
+                          row.tier != :premium && "bg-surface text-ink-2"
                         ]}>
                           {if row.tier == :premium, do: "Premium", else: "Workhorse"}
                         </span>
@@ -1534,46 +1573,46 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                           Role: {Enum.join(Map.get(@default_roles, row.key, []), ", ")}
                         </span>
                       </div>
-                      <div class="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[11.5px] text-muted">
-                        <span>{row.id}</span>
+                      <div class="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11.5px] text-muted">
+                        <span class="break-all sm:break-normal">{row.id}</span>
                         <span :if={ctx = format_context(Map.get(row, :context_length))}>
                           · {ctx}
                         </span>
                         <span>· Reasoning: {reasoning_summary(row)}</span>
                         <span
                           :if={get_in(row, [:capabilities, :vision]) == true}
-                          class="text-ink-2"
+                          class="font-medium text-ink-2"
                         >
                           · Vision
                         </span>
                         <span
                           :if={get_in(row, [:capabilities, :decisions]) == true}
-                          class="text-pine-fg"
+                          class="font-medium text-pine-fg"
                         >
                           · Decision
                         </span>
                       </div>
                     </th>
 
-                    <td class="whitespace-nowrap px-3 py-3 font-mono text-[12px]">
+                    <td class="mt-2 flex flex-wrap items-center gap-2 font-mono text-[12px] md:mt-0 md:table-cell md:whitespace-nowrap md:px-3 md:py-3.5">
                       <div class="text-ink-2">{row.harness_name}</div>
                       <div
                         :if={price = format_price(Map.get(row, :pricing_per_1m))}
-                        class="text-[11px] text-muted tabular-nums"
+                        class="text-[11.5px] text-muted tabular-nums"
                       >
                         {price} / 1M
                       </div>
                     </td>
 
-                    <td class="whitespace-nowrap px-3 py-3">
+                    <td class="mt-2 block md:mt-0 md:table-cell md:whitespace-nowrap md:px-3 md:py-3.5">
                       <%= cond do %>
                         <% row.missing_key? -> %>
                           <button
                             type="button"
                             phx-click="open_accounts"
-                            class="inline-flex cursor-pointer items-center rounded-pill bg-caution-bg px-2.5 py-0.5 text-[11.5px] font-semibold text-caution-fg hover:underline"
+                            class="inline-flex min-h-[32px] cursor-pointer items-center rounded-pill bg-caution-bg px-2.5 py-0.5 text-[11.5px] font-semibold text-caution-fg hover:underline md:min-h-0"
                           >
-                            Needs API key
+                            Needs API key →
                           </button>
                         <% get_in(row, [:capabilities, :decisions]) == true -> %>
                           <span class="inline-flex items-center rounded-pill bg-pine-bg px-2.5 py-0.5 text-[11.5px] font-semibold text-pine-fg">
@@ -1594,9 +1633,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                               else: "Unavailable"}
                           </span>
                         <% row.not_installed? -> %>
-                          <span class="inline-flex items-center rounded-pill bg-surface px-2.5 py-0.5 text-[11.5px] font-medium text-muted">
-                            Not installed
-                          </span>
+                          <button
+                            type="button"
+                            phx-click="open_accounts"
+                            class="inline-flex min-h-[32px] cursor-pointer items-center rounded-pill bg-surface px-2.5 py-0.5 text-[11.5px] font-medium text-ink-2 hover:underline md:min-h-0"
+                          >
+                            Not installed · Setup →
+                          </button>
                         <% row.not_in_list? -> %>
                           <span class="inline-flex items-center rounded-pill bg-caution-bg px-2.5 py-0.5 text-[11.5px] font-semibold text-caution-fg">
                             Not in current list
@@ -1608,14 +1651,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                       <% end %>
                     </td>
 
-                    <td class="whitespace-nowrap py-3 pl-3 pr-6 text-right">
-                      <div class="inline-flex items-center gap-1.5">
+                    <td class="mt-3 block md:mt-0 md:table-cell md:whitespace-nowrap md:py-3.5 md:pl-3 md:pr-6 md:text-right">
+                      <div class="inline-flex items-center gap-2 md:gap-1.5">
                         <button
                           :if={primary_role = primary_assignable_role(row, @model_catalog)}
                           type="button"
                           phx-click="open_models_picker"
                           phx-value-role={primary_role}
-                          class="inline-flex h-7 cursor-pointer items-center rounded-control border border-border bg-white px-2.5 text-[12px] font-medium text-ink-2 transition-colors hover:border-pine-border hover:text-pine-fg"
+                          class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12.5px] font-medium text-ink-2 transition-colors hover:border-pine-border hover:text-pine-fg md:min-h-0 md:h-7 md:px-2.5 md:text-[12px]"
                         >
                           Assign…
                         </button>
@@ -1632,9 +1675,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                             )
                           }
                           class={[
-                            "inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-control transition-colors",
+                            "inline-flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center rounded-control transition-colors md:min-h-0 md:min-w-0 md:h-7 md:w-7",
                             row.preferred? && "bg-pine-bg text-pine hover:bg-pine-border/40",
-                            not row.preferred? && "text-muted hover:bg-surface-2 hover:text-ink"
+                            not row.preferred? && "text-muted hover:bg-surface hover:text-ink"
                           ]}
                         >
                           <svg
@@ -1656,19 +1699,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
             </div>
           </div>
         <% else %>
-          <div id="models-page-scroll" class="min-h-0 flex-1 overflow-y-auto pb-8">
-            <div class="border-b border-border bg-canvas/55 px-6 py-3">
+          <div id="models-page-scroll" class="shrink-0 pb-8 md:min-h-0 md:flex-1 md:overflow-y-auto">
+            <div class="border-b border-hairline bg-canvas/50 px-4 py-3.5 sm:px-6">
               <div class="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div class="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                <div class="min-w-0">
+                  <div class="text-[11px] font-semibold uppercase tracking-[0.04em] text-muted">
                     Quick workspace profiles
                   </div>
-                  <p class="mt-0.5 text-[12.5px] text-ink-2">
+                  <p class="mt-0.5 text-[13.5px] leading-[1.5] text-ink-2">
                     Applies to new threads in <strong class="font-semibold text-ink">{@workspace.name}</strong>. Pick a starting recipe or click
                     <strong class="font-semibold text-ink">Change</strong> on any role below.
                   </p>
                 </div>
-                <div class="flex flex-wrap items-center gap-2">
+                <div class="grid w-full grid-cols-3 gap-1.5 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-2">
                   <button
                     :for={preset <- @presets}
                     id={"models-preset-#{preset.id}"}
@@ -1678,31 +1721,37 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                     phx-disable-with="Applying…"
                     title={preset.desc}
                     class={[
-                      "inline-flex h-8 cursor-pointer items-center gap-2 rounded-control border px-3 text-[12.5px] transition-colors disabled:opacity-60",
+                      "inline-flex min-h-[44px] cursor-pointer flex-col items-start justify-center gap-0.5 rounded-control border px-2.5 py-1.5 text-left text-[12px] leading-tight transition-colors disabled:opacity-60 sm:min-h-0 sm:h-8 sm:flex-row sm:items-center sm:gap-2 sm:px-3 sm:py-0 sm:text-[12.5px]",
                       @active_preset_id == preset.id &&
                         "border-pine-border bg-pine-bg font-semibold text-pine-fg",
                       @active_preset_id != preset.id &&
-                        "border-border bg-white font-medium text-ink-2 hover:bg-surface-2"
+                        "border-hairline-med bg-white font-medium text-ink-2 hover:border-border-strong hover:bg-surface hover:text-ink"
                     ]}
                   >
-                    <span>{preset.name}</span>
-                    <span class="font-mono text-[11px] opacity-75">{preset.cost_tag}</span>
+                    <span class="truncate max-w-full">{preset.name}</span>
+                    <span class={[
+                      "font-mono text-[11px]",
+                      @active_preset_id == preset.id && "text-pine-fg",
+                      @active_preset_id != preset.id && "text-ink-2"
+                    ]}>
+                      {preset.cost_tag}
+                    </span>
                   </button>
                 </div>
               </div>
             </div>
 
             <section aria-labelledby="defaults-heading">
-              <div class="border-b border-border bg-canvas/35 px-6 py-1.5">
+              <div class="border-b border-hairline bg-canvas/35 px-4 py-2 sm:px-6">
                 <h2
                   id="defaults-heading"
-                  class="text-[11px] font-semibold uppercase tracking-wide text-muted"
+                  class="text-[11px] font-semibold uppercase tracking-[0.04em] text-muted"
                 >
                   Work role defaults · Core workflow
                 </h2>
               </div>
 
-              <div class="divide-y divide-border border-b border-border">
+              <div class="divide-y divide-hairline border-b border-hairline">
                 <.workspace_role_row
                   :for={state <- @work_states}
                   state={state}
@@ -1718,10 +1767,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                   phx-click="toggle_models_system_roles"
                   aria-expanded={to_string(@system_roles_open?)}
                   aria-controls="models-system-roles-panel"
-                  class="flex w-full cursor-pointer items-center justify-between gap-2 border-b border-border bg-canvas/35 px-6 py-2 text-left text-[11.5px] font-semibold uppercase tracking-wide text-muted transition-colors hover:bg-canvas hover:text-ink"
+                  class="flex min-h-[44px] w-full cursor-pointer items-center justify-between gap-2 border-b border-hairline bg-canvas/35 px-4 py-2 text-left text-[11.5px] font-semibold uppercase tracking-[0.04em] text-muted transition-colors hover:bg-canvas hover:text-ink sm:px-6 md:min-h-0"
                 >
                   <span>System &amp; background roles (Decision, Image analysis, Utility)</span>
-                  <span class="inline-flex items-center gap-1 text-[11.5px] font-normal normal-case">
+                  <span class="inline-flex shrink-0 items-center gap-1 text-[12px] font-medium normal-case text-ink-2">
                     <span>{if @system_roles_open?, do: "Hide", else: "Show (3)"}</span>
                     <svg
                       class={[
@@ -1744,7 +1793,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                 <div
                   :if={@system_roles_open?}
                   id="models-system-roles-panel"
-                  class="divide-y divide-border border-b border-border bg-white"
+                  class="divide-y divide-hairline border-b border-hairline bg-white"
                 >
                   <.workspace_role_row
                     :for={state <- @system_states}
@@ -1763,11 +1812,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
         :if={@models_picker_role != nil}
         id="models-picker-drawer"
         aria-label={"Choose #{role_label(@models_picker_role)} model"}
-        class="flex min-h-0 w-[410px] shrink-0 flex-col border-l border-border bg-white"
+        class="fixed inset-0 z-40 flex min-h-0 w-full flex-col bg-white md:static md:inset-auto md:z-auto md:w-[410px] md:shrink-0 md:border-l md:border-hairline"
       >
-        <header class="shrink-0 border-b border-border bg-white">
-          <div class="flex h-[52px] items-center justify-between gap-2 px-4">
-            <h2 class="truncate font-display text-[15.5px] font-semibold text-ink">
+        <header class="shrink-0 border-b border-hairline bg-white">
+          <div class="flex min-h-[54px] items-center justify-between gap-2 px-4">
+            <h2 class="truncate font-display text-[16px] font-semibold text-ink">
               Choose {role_label(@models_picker_role)} model
             </h2>
             <button
@@ -1775,10 +1824,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
               type="button"
               phx-click="close_models_picker"
               aria-label="Close model picker"
-              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-surface-2 hover:text-ink"
+              class="flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface hover:text-ink md:min-h-0 md:min-w-0 md:h-8 md:w-8"
             >
               <svg
-                class="h-3.5 w-3.5 shrink-0"
+                class="h-4 w-4 shrink-0"
                 viewBox="0 0 16 16"
                 fill="none"
                 stroke="currentColor"
@@ -1796,7 +1845,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
             id="models-picker-search-form"
             phx-change="models_picker_search"
             phx-submit="models_picker_search"
-            class="flex h-[40px] items-center gap-2 border-t border-border/80 bg-canvas/55 px-4"
+            class="flex min-h-[44px] items-center gap-2 border-t border-hairline bg-canvas/50 px-4 md:h-[42px] md:min-h-0"
           >
             <svg
               class="h-3.5 w-3.5 shrink-0 text-muted"
@@ -1817,21 +1866,21 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
               name="query"
               value={@models_picker_search}
               placeholder={"Filter #{length(@picker_options)} compatible models…"}
-              class="min-w-0 flex-1 border-0 bg-transparent text-[12.5px] text-ink placeholder:text-muted/80 focus:outline-none"
+              class="min-w-0 flex-1 border-0 bg-transparent text-[13.5px] text-ink placeholder:text-muted focus:outline-none md:text-[13px]"
             />
           </form>
         </header>
 
         <div class="min-h-0 flex-1 overflow-y-auto">
-          <div :if={@picker_options == []} class="px-4 py-8 text-center text-[13px] text-muted">
+          <div :if={@picker_options == []} class="px-4 py-10 text-center text-[13.5px] text-muted">
             No compatible models match "{String.trim(@models_picker_search)}".
           </div>
 
           <div :if={@picker_preferred != []}>
-            <div class="border-b border-border/80 bg-canvas/45 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
+            <div class="border-b border-hairline bg-canvas/45 px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted">
               Preferred · {length(@picker_preferred)}
             </div>
-            <div class="divide-y divide-border/75 border-b border-border/75">
+            <div class="divide-y divide-hairline border-b border-hairline">
               <.picker_option_row
                 :for={opt <- @picker_preferred}
                 opt={opt}
@@ -1841,10 +1890,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
           </div>
 
           <div :if={@picker_others != []}>
-            <div class="border-b border-border/80 bg-canvas/45 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
+            <div class="border-b border-hairline bg-canvas/45 px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted">
               All compatible · {length(@picker_others)}
             </div>
-            <div class="divide-y divide-border/75 border-b border-border/75">
+            <div class="divide-y divide-hairline border-b border-hairline">
               <.picker_option_row
                 :for={opt <- @picker_others}
                 opt={opt}
@@ -1858,38 +1907,56 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
           :if={@models_picker_role == :planner}
           id="models-planner-custom-form"
           phx-submit="pick_custom_planner_model"
-          class="shrink-0 border-t border-border bg-canvas/65 px-4 py-3"
+          class="shrink-0 border-t border-hairline bg-canvas/60 px-4 py-3.5"
         >
           <label
             for="models-planner-custom-input"
-            class="block text-[11.5px] font-semibold text-ink-2"
+            class="block text-[12px] font-semibold text-ink-2"
           >
             Other OpenRouter / Pi model ID
           </label>
-          <div class="mt-1.5 flex items-center gap-1.5">
+          <div class="mt-1.5 flex items-center gap-2">
             <input
               id="models-planner-custom-input"
               type="text"
               name="workhorse_model"
               value={@planner_other_value}
               placeholder="e.g. moonshotai/kimi-k2.5"
-              class="h-7 min-w-0 flex-1 rounded-control border border-border-strong bg-white px-2.5 font-mono text-[12px] text-ink focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
+              class="h-10 min-w-0 flex-1 rounded-control border border-hairline-med bg-white px-2.5 font-mono text-[12.5px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15 md:h-8 md:text-[12px]"
             />
             <button
               type="submit"
               phx-disable-with="Saving…"
-              class="inline-flex h-7 shrink-0 cursor-pointer items-center rounded-control bg-cta px-2.5 text-[12px] font-semibold text-white hover:bg-cta-hover disabled:opacity-60"
+              class={[
+                "inline-flex min-h-[40px] shrink-0 cursor-pointer items-center rounded-control px-3 text-[12.5px] font-semibold transition-colors disabled:opacity-60 md:min-h-0 md:h-8 md:text-[12px]",
+                @primary_banner_cta == :none && "bg-cta text-white hover:bg-cta-hover",
+                @primary_banner_cta != :none &&
+                  "border border-pine-border bg-pine-bg text-pine-fg hover:bg-pine-bg/80"
+              ]}
             >
-              Use
+              Use model
             </button>
           </div>
-          <p :if={@planner_other_error} class="mt-1 text-[11.5px] font-medium text-error-fg">
+          <p
+            :if={@planner_other_error}
+            role="alert"
+            class="mt-2 border-l-[3px] border-l-error bg-error-bg/70 px-2.5 py-1.5 text-[12px] font-medium text-error-fg"
+          >
             {@planner_other_error}
           </p>
         </form>
 
-        <div class="shrink-0 border-t border-border bg-canvas/55 px-4 py-2.5 text-[11.5px] text-muted">
-          Showing models verified compatible with <strong class="font-semibold text-ink-2">{role_label(@models_picker_role)}</strong>.
+        <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-hairline bg-canvas/50 px-4 py-3 text-[12px] text-muted">
+          <span>
+            Compatible with <strong class="font-semibold text-ink-2">{role_label(@models_picker_role)}</strong>.
+          </span>
+          <button
+            type="button"
+            phx-click="open_accounts"
+            class="cursor-pointer font-semibold text-pine-fg hover:underline"
+          >
+            Manage keys &amp; CLIs →
+          </button>
         </div>
       </aside>
     </div>
@@ -1905,17 +1972,23 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     <div
       id={"models-role-row-#{@state.role}"}
       class={[
-        "grid items-center gap-3 border-l-[3px] px-6 py-3.5 transition-colors @3xl:grid-cols-[224px_minmax(0,1fr)_auto]",
+        "grid items-center gap-3.5 border-l-[3px] px-4 py-4 transition-colors sm:px-6 @3xl:grid-cols-[232px_minmax(0,1fr)_auto]",
         @picking? && "border-l-pine bg-pine-bg/35",
         not @picking? && "border-l-transparent hover:bg-canvas/65"
       ]}
     >
       <div class="min-w-0">
-        <div class="flex items-center gap-2">
-          <span class="font-display text-[14.5px] font-semibold text-ink">{@state.label}</span>
-          <span :if={@saved?} class="text-[11px] font-semibold text-pine-fg">Saved</span>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="font-display text-[15px] font-semibold text-ink">{@state.label}</span>
+          <span
+            :if={@saved?}
+            role="status"
+            class="border-l-[2px] border-l-pine bg-pine-bg/75 px-2 py-0.5 text-[11.5px] font-semibold text-pine-fg"
+          >
+            Saved
+          </span>
         </div>
-        <p class="mt-0.5 text-[12px] leading-[1.35] text-muted">{@state.sublabel}</p>
+        <p class="mt-0.5 text-[13px] leading-[1.45] text-muted">{@state.sublabel}</p>
       </div>
 
       <div class="min-w-0">
@@ -1925,31 +1998,31 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
           phx-click="open_models_picker"
           phx-value-role={@state.role}
           class={[
-            "group flex w-full min-w-0 cursor-pointer items-center justify-between gap-3 rounded-control border px-3 py-2 text-left transition-colors",
+            "group flex min-h-[48px] w-full min-w-0 cursor-pointer items-center justify-between gap-3 rounded-control border px-3.5 py-2.5 text-left transition-colors",
             @picking? && "border-pine-border bg-white ring-2 ring-pine/15",
-            not @picking? && "border-border bg-white hover:border-border-strong"
+            not @picking? && "border-hairline-med bg-white hover:border-border-strong"
           ]}
         >
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-1.5">
-              <span class="truncate text-[13.5px] font-semibold text-ink">{@state.display_label}</span>
+              <span class="truncate text-[14px] font-semibold text-ink">{@state.display_label}</span>
               <span class={[
-                "shrink-0 rounded-badge px-1.5 py-0.5 font-mono text-[10px] font-semibold",
+                "shrink-0 rounded-badge px-1.5 py-0.5 font-mono text-[10.5px] font-semibold",
                 @state.tier == :premium && "bg-ink text-white",
-                @state.tier != :premium && "bg-surface-2 text-ink-2"
+                @state.tier != :premium && "bg-surface text-ink-2"
               ]}>
                 {if @state.tier == :premium, do: "Premium", else: "Workhorse"}
               </span>
             </div>
-            <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-muted">
-              <span class="truncate">{@state.model}</span>
+            <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[12px] text-ink-2">
+              <span class="break-all sm:truncate">{@state.model}</span>
               <span>· {@state.provider_name}</span>
               <span :if={@state.price_label}>· {@state.price_label}</span>
               <span :if={@state.ctx_label}>· {@state.ctx_label}</span>
               <span class={[
                 @state.readiness == :missing_key && "font-semibold text-caution-fg",
-                @state.readiness == :not_installed && "font-semibold text-muted",
-                @state.readiness == :ready && "text-pine-fg"
+                @state.readiness == :not_installed && "font-semibold text-ink-2",
+                @state.readiness == :ready && "font-semibold text-pine-fg"
               ]}>
                 · {case @state.readiness do
                   :missing_key -> "Needs API key"
@@ -1960,22 +2033,56 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
               </span>
             </div>
           </div>
-          <span class="shrink-0 text-[12px] font-semibold text-pine-fg group-hover:underline">
+          <span class="shrink-0 text-[13px] font-semibold text-pine-fg group-hover:underline">
             Change
           </span>
         </button>
 
-        <p :if={@state.vision_warning?} class="mt-1.5 text-[12px] font-medium text-caution-fg">
+        <div
+          :if={@state.readiness == :missing_key}
+          class="mt-2 flex flex-wrap items-center justify-between gap-2 border-l-[3px] border-l-waypoint bg-caution-bg/50 px-3 py-1.5 text-[12.5px] text-ink-2"
+        >
+          <span>Provider API key is not connected for {@state.provider_name}.</span>
+          <button
+            type="button"
+            phx-click="open_accounts"
+            class="cursor-pointer font-semibold text-pine-fg hover:underline"
+          >
+            Connect key in Accounts →
+          </button>
+        </div>
+
+        <div
+          :if={@state.readiness == :not_installed}
+          class="mt-2 flex flex-wrap items-center justify-between gap-2 border-l-[3px] border-l-border-strong bg-canvas px-3 py-1.5 text-[12.5px] text-ink-2"
+        >
+          <span>{@state.provider_name} CLI was not detected on PATH.</span>
+          <button
+            type="button"
+            phx-click="open_accounts"
+            class="cursor-pointer font-semibold text-pine-fg hover:underline"
+          >
+            Check CLI in Accounts →
+          </button>
+        </div>
+
+        <p
+          :if={@state.vision_warning?}
+          class="mt-2 border-l-[3px] border-l-waypoint bg-caution-bg/50 px-3 py-1.5 text-[12.5px] font-medium text-caution-fg"
+        >
           Selected model is not marked Vision-capable — choose a Vision model for screenshot analysis.
         </p>
-        <p :if={@state.decision_warning?} class="mt-1.5 text-[12px] font-medium text-caution-fg">
+        <p
+          :if={@state.decision_warning?}
+          class="mt-2 border-l-[3px] border-l-waypoint bg-caution-bg/50 px-3 py-1.5 text-[12.5px] font-medium text-caution-fg"
+        >
           Selected model is not a dedicated Decision model — routing will fall back to slower chat JSON.
         </p>
       </div>
 
-      <div>
+      <div class="min-w-0">
         <%= if @state.role in [:decision, :vision] do %>
-          <span class="font-mono text-[11.5px] text-muted">
+          <span class="font-mono text-[12px] text-muted">
             {if @state.role == :vision, do: "Vision", else: "Decision API"}
           </span>
         <% else %>
@@ -1984,7 +2091,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
               <div
                 role="group"
                 aria-label={"Default #{@state.role} reasoning level"}
-                class="flex min-w-[228px] max-w-full items-center gap-0.5 overflow-x-auto rounded-control border border-border bg-canvas p-0.5 text-[11px]"
+                class="no-scrollbar flex w-full max-w-full items-center gap-0.5 overflow-x-auto rounded-control border border-hairline-med bg-canvas p-0.5 text-[11.5px] md:w-auto md:min-w-[228px]"
               >
                 <button
                   id={"models-role-reasoning-#{@state.role}-default"}
@@ -1994,9 +2101,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                   phx-value-reasoning=""
                   aria-pressed={to_string(@state.level in [nil, ""])}
                   class={[
-                    "h-7 flex-1 cursor-pointer whitespace-nowrap rounded-[6px] px-1.5 transition-colors",
+                    "min-h-[40px] flex-1 cursor-pointer whitespace-nowrap rounded-[6px] px-2 transition-colors md:min-h-0 md:h-7 md:px-1.5",
                     @state.level in [nil, ""] && "bg-pine font-semibold text-white",
-                    @state.level not in [nil, ""] && "font-medium text-muted hover:text-ink"
+                    @state.level not in [nil, ""] && "font-medium text-ink-2 hover:text-ink"
                   ]}
                 >
                   Auto
@@ -2010,22 +2117,22 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                   phx-value-reasoning={lvl}
                   aria-pressed={to_string(@state.level == lvl)}
                   class={[
-                    "h-7 flex-1 cursor-pointer whitespace-nowrap rounded-[6px] px-1.5 transition-colors",
+                    "min-h-[40px] flex-1 cursor-pointer whitespace-nowrap rounded-[6px] px-2 transition-colors md:min-h-0 md:h-7 md:px-1.5",
                     @state.level == lvl && "bg-pine font-semibold text-white",
-                    @state.level != lvl && "font-medium text-muted hover:text-ink"
+                    @state.level != lvl && "font-medium text-ink-2 hover:text-ink"
                   ]}
                 >
                   {compact_pill_level(lvl)}
                 </button>
               </div>
             <% {:fixed, fixed} -> %>
-              <span class="font-mono text-[11.5px] text-muted">
+              <span class="font-mono text-[12px] text-muted">
                 {if is_binary(fixed),
                   do: "Fixed · " <> full_level_label(fixed),
                   else: "Fixed reasoning"}
               </span>
             <% :unknown -> %>
-              <span class="font-mono text-[11.5px] text-muted">
+              <span class="font-mono text-[12px] text-muted">
                 {if @state.level, do: full_level_label(@state.level), else: "Model default"}
               </span>
               <button
@@ -2034,7 +2141,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                 phx-click="set_role_reasoning"
                 phx-value-role={@state.role}
                 phx-value-reasoning=""
-                class="ml-2 text-[12px] font-semibold text-pine hover:underline"
+                class="ml-2 cursor-pointer text-[12.5px] font-semibold text-pine-fg hover:underline"
               >
                 Use model default
               </button>
@@ -2058,23 +2165,32 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
       phx-value-model={@opt.value}
       disabled={not @opt.available?}
       class={[
-        "flex w-full cursor-pointer items-start justify-between gap-3 border-l-[3px] px-4 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-55",
-        @opt.selected? && "border-l-pine bg-pine-bg/50",
-        not @opt.selected? && "border-l-transparent hover:bg-canvas"
+        "flex min-h-[52px] w-full items-start justify-between gap-3 border-l-[3px] px-4 py-3 text-left transition-colors",
+        @opt.available? && "cursor-pointer",
+        not @opt.available? && "cursor-not-allowed bg-canvas/60",
+        @opt.selected? && "border-l-pine bg-pine-bg/45",
+        (not @opt.selected? and @opt.available?) && "border-l-transparent hover:bg-canvas",
+        (not @opt.selected? and not @opt.available?) && "border-l-transparent"
       ]}
     >
       <div class="min-w-0 flex-1">
         <div class="flex flex-wrap items-center gap-1.5">
-          <span class="text-[13.5px] font-semibold text-ink">{@opt.label}</span>
+          <span class={[
+            "text-[14px] font-semibold",
+            @opt.available? && "text-ink",
+            not @opt.available? && "text-ink-2"
+          ]}>
+            {@opt.label}
+          </span>
           <span class={[
             "shrink-0 rounded-badge px-1.5 py-0.5 font-mono text-[10px] font-semibold",
             @opt.tier == :premium && "bg-ink text-white",
-            @opt.tier != :premium && "bg-surface-2 text-ink-2"
+            @opt.tier != :premium && "bg-surface text-ink-2"
           ]}>
             {if @opt.tier == :premium, do: "Premium", else: "Workhorse"}
           </span>
         </div>
-        <div class="mt-0.5 flex flex-wrap items-center gap-x-1.5 font-mono text-[11px] text-muted">
+        <div class="mt-0.5 flex flex-wrap items-center gap-x-1.5 font-mono text-[12px] text-ink-2">
           <span>{@opt.provider}</span>
           <span :if={@opt.price}>· {@opt.price}</span>
           <span :if={@opt.ctx}>· {@opt.ctx}</span>
@@ -2084,13 +2200,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
       <div class="flex shrink-0 items-center gap-1.5 pt-0.5">
         <span
           :if={@opt.missing_key?}
-          class="rounded-pill bg-caution-bg px-2 py-0.5 text-[10.5px] font-semibold text-caution-fg"
+          class="rounded-pill bg-caution-bg px-2 py-0.5 text-[11px] font-semibold text-caution-fg"
         >
           Needs key
         </span>
         <span
           :if={@opt.not_installed?}
-          class="rounded-pill bg-surface px-2 py-0.5 text-[10.5px] font-medium text-muted"
+          class="rounded-pill bg-surface px-2 py-0.5 text-[11px] font-medium text-ink-2"
         >
           Not installed
         </span>

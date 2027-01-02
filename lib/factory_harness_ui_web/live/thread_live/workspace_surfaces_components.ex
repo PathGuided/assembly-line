@@ -6,7 +6,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
   """
   use FactoryHarnessUiWeb, :html
 
-  alias FactoryHarnessUi.{ContainerGenerator, RuntimeConfig, SpecFiles, WorkspaceDocs, WorkspaceSecrets}
+  alias FactoryHarnessUi.{
+    ContainerGenerator,
+    RuntimeConfig,
+    SpecFiles,
+    WorkspaceDocs,
+    WorkspaceSecrets
+  }
+
   alias FactoryHarnessUi.Runtime.SandboxPolicy
 
   attr :workspace, :map, required: true
@@ -299,7 +306,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
       </div>
 
       <%= if @todo_tab == "markdown" do %>
-        <form id="workspace-todo-form" phx-submit="save_workspace_todo" class="flex min-h-0 flex-1 flex-col">
+        <form
+          id="workspace-todo-form"
+          phx-submit="save_workspace_todo"
+          class="flex min-h-0 flex-1 flex-col"
+        >
           <label for="workspace-todo-editor" class="sr-only">Edit todo.md directly</label>
           <textarea
             id="workspace-todo-editor"
@@ -424,7 +435,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
 
         <div class="flex shrink-0 items-center justify-between border-t border-border bg-canvas/45 px-4 py-2 text-[11.5px] text-muted">
           <span>
-            Chat in <strong class="font-semibold text-ink-2">#general</strong> to plan or update with AI
+            Chat in <strong class="font-semibold text-ink-2">#general</strong>
+            to plan or update with AI
           </span>
           <span class="font-mono">{@todo_status_label || "todo.md"}</span>
         </div>
@@ -567,13 +579,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
         home: home,
         checkout_dir: Path.join([SpecFiles.state_dir(), "checkouts", "<run>"]),
         run_dir: Path.join([SpecFiles.state_dir(), "runs", "<run>"]),
-        cache_dir: Path.join([SpecFiles.state_dir(), "caches", "workspace-#{assigns.workspace.id}"]),
+        cache_dir:
+          Path.join([SpecFiles.state_dir(), "caches", "workspace-#{assigns.workspace.id}"]),
         state_dir: SpecFiles.state_dir(),
         credentials_dir: RuntimeConfig.default_credentials_dir(),
         egress_port: 49_000
       })
 
-    openshell_preview = SandboxPolicy.compile_openshell(sandbox_policy, checkout_dir: "/workspace")
+    openshell_preview =
+      SandboxPolicy.compile_openshell(sandbox_policy, checkout_dir: "/workspace")
 
     proposal_diff =
       case assigns.container_proposal do
@@ -584,6 +598,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
           []
       end
 
+    header_build_primary? =
+      assigns.env_tab == "containerfile" and is_binary(assigns.containerfile_content) and
+        is_nil(assigns.container_proposal) and not assigns.env_refine_open
+
     assigns =
       assigns
       |> assign(:sandbox_policy, sandbox_policy)
@@ -593,28 +611,49 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
       |> assign(:seatbelt_preview, seatbelt_preview)
       |> assign(:openshell_preview, openshell_preview)
       |> assign(:proposal_diff, proposal_diff)
+      |> assign(:header_build_primary?, header_build_primary?)
 
     ~H"""
     <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
-      <header class="shrink-0 border-b border-border bg-white">
-        <div class="flex h-[52px] items-center justify-between gap-3 px-6">
+      <header class="shrink-0 border-b border-hairline bg-white">
+        <div class="flex min-h-[54px] flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 sm:px-6">
           <div class="flex min-w-0 items-center gap-2.5">
-            <h1 class="font-display text-[17px] font-semibold leading-tight tracking-[-0.015em] text-ink">
+            <h1 class="font-display text-[17px] font-semibold leading-tight tracking-[-0.015em] text-ink sm:text-[18px]">
               Environment
             </h1>
-            <span class="truncate rounded-pill bg-canvas px-2 py-0.5 font-mono text-[11.5px] font-medium text-muted">
+            <span class="truncate rounded-pill bg-canvas px-2.5 py-0.5 font-mono text-[11.5px] font-medium text-muted">
               {@workspace.name}
             </span>
           </div>
 
-          <div class="flex shrink-0 items-center gap-2">
+          <div class="flex w-full shrink-0 flex-wrap items-center gap-2 sm:w-auto">
+            <.link
+              id="env-models-link"
+              patch={~p"/models?workspace_id=#{@workspace.id}"}
+              class="inline-flex min-h-[40px] items-center gap-1 rounded-control border border-hairline-med bg-white px-2.5 text-[12.5px] font-medium text-ink-2 transition-colors hover:border-border-strong hover:bg-surface hover:text-ink sm:px-3 md:min-h-0 md:h-8"
+            >
+              <span>Models</span>
+            </.link>
+            <.link
+              id="env-accounts-link"
+              patch={~p"/accounts?workspace_id=#{@workspace.id}"}
+              class="inline-flex min-h-[40px] items-center gap-1 rounded-control border border-hairline-med bg-white px-2.5 text-[12.5px] font-medium text-ink-2 transition-colors hover:border-border-strong hover:bg-surface hover:text-ink sm:px-3 md:min-h-0 md:h-8"
+            >
+              <span class="hidden sm:inline">Accounts &amp; keys</span>
+              <span class="sm:hidden">Accounts</span>
+            </.link>
             <button
-              :if={is_binary(@containerfile_content)}
+              :if={@env_tab == "containerfile" and is_binary(@containerfile_content)}
               id="build-workspace-container-btn"
               type="button"
               phx-click="build_workspace_containerfile"
               disabled={@container_build_status == :building}
-              class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control bg-cta px-3.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-cta-hover disabled:opacity-60"
+              class={[
+                "inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-control px-3 text-[12.5px] font-semibold transition-colors disabled:opacity-60 sm:px-3.5 md:min-h-0 md:h-8",
+                @header_build_primary? && "bg-cta text-white hover:bg-cta-hover",
+                not @header_build_primary? &&
+                  "border border-hairline-med bg-white text-ink hover:border-border-strong hover:bg-surface"
+              ]}
             >
               <svg
                 class="h-3.5 w-3.5 shrink-0"
@@ -631,14 +670,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
           </div>
         </div>
 
-        <div class="flex h-[40px] items-center justify-between border-t border-border/80 bg-canvas/55 px-6 text-[12.5px]">
-          <nav class="flex h-full items-stretch gap-5" aria-label="Environment sections">
+        <div class="no-scrollbar flex min-h-[44px] items-center justify-between gap-3 overflow-x-auto border-t border-hairline bg-canvas/50 px-4 text-[13px] sm:px-6 md:h-[42px] md:min-h-0">
+          <nav class="flex h-full shrink-0 items-stretch gap-5" aria-label="Environment sections">
             <.link
               id="env-tab-containerfile"
               patch={~p"/workspaces/#{@workspace.id}/environment?tab=containerfile"}
               aria-current={@env_tab == "containerfile" && "page"}
               class={[
-                "relative flex h-full cursor-pointer items-center gap-1.5 transition-colors",
+                "relative flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap transition-colors md:min-h-0 md:h-full",
                 @env_tab == "containerfile" && "font-semibold text-pine-fg",
                 @env_tab != "containerfile" && "font-medium text-muted hover:text-ink"
               ]}
@@ -668,7 +707,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
               patch={~p"/workspaces/#{@workspace.id}/environment?tab=sandbox"}
               aria-current={@env_tab == "sandbox" && "page"}
               class={[
-                "relative flex h-full cursor-pointer items-center gap-1.5 transition-colors",
+                "relative flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap transition-colors md:min-h-0 md:h-full",
                 @env_tab == "sandbox" && "font-semibold text-pine-fg",
                 @env_tab != "sandbox" && "font-medium text-muted hover:text-ink"
               ]}
@@ -698,7 +737,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
               patch={~p"/workspaces/#{@workspace.id}/environment?tab=secrets"}
               aria-current={@env_tab == "secrets" && "page"}
               class={[
-                "relative flex h-full cursor-pointer items-center gap-1.5 transition-colors",
+                "relative flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap transition-colors md:min-h-0 md:h-full",
                 @env_tab == "secrets" && "font-semibold text-pine-fg",
                 @env_tab != "secrets" && "font-medium text-muted hover:text-ink"
               ]}
@@ -717,7 +756,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                 <path d="m7.5 8.5 5.8-5.8M11 5l1.8 1.8M12.3 3.7l1.5 1.5" />
               </svg>
               <span>Secrets</span>
-              <span class="rounded-pill bg-surface-2 px-1.5 font-mono text-[10.5px] text-ink-2 tabular-nums">
+              <span class="rounded-pill bg-surface px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-ink-2 tabular-nums">
                 {length(@workspace_secrets)}
               </span>
               <span
@@ -726,34 +765,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
               />
             </.link>
           </nav>
-
-          <button
-            :if={@env_tab == "containerfile" and is_binary(@containerfile_content)}
-            id="env-refine-toggle"
-            type="button"
-            phx-click="toggle_env_refine_drawer"
-            aria-expanded={to_string(@env_refine_open)}
-            class={[
-              "inline-flex h-7 cursor-pointer items-center gap-1 rounded-control px-2.5 text-[12px] font-semibold transition-colors",
-              @env_refine_open && "bg-pine-bg text-pine-fg",
-              not @env_refine_open && "text-ink-2 hover:bg-surface-2"
-            ]}
-          >
-            <svg
-              class="h-3.5 w-3.5 shrink-0"
-              viewBox="0 0 16 16"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.55"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M8 2.2 9.4 6 13.2 7.4 9.4 8.8 8 12.6 6.6 8.8 2.8 7.4 6.6 6Z" />
-              <path d="M12.5 2.5v2M11.5 3.5h2" />
-            </svg>
-            <span>Refine with AI</span>
-          </button>
         </div>
       </header>
 
@@ -764,7 +775,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
             aria-label="Local Sandbox & Egress Policy"
             class="min-h-0 flex-1 overflow-y-auto"
           >
-            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-canvas/55 px-6 py-2.5 text-[12.5px]">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-hairline bg-canvas/50 px-4 py-3 text-[13px] sm:px-6">
               <div class="flex flex-wrap items-center gap-2">
                 <span class="sr-only">Local Sandbox &amp; Egress Policy</span>
                 <span class="inline-flex rounded-pill bg-pine-bg px-2.5 py-0.5 font-mono text-[11px] font-semibold text-pine-fg">
@@ -782,37 +793,41 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                   end}
                 </span>
               </div>
-              <span class="text-[12px] text-muted">
+              <span class="text-[12.5px] text-muted">
                 Compiles identically for macOS Seatbelt, Linux bubblewrap, and OpenShell cloud runs
               </span>
             </div>
 
-            <div class="divide-y divide-border">
+            <div class="divide-y divide-hairline">
               <form
                 id="workspace-sandbox-policy-form"
                 phx-change="edit_workspace_sandbox_policy"
                 phx-submit="save_workspace_sandbox_policy"
-                class="divide-y divide-border"
+                class="divide-y divide-hairline"
               >
-                <div class="grid gap-4 px-6 py-5 lg:grid-cols-[260px_1fr]">
-                  <div>
-                    <h2 class="font-display text-[15px] font-semibold text-ink">
+                <div class="grid gap-4 px-4 py-5 sm:px-6 lg:grid-cols-[260px_minmax(0,1fr)]">
+                  <div class="min-w-0">
+                    <h2 class="font-display text-[15.5px] font-semibold text-ink">
                       Execution isolation
                     </h2>
-                    <p class="mt-0.5 text-[12.5px] leading-[1.5] text-muted">
-                      Isolates local <code class="font-mono">factory-harness</code> tool execution without Docker Desktop or a background VM.
+                    <p class="mt-1 text-[13.5px] leading-[1.55] text-muted">
+                      Isolates local <code class="font-mono text-[12.5px]">factory-harness</code>
+                      tool execution without Docker Desktop or a background VM.
                     </p>
                   </div>
 
-                  <div class="grid max-w-[680px] gap-4 sm:grid-cols-2">
-                    <div>
-                      <label for="sandbox-mode-select" class="block text-[12.5px] font-semibold text-ink">
+                  <div class="grid min-w-0 max-w-[680px] gap-4 sm:grid-cols-2">
+                    <div class="min-w-0">
+                      <label
+                        for="sandbox-mode-select"
+                        class="block text-[13px] font-semibold text-ink"
+                      >
                         Local isolation mode
                       </label>
                       <select
                         id="sandbox-mode-select"
                         name="mode"
-                        class="mt-1 h-9 w-full rounded-control border border-border-strong bg-white px-2.5 text-[13px] text-ink focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
+                        class="mt-1.5 h-10 w-full rounded-control border border-hairline-med bg-white px-3 text-[13.5px] text-ink focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15 md:h-9 md:text-[13px]"
                       >
                         <option value="auto" selected={@sandbox_policy.mode == "auto"}>
                           Auto (Seatbelt on macOS, bubblewrap on Linux)
@@ -829,14 +844,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                       </select>
                     </div>
 
-                    <div>
-                      <label for="sandbox-egress-select" class="block text-[12.5px] font-semibold text-ink">
+                    <div class="min-w-0">
+                      <label
+                        for="sandbox-egress-select"
+                        class="block text-[13px] font-semibold text-ink"
+                      >
                         Outbound network policy
                       </label>
                       <select
                         id="sandbox-egress-select"
                         name="egress_mode"
-                        class="mt-1 h-9 w-full rounded-control border border-border-strong bg-white px-2.5 text-[13px] text-ink focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
+                        class="mt-1.5 h-10 w-full rounded-control border border-hairline-med bg-white px-3 text-[13.5px] text-ink focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15 md:h-9 md:text-[13px]"
                       >
                         <option
                           value="proxy_allowlist"
@@ -858,77 +876,78 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                   </div>
                 </div>
 
-                <div class="grid gap-4 px-6 py-5 lg:grid-cols-[260px_1fr]">
-                  <div>
-                    <h2 class="font-display text-[15px] font-semibold text-ink">Egress presets</h2>
-                    <p class="mt-0.5 text-[12.5px] leading-[1.5] text-muted">
+                <div class="grid gap-4 px-4 py-5 sm:px-6 lg:grid-cols-[260px_minmax(0,1fr)]">
+                  <div class="min-w-0">
+                    <h2 class="font-display text-[15.5px] font-semibold text-ink">Egress presets</h2>
+                    <p class="mt-1 text-[13.5px] leading-[1.55] text-muted">
                       Curated host groups allowed through the loopback proxy when allowlist mode is active.
                     </p>
                   </div>
 
-                  <div class="max-w-[680px] space-y-2.5 text-[13px]">
-                    <label class="flex cursor-pointer items-start gap-2.5">
+                  <div class="min-w-0 max-w-[680px] space-y-3 text-[14px]">
+                    <label class="flex min-h-[40px] cursor-pointer items-start gap-3">
                       <input type="hidden" name="preset_package_registries" value="false" />
                       <input
                         type="checkbox"
                         name="preset_package_registries"
                         value="true"
                         checked={"package_registries" in @sandbox_policy.egress_presets}
-                        class="mt-0.5 h-4 w-4 rounded accent-pine"
+                        class="mt-1 h-4 w-4 shrink-0 rounded accent-pine"
                       />
                       <span>
                         <strong class="font-semibold text-ink">Package registries preset</strong>
-                        <span class="block text-[12px] text-muted">
+                        <span class="block text-[13px] text-muted">
                           Allows npm, Hex, Crates, PyPI, and Go module proxies.
                         </span>
                       </span>
                     </label>
 
-                    <label class="flex cursor-pointer items-start gap-2.5">
+                    <label class="flex min-h-[40px] cursor-pointer items-start gap-3">
                       <input type="hidden" name="preset_github_readonly" value="false" />
                       <input
                         type="checkbox"
                         name="preset_github_readonly"
                         value="true"
                         checked={"github_readonly" in @sandbox_policy.egress_presets}
-                        class="mt-0.5 h-4 w-4 rounded accent-pine"
+                        class="mt-1 h-4 w-4 shrink-0 rounded accent-pine"
                       />
                       <span>
                         <strong class="font-semibold text-ink">GitHub tarballs preset</strong>
-                        <span class="block text-[12px] text-muted">
+                        <span class="block text-[13px] text-muted">
                           Read-only release archive downloads without exposing the GitHub API.
                         </span>
                       </span>
                     </label>
 
-                    <label class="flex cursor-pointer items-start gap-2.5">
+                    <label class="flex min-h-[40px] cursor-pointer items-start gap-3">
                       <input type="hidden" name="allow_loopback_tests" value="false" />
                       <input
                         type="checkbox"
                         name="allow_loopback_tests"
                         value="true"
                         checked={@sandbox_policy.allow_loopback_tests}
-                        class="mt-0.5 h-4 w-4 rounded accent-pine"
+                        class="mt-1 h-4 w-4 shrink-0 rounded accent-pine"
                       />
                       <span>
                         <strong class="font-semibold text-ink">Allow loopback test servers</strong>
-                        <span class="block text-[12px] text-muted">
+                        <span class="block text-[13px] text-muted">
                           Off by default: pins Seatbelt TCP strictly to the egress proxy port.
                         </span>
                       </span>
                     </label>
 
-                    <div class="flex items-center gap-3 pt-1.5">
+                    <div class="flex flex-wrap items-center gap-3 pt-2">
                       <button
                         type="submit"
                         phx-disable-with="Saving…"
-                        class="inline-flex h-8 cursor-pointer items-center rounded-control bg-cta px-3.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-cta-hover disabled:opacity-60"
+                        class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control bg-cta px-4 text-[13px] font-semibold text-white transition-colors hover:bg-cta-hover disabled:opacity-60 md:min-h-0 md:h-8 md:px-3.5 md:text-[12.5px]"
                       >
                         Save sandbox policy
                       </button>
                       <span
                         :if={@sandbox_status_label}
-                        class="text-[12px] font-medium text-pine-fg"
+                        role="status"
+                        class="border-l-[2px] border-l-pine bg-pine-bg/65 px-2.5 py-1 text-[12px] font-semibold text-pine-fg"
                       >
                         {@sandbox_status_label}
                       </span>
@@ -937,29 +956,31 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                 </div>
               </form>
 
-              <div class="grid gap-4 px-6 py-5 lg:grid-cols-[260px_1fr]">
-                <div>
-                  <h2 class="font-display text-[15px] font-semibold text-ink">
+              <div class="grid gap-4 px-4 py-5 sm:px-6 lg:grid-cols-[260px_minmax(0,1fr)]">
+                <div class="min-w-0">
+                  <h2 class="font-display text-[15.5px] font-semibold text-ink">
                     Approved custom egress domains
                   </h2>
-                  <p class="mt-0.5 text-[12.5px] leading-[1.5] text-muted">
-                    Public hostnames only (e.g. <code class="font-mono">builds.example.com</code> or <code class="font-mono">*.cdn.example.org</code>). Private IPs, <code class="font-mono">localhost</code>, and Tailscale suffixes are blocked at connect time.
+                  <p class="mt-1 text-[13.5px] leading-[1.55] text-muted">
+                    Public hostnames only (e.g.
+                    <code class="font-mono text-[12.5px]">builds.example.com</code>
+                    or <code class="font-mono text-[12.5px]">*.cdn.example.org</code>). Private IPs, <code class="font-mono text-[12.5px]">localhost</code>, and Tailscale suffixes are blocked at connect time.
                   </p>
                 </div>
 
-                <div class="max-w-[680px] space-y-3">
-                  <div :if={@sandbox_policy.allowed_domains != []} class="flex flex-wrap gap-1.5">
+                <div class="min-w-0 max-w-[680px] space-y-3">
+                  <div :if={@sandbox_policy.allowed_domains != []} class="flex flex-wrap gap-2">
                     <span
                       :for={domain <- @sandbox_policy.allowed_domains}
-                      class="inline-flex items-center gap-1.5 rounded-pill border border-border bg-canvas px-2.5 py-0.5 font-mono text-[12px] text-ink"
+                      class="inline-flex items-center gap-1.5 rounded-pill border border-hairline-med bg-canvas px-3 py-1 font-mono text-[12px] text-ink"
                     >
-                      {domain}
+                      <span class="break-all">{domain}</span>
                       <button
                         type="button"
                         phx-click="remove_workspace_egress_domain"
                         phx-value-domain={domain}
                         aria-label={"Remove #{domain}"}
-                        class="cursor-pointer text-muted hover:text-ink"
+                        class="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-muted hover:bg-surface hover:text-ink"
                       >
                         ×
                       </button>
@@ -969,7 +990,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                   <form
                     id="workspace-egress-domain-form"
                     phx-submit="add_workspace_egress_domain"
-                    class="flex items-center gap-2"
+                    class="flex flex-col gap-2 sm:flex-row sm:items-center"
                   >
                     <label for="workspace-egress-domain-input" class="sr-only">
                       Add approved egress domain
@@ -979,12 +1000,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                       type="text"
                       name="domain"
                       placeholder="builds.example.com"
-                      class="h-8 min-w-0 flex-1 rounded-control border border-border-strong bg-white px-2.5 font-mono text-[12.5px] text-ink focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
+                      class="h-10 min-w-0 flex-1 rounded-control border border-hairline-med bg-white px-3 font-mono text-[13px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15 md:h-8 md:text-[12.5px]"
                     />
                     <button
                       type="submit"
                       phx-disable-with="Adding…"
-                      class="inline-flex h-8 shrink-0 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-surface-2 disabled:opacity-60"
+                      class="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center justify-center rounded-control border border-hairline-med bg-white px-3.5 text-[13px] font-semibold text-ink transition-colors hover:border-border-strong hover:bg-surface disabled:opacity-60 md:min-h-0 md:h-8 md:px-3 md:text-[12.5px]"
                     >
                       Add domain
                     </button>
@@ -992,24 +1013,25 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                 </div>
               </div>
 
-              <div class="grid gap-4 px-6 py-5 lg:grid-cols-[260px_1fr]">
-                <div>
-                  <h2 class="font-display text-[15px] font-semibold text-ink">
+              <div class="grid gap-4 px-4 py-5 sm:px-6 lg:grid-cols-[260px_minmax(0,1fr)]">
+                <div class="min-w-0">
+                  <h2 class="font-display text-[15.5px] font-semibold text-ink">
                     Compiled policy preview
                   </h2>
-                  <p class="mt-0.5 text-[12.5px] leading-[1.5] text-muted">
+                  <p class="mt-1 text-[13.5px] leading-[1.55] text-muted">
                     Inspect the exact macOS Seatbelt or Linux/Cloud OpenShell contract generated from this policy.
                   </p>
-                  <div class="mt-2.5 inline-flex gap-1">
+                  <div class="mt-3 inline-flex flex-wrap gap-1.5">
                     <button
                       id="env-preview-seatbelt-btn"
                       type="button"
                       phx-click="switch_env_preview_format"
                       phx-value-format="seatbelt"
                       class={[
-                        "h-7 cursor-pointer rounded-control px-2.5 text-[12px] font-semibold transition-colors",
+                        "min-h-[38px] cursor-pointer rounded-control px-3 text-[12.5px] font-semibold transition-colors md:min-h-0 md:h-7 md:px-2.5 md:text-[12px]",
                         @env_preview_format == "seatbelt" && "bg-pine-bg text-pine-fg",
-                        @env_preview_format != "seatbelt" && "text-muted hover:bg-surface-2"
+                        @env_preview_format != "seatbelt" &&
+                          "text-muted hover:bg-surface hover:text-ink"
                       ]}
                     >
                       Seatbelt (.sb)
@@ -1020,9 +1042,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                       phx-click="switch_env_preview_format"
                       phx-value-format="openshell"
                       class={[
-                        "h-7 cursor-pointer rounded-control px-2.5 text-[12px] font-semibold transition-colors",
+                        "min-h-[38px] cursor-pointer rounded-control px-3 text-[12.5px] font-semibold transition-colors md:min-h-0 md:h-7 md:px-2.5 md:text-[12px]",
                         @env_preview_format == "openshell" && "bg-pine-bg text-pine-fg",
-                        @env_preview_format != "openshell" && "text-muted hover:bg-surface-2"
+                        @env_preview_format != "openshell" &&
+                          "text-muted hover:bg-surface hover:text-ink"
                       ]}
                     >
                       OpenShell YAML
@@ -1030,25 +1053,40 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                   </div>
                 </div>
 
-                <pre
-                  id="workspace-policy-preview-code"
-                  class="max-h-64 max-w-[760px] overflow-auto border-l-[3px] border-l-border-strong bg-canvas px-4 py-3 font-mono text-[12px] leading-[1.6] text-ink-2"
-                >{if @env_preview_format == "openshell", do: @openshell_preview, else: @seatbelt_preview}</pre>
+                <div class="min-w-0">
+                  <pre
+                    id="workspace-policy-preview-code"
+                    class="max-h-64 w-full overflow-auto border-l-[3px] border-l-border-strong bg-canvas px-4 py-3 font-mono text-[12px] leading-[1.6] text-ink-2"
+                  >{if @env_preview_format == "openshell", do: @openshell_preview, else: @seatbelt_preview}</pre>
+                </div>
               </div>
             </div>
           </section>
-
         <% @env_tab == "secrets" -> %>
           <section
             id="workspace-encrypted-secrets-section"
             aria-label="Encrypted Workspace Secrets"
             class="flex min-h-0 flex-1 flex-col overflow-hidden"
           >
-            <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-canvas/55 px-6 py-2.5 text-[12.5px]">
-              <span class="text-ink-2">
-                Encrypted at rest with <strong class="font-semibold text-ink">AES-256-GCM</strong> (<code class="font-mono text-[11.5px]">LocalVault</code>) under Tier-2 credentials storage — write-only, never stored in SQLite or repo <code class="font-mono text-[11.5px]">.env</code> files.
-              </span>
-              <span class="rounded-pill bg-pine-bg px-2.5 py-0.5 font-mono text-[11px] font-semibold text-pine-fg">
+            <div class="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-hairline bg-canvas/50 px-4 py-3 text-[13px] sm:px-6">
+              <div class="min-w-0 space-y-1">
+                <p class="leading-[1.5] text-ink-2">
+                  Encrypted at rest with <strong class="font-semibold text-ink">AES-256-GCM</strong>
+                  (<code class="font-mono text-[12px]">LocalVault</code>) under Tier-2 credentials storage — write-only, never stored in SQLite or repo
+                  <code class="font-mono text-[12px]">.env</code> files.
+                </p>
+                <p class="text-[13px] text-ink-2">
+                  Looking for OpenRouter, OpenCode Go, SubQ, or local CLI credentials?
+                  <.link
+                    id="env-secrets-accounts-link"
+                    patch={~p"/accounts?workspace_id=#{@workspace.id}"}
+                    class="ml-1 inline-flex min-h-[36px] items-center font-semibold text-pine-fg hover:underline md:min-h-0"
+                  >
+                    Manage provider keys in Accounts →
+                  </.link>
+                </p>
+              </div>
+              <span class="shrink-0 rounded-pill bg-pine-bg px-2.5 py-0.5 font-mono text-[11px] font-semibold text-pine-fg">
                 AAD workspace-bound
               </span>
             </div>
@@ -1056,38 +1094,59 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
             <form
               id="workspace-secret-form"
               phx-submit="save_workspace_secret"
-              class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-white px-6 py-3"
+              class="grid shrink-0 grid-cols-1 gap-3 border-b border-hairline bg-white px-4 py-4 sm:grid-cols-[minmax(160px,220px)_1fr_auto_auto] sm:items-end sm:px-6"
             >
-              <label for="workspace-secret-name-input" class="sr-only">Secret name</label>
-              <input
-                id="workspace-secret-name-input"
-                type="text"
-                name="name"
-                placeholder="NPM_TOKEN"
-                class="h-8 w-[220px] rounded-control border border-border-strong bg-white px-2.5 font-mono text-[12.5px] text-ink focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
-              />
-              <label for="workspace-secret-value-input" class="sr-only">Secret value</label>
-              <input
-                id="workspace-secret-value-input"
-                type="password"
-                name="secret_value"
-                placeholder="Secret value (write-only)"
-                autocomplete="off"
-                class="h-8 min-w-[200px] flex-1 rounded-control border border-border-strong bg-white px-2.5 font-mono text-[12.5px] text-ink focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
-              />
-              <label for="workspace-secret-scope-select" class="sr-only">Secret scope</label>
-              <select
-                id="workspace-secret-scope-select"
-                name="scope"
-                class="h-8 rounded-control border border-border-strong bg-white px-2.5 text-[12.5px] text-ink focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
-              >
-                <option value="host_only">Host only</option>
-                <option value="run_env">Run env (redacted)</option>
-              </select>
+              <div>
+                <label
+                  for="workspace-secret-name-input"
+                  class="mb-1 block text-[12px] font-semibold text-ink"
+                >
+                  Secret name
+                </label>
+                <input
+                  id="workspace-secret-name-input"
+                  type="text"
+                  name="name"
+                  placeholder="NPM_TOKEN"
+                  class="h-10 w-full rounded-control border border-hairline-med bg-white px-3 font-mono text-[13px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15 md:h-9 md:text-[12.5px]"
+                />
+              </div>
+              <div class="min-w-0">
+                <label
+                  for="workspace-secret-value-input"
+                  class="mb-1 block text-[12px] font-semibold text-ink"
+                >
+                  Secret value
+                </label>
+                <input
+                  id="workspace-secret-value-input"
+                  type="password"
+                  name="secret_value"
+                  placeholder="Write-only secret value"
+                  autocomplete="off"
+                  class="h-10 min-w-0 w-full rounded-control border border-hairline-med bg-white px-3 font-mono text-[13px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15 md:h-9 md:text-[12.5px]"
+                />
+              </div>
+              <div>
+                <label
+                  for="workspace-secret-scope-select"
+                  class="mb-1 block text-[12px] font-semibold text-ink"
+                >
+                  Scope
+                </label>
+                <select
+                  id="workspace-secret-scope-select"
+                  name="scope"
+                  class="h-10 w-full rounded-control border border-hairline-med bg-white px-3 text-[13px] text-ink focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15 sm:w-auto md:h-9 md:text-[12.5px]"
+                >
+                  <option value="host_only">Host only</option>
+                  <option value="run_env">Run env (redacted)</option>
+                </select>
+              </div>
               <button
                 type="submit"
                 phx-disable-with="Encrypting…"
-                class="inline-flex h-8 cursor-pointer items-center rounded-control bg-cta px-3.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-cta-hover disabled:opacity-60"
+                class="inline-flex min-h-[40px] w-full cursor-pointer items-center justify-center rounded-control bg-cta px-4 text-[13px] font-semibold text-white transition-colors hover:bg-cta-hover disabled:opacity-60 sm:w-auto md:min-h-0 md:h-9 md:px-3.5 md:text-[12.5px]"
               >
                 Save secret
               </button>
@@ -1096,23 +1155,25 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
             <div class="min-h-0 flex-1 overflow-y-auto">
               <div
                 :if={@workspace_secrets == []}
-                class="px-6 py-8 text-[13px] text-muted"
+                class="px-4 py-8 text-[14px] leading-[1.55] text-muted sm:px-6"
               >
                 No workspace secrets stored yet. Add an uppercase environment key above to encrypt it locally.
               </div>
 
-              <ul :if={@workspace_secrets != []} class="divide-y divide-border">
+              <ul :if={@workspace_secrets != []} class="divide-y divide-hairline">
                 <li
                   :for={sec <- @workspace_secrets}
                   id={"workspace-secret-#{sec.name}"}
                   class={[
-                    "flex flex-wrap items-center justify-between gap-3 border-l-[3px] px-6 py-3 text-[13px] transition-colors hover:bg-canvas/65",
+                    "flex flex-wrap items-center justify-between gap-3 border-l-[3px] px-4 py-3.5 text-[13.5px] transition-colors hover:bg-canvas/65 sm:px-6",
                     sec.scope == "run_env" && "border-l-waypoint",
                     sec.scope != "run_env" && "border-l-pine"
                   ]}
                 >
-                  <div class="flex min-w-0 items-center gap-3">
-                    <code class="font-mono text-[13.5px] font-semibold text-ink">{sec.name}</code>
+                  <div class="flex min-w-0 flex-wrap items-center gap-2.5 sm:gap-3">
+                    <code class="break-all font-mono text-[13.5px] font-semibold text-ink">
+                      {sec.name}
+                    </code>
                     <span class="font-mono text-[12px] text-muted">{sec.masked}</span>
                     <span class={[
                       "rounded-pill px-2 py-0.5 font-mono text-[11px] font-semibold",
@@ -1127,7 +1188,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                     phx-click="delete_workspace_secret"
                     phx-value-name={sec.name}
                     phx-disable-with="Deleting…"
-                    class="inline-flex h-7 cursor-pointer items-center rounded-control border border-border bg-white px-2.5 text-[12px] font-medium text-ink-2 transition-colors hover:border-error-border hover:bg-error-bg/50 hover:text-error-fg disabled:opacity-60"
+                    class="inline-flex min-h-[38px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12.5px] font-medium text-ink-2 transition-colors hover:border-error-border hover:bg-error-bg/50 hover:text-error-fg disabled:opacity-60 md:min-h-0 md:h-7 md:px-2.5 md:text-[12px]"
                   >
                     Delete
                   </button>
@@ -1135,7 +1196,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
               </ul>
             </div>
           </section>
-
         <% true -> %>
           <.manifest_strip workspace={@workspace} />
 
@@ -1143,25 +1203,25 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
             :if={@env_refine_open and is_binary(@containerfile_content)}
             id="env-ai-refine-drawer"
             aria-label="AI Containerfile refiner"
-            class="shrink-0 border-b border-border border-l-[3px] border-l-pine bg-canvas px-6 py-3"
+            class="shrink-0 border-b border-hairline border-l-[3px] border-l-pine bg-canvas px-4 py-3.5 sm:px-6"
           >
             <div class="flex items-center justify-between gap-2">
-              <span class="text-[12.5px] font-semibold text-ink">AI Containerfile refiner</span>
+              <span class="text-[13px] font-semibold text-ink">AI Containerfile refiner</span>
               <button
                 type="button"
                 phx-click="toggle_env_refine_drawer"
-                class="cursor-pointer text-[12px] font-medium text-muted hover:text-ink"
+                class="min-h-[32px] cursor-pointer px-1 text-[12.5px] font-medium text-muted hover:text-ink md:min-h-0"
               >
                 Hide
               </button>
             </div>
-            <div class="mt-2 flex flex-wrap gap-1.5">
+            <div class="mt-2.5 flex flex-wrap gap-2">
               <button
                 type="button"
                 phx-click="refine_preset_workspace_containerfile"
                 phx-value-preset="postgres"
                 phx-disable-with="Drafting…"
-                class="h-6 cursor-pointer rounded-pill border border-border bg-white px-2.5 text-[11.5px] font-medium text-ink-2 transition-colors hover:border-pine-border hover:text-pine-fg disabled:opacity-60"
+                class="min-h-[36px] cursor-pointer rounded-pill border border-hairline-med bg-white px-3 text-[12px] font-medium text-ink-2 transition-colors hover:border-pine-border hover:text-pine-fg disabled:opacity-60 md:min-h-0 md:h-7 md:px-2.5"
               >
                 Add Postgres 16 client
               </button>
@@ -1170,7 +1230,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                 phx-click="refine_preset_workspace_containerfile"
                 phx-value-preset="playwright"
                 phx-disable-with="Drafting…"
-                class="h-6 cursor-pointer rounded-pill border border-border bg-white px-2.5 text-[11.5px] font-medium text-ink-2 transition-colors hover:border-pine-border hover:text-pine-fg disabled:opacity-60"
+                class="min-h-[36px] cursor-pointer rounded-pill border border-hairline-med bg-white px-3 text-[12px] font-medium text-ink-2 transition-colors hover:border-pine-border hover:text-pine-fg disabled:opacity-60 md:min-h-0 md:h-7 md:px-2.5"
               >
                 Add Playwright Chromium libs
               </button>
@@ -1179,18 +1239,22 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                 phx-click="refine_preset_workspace_containerfile"
                 phx-value-preset="trim"
                 phx-disable-with="Drafting…"
-                class="h-6 cursor-pointer rounded-pill border border-border bg-white px-2.5 text-[11.5px] font-medium text-ink-2 transition-colors hover:border-pine-border hover:text-pine-fg disabled:opacity-60"
+                class="min-h-[36px] cursor-pointer rounded-pill border border-hairline-med bg-white px-3 text-[12px] font-medium text-ink-2 transition-colors hover:border-pine-border hover:text-pine-fg disabled:opacity-60 md:min-h-0 md:h-7 md:px-2.5"
               >
                 Trim image layers
               </button>
             </div>
-            <p :if={@env_refine_error} role="alert" class="mt-2 text-[12px] text-error-fg">
+            <p
+              :if={@env_refine_error}
+              role="alert"
+              class="mt-2.5 border-l-[3px] border-l-error bg-error-bg/75 px-3 py-1.5 text-[12.5px] font-medium text-error-fg"
+            >
               {@env_refine_error}
             </p>
             <form
               id="workspace-container-refine-form"
               phx-submit="refine_workspace_containerfile"
-              class="mt-2 flex max-w-[760px] items-center gap-2"
+              class="mt-3 flex max-w-[760px] flex-col gap-2 sm:flex-row sm:items-center"
             >
               <label for="container-refine-input" class="sr-only">
                 Refine Containerfile with AI
@@ -1201,12 +1265,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                 name="instruction"
                 value={@container_prompt}
                 placeholder="Describe packages, system libraries, or toolchain adjustments…"
-                class="h-8 min-w-0 flex-1 rounded-control border border-border-strong bg-white px-3 text-[13px] text-ink placeholder:text-muted/80 focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
+                class="h-10 min-w-0 flex-1 rounded-control border border-hairline-med bg-white px-3 text-[13.5px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15 md:h-8 md:text-[13px]"
               />
               <button
                 type="submit"
                 phx-disable-with="Drafting…"
-                class="inline-flex h-8 shrink-0 cursor-pointer items-center rounded-control bg-cta px-3 text-[12.5px] font-semibold text-white hover:bg-cta-hover disabled:opacity-60"
+                class={[
+                  "inline-flex min-h-[40px] shrink-0 cursor-pointer items-center justify-center rounded-control px-3.5 text-[13px] font-semibold transition-colors disabled:opacity-60 md:min-h-0 md:h-8 md:px-3 md:text-[12.5px]",
+                  is_nil(@container_proposal) && "bg-cta text-white hover:bg-cta-hover",
+                  not is_nil(@container_proposal) &&
+                    "border border-hairline-med bg-white text-ink hover:border-border-strong hover:bg-surface"
+                ]}
               >
                 Propose update
               </button>
@@ -1217,11 +1286,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
             :if={@container_proposal != nil and is_binary(@containerfile_content)}
             id="container-ai-proposal-card"
             aria-label="AI proposed Containerfile update"
-            class="shrink-0 border-b border-border border-l-[3px] border-l-pine bg-pine-bg/45 px-6 py-3 text-[12.5px]"
+            class="shrink-0 border-b border-hairline border-l-[3px] border-l-pine bg-pine-bg/45 px-4 py-3.5 text-[13px] sm:px-6"
           >
-            <div class="flex items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
               <span class="font-semibold text-pine-fg">AI proposed Containerfile update</span>
-              <span class="font-mono text-[11px] text-muted">{@container_proposal.model}</span>
+              <span class="font-mono text-[11.5px] text-muted">{@container_proposal.model}</span>
             </div>
 
             <%= if @proposal_diff != [] do %>
@@ -1246,19 +1315,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
               <pre class="mt-2 max-h-48 overflow-auto font-mono text-[12px] text-ink-2">{@container_proposal.proposed}</pre>
             </details>
 
-            <div class="mt-2.5 flex items-center gap-2">
+            <div class="mt-3 flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 phx-click="apply_containerfile_proposal"
                 phx-disable-with="Applying…"
-                class="inline-flex h-7 cursor-pointer items-center rounded-control bg-cta px-3 text-[12px] font-semibold text-white hover:bg-cta-hover disabled:opacity-60"
+                class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control bg-cta px-3.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-cta-hover disabled:opacity-60 md:min-h-0 md:h-8 md:px-3"
               >
                 Apply Containerfile
               </button>
               <button
                 type="button"
                 phx-click="discard_containerfile_proposal"
-                class="inline-flex h-7 cursor-pointer items-center rounded-control border border-border bg-white px-2.5 text-[12px] font-medium text-ink-2 hover:bg-surface-2"
+                class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12.5px] font-medium text-ink-2 transition-colors hover:border-border-strong hover:bg-surface hover:text-ink md:min-h-0 md:h-8"
               >
                 Discard
               </button>
@@ -1268,37 +1337,40 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
           <div
             :if={@container_undo_available and is_nil(@container_proposal)}
             id="container-undo-banner"
-            class="flex shrink-0 items-center justify-between gap-2 border-b border-border border-l-[3px] border-l-border-strong bg-canvas px-6 py-2 text-[12.5px] text-ink-2"
+            role="status"
+            class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline border-l-[3px] border-l-border-strong bg-canvas px-4 py-2.5 text-[13px] text-ink-2 sm:px-6"
           >
-            <span>Applied AI refinement to <code class="font-mono text-[11.5px]">Containerfile</code>.</span>
+            <span>Applied AI refinement to <code class="font-mono text-[12px]">Containerfile</code>.</span>
             <button
               type="button"
               phx-click="undo_workspace_containerfile"
               phx-disable-with="Reverting…"
-              class="inline-flex h-6 cursor-pointer items-center rounded-control border border-border bg-white px-2 text-[11.5px] font-semibold text-ink hover:bg-surface-2 disabled:opacity-60"
+              class="inline-flex min-h-[36px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-2.5 text-[12px] font-semibold text-ink transition-colors hover:border-border-strong hover:bg-surface disabled:opacity-60 md:min-h-0 md:h-7"
             >
               Undo update
             </button>
           </div>
 
           <%= if is_nil(@containerfile_content) do %>
-            <div class="flex min-h-0 flex-1 items-center justify-center px-6 py-12">
+            <div class="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-4 py-10 sm:px-6 sm:py-12">
               <section
                 id="workspace-container-empty"
                 class="max-w-[540px] border-l-[3px] border-l-pine pl-5"
               >
-                <h2 class="font-display text-[18px] font-semibold text-ink">
+                <h2 class="font-display text-[18px] font-semibold text-ink sm:text-[19px]">
                   No workspace Containerfile yet
                 </h2>
-                <p class="mt-1.5 text-[13.5px] leading-[1.6] text-ink-2">
-                  Let AI inspect manifests across all repositories in {@workspace.name} and synthesize a reproducible, toolchain-only Podman <code class="rounded bg-canvas px-1 font-mono text-[12px]">Containerfile</code> that you can edit directly or refine via prompts.
+                <p class="mt-2 text-[14px] leading-[1.6] text-ink-2">
+                  Let AI inspect manifests across all repositories in {@workspace.name} and synthesize a reproducible, toolchain-only Podman
+                  <code class="rounded bg-canvas px-1 font-mono text-[12.5px]">Containerfile</code>
+                  that you can edit directly or refine via prompts.
                 </p>
                 <button
                   id="generate-containerfile-btn"
                   type="button"
                   phx-click="generate_workspace_containerfile"
                   phx-disable-with="Generating…"
-                  class="mt-4 inline-flex h-9 cursor-pointer items-center rounded-control bg-cta px-4 text-[13px] font-semibold text-white transition-colors hover:bg-cta-hover disabled:opacity-60"
+                  class="mt-4 inline-flex min-h-[40px] cursor-pointer items-center rounded-control bg-cta px-4 text-[13.5px] font-semibold text-white transition-colors hover:bg-cta-hover disabled:opacity-60 md:min-h-0 md:h-9 md:text-[13px]"
                 >
                   Generate Containerfile
                 </button>
@@ -1318,27 +1390,55 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                   id="workspace-containerfile-editor"
                   name="content"
                   spellcheck="false"
-                  class="min-h-0 flex-1 resize-none border-0 bg-white px-6 py-4 font-mono text-[13px] leading-[1.65] text-ink focus:outline-none"
+                  wrap="off"
+                  class="min-h-0 flex-1 resize-none overflow-x-auto whitespace-pre border-0 bg-white px-4 py-4 font-mono text-[13px] leading-[1.65] text-ink focus:outline-none sm:px-6"
                 >{@containerfile_content}</textarea>
 
-                <div class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border bg-canvas/65 px-6 py-2.5">
-                  <span class="font-mono text-[12px] text-muted">
+                <div class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-hairline bg-canvas/60 px-4 py-2.5 sm:px-6">
+                  <span class="font-mono text-[12px] text-ink-2" role="status">
                     {@env_status_label || "Containerfile"}
                   </span>
 
                   <div class="flex flex-wrap items-center gap-2">
                     <button
+                      id="env-refine-toggle"
+                      type="button"
+                      phx-click="toggle_env_refine_drawer"
+                      aria-expanded={to_string(@env_refine_open)}
+                      class={[
+                        "inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-control border px-3 text-[12.5px] font-semibold transition-colors md:min-h-0 md:h-8 md:px-2.5 md:text-[12px]",
+                        @env_refine_open && "border-pine-border bg-pine-bg text-pine-fg",
+                        not @env_refine_open &&
+                          "border-hairline-med bg-white text-ink-2 hover:border-border-strong hover:bg-surface hover:text-ink"
+                      ]}
+                    >
+                      <svg
+                        class="h-3.5 w-3.5 shrink-0"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.55"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M8 2.2 9.4 6 13.2 7.4 9.4 8.8 8 12.6 6.6 8.8 2.8 7.4 6.6 6Z" />
+                        <path d="M12.5 2.5v2M11.5 3.5h2" />
+                      </svg>
+                      <span>Refine with AI</span>
+                    </button>
+                    <button
                       type="button"
                       phx-click="generate_workspace_containerfile"
                       phx-disable-with="Regenerating…"
-                      class="inline-flex h-7 cursor-pointer items-center rounded-control border border-border bg-white px-2.5 text-[12px] font-medium text-ink-2 hover:bg-surface-2 disabled:opacity-60"
+                      class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12.5px] font-medium text-ink-2 transition-colors hover:border-border-strong hover:bg-surface hover:text-ink disabled:opacity-60 md:min-h-0 md:h-8 md:px-2.5 md:text-[12px]"
                     >
                       Regenerate from repos
                     </button>
                     <button
                       type="submit"
                       phx-disable-with="Saving…"
-                      class="inline-flex h-7 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12px] font-semibold text-ink hover:bg-surface-2 disabled:opacity-60"
+                      class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3.5 text-[12.5px] font-semibold text-ink transition-colors hover:border-border-strong hover:bg-surface disabled:opacity-60 md:min-h-0 md:h-8 md:px-3 md:text-[12px]"
                     >
                       Save Containerfile
                     </button>
@@ -1350,10 +1450,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                 :if={@cloud_runner_orgs != []}
                 id="workspace-publish-form"
                 phx-submit="publish_workspace_containerfile"
-                class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-canvas/45 px-6 py-2 text-[12.5px]"
+                class="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-t border-hairline bg-canvas/45 px-4 py-2.5 text-[13px] sm:px-6"
               >
                 <input type="hidden" name="user_id" value={@cloud_user_id} />
-                <div class="flex flex-wrap items-center gap-2">
+                <div class="flex min-w-0 flex-wrap items-center gap-2">
                   <label for="workspace-publish-org" class="font-medium text-ink-2">
                     Cloud runner organization
                   </label>
@@ -1362,7 +1462,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                     name="org_id"
                     required
                     disabled={@container_build_status == :building}
-                    class="h-7 max-w-full rounded-control border border-border-strong bg-white px-2 text-[12px] text-ink focus:border-pine focus:outline-none"
+                    class="h-10 max-w-full rounded-control border border-hairline-med bg-white px-2.5 text-[12.5px] text-ink focus:border-pine focus:outline-none md:h-8 md:text-[12px]"
                   >
                     <option :if={length(@cloud_runner_orgs) > 1} value="">
                       Select an organization
@@ -1377,7 +1477,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                   type="submit"
                   disabled={@container_build_status == :building}
                   phx-disable-with="Publishing…"
-                  class="inline-flex h-7 cursor-pointer items-center rounded-control border border-pine-border bg-pine-bg px-3 text-[12px] font-semibold text-pine-fg hover:underline disabled:opacity-60"
+                  class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-pine-border bg-pine-bg px-3 text-[12.5px] font-semibold text-pine-fg hover:underline disabled:opacity-60 md:min-h-0 md:h-8 md:text-[12px]"
                 >
                   Publish to PathGuided
                 </button>
@@ -1389,7 +1489,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                 aria-label="Podman build output"
                 class="shrink-0 border-t border-term-border bg-term-bg text-term-ink"
               >
-                <div class="flex h-9 items-center justify-between border-b border-term-border bg-term-bar px-5 font-mono text-[12px]">
+                <div class="flex min-h-[40px] flex-wrap items-center justify-between gap-2 border-b border-term-border bg-term-bar px-4 py-1.5 font-mono text-[12px] sm:px-5">
                   <div class="flex items-center gap-2">
                     <span class={[
                       "h-2 w-2 rounded-full",
@@ -1406,7 +1506,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                       type="button"
                       phx-click="repair_workspace_containerfile"
                       phx-disable-with="Diagnosing…"
-                      class="inline-flex h-6 cursor-pointer items-center rounded-[6px] bg-pine px-2.5 font-sans text-[11.5px] font-semibold text-white hover:bg-pine-hover disabled:opacity-60"
+                      class="inline-flex min-h-[34px] cursor-pointer items-center rounded-[6px] bg-pine px-2.5 font-sans text-[12px] font-semibold text-white hover:bg-pine-hover disabled:opacity-60 md:min-h-0 md:h-6 md:text-[11.5px]"
                     >
                       Ask AI to fix error
                     </button>
@@ -1414,13 +1514,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
                       :if={@container_build_status != :building}
                       type="button"
                       phx-click="dismiss_container_build_log"
-                      class="cursor-pointer font-sans text-[11.5px] text-term-muted hover:text-term-ink"
+                      class="cursor-pointer font-sans text-[12px] text-term-muted hover:text-term-ink md:text-[11.5px]"
                     >
                       Hide log
                     </button>
                   </div>
                 </div>
-                <pre class="max-h-48 overflow-auto px-5 py-3 font-mono text-[12px] leading-[1.55] text-term-ink">{@container_build_log}</pre>
+                <pre class="max-h-48 max-w-full overflow-auto px-4 py-3 font-mono text-[12px] leading-[1.55] text-term-ink sm:px-5">{@container_build_log}</pre>
               </section>
             </div>
           <% end %>
@@ -1441,9 +1541,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
       |> assign(:meta, meta)
 
     ~H"""
-    <div class="shrink-0 border-b border-border bg-canvas/55 px-6 py-2.5 text-[12.5px]">
+    <div class="shrink-0 border-b border-hairline bg-canvas/50 px-4 py-2.5 text-[12.5px] sm:px-6">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex flex-wrap items-center gap-1.5">
+        <div class="flex min-w-0 flex-wrap items-center gap-1.5">
           <span class="font-semibold text-ink">Detected stacks</span>
           <span :if={@detected_stacks == []} class="text-muted">Standard Linux toolchain</span>
           <span
@@ -1455,14 +1555,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceSurfacesComponents do
           <span :if={@scan != []} class="mx-1 text-border">·</span>
           <span
             :for={entry <- @scan}
-            class="font-mono text-[11.5px] text-muted"
+            class="break-words font-mono text-[11.5px] text-muted"
           >
             <strong class="font-medium text-ink-2">{entry.repo}</strong>: {if entry.manifests == [],
               do: "no manifests",
               else: Enum.map_join(entry.manifests, ", ", & &1.file)}
           </span>
         </div>
-        <span class="font-mono text-[11px] text-muted">
+        <span class="font-mono text-[11.5px] text-muted">
           {length(@workspace.repo_paths)} {if length(@workspace.repo_paths) == 1,
             do: "repo",
             else: "repos"} · toolchain-only{if @meta["last_generated_at"],

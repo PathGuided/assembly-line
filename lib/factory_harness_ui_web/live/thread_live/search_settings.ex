@@ -83,21 +83,39 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchSettings do
   @impl true
   def render(assigns) do
     ~H"""
-    <aside class="w-[318px] max-w-full shrink-0 overflow-y-auto border-l border-border bg-canvas px-5 py-6 text-[14px] text-ink max-[900px]:absolute max-[900px]:inset-y-0 max-[900px]:right-0 max-[900px]:z-20">
-      <div class="flex items-center justify-between">
-        <h2 class="text-lg font-semibold">Search settings</h2>
+    <aside class="w-full shrink-0 overflow-y-auto border-l border-hairline bg-canvas px-5 py-6 text-[14px] text-ink sm:w-[324px] max-[900px]:absolute max-[900px]:inset-y-0 max-[900px]:right-0 max-[900px]:z-20">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="font-display text-[17px] font-semibold text-ink">Search settings</h2>
         <button
+          type="button"
           phx-click="toggle_search_settings"
-          class="size-9 text-xl text-muted"
+          class="inline-flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface hover:text-ink"
           aria-label="Close settings"
-        >×</button>
+        >
+          <svg
+            class="h-4 w-4 shrink-0"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            aria-hidden="true"
+          >
+            <path d="m4.5 4.5 7 7M11.5 4.5l-7 7" />
+          </svg>
+        </button>
       </div>
-      <p :if={@error} role="alert" class="my-3 text-error-fg">
+      <p
+        :if={@error}
+        role="alert"
+        class="my-3 border-l-[3px] border-l-error bg-error-bg/75 px-3 py-2 text-[13px] font-medium text-error-fg"
+      >
         Couldn’t update search. Check access to local storage and try again.
       </p>
-      <div class="mt-6 flex items-center justify-between">
-        <h3 class="text-base font-semibold">Repository search</h3>
+      <div class="mt-6 flex items-center justify-between gap-3">
+        <h3 class="text-[15px] font-semibold text-ink">Repository search</h3>
         <button
+          type="button"
           role="switch"
           aria-checked={to_string(@local.enabled)}
           aria-label="Repository search"
@@ -105,14 +123,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchSettings do
           phx-target={@myself}
           phx-value-action={if @local.enabled, do: "disable", else: "enable"}
           class={[
-            "flex h-6 w-10 rounded-full p-1",
+            "flex h-6 w-10 shrink-0 cursor-pointer rounded-full p-1 transition-colors",
             if(@local.enabled, do: "justify-end bg-pine", else: "bg-muted")
           ]}
         >
           <span class="size-4 rounded-full bg-white"></span>
         </button>
       </div>
-      <p class="mt-2 leading-5 text-muted">
+      <p class="mt-2 leading-[1.55] text-ink-2">
         <%= if @local.enabled do %>
           Index code and Markdown on this device. Agents can share matches with their models. Turning search off keeps all indexes.
         <% else %>
@@ -120,8 +138,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchSettings do
         <% end %>
       </p>
       <div :if={@local.enabled}>
-        <div class="mt-5 border-t border-border pt-5">
-          <label class="flex items-center justify-between gap-2 font-semibold">
+        <div class="mt-5 border-t border-hairline pt-5">
+          <label class="flex min-h-[40px] cursor-pointer items-center justify-between gap-2 font-semibold text-ink">
             Index this workspace
             <input
               type="checkbox"
@@ -132,9 +150,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchSettings do
               phx-target={@myself}
             />
           </label>
-          <div :for={{repo, path} <- @repos} class="mt-4">
+          <div :for={{repo, path} <- @repos} class="mt-3">
             <% info = progress(@local, @workspace.id, repo) %>
-            <label class="flex items-center gap-2" title={path}>
+            <label class="flex min-h-[36px] cursor-pointer items-center gap-2" title={path}>
               <input
                 type="checkbox"
                 class="size-4 shrink-0 accent-pine"
@@ -144,11 +162,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchSettings do
                 phx-value-repo={repo}
                 phx-target={@myself}
               />
-              <span class="min-w-0 truncate font-mono text-[13px]">{repo}</span>
+              <span class="min-w-0 truncate font-mono text-[13px] text-ink">{repo}</span>
               <span
                 :if={path in @local.selected}
                 class={[
-                  "ml-auto shrink-0",
+                  "ml-auto shrink-0 text-[12.5px] font-medium",
                   if(info[:status] == :ready, do: "text-pine-fg", else: "text-muted")
                 ]}
               >{label(info, @local, @model)}</span>
@@ -160,43 +178,53 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchSettings do
                 value={info.completed}
                 max={info.total}
               ></progress>
-              <p class="mt-2 text-muted">
+              <p class="mt-1.5 text-[12.5px] text-muted">
                 {info.completed} of {info.total} chunks
                 <span :if={info.eta}>· About {info.eta} min left</span>
               </p>
             </div>
             <p
               :if={path in @local.selected and info[:checked_at]}
-              class="mt-1 ml-6 text-[13px] text-muted"
+              class="mt-1 ml-6 text-[12.5px] text-muted"
             >
               Checked {Calendar.strftime(info.checked_at, "%H:%M UTC")}
             </p>
-            <p :if={path in @local.selected and info[:status] == :error} class="mt-1 text-error-fg">
+            <p
+              :if={path in @local.selected and info[:status] == :error}
+              class="mt-2 border-l-[3px] border-l-error bg-error-bg/70 px-3 py-1.5 text-[13px] text-error-fg"
+            >
               {index_error(info[:last_error], "Repository")}
               <button
+                type="button"
                 phx-click="choose"
                 phx-value-action="reindex"
                 phx-target={@myself}
-                class="underline"
+                class="ml-1 cursor-pointer font-semibold underline"
               >Retry indexing</button>
             </p>
           </div>
         </div>
         <p
           :if={get_in(@local.indexes, [{@workspace.id, "workspace_docs"}, :status]) == :error}
-          class="mt-4 text-error-fg"
+          class="mt-4 border-l-[3px] border-l-error bg-error-bg/70 px-3 py-2 text-[13px] text-error-fg"
         >
           {index_error(
             get_in(@local.indexes, [{@workspace.id, "workspace_docs"}, :last_error]),
             "Document"
           )}
-          <button phx-click="choose" phx-value-action="reindex" phx-target={@myself} class="underline">Retry indexing</button>
+          <button
+            type="button"
+            phx-click="choose"
+            phx-value-action="reindex"
+            phx-target={@myself}
+            class="ml-1 cursor-pointer font-semibold underline"
+          >Retry indexing</button>
         </p>
         <% {trimmed, oversized} = coverage(@local.indexes, @workspace.id) %>
         <div
           :if={trimmed + oversized > 0}
           role="status"
-          class="mt-4 space-y-1 text-[13px] leading-5 text-muted"
+          class="mt-4 space-y-1 border-l-[3px] border-l-border-strong bg-white px-3 py-2 text-[13px] leading-[1.5] text-ink-2"
         >
           <p :if={trimmed > 0}>
             Search covers the first 1 MiB of {trimmed} {if trimmed == 1,
@@ -208,57 +236,80 @@ defmodule FactoryHarnessUiWeb.ThreadLive.SearchSettings do
           </p>
         </div>
         <button
+          type="button"
           phx-click="choose"
           phx-value-action={if @local.paused, do: "resume", else: "pause"}
           phx-target={@myself}
-          class="mt-5 h-10 w-full rounded-control border border-border-strong bg-white font-semibold hover:bg-surface"
+          class="mt-5 h-10 w-full cursor-pointer rounded-control border border-hairline-med bg-white font-semibold text-ink transition-colors hover:border-border-strong hover:bg-surface"
         >{if @local.paused, do: "Resume indexing", else: "Pause indexing"}</button>
-        <p :if={@local.service == :unsupported} role="alert" class="mt-4 text-error-fg">
+        <p
+          :if={@local.service == :unsupported}
+          role="alert"
+          class="mt-4 border-l-[3px] border-l-error bg-error-bg/70 px-3 py-2 text-[13px] text-error-fg"
+        >
           Repository search requires Apple Silicon or Linux on x64 or ARM64. Thread search is still available.
         </p>
         <p
           :if={@local.service == :failed or @local.server == :unavailable}
           role="alert"
-          class="mt-4 text-error-fg"
+          class="mt-4 border-l-[3px] border-l-error bg-error-bg/70 px-3 py-2 text-[13px] text-error-fg"
         >
           Check your network and free disk space.
-          <button phx-click="choose" phx-target={@myself} phx-value-action="retry" class="underline">Retry installation</button>
+          <button
+            type="button"
+            phx-click="choose"
+            phx-target={@myself}
+            phx-value-action="retry"
+            class="ml-1 cursor-pointer font-semibold underline"
+          >Retry installation</button>
         </p>
       </div>
-      <dl class="mt-6 grid grid-cols-[1fr_auto] gap-y-3 border-y border-border py-5 [&_dd]:text-right [&_dt]:text-muted">
+      <dl class="mt-6 grid grid-cols-[1fr_auto] gap-y-3 border-y border-hairline py-5 [&_dd]:text-right [&_dd]:font-medium [&_dd]:text-ink [&_dt]:text-muted">
         <dt>Search service</dt><dd role="status">{service(@local)}</dd>
         <dt>Local model</dt><dd>BGE Small · {model_label(@model)}</dd>
         <dt>Index storage</dt><dd>{Float.round(@local.bytes / 1_048_576, 1)} MiB</dd>
       </dl>
-      <div :if={is_nil(@confirm)} class="mt-3">
+      <div :if={is_nil(@confirm)} class="mt-3 space-y-1">
         <button
           :if={@local.enabled}
+          type="button"
           phx-click="choose"
           phx-value-action="rebuild"
           phx-target={@myself}
-          class="block h-10 font-semibold hover:underline"
+          class="block min-h-[40px] cursor-pointer font-semibold text-ink hover:underline"
         >Rebuild indexes</button>
         <button
+          type="button"
           phx-click="choose"
           phx-value-action="delete"
           phx-target={@myself}
-          class="block h-10 font-semibold text-error-fg hover:underline"
+          class="block min-h-[40px] cursor-pointer font-semibold text-error-fg hover:underline"
         >Delete indexes</button>
       </div>
-      <div :if={@confirm} class="mt-5">
-        <p>
+      <div
+        :if={@confirm}
+        class="mt-5 border-l-[3px] border-l-error bg-error-bg/45 px-3.5 py-3"
+      >
+        <p class="text-[13.5px] leading-[1.5] text-ink">
           {if @confirm == "delete",
             do: "Turn off repository search and delete all local repository indexes?",
             else: "Replace all repository indexes? Searches will be limited while they rebuild."} This keeps your files, model and thread search.
         </p>
-        <div class="mt-3 flex items-center gap-4">
+        <div class="mt-3 flex items-center gap-3">
           <button
+            type="button"
             phx-click="choose"
             phx-value-action="confirm"
             phx-target={@myself}
-            class="h-10 rounded-control bg-error-fg px-3 font-semibold text-white"
+            class="h-10 cursor-pointer rounded-control bg-error-fg px-3.5 font-semibold text-white transition-colors hover:bg-error"
           >{if @confirm == "delete", do: "Delete indexes", else: "Rebuild indexes"}</button>
-          <button phx-click="choose" phx-value-action="cancel" phx-target={@myself}>Cancel</button>
+          <button
+            type="button"
+            phx-click="choose"
+            phx-value-action="cancel"
+            phx-target={@myself}
+            class="inline-flex h-10 cursor-pointer items-center rounded-control px-2.5 font-medium text-ink-2 hover:bg-surface hover:text-ink"
+          >Cancel</button>
         </div>
       </div>
     </aside>

@@ -20,7 +20,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
   attr :cloud_busy, :atom, default: false
   attr :selected_id, :string, default: "key:openrouter"
   attr :filter, :string, default: "all"
-  attr :has_workspace, :boolean, default: false
+  attr :models_path, :string, default: nil
   attr :scan, :any, default: :idle
 
   def accounts_view(assigns) do
@@ -101,45 +101,67 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
       aria-label="Accounts and credentials"
       class="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white"
     >
-      <header class="shrink-0 border-b border-border bg-white">
-        <div class="flex min-h-[52px] flex-wrap items-center justify-between gap-2 px-5 py-2 sm:px-6">
-          <div class="flex min-w-0 items-center gap-2.5">
-            <h1 class="truncate font-display text-[17px] font-semibold leading-tight tracking-[-0.015em] text-ink">
+      <header class="shrink-0 border-b border-hairline bg-white">
+        <div class="flex min-h-[54px] flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 sm:px-6">
+          <div class="flex min-w-0 flex-wrap items-center gap-2">
+            <h1 class="truncate font-display text-[17px] font-semibold leading-tight tracking-[-0.015em] text-ink sm:text-[18px]">
               Accounts &amp; credentials
             </h1>
             <span
+              id="accounts-connected-summary"
+              class={[
+                "inline-flex items-center gap-1.5 rounded-pill px-2.5 py-0.5 font-mono text-[11px] font-semibold",
+                @connected_count > 0 && "bg-pine-bg text-pine-fg",
+                @connected_count == 0 && "bg-caution-bg text-caution-fg"
+              ]}
+            >
+              <span
+                class={[
+                  "h-1.5 w-1.5 shrink-0 rounded-full",
+                  @connected_count > 0 && "bg-[#10B981]",
+                  @connected_count == 0 && "bg-waypoint"
+                ]}
+                aria-hidden="true"
+              />
+              <span>{@connected_count} of {@total_count} connected</span>
+            </span>
+            <span
               :if={@scan == :done}
               id="accounts-rescanned-badge"
-              class="hidden rounded-pill bg-pine-bg px-2 py-0.5 text-[11px] font-medium text-pine-fg sm:inline"
+              role="status"
+              class="inline-flex items-center border-l-[2px] border-l-pine bg-pine-bg/70 px-2 py-0.5 text-[11.5px] font-semibold text-pine-fg"
             >
               Rescanned
             </span>
           </div>
 
-          <div class="flex shrink-0 items-center gap-2">
+          <div class="flex w-full shrink-0 flex-wrap items-center gap-2 sm:w-auto">
             <button
               id="accounts-rescan-btn"
               type="button"
               phx-click="rescan_accounts"
               disabled={is_list(@scan)}
               aria-busy={to_string(is_list(@scan))}
-              class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border border-border bg-white px-3 text-[12px] font-semibold text-ink transition-colors hover:bg-surface-2 disabled:opacity-60"
+              class="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-control border border-hairline-med bg-white px-2.5 text-[12.5px] font-semibold text-ink transition-colors hover:border-border-strong hover:bg-surface disabled:opacity-60 sm:px-3 md:min-h-0 md:h-8"
             >
               <.rescan_icon />
-              <span>{if is_list(@scan), do: "Scanning…", else: "Rescan CLIs"}</span>
+              <span class="hidden sm:inline">{if is_list(@scan), do: "Scanning…", else: "Rescan CLIs"}</span>
+              <span class="sm:hidden">{if is_list(@scan), do: "Scanning…", else: "Rescan"}</span>
             </button>
             <.link
-              :if={@has_workspace}
-              patch={~p"/models"}
-              class="hidden h-8 items-center gap-1 rounded-control border border-border bg-white px-3 text-[12px] font-semibold text-pine-fg transition-colors hover:bg-pine-bg sm:inline-flex"
+              :if={@models_path}
+              id="accounts-models-link"
+              patch={@models_path}
+              class="inline-flex min-h-[40px] items-center gap-1 rounded-control border border-pine-border bg-pine-bg/55 px-2.5 text-[12.5px] font-semibold text-pine-fg transition-colors hover:bg-pine-bg sm:px-3 md:min-h-0 md:h-8"
             >
-              <span>Models</span>
+              <span class="hidden sm:inline">Models &amp; defaults</span>
+              <span class="sm:hidden">Models</span>
               <span aria-hidden="true">→</span>
             </.link>
             <button
               type="button"
               phx-click="close_accounts"
-              class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border bg-white px-3 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-surface-2"
+              class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-2.5 text-[12.5px] font-semibold text-ink-2 transition-colors hover:border-border-strong hover:bg-surface hover:text-ink sm:px-3 md:min-h-0 md:h-8"
             >
               {@back_label}
             </button>
@@ -148,7 +170,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
 
         <nav
           aria-label="Filter connections"
-          class="flex h-[40px] items-center justify-between gap-4 overflow-x-auto border-t border-border/80 bg-canvas/55 px-5 text-[12.5px] sm:px-6"
+          class="no-scrollbar flex min-h-[44px] items-center justify-between gap-4 overflow-x-auto border-t border-hairline bg-canvas/50 px-4 text-[13px] sm:px-6 md:h-[42px] md:min-h-0"
         >
           <div class="flex h-full shrink-0 items-stretch gap-5">
             <button
@@ -165,7 +187,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
               phx-value-filter={id}
               aria-current={@filter == id && "page"}
               class={[
-                "relative flex h-full shrink-0 cursor-pointer items-center whitespace-nowrap transition-colors",
+                "relative flex min-h-[44px] shrink-0 cursor-pointer items-center whitespace-nowrap transition-colors md:min-h-0 md:h-full",
                 @filter == id && "font-semibold text-pine-fg",
                 @filter != id && "font-medium text-muted hover:text-ink"
               ]}
@@ -180,7 +202,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
 
           <span
             title={@storage_description}
-            class="hidden min-w-0 max-w-[320px] truncate font-mono text-[11px] text-muted lg:inline"
+            class="hidden min-w-0 max-w-[320px] truncate font-mono text-[11.5px] text-muted lg:inline"
           >
             {@storage_description}
           </span>
@@ -190,31 +212,31 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
       <div
         :if={@connected_count == 0}
         id="accounts-onboarding-banner"
-        class="shrink-0 border-b border-border border-l-[3px] border-l-pine bg-pine-bg/45 px-5 py-2.5 text-[12.5px] text-ink sm:px-6"
+        class="shrink-0 border-b border-hairline border-l-[3px] border-l-pine bg-pine-bg/45 px-4 py-3 text-[13.5px] leading-[1.5] text-ink sm:px-6"
       >
         <span class="font-semibold text-pine-fg">Getting started:</span>
         <span>
           Connect <strong class="font-semibold">OpenRouter</strong>
-          for workhorse builders and reviewers, or install a local planning CLI (<code class="font-mono text-[11.5px]">claude</code>, <code class="font-mono text-[11.5px]">codex</code>, <code class="font-mono text-[11.5px]">agy</code>) and click <strong class="font-semibold">Rescan CLIs</strong>.
+          for workhorse builders and reviewers, or install a local planning CLI (<code class="font-mono text-[12px]">claude</code>, <code class="font-mono text-[12px]">codex</code>, <code class="font-mono text-[12px]">agy</code>) and click <strong class="font-semibold">Rescan CLIs</strong>.
         </span>
       </div>
 
-      <div class="flex min-h-0 flex-1 flex-col overflow-hidden @min-[770px]:flex-row">
+      <div class="flex min-h-0 flex-1 flex-col overflow-y-auto @min-[770px]:flex-row @min-[770px]:overflow-hidden">
         <%!-- Left Connections Ledger --%>
         <div
           id="accounts-ledger"
-          class="flex max-h-[45%] min-h-0 w-full shrink-0 flex-col overflow-y-auto border-b border-border bg-white @min-[770px]:max-h-none @min-[770px]:w-[370px] @min-[770px]:border-r @min-[770px]:border-b-0 @min-[920px]:w-[410px]"
+          class="flex w-full shrink-0 flex-col border-b border-hairline bg-white @min-[770px]:min-h-0 @min-[770px]:w-[370px] @min-[770px]:overflow-y-auto @min-[770px]:border-r @min-[770px]:border-b-0 @min-[920px]:w-[410px]"
         >
-          <div :if={@filtered_groups == []} id="accounts-ledger-empty" class="p-6">
+          <div :if={@filtered_groups == []} id="accounts-ledger-empty" class="p-5 sm:p-6">
             <div class="border-l-[3px] border-l-pine bg-canvas/70 px-4 py-3.5">
-              <div class="font-display text-[14.5px] font-semibold text-ink">
+              <div class="font-display text-[15px] font-semibold text-ink">
                 <%= if @filter == "connected" do %>
                   No connections active yet
                 <% else %>
                   Every connection is ready
                 <% end %>
               </div>
-              <p class="mt-1 text-[12.5px] leading-[1.5] text-ink-2">
+              <p class="mt-1 text-[13.5px] leading-[1.55] text-ink-2">
                 <%= if @filter == "connected" do %>
                   Add a provider API key or sign into your local CLIs to start planning, building, and opening pull requests.
                 <% else %>
@@ -226,7 +248,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
                 type="button"
                 phx-click="set_accounts_filter"
                 phx-value-filter="all"
-                class="mt-3 inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12px] font-semibold text-ink hover:bg-surface-2"
+                class="mt-3 inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink hover:border-border-strong hover:bg-surface md:min-h-0 md:h-8"
               >
                 Show all connections
               </button>
@@ -234,65 +256,81 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
           </div>
 
           <div :for={group <- @filtered_groups}>
-            <div class="border-b border-border/80 bg-canvas/45 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
+            <div class="border-b border-hairline bg-canvas/45 px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted sm:px-5">
               {group.label}
             </div>
-            <div class="divide-y divide-border/80 border-b border-border/80">
+            <div class="divide-y divide-hairline border-b border-hairline">
               <div
                 :for={item <- group.items}
                 id={item.dom_id}
                 class={[
                   "border-l-[3px] transition-colors",
                   @selected_entry && @selected_entry.id == item.id &&
-                    "border-l-pine bg-pine-bg/55",
+                    "border-l-pine bg-pine-bg/45",
                   ((@selected_entry == nil or @selected_entry.id != item.id) and item.warn?) &&
                     "border-l-waypoint hover:bg-canvas/75",
                   ((@selected_entry == nil or @selected_entry.id != item.id) and not item.warn?) &&
                     "border-l-transparent hover:bg-canvas/75"
                 ]}
               >
-                <div class="flex items-center justify-between gap-2 px-4 py-2">
+                <div class="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-2.5">
                   <button
                     type="button"
                     phx-click="select_account_connection"
                     phx-value-id={item.id}
                     aria-current={to_string(@selected_entry != nil and @selected_entry.id == item.id)}
-                    class="min-w-0 flex-1 cursor-pointer text-left rounded-control focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pine"
+                    class="min-w-0 flex-1 cursor-pointer rounded-control text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pine"
                   >
                     <div class="flex flex-wrap items-center gap-1.5">
-                      <span class="truncate text-[13px] font-semibold text-ink">
+                      <span
+                        class={[
+                          "h-2 w-2 shrink-0 rounded-full sm:hidden",
+                          item.connected? && "bg-[#10B981]",
+                          (not item.connected? and item.warn?) && "bg-waypoint",
+                          (not item.connected? and not item.warn?) && "bg-border-strong"
+                        ]}
+                        aria-hidden="true"
+                      />
+                      <span class="truncate text-[14px] font-semibold text-ink sm:text-[13.5px]">
                         {item.title}
                       </span>
                       <span
                         :if={item.badge}
                         class={[
-                          "rounded-badge px-1.5 py-0.5 text-[10px] font-semibold",
+                          "rounded-badge px-1.5 py-0.5 text-[10.5px] font-semibold",
                           item.badge_tone == :pine && "bg-pine-bg text-pine-fg",
-                          item.badge_tone != :pine && "bg-surface-2 text-ink-2"
+                          item.badge_tone != :pine && "bg-surface text-ink-2"
                         ]}
                       >
                         {item.badge}
                       </span>
                     </div>
-                    <div class="mt-0.5 truncate font-mono text-[11px] text-muted">
+                    <div class="mt-0.5 truncate font-mono text-[12px] text-ink-2">
                       {item.meta}
                     </div>
                     <div
                       :if={item.submeta && item.submeta != ""}
-                      class="mt-0.5 truncate text-[11px] text-muted"
+                      class="mt-0.5 truncate text-[12px] text-muted"
                     >
                       {item.submeta}
                     </div>
                   </button>
 
-                  <div class="flex shrink-0 items-center gap-1.5">
+                  <div class="flex shrink-0 flex-wrap items-center gap-2 sm:gap-1.5">
+                    <a
+                      :if={@selected_entry && @selected_entry.id == item.id}
+                      href="#accounts-inspector"
+                      class="inline-flex min-h-[40px] items-center rounded-control border border-pine-border bg-pine-bg/55 px-2.5 text-[12px] font-semibold text-pine-fg @min-[770px]:hidden"
+                    >
+                      Setup ↓
+                    </a>
                     <%= if item.kind == :key do %>
                       <%= if item.raw.connected do %>
                         <button
                           type="button"
                           phx-click="edit_credential"
                           phx-value-provider={item.raw.provider}
-                          class="inline-flex h-6 cursor-pointer items-center rounded-control border border-border bg-white px-2 text-[11px] font-medium text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
+                          class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-2.5 text-[12px] font-medium text-ink-2 transition-colors hover:border-border-strong hover:bg-surface hover:text-ink sm:min-h-0 sm:h-7 sm:px-2 sm:text-[11.5px]"
                         >
                           Replace key
                         </button>
@@ -300,9 +338,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
                           :if={item.raw.stored_in_app}
                           type="button"
                           phx-click="delete_credential"
+                          phx-disable-with="Removing…"
                           data-confirm={"Remove the saved #{item.raw.name} key from this device?"}
                           phx-value-provider={item.raw.provider}
-                          class="inline-flex h-6 cursor-pointer items-center rounded-control px-1.5 text-[11px] font-medium text-error-fg transition-colors hover:bg-error-bg"
+                          class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control px-2 text-[12px] font-medium text-error-fg transition-colors hover:bg-error-bg disabled:opacity-60 sm:min-h-0 sm:h-7 sm:px-1.5 sm:text-[11.5px]"
                         >
                           Remove saved key
                         </button>
@@ -311,7 +350,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
                           type="button"
                           phx-click="edit_credential"
                           phx-value-provider={item.raw.provider}
-                          class="inline-flex h-6 cursor-pointer items-center rounded-control border border-border bg-white px-2 text-[11px] font-medium text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
+                          class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-2.5 text-[12px] font-medium text-ink-2 transition-colors hover:border-border-strong hover:bg-surface hover:text-ink sm:min-h-0 sm:h-7 sm:px-2 sm:text-[11.5px]"
                         >
                           Connect {item.raw.name}
                         </button>
@@ -319,8 +358,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
                     <% end %>
                     <span
                       class={[
-                        "h-2 w-2 shrink-0 rounded-full",
-                        item.connected? && "bg-pine",
+                        "hidden h-2 w-2 shrink-0 rounded-full sm:inline-block",
+                        item.connected? && "bg-[#10B981]",
                         (not item.connected? and item.warn?) && "bg-waypoint",
                         (not item.connected? and not item.warn?) && "bg-border-strong"
                       ]}
@@ -337,7 +376,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
         <section
           id="accounts-inspector"
           aria-label="Connection setup and details"
-          class="min-h-0 min-w-0 flex-1 overflow-y-auto bg-white [overflow-wrap:anywhere]"
+          class="min-w-0 flex-1 bg-white [overflow-wrap:anywhere] @min-[770px]:min-h-0 @min-[770px]:overflow-y-auto"
         >
           <%= if @selected_entry do %>
             <.inspector
@@ -350,12 +389,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
               cloud_account={@cloud_account}
               cloud_workspaces={@cloud_workspaces}
               cloud_busy={@cloud_busy}
+              models_path={@models_path}
             />
           <% end %>
           <div
             :if={@runner_images_enabled?}
             hidden={is_nil(@selected_entry) or @selected_entry.kind != :runners}
-            class="max-w-[640px] p-6"
+            class="max-w-[660px] p-4 sm:p-6"
           >
             <.live_component
               module={RunnerImagesComponent}
@@ -379,6 +419,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
   attr :cloud_account, :map, default: nil
   attr :cloud_workspaces, :list, default: []
   attr :cloud_busy, :atom, default: false
+  attr :models_path, :string, default: nil
 
   defp inspector(%{entry: %{kind: :key}} = assigns) do
     cred = assigns.entry.raw
@@ -391,56 +432,56 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
       |> assign(:guidance, provider_guidance(cred.provider))
 
     ~H"""
-    <div class="border-b border-border bg-canvas/35 px-6 py-4">
+    <div class="border-b border-hairline bg-canvas/35 px-4 py-4 sm:px-6">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap items-center gap-2">
-          <h2 class="font-display text-[17px] font-semibold text-ink">{@cred.name}</h2>
+          <h2 class="font-display text-[17px] font-semibold text-ink sm:text-[18px]">{@cred.name}</h2>
           <span
             :if={@entry.badge}
             class={[
               "rounded-badge px-2 py-0.5 text-[11px] font-semibold",
               @entry.badge_tone == :pine && "bg-pine-bg text-pine-fg",
-              @entry.badge_tone != :pine && "bg-surface-2 text-ink-2"
+              @entry.badge_tone != :pine && "bg-surface text-ink-2"
             ]}
           >
             {@entry.badge}
           </span>
         </div>
         <span class={[
-          "inline-flex items-center gap-1.5 text-[12px] font-semibold",
+          "inline-flex items-center gap-1.5 text-[12.5px] font-semibold",
           @cred.connected && "text-pine-fg",
           not @cred.connected && "text-muted"
         ]}>
           <span class={[
-            "h-1.5 w-1.5 rounded-full",
-            @cred.connected && "bg-pine",
+            "h-2 w-2 rounded-full",
+            @cred.connected && "bg-[#10B981]",
             not @cred.connected && "bg-border-strong"
           ]} />
           {if @cred.connected, do: "Connected", else: "Not connected"}
         </span>
       </div>
-      <p class="mt-1 text-[13px] text-ink-2">{@guidance.summary}</p>
+      <p class="mt-1.5 text-[14px] leading-[1.55] text-ink-2">{@guidance.summary}</p>
     </div>
 
-    <div class="max-w-[620px] space-y-6 p-6">
+    <div class="max-w-[640px] space-y-6 p-4 sm:p-6">
       <div class={[
-        "border-l-[3px] px-4 py-3 text-[13px]",
-        @cred.connected && "border-l-pine bg-pine-bg/45",
+        "border-l-[3px] px-4 py-3.5 text-[13.5px]",
+        @cred.connected && "border-l-pine bg-pine-bg/40",
         not @cred.connected && "border-l-waypoint bg-caution-bg/50"
       ]}>
         <div class={[
-          "text-[11px] font-semibold uppercase tracking-wide",
+          "text-[11px] font-semibold uppercase tracking-[0.04em]",
           @cred.connected && "text-pine-fg",
           not @cred.connected && "text-caution-fg"
         ]}>
           Credential provenance
         </div>
         <%= if @cred.connected do %>
-          <div class="mt-1 flex flex-wrap items-baseline gap-2">
-            <code class="font-mono text-[13px] font-semibold text-ink">{@cred.masked}</code>
-            <span class="text-[12.5px] text-muted">via {@cred.source_label}</span>
+          <div class="mt-1.5 flex flex-wrap items-baseline gap-2">
+            <code class="break-all font-mono text-[13.5px] font-semibold text-ink">{@cred.masked}</code>
+            <span class="text-[13px] text-muted">via {@cred.source_label}</span>
           </div>
-          <p class="mt-1 text-[12.5px] text-muted">
+          <p class="mt-1.5 text-[13px] leading-[1.5] text-ink-2">
             <%= if @cred.stored_in_app do %>
               Saved in {@storage_description}. Never stored in SQLite or displayed in full again.
             <% else %>
@@ -448,32 +489,52 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
             <% end %>
           </p>
         <% else %>
-          <p class="mt-1 text-[13px] text-ink">
-            No key detected in {@storage_description}, <code class="font-mono text-[12px]">~/.pi/agent/</code>, or environment variables.
+          <p class="mt-1.5 text-[13.5px] leading-[1.5] text-ink">
+            No key detected in {@storage_description}, <code class="font-mono text-[12.5px]">~/.pi/agent/</code>, or environment variables.
           </p>
         <% end %>
       </div>
 
       <div>
-        <div class="text-[11.5px] font-semibold uppercase tracking-wide text-muted">
+        <div class="text-[11.5px] font-semibold uppercase tracking-[0.04em] text-muted">
           What this unlocks
         </div>
-        <p class="mt-1 text-[13px] text-ink">{@guidance.unlocks}</p>
+        <p class="mt-1.5 text-[14px] leading-[1.55] text-ink">{@guidance.unlocks}</p>
       </div>
 
-      <div class="border-t border-border pt-5">
+      <div
+        :if={@cred.connected && @models_path}
+        id="accounts-inspector-next-step"
+        class="flex flex-wrap items-center justify-between gap-3 border-l-[3px] border-l-pine bg-canvas px-4 py-3 text-[13.5px]"
+      >
+        <div class="min-w-0">
+          <div class="font-semibold text-ink">Ready for workspace role defaults</div>
+          <p class="mt-0.5 text-[13px] text-muted">
+            Assign {@cred.name} models to Planner, Builder, Reviewer, or Utility roles.
+          </p>
+        </div>
+        <.link
+          patch={@models_path}
+          class="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-control border border-pine-border bg-pine-bg/60 px-3 text-[12.5px] font-semibold text-pine-fg transition-colors hover:bg-pine-bg md:min-h-0 md:h-8"
+        >
+          <span>Assign in Models</span>
+          <span aria-hidden="true">→</span>
+        </.link>
+      </div>
+
+      <div class="border-t border-hairline pt-5">
         <%= if @editing? do %>
           <form
             id={"credential-form-#{@cred.provider}"}
             phx-submit="save_credential"
-            class="space-y-3"
+            class="space-y-3.5"
           >
             <input type="hidden" name="credential[provider]" value={@cred.provider} />
 
             <div
               :if={@credential_error}
               role="alert"
-              class="border-l-[3px] border-l-error bg-error-bg/75 px-3 py-2 text-[13px] font-medium text-error-fg"
+              class="border-l-[3px] border-l-error bg-error-bg/75 px-3.5 py-2.5 text-[13px] font-medium text-error-fg"
             >
               {@credential_error}
             </div>
@@ -481,7 +542,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
             <div>
               <label
                 for={"credential-secret-#{@cred.provider}"}
-                class="block text-[13px] font-semibold text-ink"
+                class="block text-[13.5px] font-semibold text-ink"
               >
                 {@cred.name} API key
               </label>
@@ -492,9 +553,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
                 autocomplete="off"
                 required
                 placeholder={"Paste your #{@cred.name} API key"}
-                class="mt-1 h-9 w-full rounded-control border border-border-strong bg-white px-3 font-mono text-[13px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
+                class="mt-1.5 h-10 w-full rounded-control border border-hairline-med bg-white px-3 font-mono text-[13.5px] text-ink placeholder:text-muted focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15 md:h-9 md:text-[13px]"
               />
-              <p class="mt-1 text-[12px] text-muted">
+              <p class="mt-1.5 text-[12.5px] leading-[1.45] text-muted">
                 Saved directly to {@storage_description}. Never stored in SQLite or displayed in full after saving.
               </p>
             </div>
@@ -504,10 +565,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
                 type="submit"
                 phx-disable-with="Saving…"
                 class={[
-                  "inline-flex h-8 cursor-pointer items-center rounded-control px-3.5 text-[12.5px] font-semibold disabled:opacity-60",
+                  "inline-flex min-h-[40px] cursor-pointer items-center rounded-control px-4 text-[13px] font-semibold transition-colors disabled:opacity-60 md:min-h-0 md:h-8 md:px-3.5 md:text-[12.5px]",
                   @primary_cta == :save_credential && "bg-cta text-white hover:bg-cta-hover",
                   @primary_cta != :save_credential &&
-                    "border border-border-strong bg-white text-ink hover:bg-surface-2"
+                    "border border-hairline-med bg-white text-ink hover:border-border-strong hover:bg-surface"
                 ]}
               >
                 Save key
@@ -515,20 +576,20 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
               <button
                 type="button"
                 phx-click="cancel_edit_credential"
-                class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border bg-white px-3 text-[12.5px] font-semibold text-ink-2 hover:bg-surface-2"
+                class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3.5 text-[13px] font-semibold text-ink-2 transition-colors hover:border-border-strong hover:bg-surface hover:text-ink md:min-h-0 md:h-8 md:px-3 md:text-[12.5px]"
               >
                 Cancel
               </button>
             </div>
           </form>
         <% else %>
-          <div class="flex flex-wrap items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2.5">
             <button
               id="inspector-edit-cred-btn"
               type="button"
               phx-click="edit_credential"
               phx-value-provider={@cred.provider}
-              class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3.5 text-[12.5px] font-semibold text-ink hover:bg-surface-2"
+              class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3.5 text-[13px] font-semibold text-ink transition-colors hover:border-border-strong hover:bg-surface md:min-h-0 md:h-8 md:text-[12.5px]"
             >
               {if @cred.connected, do: "Replace saved key", else: "Enter #{@cred.name} key"}
             </button>
@@ -537,9 +598,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
               id="inspector-delete-cred-btn"
               type="button"
               phx-click="delete_credential"
+              phx-disable-with="Removing…"
               data-confirm={"Remove the saved #{@cred.name} key from this device?"}
               phx-value-provider={@cred.provider}
-              class="inline-flex h-8 cursor-pointer items-center rounded-control px-3 text-[12.5px] font-medium text-error-fg hover:bg-error-bg"
+              class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control px-3 text-[13px] font-medium text-error-fg transition-colors hover:bg-error-bg disabled:opacity-60 md:min-h-0 md:h-8 md:text-[12.5px]"
             >
               Remove saved key
             </button>
@@ -554,46 +616,65 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
     assigns = assign(assigns, :cli, assigns.entry.raw)
 
     ~H"""
-    <div class="border-b border-border bg-canvas/35 px-6 py-4">
-      <div class="flex items-center justify-between gap-3">
-        <h2 class="font-display text-[17px] font-semibold text-ink">{@cli.name}</h2>
+    <div class="border-b border-hairline bg-canvas/35 px-4 py-4 sm:px-6">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <h2 class="font-display text-[17px] font-semibold text-ink sm:text-[18px]">{@cli.name}</h2>
         <span class={[
-          "inline-flex items-center gap-1.5 text-[12px] font-semibold",
+          "inline-flex items-center gap-1.5 text-[12.5px] font-semibold",
           @cli.installed && "text-pine-fg",
           not @cli.installed && "text-muted"
         ]}>
           <span class={[
-            "h-1.5 w-1.5 rounded-full",
-            @cli.installed && "bg-pine",
+            "h-2 w-2 rounded-full",
+            @cli.installed && "bg-[#10B981]",
             not @cli.installed && "bg-border-strong"
           ]} />
           {if @cli.installed, do: "Connected", else: "Not installed"}
         </span>
       </div>
-      <p class="mt-1 text-[13px] text-ink-2">
+      <p class="mt-1.5 text-[14px] leading-[1.55] text-ink-2">
         Invoked locally when thread messages draft or revise pinned spec files using your subscription.
       </p>
     </div>
 
-    <div class="max-w-[620px] space-y-5 p-6 text-[13px]">
+    <div class="max-w-[640px] space-y-5 p-4 text-[14px] sm:p-6">
       <div class={[
-        "border-l-[3px] px-4 py-3",
-        @cli.installed && "border-l-pine bg-pine-bg/45",
+        "border-l-[3px] px-4 py-3.5",
+        @cli.installed && "border-l-pine bg-pine-bg/40",
         not @cli.installed && "border-l-border-strong bg-canvas"
       ]}>
-        <div class="text-[11px] font-semibold uppercase tracking-wide text-muted">
+        <div class="text-[11px] font-semibold uppercase tracking-[0.04em] text-muted">
           Executable &amp; catalog status
         </div>
-        <code class="mt-1 block break-all font-mono text-[13px] font-semibold text-ink">
+        <code class="mt-1.5 block break-all font-mono text-[13px] font-semibold text-ink">
           {@cli.path || "#{@cli.command} (not found on PATH)"}
         </code>
-        <p :if={@cli.installed and @cli.catalog_status != ""} class="mt-1 text-[12.5px] text-muted">
+        <p :if={@cli.installed and @cli.catalog_status != ""} class="mt-1.5 text-[13px] text-ink-2">
           {@cli.catalog_status}
         </p>
       </div>
 
-      <p class="text-[12.5px] text-muted">
-        Install or update <code class="font-mono text-ink">{@cli.command}</code>
+      <div
+        :if={@cli.installed && @models_path}
+        class="flex flex-wrap items-center justify-between gap-3 border-l-[3px] border-l-pine bg-canvas px-4 py-3 text-[13.5px]"
+      >
+        <div class="min-w-0">
+          <div class="font-semibold text-ink">Available for Planner defaults</div>
+          <p class="mt-0.5 text-[13px] text-muted">
+            Select {@cli.name} as the workspace Planner model in Models.
+          </p>
+        </div>
+        <.link
+          patch={@models_path}
+          class="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-control border border-pine-border bg-pine-bg/60 px-3 text-[12.5px] font-semibold text-pine-fg transition-colors hover:bg-pine-bg md:min-h-0 md:h-8"
+        >
+          <span>Assign in Models</span>
+          <span aria-hidden="true">→</span>
+        </.link>
+      </div>
+
+      <p class="text-[13.5px] leading-[1.55] text-muted">
+        Install or update <code class="font-mono text-[12.5px] text-ink">{@cli.command}</code>
         on your machine, then use <strong class="font-semibold text-ink-2">Rescan CLIs</strong>
         in the header to refresh detection and available models.
       </p>
@@ -603,19 +684,22 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
 
   defp inspector(%{entry: %{kind: :github}} = assigns) do
     ~H"""
-    <div class="border-b border-border bg-canvas/35 px-6 py-4">
-      <div class="flex items-center justify-between gap-3">
-        <h2 id="accounts-github-heading" class="font-display text-[17px] font-semibold text-ink">
+    <div class="border-b border-hairline bg-canvas/35 px-4 py-4 sm:px-6">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <h2
+          id="accounts-github-heading"
+          class="font-display text-[17px] font-semibold text-ink sm:text-[18px]"
+        >
           GitHub identity
         </h2>
         <span class={[
-          "inline-flex items-center gap-1.5 text-[12px] font-semibold",
+          "inline-flex items-center gap-1.5 text-[12.5px] font-semibold",
           (@github_user.authenticated and @github_user.login != nil) && "text-pine-fg",
           not (@github_user.authenticated and @github_user.login != nil) && "text-caution-fg"
         ]}>
           <span class={[
-            "h-1.5 w-1.5 rounded-full",
-            (@github_user.authenticated and @github_user.login != nil) && "bg-pine",
+            "h-2 w-2 rounded-full",
+            (@github_user.authenticated and @github_user.login != nil) && "bg-[#10B981]",
             not (@github_user.authenticated and @github_user.login != nil) && "bg-waypoint"
           ]} />
           {if @github_user.authenticated and @github_user.login,
@@ -623,30 +707,30 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
             else: "Local mode"}
         </span>
       </div>
-      <p class="mt-1 text-[13px] text-ink-2">
+      <p class="mt-1.5 text-[14px] leading-[1.55] text-ink-2">
         Detected automatically from your local GitHub CLI session for pushing branches and opening pull requests.
       </p>
     </div>
 
-    <div class="max-w-[620px] space-y-5 p-6 text-[13px]">
+    <div class="max-w-[640px] space-y-5 p-4 text-[14px] sm:p-6">
       <%= if @github_user.authenticated and @github_user.login do %>
-        <div class="border-l-[3px] border-l-pine bg-pine-bg/45 px-4 py-3">
-          <div class="flex items-center gap-2 font-semibold text-ink">
+        <div class="border-l-[3px] border-l-pine bg-pine-bg/40 px-4 py-3.5">
+          <div class="flex flex-wrap items-center gap-2 font-semibold text-ink">
             <span>@{@github_user.login}</span>
-            <span class="rounded-badge bg-white px-1.5 py-0.5 font-mono text-[11px] font-normal text-muted">
+            <span class="rounded-badge bg-white px-2 py-0.5 font-mono text-[11px] font-medium text-muted">
               local gh
             </span>
           </div>
-          <p class="mt-1 text-[12.5px] text-muted">
+          <p class="mt-1.5 text-[13.5px] leading-[1.5] text-ink-2">
             Ready to push branches and open pull requests directly from any thread.
           </p>
         </div>
       <% else %>
-        <div class="border-l-[3px] border-l-waypoint bg-caution-bg/50 px-4 py-3">
+        <div class="border-l-[3px] border-l-waypoint bg-caution-bg/50 px-4 py-3.5">
           <div class="font-semibold text-ink">GitHub CLI is not signed in</div>
-          <p class="mt-1 text-[12.5px] text-ink-2">
+          <p class="mt-1.5 text-[13.5px] leading-[1.55] text-ink-2">
             Run
-            <code class="rounded-badge bg-white px-1.5 py-0.5 font-mono text-[12px] text-ink">
+            <code class="rounded-badge bg-white px-1.5 py-0.5 font-mono text-[12.5px] text-ink">
               gh auth login
             </code>
             in your terminal, then click <strong class="font-semibold text-ink">Rescan CLIs</strong>
@@ -660,28 +744,30 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
 
   defp inspector(%{entry: %{kind: :cloud}} = assigns) do
     ~H"""
-    <div class="border-b border-border bg-canvas/35 px-6 py-4">
-      <div class="flex items-center justify-between gap-3">
-        <h2 class="font-display text-[17px] font-semibold text-ink">PathGuided Cloud</h2>
+    <div class="border-b border-hairline bg-canvas/35 px-4 py-4 sm:px-6">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <h2 class="font-display text-[17px] font-semibold text-ink sm:text-[18px]">
+          PathGuided Cloud
+        </h2>
         <span class={[
-          "inline-flex items-center gap-1.5 text-[12px] font-semibold",
+          "inline-flex items-center gap-1.5 text-[12.5px] font-semibold",
           @cloud_account != nil && "text-pine-fg",
           is_nil(@cloud_account) && "text-muted"
         ]}>
           <span class={[
-            "h-1.5 w-1.5 rounded-full",
-            @cloud_account != nil && "bg-pine",
+            "h-2 w-2 rounded-full",
+            @cloud_account != nil && "bg-[#10B981]",
             is_nil(@cloud_account) && "bg-border-strong"
           ]} />
           {if @cloud_account, do: "Signed in", else: "Signed out"}
         </span>
       </div>
-      <p class="mt-1 text-[13px] text-ink-2">
+      <p class="mt-1.5 text-[14px] leading-[1.55] text-ink-2">
         Optional team sync for sharing workspaces, threads, reactions, and organization runner images.
       </p>
     </div>
 
-    <div class="max-w-[640px] p-6">
+    <div class="max-w-[660px] p-4 sm:p-6">
       <SharedComponents.account
         account={@cloud_account}
         workspaces={@cloud_workspaces}
@@ -693,9 +779,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
 
   defp inspector(%{entry: %{kind: :runners}} = assigns) do
     ~H"""
-    <div class="border-b border-border bg-canvas/35 px-6 py-4">
-      <h2 class="font-display text-[17px] font-semibold text-ink">Runner images</h2>
-      <p class="mt-1 text-[13px] text-ink-2">
+    <div class="border-b border-hairline bg-canvas/35 px-4 py-4 sm:px-6">
+      <h2 class="font-display text-[17px] font-semibold text-ink sm:text-[18px]">Runner images</h2>
+      <p class="mt-1.5 text-[14px] leading-[1.55] text-ink-2">
         Build local checkout Containerfiles with Podman and publish them to your PathGuided organization.
       </p>
     </div>
