@@ -149,7 +149,9 @@ const MessageScroller = {
         if (event.target && event.target.closest && event.target.closest(".ProseMirror")) return
         event.preventDefault()
         // Use the same guarded navigation as a click while editing a workspace file.
-        const search = document.querySelector('#left-sidebar [phx-click="open_search"]')
+        const search =
+          document.getElementById("topbar-search-btn") ||
+          document.querySelector('#left-sidebar [phx-click="open_search"]')
         if (search) search.click()
         else this.pushEvent("open_search", {})
         return
@@ -220,6 +222,35 @@ const liveSocket = new LiveSocket("/live", Socket, {
 topbar.config({barColors: {0: "#29d"}, shadowColor: "rgba(0, 0, 0, .3)"})
 window.addEventListener("phx:page-loading-start", _info => topbar.show(300))
 window.addEventListener("phx:page-loading-stop", _info => topbar.hide())
+
+// Live navigation bypasses beforeunload. Guard both shell clicks and the
+// search shortcut, including edits still in flight to the Skills LiveView.
+window.addEventListener("click", event => {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return
+  const link = event.target.closest?.("#skills-page a[data-phx-link]")
+  if (!link) return
+  const shell = link.closest("#skills-page")
+  const editing = shell.querySelector("#skill-editor-form.phx-change-loading")
+  if (shell.dataset.fileDirty !== "true" && !editing) return
+  if (!window.confirm("Discard unsaved skill changes and leave the editor?")) {
+    event.preventDefault()
+    event.stopImmediatePropagation()
+  }
+}, true)
+
+// Global Cmd+K / Ctrl+K shortcut for standalone workspace LiveViews (when MessageScroller isn't mounted)
+window.addEventListener("keydown", event => {
+  if (event.defaultPrevented) return
+  const mod = event.metaKey || event.ctrlKey
+  if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k") {
+    if (event.target && event.target.closest && event.target.closest(".ProseMirror")) return
+    const search = document.getElementById("topbar-search-btn")
+    if (search) {
+      event.preventDefault()
+      search.click()
+    }
+  }
+})
 
 // Browser exit warning while the file buffer has changes or the editor holds
 // unsent edits (including when hidden by Search or another view).

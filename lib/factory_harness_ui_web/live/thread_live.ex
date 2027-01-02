@@ -43,6 +43,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   alias FactoryHarnessUi.Sync.{Attachments, Connection, DocBridge, Events, Link, RunMirror}
   alias FactoryHarnessUi.Threads.{Compaction, Message, Proposal, Thread}
 
+  alias FactoryHarnessUiWeb.WorkspaceShell
+
   alias FactoryHarnessUiWeb.ThreadLive.{
     Components,
     DesignStudio,
@@ -485,8 +487,35 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             keep_files and workspace.id == previous_workspace_id and is_nil(params["thread_id"]) ->
               {:files, nil, :status, false}
 
+            socket.assigns.live_action == :workspace and params["view"] == "files" ->
+              {:files, nil, :status, false}
+
+            socket.assigns.live_action == :workspace and params["view"] == "search" ->
+              {:search, nil, :status, false}
+
             true ->
               {:thread, nil, :status, false}
+          end
+
+        socket =
+          if view_mode == :files and socket.assigns.live_action == :workspace and
+               params["view"] == "files" do
+            assign(socket, :browser_request, %{mode: :files, target: nil, token: make_ref()})
+          else
+            socket
+          end
+
+        socket =
+          if view_mode == :search and socket.assigns.live_action == :workspace and
+               params["view"] == "search" do
+            IndexManager.prioritize(workspace.id)
+            Search.reindex_workspace(workspace.id)
+
+            socket
+            |> assign(:search_status, Search.status())
+            |> assign(:search_error, nil)
+          else
+            socket
           end
 
         socket =
@@ -798,79 +827,180 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         />
       <% end %>
     <% else %>
-      <div
+      <% freshness_count =
+        length(ModelFreshness.analyze(@preferred_models, @workspaces, @model_catalog)) %>
+      <% shell_active_nav =
+        case @view_mode do
+          mode when mode in [:files, :architecture, :changes] -> :files
+          :models -> :models
+          :accounts -> :accounts
+          :environment -> :environment
+          :activity -> :activity
+          _ -> :threads
+        end %>
+      <% mobile_threads =
+        @threads
+        |> Enum.reject(&Helpers.general_thread?/1)
+        |> Enum.reject(&Helpers.finished_thread?/1)
+        |> Enum.take(12) %>
+      <WorkspaceShell.workspace_shell
         id="thread-live-shell"
-        phx-hook="MessageScroller"
-        data-file-dirty={to_string(assigns.editor_content != assigns.editor_saved_content)}
-        class="relative flex h-screen w-screen overflow-hidden bg-white"
+        hook="MessageScroller"
+        file_dirty={to_string(assigns.editor_content != assigns.editor_saved_content)}
+        workspaces={@workspaces}
+        workspace={@active_workspace}
+        active_nav={shell_active_nav}
+        patch_navigation?={true}
+        on_add_workspace="open_workspace_modal"
+        on_open_search="open_search"
+        on_open_files="open_workspace_view"
+        on_open_activity="open_activity"
+        settings_path={
+          if @active_workspace,
+            do: Helpers.models_path(@active_workspace, @active_thread),
+            else: ~p"/models"
+        }
+        accounts_path={
+          if @active_workspace,
+            do: ~p"/accounts?workspace_id=#{@active_workspace.id}",
+            else: ~p"/accounts"
+        }
+        freshness_count={freshness_count}
+        global_needs_count={@global_needs_count}
+        unread_workspace_ids={@unread_workspace_ids}
+        search_active?={@view_mode == :search}
       >
-        <% freshness_count =
-          length(ModelFreshness.analyze(@preferred_models, @workspaces, @model_catalog)) %>
-        <Components.workspace_rail
-          workspaces={@workspaces}
-          active_workspace={@active_workspace}
-          active_thread={@active_thread}
-          github_user={@github_user}
-          cloud_account={@cloud_account}
-          view_mode={@view_mode}
-          freshness_count={freshness_count}
-          global_needs_count={@global_needs_count}
-          unread_workspace_ids={@unread_workspace_ids}
-          profile_popover_open?={@profile_popover_open?}
-        />
+        <:rail_profile>
+          <Components.rail_profile_menu
+            github_user={@github_user}
+            cloud_account={@cloud_account}
+            active_workspace={@active_workspace}
+            active_thread={@active_thread}
+            profile_popover_open?={@profile_popover_open?}
+          />
+        </:rail_profile>
 
-        <%= cond do %>
-          <% @view_mode in [:models, :accounts, :environment] -> %>
-            <Components.settings_sidebar
-              workspace={@active_workspace}
-              active_thread={@active_thread}
-              github_user={@github_user}
-              view_mode={@view_mode}
-              preferred_models={@preferred_models}
-              freshness_count={freshness_count}
-            />
-          <% @view_mode == :activity -> %>
-            <Components.activity_sidebar
-              workspace={@active_workspace}
-              workspaces={@workspaces}
-              active_thread={@active_thread}
-              activity_items={@global_activity_items}
-              unread_thread_ids={@unread_thread_ids}
-              live_working_ids={@live_working_ids}
-              filter={@activity_filter}
-              workspace_filter_id={@activity_workspace_id}
-            />
-          <% true -> %>
-            <Components.thread_sidebar
-              workspace={@active_workspace}
-              threads={@threads}
-              archived_threads={@archived_threads}
-              show_archived_threads={@show_archived_threads}
-              show_finished_threads={@show_finished_threads}
-              active_thread={@active_thread}
-              live_working_ids={@live_working_ids}
-              unread_thread_ids={@unread_thread_ids}
-              view_mode={@view_mode}
-              needs_filter={@needs_filter}
-              unread_filter={@unread_filter}
-              type_filter={@type_filter}
-              thread_filter_menu_open?={@thread_filter_menu_open?}
-              epics_count={length(@epics)}
-              epic_rollups={@epic_rollups}
-              active_epic_slug={@active_epic_view && @active_epic_view.epic.slug}
-              git_panel_open?={@git_panel_open?}
-              sidebar_git_changes={@sidebar_git_changes}
-              sidebar_mode={@sidebar_mode}
-              selected_diff_path={@selected_diff_path}
-            />
-        <% end %>
+        <:sidebar>
+          <%= cond do %>
+            <% @view_mode in [:models, :accounts, :environment] -> %>
+              <Components.settings_sidebar
+                workspace={@active_workspace}
+                active_thread={@active_thread}
+                github_user={@github_user}
+                view_mode={@view_mode}
+                preferred_models={@preferred_models}
+                freshness_count={freshness_count}
+              />
+            <% @view_mode == :activity -> %>
+              <Components.activity_sidebar
+                workspace={@active_workspace}
+                workspaces={@workspaces}
+                active_thread={@active_thread}
+                activity_items={@global_activity_items}
+                unread_thread_ids={@unread_thread_ids}
+                live_working_ids={@live_working_ids}
+                filter={@activity_filter}
+                workspace_filter_id={@activity_workspace_id}
+              />
+            <% true -> %>
+              <Components.thread_sidebar
+                workspace={@active_workspace}
+                threads={@threads}
+                archived_threads={@archived_threads}
+                show_archived_threads={@show_archived_threads}
+                show_finished_threads={@show_finished_threads}
+                active_thread={@active_thread}
+                live_working_ids={@live_working_ids}
+                unread_thread_ids={@unread_thread_ids}
+                view_mode={@view_mode}
+                needs_filter={@needs_filter}
+                unread_filter={@unread_filter}
+                type_filter={@type_filter}
+                thread_filter_menu_open?={@thread_filter_menu_open?}
+                epics_count={length(@epics)}
+                epic_rollups={@epic_rollups}
+                active_epic_slug={@active_epic_view && @active_epic_view.epic.slug}
+                git_panel_open?={@git_panel_open?}
+                sidebar_git_changes={@sidebar_git_changes}
+                sidebar_mode={@sidebar_mode}
+                selected_diff_path={@selected_diff_path}
+              />
+          <% end %>
 
-        <Components.separator
-          id="left-sidebar-separator"
-          label="Resize left sidebar"
-          controls="left-sidebar"
-          side="left"
-        />
+          <Components.separator
+            id="left-sidebar-separator"
+            label="Resize left sidebar"
+            controls="left-sidebar"
+            side="left"
+          />
+        </:sidebar>
+
+        <:mobile_drawer_extra :if={@active_workspace}>
+          <section class="space-y-4">
+            <div>
+              <div class="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wide text-chrome-muted">
+                Channels
+              </div>
+              <div class="space-y-1">
+                <.link
+                  patch={~p"/workspaces/#{@active_workspace.id}/general"}
+                  phx-click={JS.add_class("hidden", to: "#thread-live-shell-mobile-drawer")}
+                  class="flex min-h-[40px] items-center justify-between rounded-[8px] px-3 text-[14px] text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
+                >
+                  <span><span class="mr-1.5 font-mono text-chrome-muted">#</span>general</span>
+                  <span class="font-mono text-[11px] text-chrome-muted">Plan</span>
+                </.link>
+                <.link
+                  patch={~p"/workspaces/#{@active_workspace.id}/epics"}
+                  phx-click={JS.add_class("hidden", to: "#thread-live-shell-mobile-drawer")}
+                  class="flex min-h-[40px] items-center justify-between rounded-[8px] px-3 text-[14px] text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
+                >
+                  <span>Epics</span>
+                  <span class="font-mono text-[11px] text-chrome-muted">{length(@epics)}</span>
+                </.link>
+                <button
+                  type="button"
+                  phx-click={
+                    JS.push("open_activity")
+                    |> JS.add_class("hidden", to: "#thread-live-shell-mobile-drawer")
+                  }
+                  class="flex min-h-[40px] w-full cursor-pointer items-center justify-between rounded-[8px] px-3 text-left text-[14px] text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
+                >
+                  <span>Global Activity</span>
+                  <span
+                    :if={@global_needs_count > 0}
+                    class="rounded-pill bg-waypoint px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-white"
+                  >
+                    {@global_needs_count}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <div :if={mobile_threads != []}>
+              <div class="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wide text-chrome-muted">
+                Active threads
+              </div>
+              <div class="space-y-1">
+                <.link
+                  :for={t <- mobile_threads}
+                  patch={~p"/workspaces/#{@active_workspace.id}/threads/#{t.id}"}
+                  phx-click={JS.add_class("hidden", to: "#thread-live-shell-mobile-drawer")}
+                  class={[
+                    "flex min-h-[40px] items-center truncate rounded-[8px] px-3 text-[14px] transition-colors",
+                    @active_thread && @active_thread.id == t.id && @view_mode == :thread &&
+                      "bg-chrome-active-bg font-semibold text-chrome-active-fg",
+                    !(@active_thread && @active_thread.id == t.id && @view_mode == :thread) &&
+                      "text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
+                  ]}
+                >
+                  <span class="mr-1.5 font-mono text-[12px] opacity-65">#</span>
+                  <span class="truncate">{t.slug || t.title}</span>
+                </.link>
+              </div>
+            </div>
+          </section>
+        </:mobile_drawer_extra>
 
         <main class="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
           <Components.flash_notices flash={@flash} />
@@ -1125,7 +1255,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                   refresh={@design_refresh}
                 />
                 <div class={if @design_stage, do: "studio-right-rail", else: "contents"}>
-                  <div :if={@design_stage} class="studio-rail-tabs" role="tablist" aria-label="Studio panel">
+                  <div
+                    :if={@design_stage}
+                    class="studio-rail-tabs"
+                    role="tablist"
+                    aria-label="Studio panel"
+                  >
                     <div class="studio-rail-tab-group">
                       <button
                         type="button"
@@ -1183,343 +1318,347 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                     hidden={@design_stage && @design_readiness}
                     class={if @design_stage, do: "studio-chat", else: "contents"}
                   >
-                  <SharedComponents.attachments
-                    :if={
-                      (@active_workspace.sync_mode == "linked" and @cloud_account) &&
-                        (@shared_attachments != [] or @shared_attachment_candidates != [])
-                    }
-                    files={@shared_attachments}
-                    candidates={@shared_attachment_candidates}
-                    writable={@active_workspace.cloud_role in ["admin", "editor"]}
-                  />
-                  <Components.live_status_banner
-                    thread={@active_thread}
-                    latest_run={@latest_run}
-                    model_catalog={@model_catalog}
-                    run_active?={@run_active?}
-                    planner_active?={@planner_active?}
-                  />
-
-                  <Components.blocked_run_banner
-                    thread={@active_thread}
-                    latest_run={@latest_run}
-                    messages={@messages}
-                    diff_data={@diff_data}
-                    diff_run_id={@diff_run_id}
-                    sidebar_mode={@sidebar_mode}
-                    sidebar_run_id={@sidebar_run_id}
-                    run_active?={@run_active?}
-                    planner_active?={@planner_active?}
-                    primary_cta={@primary_cta}
-                    pr_form_open={@banner_pr_form_open}
-                    pr_form={@pr_form}
-                    drafting_pr_copy?={@drafting_pr_copy?}
-                    utility_model_label={@utility_model_label}
-                  />
-
-                  <div class="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto">
-                    <ol aria-label="Messages" class="py-3">
-                      <li
-                        :if={
-                          Helpers.spec_thread?(@active_thread) and @spec_ready? and
-                            not Enum.any?(@messages, &(&1.kind == "spec_card"))
-                        }
-                        class="py-2 pl-[68px] pr-6"
-                      >
-                        <Components.spec_document_card
-                          thread={@active_thread}
-                          spec_content={@spec_content}
-                          spec_files={@spec_files}
-                          spec_ready?={@spec_ready?}
-                          planner_active?={@planner_active?}
-                          sidebar_mode={@sidebar_mode}
-                          sidebar_file={@sidebar_file}
-                          primary_cta={@primary_cta}
-                        />
-                      </li>
-
-                      <li
-                        :if={@thread_compaction != nil}
-                        id="thread-compaction-banner"
-                        class="mx-6 my-2 rounded-control border border-border bg-canvas px-3.5 py-2 text-[12.5px] text-ink-2"
-                      >
-                        <details>
-                          <summary class="flex cursor-pointer items-center justify-between gap-2 font-medium text-ink">
-                            <span>
-                              Earlier {@thread_compaction.compacted_message_count} messages compacted · full history searchable via RAG
-                            </span>
-                            <span class="flex items-center gap-2">
-                              <span
-                                :if={@thread_compaction.stale}
-                                class="rounded-badge bg-caution-bg px-1.5 py-0.5 font-mono text-[11px] text-caution-fg"
-                              >
-                                Refresh pending
-                              </span>
-                            </span>
-                          </summary>
-                          <div class="mt-2 border-t border-border pt-2">
-                            <div
-                              :if={!@thread_compaction.stale}
-                              class="whitespace-pre-wrap text-[13px] text-ink-2"
-                            >
-                              {@thread_compaction.summary_markdown}
-                            </div>
-                            <div class="mt-2 flex items-center justify-end">
-                              <button
-                                type="button"
-                                phx-click="compact_thread_now"
-                                class="rounded-control border border-border-strong bg-white px-2.5 py-1 text-[12px] font-medium text-ink-2 hover:bg-surface"
-                              >
-                                Refresh summary
-                              </button>
-                            </div>
-                          </div>
-                        </details>
-                      </li>
-
-                      <li
-                        :if={
-                          @thread_compaction == nil and
-                            Enum.count(@messages, &(&1.kind == "chat" and is_nil(&1.deleted_at))) >
-                              12
-                        }
-                        id="thread-compact-trigger-banner"
-                        class="mx-6 my-2 flex items-center justify-between gap-2 rounded-control border border-border bg-canvas px-3.5 py-2 text-[12.5px] text-muted"
-                      >
-                        <span>{length(@messages)} messages in this thread — compact earlier context for faster conversation turns.</span>
-                        <button
-                          type="button"
-                          phx-click="compact_thread_now"
-                          class="shrink-0 rounded-control border border-border-strong bg-white px-2.5 py-1 text-[12px] font-medium text-ink hover:bg-surface"
-                        >
-                          Compact now
-                        </button>
-                      </li>
-
-                      <% message_threads = Helpers.message_threads_by_parent(@messages) %>
-                      <%= for item <- @channel_feed do %>
-                        <%= case item do %>
-                          <% {:message, msg} -> %>
-                            <Components.message_item
-                              message={msg}
-                              latest_result_id={@latest_result_id}
-                              thread={@active_thread}
-                              latest_run={@latest_run}
-                              checkout_info={@checkout_info}
-                              spec_content={@spec_content}
-                              spec_files={@spec_files}
-                              spec_ready?={@spec_ready?}
-                              run_active?={@run_active?}
-                              planner_active?={@planner_active?}
-                              sidebar_mode={@sidebar_mode}
-                              sidebar_file={@sidebar_file}
-                              sidebar_message_id={@sidebar_message_id}
-                              primary_cta={@primary_cta}
-                              pr_form_open={@channel_pr_form_open}
-                              verification_pr_form_open={@verification_pr_form_open}
-                              pr_form={@pr_form}
-                              drafting_pr_copy?={@drafting_pr_copy?}
-                              utility_model_label={@utility_model_label}
-                              verifications_by_id={@verifications_by_id}
-                              verifications_by_run_id={@verifications_by_run_id}
-                              shared_reactions={Map.get(@shared_reactions, msg.sync_id, [])}
-                              linked?={@active_workspace.sync_mode == "linked"}
-                              shared_user_id={
-                                if @active_workspace.sync_mode == "linked" and @cloud_account,
-                                  do: @cloud_account["user"]["id"]
-                              }
-                              shared_can_write={
-                                if @active_workspace.sync_mode == "linked",
-                                  do:
-                                    not is_nil(@cloud_account) and
-                                      @active_workspace.cloud_role in ["admin", "editor"],
-                                  else: true
-                              }
-                              reaction_picker_open?={@open_reaction_picker_id == msg.id}
-                              thread_replies={Map.get(message_threads, msg.id, [])}
-                              own_comment={
-                                Threads.own_comment?(
-                                  msg,
-                                  @active_workspace,
-                                  get_in(@cloud_account, ["user", "id"])
-                                )
-                              }
-                              editing_message_id={@editing_message_id}
-                              editing_message_body={@editing_message_body}
-                              attachments={Map.get(@message_attachments, msg.id, [])}
-                              latest_verification_id={@latest_verification && @latest_verification.id}
-                              verification_active?={@verification_active?}
-                              verification_selected_gate_id={
-                                if @sidebar_mode == :verification_plan and
-                                     @verification_drawer_tab == :evidence,
-                                   do: @verification_selected_gate_id,
-                                   else: nil
-                              }
-                              verification_evidence_filter={@verification_evidence_filter}
-                              now={@now}
-                            />
-                          <% {:run, run} -> %>
-                            <RunThreadComponents.run_card
-                              thread={@active_thread}
-                              run={run}
-                              messages={@messages}
-                              latest_run={@latest_run}
-                              run_active?={@run_active?}
-                              now={@now}
-                              primary_cta={@primary_cta}
-                              sidebar_mode={@sidebar_mode}
-                              sidebar_run_id={@sidebar_run_id}
-                              focus?={@focus_run_card_id == run.id}
-                            />
-                        <% end %>
-                      <% end %>
-
-                      <li
-                        :if={@chat_thinking != nil and @chat_thinking.thread_id == @active_thread.id}
-                        id="thread-chat-thinking-indicator"
-                        role="status"
-                        class="flex items-center gap-2 px-6 py-2 text-[13px] text-muted"
-                      >
-                        <span class="h-2 w-2 rounded-full bg-pine animate-pulse" aria-hidden="true"></span>
-                        <span>{@chat_thinking.label}</span>
-                      </li>
-
-                      <li
-                        :if={
-                          Helpers.spec_thread?(@active_thread) and not @spec_ready? and
-                            not @planner_active?
-                        }
-                        class="py-2 pl-[68px] pr-6"
-                      >
-                        <Components.spec_needed_card
-                          thread={@active_thread}
-                          primary_cta={@primary_cta}
-                        />
-                      </li>
-                    </ol>
-                  </div>
-
-                  <p
-                    :if={
-                      @active_workspace.sync_mode == "linked" and
-                        typing_teammates(@shared_typing) != []
-                    }
-                    class="px-6 py-1 text-xs text-muted"
-                    role="status"
-                  >
-                    {Enum.join(typing_teammates(@shared_typing), ", ")} typing…
-                  </p>
-                  <div
-                    :if={
-                      @active_workspace.sync_mode == "linked" and
-                        @active_workspace.cloud_role in ["admin", "editor"] and
-                        Helpers.spec_thread?(@active_thread)
-                    }
-                    class="flex px-6 py-1"
-                  >
-                    <button
-                      type="button"
-                      phx-click="toggle_shared_run_control"
-                      aria-pressed={to_string(@shared_run_control == @active_thread.id)}
-                      class="text-xs font-medium text-muted hover:text-ink"
-                    >
-                      {if @shared_run_control == @active_thread.id,
-                        do: "Team control on for next local run",
-                        else: "Allow team control on next local run"}
-                    </button>
-                    <button
-                      :if={@spec_ready? and fly_enabled?(@cloud_account, @active_workspace)}
-                      type="button"
-                      phx-click="start_shared_fly_run"
-                      class="ml-4 text-xs font-medium text-pine hover:underline"
-                    >
-                      Run on Fly
-                    </button>
-                  </div>
-                  <%= if Helpers.spec_thread?(@active_thread) or Helpers.general_thread?(@active_thread) do %>
-                    <Components.composer
-                      thread={@active_thread}
-                      composer_body={@composer_body}
-                      composer_mode={@composer_mode}
-                      run_active?={@run_active?}
-                      spec_ready?={@spec_ready?}
-                      planner_active?={@planner_active?}
-                      sidebar_open?={not is_nil(@sidebar_mode)}
-                      show_compact_models={@show_compact_models}
-                      composer_roles_open?={@composer_roles_open?}
-                      primary_cta={@primary_cta}
-                      model_catalog={@model_catalog}
-                      planner_other_open?={@planner_other_open?}
-                      planner_other_value={@planner_other_value}
-                      planner_other_error={@planner_other_error}
-                      planner_other_location={@planner_other_location}
-                      workspace={@active_workspace}
-                      preferred_models={@preferred_models}
-                      credential_statuses={@credential_statuses}
-                      open_role={@open_role}
-                      control_view={@control_view}
-                      control_search={@control_search}
-                      clamp_notice={@clamp_notice}
-                      latest_run={@latest_run}
-                      composer_catalog_json={
-                        composer_catalog_json(
-                          @active_workspace,
-                          @active_thread,
-                          @preferred_models,
-                          @model_catalog,
-                          @shared_presence,
-                          @cloud_account,
-                          @threads,
-                          @archived_threads
-                        )
+                    <SharedComponents.attachments
+                      :if={
+                        (@active_workspace.sync_mode == "linked" and @cloud_account) &&
+                          (@shared_attachments != [] or @shared_attachment_candidates != [])
                       }
-                      chat_uploads={@uploads.chat_attachments}
-                      staged_attachments={@staged_attachments}
+                      files={@shared_attachments}
+                      candidates={@shared_attachment_candidates}
+                      writable={@active_workspace.cloud_role in ["admin", "editor"]}
                     />
-                  <% else %>
-                    <%= if @design_package do %>
-                      <FactoryHarnessUiWeb.DesignTools.suggestions
+                    <Components.live_status_banner
+                      thread={@active_thread}
+                      latest_run={@latest_run}
+                      model_catalog={@model_catalog}
+                      run_active?={@run_active?}
+                      planner_active?={@planner_active?}
+                    />
+
+                    <Components.blocked_run_banner
+                      thread={@active_thread}
+                      latest_run={@latest_run}
+                      messages={@messages}
+                      diff_data={@diff_data}
+                      diff_run_id={@diff_run_id}
+                      sidebar_mode={@sidebar_mode}
+                      sidebar_run_id={@sidebar_run_id}
+                      run_active?={@run_active?}
+                      planner_active?={@planner_active?}
+                      primary_cta={@primary_cta}
+                      pr_form_open={@banner_pr_form_open}
+                      pr_form={@pr_form}
+                      drafting_pr_copy?={@drafting_pr_copy?}
+                      utility_model_label={@utility_model_label}
+                    />
+
+                    <div class="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto">
+                      <ol aria-label="Messages" class="py-3">
+                        <li
+                          :if={
+                            Helpers.spec_thread?(@active_thread) and @spec_ready? and
+                              not Enum.any?(@messages, &(&1.kind == "spec_card"))
+                          }
+                          class="py-2 pl-[68px] pr-6"
+                        >
+                          <Components.spec_document_card
+                            thread={@active_thread}
+                            spec_content={@spec_content}
+                            spec_files={@spec_files}
+                            spec_ready?={@spec_ready?}
+                            planner_active?={@planner_active?}
+                            sidebar_mode={@sidebar_mode}
+                            sidebar_file={@sidebar_file}
+                            primary_cta={@primary_cta}
+                          />
+                        </li>
+
+                        <li
+                          :if={@thread_compaction != nil}
+                          id="thread-compaction-banner"
+                          class="mx-6 my-2 rounded-control border border-border bg-canvas px-3.5 py-2 text-[12.5px] text-ink-2"
+                        >
+                          <details>
+                            <summary class="flex cursor-pointer items-center justify-between gap-2 font-medium text-ink">
+                              <span>
+                                Earlier {@thread_compaction.compacted_message_count} messages compacted · full history searchable via RAG
+                              </span>
+                              <span class="flex items-center gap-2">
+                                <span
+                                  :if={@thread_compaction.stale}
+                                  class="rounded-badge bg-caution-bg px-1.5 py-0.5 font-mono text-[11px] text-caution-fg"
+                                >
+                                  Refresh pending
+                                </span>
+                              </span>
+                            </summary>
+                            <div class="mt-2 border-t border-border pt-2">
+                              <div
+                                :if={!@thread_compaction.stale}
+                                class="whitespace-pre-wrap text-[13px] text-ink-2"
+                              >
+                                {@thread_compaction.summary_markdown}
+                              </div>
+                              <div class="mt-2 flex items-center justify-end">
+                                <button
+                                  type="button"
+                                  phx-click="compact_thread_now"
+                                  class="rounded-control border border-border-strong bg-white px-2.5 py-1 text-[12px] font-medium text-ink-2 hover:bg-surface"
+                                >
+                                  Refresh summary
+                                </button>
+                              </div>
+                            </div>
+                          </details>
+                        </li>
+
+                        <li
+                          :if={
+                            @thread_compaction == nil and
+                              Enum.count(@messages, &(&1.kind == "chat" and is_nil(&1.deleted_at))) >
+                                12
+                          }
+                          id="thread-compact-trigger-banner"
+                          class="mx-6 my-2 flex items-center justify-between gap-2 rounded-control border border-border bg-canvas px-3.5 py-2 text-[12.5px] text-muted"
+                        >
+                          <span>{length(@messages)} messages in this thread — compact earlier context for faster conversation turns.</span>
+                          <button
+                            type="button"
+                            phx-click="compact_thread_now"
+                            class="shrink-0 rounded-control border border-border-strong bg-white px-2.5 py-1 text-[12px] font-medium text-ink hover:bg-surface"
+                          >
+                            Compact now
+                          </button>
+                        </li>
+
+                        <% message_threads = Helpers.message_threads_by_parent(@messages) %>
+                        <%= for item <- @channel_feed do %>
+                          <%= case item do %>
+                            <% {:message, msg} -> %>
+                              <Components.message_item
+                                message={msg}
+                                latest_result_id={@latest_result_id}
+                                thread={@active_thread}
+                                latest_run={@latest_run}
+                                checkout_info={@checkout_info}
+                                spec_content={@spec_content}
+                                spec_files={@spec_files}
+                                spec_ready?={@spec_ready?}
+                                run_active?={@run_active?}
+                                planner_active?={@planner_active?}
+                                sidebar_mode={@sidebar_mode}
+                                sidebar_file={@sidebar_file}
+                                sidebar_message_id={@sidebar_message_id}
+                                primary_cta={@primary_cta}
+                                pr_form_open={@channel_pr_form_open}
+                                verification_pr_form_open={@verification_pr_form_open}
+                                pr_form={@pr_form}
+                                drafting_pr_copy?={@drafting_pr_copy?}
+                                utility_model_label={@utility_model_label}
+                                verifications_by_id={@verifications_by_id}
+                                verifications_by_run_id={@verifications_by_run_id}
+                                shared_reactions={Map.get(@shared_reactions, msg.sync_id, [])}
+                                linked?={@active_workspace.sync_mode == "linked"}
+                                shared_user_id={
+                                  if @active_workspace.sync_mode == "linked" and @cloud_account,
+                                    do: @cloud_account["user"]["id"]
+                                }
+                                shared_can_write={
+                                  if @active_workspace.sync_mode == "linked",
+                                    do:
+                                      not is_nil(@cloud_account) and
+                                        @active_workspace.cloud_role in ["admin", "editor"],
+                                    else: true
+                                }
+                                reaction_picker_open?={@open_reaction_picker_id == msg.id}
+                                thread_replies={Map.get(message_threads, msg.id, [])}
+                                own_comment={
+                                  Threads.own_comment?(
+                                    msg,
+                                    @active_workspace,
+                                    get_in(@cloud_account, ["user", "id"])
+                                  )
+                                }
+                                editing_message_id={@editing_message_id}
+                                editing_message_body={@editing_message_body}
+                                attachments={Map.get(@message_attachments, msg.id, [])}
+                                latest_verification_id={
+                                  @latest_verification && @latest_verification.id
+                                }
+                                verification_active?={@verification_active?}
+                                verification_selected_gate_id={
+                                  if @sidebar_mode == :verification_plan and
+                                       @verification_drawer_tab == :evidence,
+                                     do: @verification_selected_gate_id,
+                                     else: nil
+                                }
+                                verification_evidence_filter={@verification_evidence_filter}
+                                now={@now}
+                              />
+                            <% {:run, run} -> %>
+                              <RunThreadComponents.run_card
+                                thread={@active_thread}
+                                run={run}
+                                messages={@messages}
+                                latest_run={@latest_run}
+                                run_active?={@run_active?}
+                                now={@now}
+                                primary_cta={@primary_cta}
+                                sidebar_mode={@sidebar_mode}
+                                sidebar_run_id={@sidebar_run_id}
+                                focus?={@focus_run_card_id == run.id}
+                              />
+                          <% end %>
+                        <% end %>
+
+                        <li
+                          :if={
+                            @chat_thinking != nil and @chat_thinking.thread_id == @active_thread.id
+                          }
+                          id="thread-chat-thinking-indicator"
+                          role="status"
+                          class="flex items-center gap-2 px-6 py-2 text-[13px] text-muted"
+                        >
+                          <span class="h-2 w-2 rounded-full bg-pine animate-pulse" aria-hidden="true"></span>
+                          <span>{@chat_thinking.label}</span>
+                        </li>
+
+                        <li
+                          :if={
+                            Helpers.spec_thread?(@active_thread) and not @spec_ready? and
+                              not @planner_active?
+                          }
+                          class="py-2 pl-[68px] pr-6"
+                        >
+                          <Components.spec_needed_card
+                            thread={@active_thread}
+                            primary_cta={@primary_cta}
+                          />
+                        </li>
+                      </ol>
+                    </div>
+
+                    <p
+                      :if={
+                        @active_workspace.sync_mode == "linked" and
+                          typing_teammates(@shared_typing) != []
+                      }
+                      class="px-6 py-1 text-xs text-muted"
+                      role="status"
+                    >
+                      {Enum.join(typing_teammates(@shared_typing), ", ")} typing…
+                    </p>
+                    <div
+                      :if={
+                        @active_workspace.sync_mode == "linked" and
+                          @active_workspace.cloud_role in ["admin", "editor"] and
+                          Helpers.spec_thread?(@active_thread)
+                      }
+                      class="flex px-6 py-1"
+                    >
+                      <button
+                        type="button"
+                        phx-click="toggle_shared_run_control"
+                        aria-pressed={to_string(@shared_run_control == @active_thread.id)}
+                        class="text-xs font-medium text-muted hover:text-ink"
+                      >
+                        {if @shared_run_control == @active_thread.id,
+                          do: "Team control on for next local run",
+                          else: "Allow team control on next local run"}
+                      </button>
+                      <button
+                        :if={@spec_ready? and fly_enabled?(@cloud_account, @active_workspace)}
+                        type="button"
+                        phx-click="start_shared_fly_run"
+                        class="ml-4 text-xs font-medium text-pine hover:underline"
+                      >
+                        Run on Fly
+                      </button>
+                    </div>
+                    <%= if Helpers.spec_thread?(@active_thread) or Helpers.general_thread?(@active_thread) do %>
+                      <Components.composer
                         thread={@active_thread}
-                        package={@design_package}
-                        breakpoint={@design_width}
-                        drift_count={@design_audit.drift_count}
+                        composer_body={@composer_body}
+                        composer_mode={@composer_mode}
+                        run_active?={@run_active?}
+                        spec_ready?={@spec_ready?}
+                        planner_active?={@planner_active?}
+                        sidebar_open?={not is_nil(@sidebar_mode)}
+                        show_compact_models={@show_compact_models}
+                        composer_roles_open?={@composer_roles_open?}
+                        primary_cta={@primary_cta}
+                        model_catalog={@model_catalog}
+                        planner_other_open?={@planner_other_open?}
+                        planner_other_value={@planner_other_value}
+                        planner_other_error={@planner_other_error}
+                        planner_other_location={@planner_other_location}
+                        workspace={@active_workspace}
+                        preferred_models={@preferred_models}
+                        credential_statuses={@credential_statuses}
+                        open_role={@open_role}
+                        control_view={@control_view}
+                        control_search={@control_search}
+                        clamp_notice={@clamp_notice}
+                        latest_run={@latest_run}
+                        composer_catalog_json={
+                          composer_catalog_json(
+                            @active_workspace,
+                            @active_thread,
+                            @preferred_models,
+                            @model_catalog,
+                            @shared_presence,
+                            @cloud_account,
+                            @threads,
+                            @archived_threads
+                          )
+                        }
+                        chat_uploads={@uploads.chat_attachments}
+                        staged_attachments={@staged_attachments}
+                      />
+                    <% else %>
+                      <%= if @design_package do %>
+                        <FactoryHarnessUiWeb.DesignTools.suggestions
+                          thread={@active_thread}
+                          package={@design_package}
+                          breakpoint={@design_width}
+                          drift_count={@design_audit.drift_count}
+                        />
+                      <% end %>
+                      <ThreadTypeComponents.exploration_composer
+                        thread={@active_thread}
+                        composer_body={@composer_body}
+                        planner_active?={@planner_active?}
+                        sidebar_open?={not is_nil(@sidebar_mode)}
+                        composer_roles_open?={@composer_roles_open?}
+                        model_catalog={@model_catalog}
+                        preferred_models={@preferred_models}
+                        credential_statuses={@credential_statuses}
+                        open_role={@open_role}
+                        control_view={@control_view}
+                        control_search={@control_search}
+                        clamp_notice={@clamp_notice}
+                        planner_other_open?={@planner_other_open?}
+                        planner_other_value={@planner_other_value}
+                        planner_other_error={@planner_other_error}
+                        planner_other_location={@planner_other_location}
+                        workspace={@active_workspace}
+                        composer_catalog_json={
+                          composer_catalog_json(
+                            @active_workspace,
+                            @active_thread,
+                            @preferred_models,
+                            @model_catalog,
+                            @shared_presence,
+                            @cloud_account,
+                            @threads,
+                            @archived_threads
+                          )
+                        }
+                        chat_uploads={@uploads.chat_attachments}
+                        staged_attachments={@staged_attachments}
+                        design_chips={@design_chips}
                       />
                     <% end %>
-                    <ThreadTypeComponents.exploration_composer
-                      thread={@active_thread}
-                      composer_body={@composer_body}
-                      planner_active?={@planner_active?}
-                      sidebar_open?={not is_nil(@sidebar_mode)}
-                      composer_roles_open?={@composer_roles_open?}
-                      model_catalog={@model_catalog}
-                      preferred_models={@preferred_models}
-                      credential_statuses={@credential_statuses}
-                      open_role={@open_role}
-                      control_view={@control_view}
-                      control_search={@control_search}
-                      clamp_notice={@clamp_notice}
-                      planner_other_open?={@planner_other_open?}
-                      planner_other_value={@planner_other_value}
-                      planner_other_error={@planner_other_error}
-                      planner_other_location={@planner_other_location}
-                      workspace={@active_workspace}
-                      composer_catalog_json={
-                        composer_catalog_json(
-                          @active_workspace,
-                          @active_thread,
-                          @preferred_models,
-                          @model_catalog,
-                          @shared_presence,
-                          @cloud_account,
-                          @threads,
-                          @archived_threads
-                        )
-                      }
-                      chat_uploads={@uploads.chat_attachments}
-                      staged_attachments={@staged_attachments}
-                      design_chips={@design_chips}
-                    />
-                  <% end %>
                   </div>
                   <DesignStudio.readiness
                     :if={@design_stage && @design_readiness && @design_audit}
@@ -1687,7 +1826,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           modal={@start_work_modal}
           workspace={@active_workspace}
         />
-      </div>
+      </WorkspaceShell.workspace_shell>
     <% end %>
     """
   end

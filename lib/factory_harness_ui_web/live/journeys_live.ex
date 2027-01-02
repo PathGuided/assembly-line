@@ -14,6 +14,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
   alias FactoryHarnessUi.Sync.DocBridge
   alias FactoryHarnessUiWeb.JourneysLive.Components, as: JourneyComponents
   alias FactoryHarnessUiWeb.JourneysLive.DetailComponents
+  alias FactoryHarnessUiWeb.WorkspaceShell
 
   @journey_map_skill Path.expand("../../../priv/skills/journey-map/SKILL.md", __DIR__)
   @external_resource @journey_map_skill
@@ -265,20 +266,19 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
          socket
          |> load_product_graph()
          |> reload_active_detail()
-         |> set_notice( "Visual parity check for #{sid}: no issues observed.")}
+         |> set_notice("Visual parity check for #{sid}: no issues observed.")}
 
       {:ok, %{notes: notes}} ->
         {:noreply,
          socket
          |> load_product_graph()
          |> reload_active_detail()
-         |> set_notice(
-           "Visual parity check recorded #{length(notes)} triage note(s) for #{sid}."
-         )}
+         |> set_notice("Visual parity check recorded #{length(notes)} triage note(s) for #{sid}.")}
 
       {:error, :missing_captures} ->
         {:noreply,
-         set_error(socket,
+         set_error(
+           socket,
            "Both a Design baseline capture and a Live capture are required for visual parity triage."
          )}
 
@@ -434,7 +434,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
           socket
           |> load_product_graph()
           |> reload_active_detail()
-          |> set_notice( "Updated #{sid} polish state to #{new_state}.")
+          |> set_notice("Updated #{sid} polish state to #{new_state}.")
 
         {:noreply, socket}
 
@@ -460,15 +460,13 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
          )}
 
       {:error, :stale_graph} ->
-        {:noreply,
-         set_error(socket, "The Product Graph changed. Refresh before creating work.")}
+        {:noreply, set_error(socket, "The Product Graph changed. Refresh before creating work.")}
 
       {:error, :read_only} ->
         {:noreply, set_error(socket, "Workspace is currently read-only.")}
 
       {:error, :unbound_repository} ->
-        {:noreply,
-         set_error(socket, "Bind this screen to a unique workspace repository first.")}
+        {:noreply, set_error(socket, "Bind this screen to a unique workspace repository first.")}
 
       {:error, _} ->
         {:noreply, set_error(socket, "Could not create linked Design thread for #{sid}.")}
@@ -486,12 +484,12 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
          )}
 
       {:error, :stale_graph} ->
-        {:noreply,
-         set_error(socket, "The Product Graph changed. Refresh before creating work.")}
+        {:noreply, set_error(socket, "The Product Graph changed. Refresh before creating work.")}
 
       {:error, :unbound_repository} ->
         {:noreply,
-         set_error(socket,
+         set_error(
+           socket,
            "Bind this surface's repository in the workspace before creating a Spec thread."
          )}
 
@@ -520,12 +518,12 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
          )}
 
       {:error, :stale_graph} ->
-        {:noreply,
-         set_error(socket, "The Product Graph changed. Refresh before creating work.")}
+        {:noreply, set_error(socket, "The Product Graph changed. Refresh before creating work.")}
 
       {:error, :unbound_repository} ->
         {:noreply,
-         set_error(socket,
+         set_error(
+           socket,
            "Bind the touched repository before launching a seam Spec or Epic."
          )}
 
@@ -548,12 +546,12 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
          )}
 
       {:error, :stale_graph} ->
-        {:noreply,
-         set_error(socket, "The Product Graph changed. Refresh before creating work.")}
+        {:noreply, set_error(socket, "The Product Graph changed. Refresh before creating work.")}
 
       {:error, :no_bound_repositories} ->
         {:noreply,
-         set_error(socket,
+         set_error(
+           socket,
            "Bind each repository used by this journey to a unique checkout before creating an Epic."
          )}
 
@@ -579,8 +577,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
       dispatch_refine_batch(socket, jid, ids, repository: repo)
     else
       _ ->
-        {:noreply,
-         set_error(socket, "Reopen Refine flagged to choose a current repository.")}
+        {:noreply, set_error(socket, "Reopen Refine flagged to choose a current repository.")}
     end
   end
 
@@ -628,7 +625,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
            socket
            |> assign(modal: nil, modal_error: nil)
            |> load_product_graph()
-           |> set_notice( "Linked Product Graph folder and refreshed index.")}
+           |> set_notice("Linked Product Graph folder and refreshed index.")}
 
         {:error, _reason} ->
           {:noreply,
@@ -650,7 +647,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
            socket
            |> assign(modal: nil, modal_error: nil)
            |> load_product_graph()
-           |> set_notice( "Reset Product Graph folder to workspace default.")}
+           |> set_notice("Reset Product Graph folder to workspace default.")}
 
         {:error, _} ->
           {:noreply, assign(socket, modal_error: "Could not reset the Product Graph folder.")}
@@ -714,14 +711,16 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
         else
           _ ->
             {:noreply,
-             set_error(socket,
+             set_error(
+               socket,
                "Journey discovery did not start. Check the research thread and planner settings."
              )}
         end
       else
         {:error, :invalid_graph_output} ->
           {:noreply,
-           set_error(socket,
+           set_error(
+             socket,
              "Choose a writable Product Graph folder separate from all workspace repositories."
            )}
 
@@ -982,7 +981,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
       _ ->
         socket
         |> assign(detail_journey: nil, detail_params: params, detail_step_selection: nil)
-        |> set_error( "Journey not found.")
+        |> set_error("Journey not found.")
         |> push_patch(to: ~p"/workspaces/#{socket.assigns.workspace.id}/journeys")
     end
   end
@@ -1213,8 +1212,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
          )}
 
       {:error, :stale_graph} ->
-        {:noreply,
-         set_error(socket, "The Product Graph changed. Refresh before creating work.")}
+        {:noreply, set_error(socket, "The Product Graph changed. Refresh before creating work.")}
 
       {:error, {:choice_required, %{groups: groups}}} ->
         {:noreply, assign(socket, :refine_modal, %{mode: :choice, groups: groups, error: nil})}
@@ -1233,21 +1231,19 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
         {:noreply,
          socket
          |> assign(:refine_modal, nil)
-         |> set_error(
-           "No flagged surfaces belong to a bound repository in this workspace."
-         )}
+         |> set_error("No flagged surfaces belong to a bound repository in this workspace.")}
 
       {:error, :read_only} ->
         {:noreply,
          socket
          |> assign(:refine_modal, nil)
-         |> set_error( "Workspace is currently read-only.")}
+         |> set_error("Workspace is currently read-only.")}
 
       {:error, _} ->
         {:noreply,
          socket
          |> assign(:refine_modal, nil)
-         |> set_error( "Could not start batch refinement.")}
+         |> set_error("Could not start batch refinement.")}
     end
   end
 
@@ -1271,6 +1267,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
   @impl true
   def render(assigns) do
     empty? = assigns.all_journeys == [] and assigns.all_surfaces == []
+
     full_bleed_map? =
       assigns.live_action == :index and not empty? and assigns.tab == :journeys and
         assigns.view == :map
@@ -1285,134 +1282,17 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
       |> assign(:header_primary?, header_primary?)
 
     ~H"""
-    <div id="journeys-page" class="flex h-screen w-screen overflow-hidden bg-white text-ink antialiased">
-      <!-- 52px Workspace Rail -->
-      <nav
-        aria-label="Workspaces"
-        class="flex w-[52px] shrink-0 flex-col items-center justify-between border-r border-border bg-surface py-3"
-      >
-        <div class="flex flex-col items-center gap-2">
-          <.link
-            navigate={~p"/"}
-            title="Home"
-            class="mb-1 flex h-8 w-8 items-center justify-center rounded-[9px]"
-          >
-            <.pal_brand_mark />
-          </.link>
-          <div :for={ws <- @workspaces} class="relative flex items-center justify-center">
-            <span
-              :if={ws.id == @workspace.id}
-              class="absolute -left-[10px] h-4 w-[3px] rounded-r-full bg-pine"
-              aria-hidden="true"
-            >
-            </span>
-            <.link
-              navigate={~p"/workspaces/#{ws.id}/journeys"}
-              title={ws.name}
-              class={[
-                "flex h-8 w-8 items-center justify-center rounded-[8px] border text-[11.5px] font-semibold transition-colors",
-                ws.id == @workspace.id && "border-pine-border bg-white text-pine-fg",
-                ws.id != @workspace.id &&
-                  "border-border bg-canvas text-ink-2 hover:bg-white hover:text-ink"
-              ]}
-            >
-              {workspace_initials(ws.name)}
-            </.link>
-          </div>
-        </div>
-        <div class="flex flex-col items-center gap-1.5">
-          <.link
-            navigate={~p"/models"}
-            title="Models"
-            class="flex h-8 w-8 items-center justify-center rounded-[8px] border border-border bg-white text-muted hover:bg-canvas hover:text-ink"
-          >
-            <.sliders_icon />
-          </.link>
-          <.link
-            navigate={~p"/accounts"}
-            title="Accounts & credentials"
-            class="flex h-8 w-8 items-center justify-center rounded-[8px] border border-border bg-white text-muted hover:bg-canvas hover:text-ink"
-          >
-            <.key_icon />
-          </.link>
-        </div>
-      </nav>
-
-      <!-- 224px Workspace Sidebar -->
-      <aside
-        aria-label="Workspace navigation"
-        class="hidden w-[224px] shrink-0 flex-col border-r border-border bg-canvas md:flex"
-      >
-        <div class="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-border px-3.5">
-          <.link
-            navigate={~p"/workspaces/#{@workspace.id}"}
-            class="truncate text-[15px] font-semibold tracking-[-0.02em] text-ink hover:text-pine-fg"
-          >
-            {@workspace.name}
-          </.link>
-          <span class="shrink-0 rounded-pill bg-white px-2 py-0.5 font-mono text-[10px] text-muted ring-1 ring-border">
-            {length(@workspace.repo_paths)} {if length(@workspace.repo_paths) == 1, do: "repo", else: "repos"}
-          </span>
-        </div>
-
-        <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-2 py-2.5 text-[13px]">
-          <div class="space-y-0.5">
-            <.link
-              navigate={~p"/workspaces/#{@workspace.id}/general"}
-              class="flex h-8 items-center rounded-control px-2.5 text-ink-2 hover:bg-surface hover:text-ink"
-            >
-              <span class="mr-1.5 font-mono text-muted">#</span>general
-            </.link>
-            <.link
-              navigate={~p"/workspaces/#{@workspace.id}/epics"}
-              class="flex h-8 items-center rounded-control px-2.5 text-ink-2 hover:bg-surface hover:text-ink"
-            >
-              Epics
-            </.link>
-            <.link
-              navigate={~p"/workspaces/#{@workspace.id}/journeys"}
-              class="flex h-8 items-center justify-between rounded-control border border-pine-border bg-pine-bg px-2.5 font-semibold text-pine-fg"
-            >
-              <span>Journeys</span>
-              <span class="font-mono text-[10.5px]">{length(@all_journeys)}</span>
-            </.link>
-            <.link
-              navigate={~p"/workspaces/#{@workspace.id}/design-systems"}
-              class="flex h-8 items-center rounded-control px-2.5 text-ink-2 hover:bg-surface hover:text-ink"
-            >
-              Design Systems
-            </.link>
-            <.link
-              navigate={~p"/workspaces/#{@workspace.id}/skills"}
-              class="flex h-8 items-center rounded-control px-2.5 text-ink-2 hover:bg-surface hover:text-ink"
-            >
-              Skills
-            </.link>
-            <.link
-              navigate={~p"/workspaces/#{@workspace.id}/frozen-data"}
-              class="flex h-8 items-center rounded-control px-2.5 text-ink-2 hover:bg-surface hover:text-ink"
-            >
-              Frozen Data
-            </.link>
-            <.link
-              navigate={~p"/workspaces/#{@workspace.id}/qa"}
-              class="flex h-8 items-center rounded-control px-2.5 text-ink-2 hover:bg-surface hover:text-ink"
-            >
-              QA Suites
-            </.link>
-            <.link
-              navigate={~p"/workspaces/#{@workspace.id}/environment"}
-              class="flex h-8 items-center rounded-control px-2.5 text-ink-2 hover:bg-surface hover:text-ink"
-            >
-              Environment
-            </.link>
-          </div>
-        </div>
-      </aside>
-
+    <WorkspaceShell.workspace_shell
+      id="journeys-page"
+      workspaces={@workspaces}
+      workspace={@workspace}
+      active_nav={:journeys}
+      workspace_switch_suffix="/journeys"
+      sidebar_counts={%{journeys: length(@all_journeys)}}
+    >
       <!-- Main Column -->
       <main class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
-        <header class="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-border px-6">
+        <header class="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-border px-4 sm:px-6">
           <div class="flex min-w-0 items-center gap-2">
             <%= if @live_action == :show and @detail_journey do %>
               <.link
@@ -1456,7 +1336,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
               type="button"
               phx-click="check_drift"
               class={[
-                "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border px-2.5 text-[12px] font-semibold transition-colors",
+                "hidden h-8 cursor-pointer items-center gap-1.5 rounded-control border px-2.5 text-[12px] font-semibold transition-colors sm:inline-flex",
                 @drift_checked? && "border-pine-border bg-pine-bg text-pine-fg",
                 !@drift_checked? && "border-border-strong bg-white text-ink-2 hover:bg-canvas"
               ]}
@@ -1479,7 +1359,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
               id="journeys-link-folder-btn"
               type="button"
               phx-click="open_link_modal"
-              class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-canvas"
+              class="hidden h-8 cursor-pointer items-center gap-1.5 rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-canvas sm:inline-flex"
             >
               Link folder
             </button>
@@ -1514,7 +1394,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
               aria-pressed={to_string(@tab == :journeys and @view == :filmstrips)}
               class={[
                 "flex h-full cursor-pointer items-center border-b-2 text-[12.5px] transition-colors",
-                @tab == :journeys and @view == :filmstrips &&
+                (@tab == :journeys and @view == :filmstrips) &&
                   "border-pine font-semibold text-pine-fg",
                 !(@tab == :journeys and @view == :filmstrips) &&
                   "border-transparent font-medium text-muted hover:text-ink"
@@ -1530,7 +1410,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
               aria-pressed={to_string(@tab == :journeys and @view == :map)}
               class={[
                 "flex h-full cursor-pointer items-center border-b-2 text-[12.5px] transition-colors",
-                @tab == :journeys and @view == :map && "border-pine font-semibold text-pine-fg",
+                (@tab == :journeys and @view == :map) && "border-pine font-semibold text-pine-fg",
                 !(@tab == :journeys and @view == :map) &&
                   "border-transparent font-medium text-muted hover:text-ink"
               ]}
@@ -1545,7 +1425,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
               aria-pressed={to_string(@tab == :journeys and @view == :table)}
               class={[
                 "flex h-full cursor-pointer items-center border-b-2 text-[12.5px] transition-colors",
-                @tab == :journeys and @view == :table && "border-pine font-semibold text-pine-fg",
+                (@tab == :journeys and @view == :table) && "border-pine font-semibold text-pine-fg",
                 !(@tab == :journeys and @view == :table) &&
                   "border-transparent font-medium text-muted hover:text-ink"
               ]}
@@ -1672,7 +1552,9 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
                     detail_viewport={@detail_viewport}
                     surfaces_by_id={@surfaces_by_id}
                     capture_provenance={@capture_provenance}
-                    connections={Map.get(@connections_by_journey, @detail_journey.record.journey_id, [])}
+                    connections={
+                      Map.get(@connections_by_journey, @detail_journey.record.journey_id, [])
+                    }
                     graph={@graph}
                     step_surface={@step_surface}
                     step_owner_doc={@step_owner_doc}
@@ -1728,60 +1610,12 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
           error={@modal_error}
         />
       </main>
-    </div>
+    </WorkspaceShell.workspace_shell>
     """
   end
 
   defp set_notice(socket, msg), do: assign(socket, notice: msg, error: nil)
   defp set_error(socket, msg), do: assign(socket, error: msg, notice: nil)
-
-  defp workspace_initials(name) when is_binary(name) do
-    name
-    |> String.split(~r/[\s_-]+/, trim: true)
-    |> Enum.take(2)
-    |> Enum.map_join("", &String.first/1)
-    |> String.upcase()
-    |> case do
-      "" -> "WS"
-      abbr -> abbr
-    end
-  end
-
-  defp workspace_initials(_), do: "WS"
-
-  defp pal_brand_mark(assigns) do
-    ~H"""
-    <svg class="h-8 w-8 shrink-0 rounded-[9px]" viewBox="0 0 128 128" fill="none" aria-hidden="true">
-      <rect width="128" height="128" rx="28" fill="#196456" />
-      <g fill="none" stroke="#F4F1EA" stroke-width="9.5" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M28 62 V26 H43 C55 26 55 46 43 46 H28" />
-        <path d="M74 62 L84 31 C86 25 90 25 92 31 L102 62" />
-        <path d="M78 50 H98" />
-        <path d="M28 76 V91 C28 100 35 104 47 104 H88 C96 104 100 99 102 92" />
-      </g>
-    </svg>
-    """
-  end
-
-  defp sliders_icon(assigns) do
-    ~H"""
-    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" aria-hidden="true">
-      <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />
-      <circle cx="5.5" cy="4.5" r="1.4" fill="white" />
-      <circle cx="10.5" cy="8" r="1.4" fill="white" />
-      <circle cx="6.5" cy="11.5" r="1.4" fill="white" />
-    </svg>
-    """
-  end
-
-  defp key_icon(assigns) do
-    ~H"""
-    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <circle cx="5.5" cy="8" r="2.7" />
-      <path d="M8.2 8h5.3M11.5 8v2.2M13.5 8v1.5" />
-    </svg>
-    """
-  end
 
   defp matching_journey_qa_suites(workspace, journey_record) do
     surface_set = MapSet.new(journey_record.surface_ids_json || [])

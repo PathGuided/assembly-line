@@ -17,6 +17,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
   alias FactoryHarnessUi.{FrozenData, Runtime, Skills, Threads, Workspaces}
   alias FactoryHarnessUi.Sync.DocBridge
   alias FactoryHarnessUiWeb.FrozenDataLive.Components, as: FrozenComponents
+  alias FactoryHarnessUiWeb.WorkspaceShell
 
   @write_events ~w(
     save_root
@@ -681,20 +682,6 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
   defp format_error(reason) when is_binary(reason), do: reason
   defp format_error(reason), do: "Operation failed: #{inspect(reason)}"
 
-  defp workspace_initials(name) when is_binary(name) do
-    name
-    |> String.split(~r/[\s_-]+/, trim: true)
-    |> Enum.take(2)
-    |> Enum.map_join("", &String.first/1)
-    |> String.upcase()
-    |> case do
-      "" -> "WS"
-      abbr -> abbr
-    end
-  end
-
-  defp workspace_initials(_), do: "WS"
-
   @impl true
   def render(assigns) do
     detail? =
@@ -712,135 +699,14 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
       |> assign(:error, Phoenix.Flash.get(assigns.flash, :error))
 
     ~H"""
-    <div
+    <WorkspaceShell.workspace_shell
       id="frozen-data-page"
-      class="flex h-screen w-screen overflow-hidden bg-white text-ink antialiased"
+      workspaces={@workspaces}
+      workspace={@workspace}
+      active_nav={:frozen_data}
+      workspace_switch_suffix="/frozen-data"
+      sidebar_counts={%{frozen_data: @total_dataset_count}}
     >
-      <!-- 52px Workspace Rail -->
-      <nav
-        aria-label="Workspaces"
-        class="flex w-[52px] shrink-0 flex-col items-center justify-between border-r border-border bg-surface py-3"
-      >
-        <div class="flex min-h-0 w-full flex-col items-center gap-2 overflow-y-auto pb-2">
-          <.link
-            navigate={~p"/"}
-            title="Home"
-            class="mb-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px]"
-          >
-            <.pal_brand_mark />
-          </.link>
-          <div :for={ws <- @workspaces} class="relative flex shrink-0 items-center justify-center">
-            <span
-              :if={ws.id == @workspace.id}
-              class="absolute -left-[10px] h-4 w-[3px] rounded-r-full bg-pine"
-              aria-hidden="true"
-            ></span>
-            <.link
-              navigate={~p"/workspaces/#{ws.id}/frozen-data"}
-              title={ws.name}
-              class={[
-                "flex h-8 w-8 items-center justify-center rounded-[8px] border text-[11.5px] font-semibold transition-colors",
-                ws.id == @workspace.id && "border-pine-border bg-white text-pine-fg",
-                ws.id != @workspace.id &&
-                  "border-border bg-canvas text-ink-2 hover:bg-white hover:text-ink"
-              ]}
-            >
-              {workspace_initials(ws.name)}
-            </.link>
-          </div>
-        </div>
-        <div class="flex shrink-0 flex-col items-center gap-1.5">
-          <.link
-            navigate={~p"/models"}
-            title="Models"
-            class="flex h-8 w-8 items-center justify-center rounded-[8px] border border-border bg-white text-muted hover:bg-canvas hover:text-ink"
-          >
-            <.sliders_icon />
-          </.link>
-          <.link
-            navigate={~p"/accounts"}
-            title="Accounts & credentials"
-            class="flex h-8 w-8 items-center justify-center rounded-[8px] border border-border bg-white text-muted hover:bg-canvas hover:text-ink"
-          >
-            <.key_icon />
-          </.link>
-        </div>
-      </nav>
-
-      <!-- 224px Workspace Sidebar -->
-      <aside
-        aria-label="Workspace navigation"
-        class="hidden w-[224px] shrink-0 flex-col border-r border-border bg-canvas md:flex"
-      >
-        <div class="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-border px-3.5">
-          <.link
-            navigate={~p"/workspaces/#{@workspace.id}"}
-            class="truncate text-[15px] font-semibold tracking-[-0.02em] text-ink hover:text-pine-fg"
-          >
-            {@workspace.name}
-          </.link>
-          <span class="shrink-0 rounded-pill bg-white px-2 py-0.5 font-mono text-[10px] text-muted ring-1 ring-border">
-            {length(@workspace.repo_paths)} {if length(@workspace.repo_paths) == 1,
-              do: "repo",
-              else: "repos"}
-          </span>
-        </div>
-
-        <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-2 py-2.5 text-[13px]">
-          <div class="space-y-0.5">
-            <.link
-              navigate={~p"/workspaces/#{@workspace.id}/general"}
-              class="flex h-8 items-center rounded-control px-2.5 text-ink-2 hover:bg-surface hover:text-ink"
-            >
-              <span class="mr-1.5 font-mono text-muted">#</span>general
-            </.link>
-            <.link
-              navigate={~p"/workspaces/#{@workspace.id}/epics"}
-              class="flex h-8 items-center rounded-control px-2.5 text-ink-2 hover:bg-surface hover:text-ink"
-            >
-              Epics
-            </.link>
-            <.link
-              navigate={~p"/workspaces/#{@workspace.id}/journeys"}
-              class="flex h-8 items-center rounded-control px-2.5 text-ink-2 hover:bg-surface hover:text-ink"
-            >
-              Journeys
-            </.link>
-            <.link
-              navigate={~p"/workspaces/#{@workspace.id}/design-systems"}
-              class="flex h-8 items-center rounded-control px-2.5 text-ink-2 hover:bg-surface hover:text-ink"
-            >
-              Design Systems
-            </.link>
-            <.link
-              navigate={~p"/workspaces/#{@workspace.id}/skills"}
-              class="flex h-8 items-center rounded-control px-2.5 text-ink-2 hover:bg-surface hover:text-ink"
-            >
-              Skills
-            </.link>
-            <.link
-              patch={~p"/workspaces/#{@workspace.id}/frozen-data"}
-              class="flex h-8 items-center justify-between rounded-control border border-pine-border bg-pine-bg px-2.5 font-semibold text-pine-fg"
-            >
-              <span>Frozen Data</span>
-              <span class="font-mono text-[10.5px]">{@total_dataset_count}</span>
-            </.link>
-            <.link
-              navigate={~p"/workspaces/#{@workspace.id}/qa"}
-              class="flex h-8 items-center rounded-control px-2.5 text-ink-2 hover:bg-surface hover:text-ink"
-            >
-              QA Suites
-            </.link>
-            <.link
-              navigate={~p"/workspaces/#{@workspace.id}/environment"}
-              class="flex h-8 items-center rounded-control px-2.5 text-ink-2 hover:bg-surface hover:text-ink"
-            >
-              Environment
-            </.link>
-          </div>
-        </div>
-      </aside>
-
       <!-- Main Column -->
       <main class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
         <header class="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-border px-6">
@@ -1011,64 +877,7 @@ defmodule FactoryHarnessUiWeb.FrozenDataLive do
           error={@modal_error}
         />
       </main>
-    </div>
-    """
-  end
-
-  defp pal_brand_mark(assigns) do
-    ~H"""
-    <svg class="h-8 w-8 shrink-0 rounded-[9px]" viewBox="0 0 128 128" fill="none" aria-hidden="true">
-      <rect width="128" height="128" rx="28" fill="#196456" />
-      <g
-        fill="none"
-        stroke="#F4F1EA"
-        stroke-width="9.5"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      >
-        <path d="M28 62 V26 H43 C55 26 55 46 43 46 H28" />
-        <path d="M74 62 L84 31 C86 25 90 25 92 31 L102 62" />
-        <path d="M78 50 H98" />
-        <path d="M28 76 V91 C28 100 35 104 47 104 H88 C96 104 100 99 102 92" />
-      </g>
-    </svg>
-    """
-  end
-
-  defp sliders_icon(assigns) do
-    ~H"""
-    <svg
-      class="h-3.5 w-3.5 shrink-0"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.55"
-      stroke-linecap="round"
-      aria-hidden="true"
-    >
-      <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />
-      <circle cx="5.5" cy="4.5" r="1.4" fill="white" />
-      <circle cx="10.5" cy="8" r="1.4" fill="white" />
-      <circle cx="6.5" cy="11.5" r="1.4" fill="white" />
-    </svg>
-    """
-  end
-
-  defp key_icon(assigns) do
-    ~H"""
-    <svg
-      class="h-3.5 w-3.5 shrink-0"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.55"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-    >
-      <circle cx="5.5" cy="8" r="2.7" />
-      <path d="M8.2 8h5.3M11.5 8v2.2M13.5 8v1.5" />
-    </svg>
+    </WorkspaceShell.workspace_shell>
     """
   end
 end

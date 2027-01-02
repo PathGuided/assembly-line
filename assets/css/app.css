@@ -16,15 +16,25 @@
    The heroicons installation itself is managed by your mix.exs */
 @plugin "../vendor/heroicons";
 
-/* PathGuided Assembly Line (PAL) — Borderless Cool Mist Theme Tokens */
+/* PathGuided Assembly Line (PAL) — Maritime Slate Ink & Cool Mist Theme Tokens */
 @theme {
+  /* Maritime Slate Ink Chrome */
+  --color-chrome-rail: #182332;
+  --color-chrome-sidebar: #263547;
+  --color-chrome-ink: #F2F6FB;
+  --color-chrome-muted: #B8C7D9;
+  --color-chrome-active-bg: #EEF4F8;
+  --color-chrome-active-fg: #132030;
+  --color-hairline: rgba(19, 32, 48, 0.08);
+  --color-hairline-med: rgba(19, 32, 48, 0.13);
+
   --color-white: #FFFFFF;
-  --color-canvas: #F6F8FB;
+  --color-canvas: #F8F9FB;
   --color-surface: #EEF2F6;
   --color-surface-2: #E4EAF1;
 
-  --color-border: #DCE3EC;
-  --color-border-strong: #C5D0DE;
+  --color-border: #E2E8F0;
+  --color-border-strong: #C9D4E1;
   --color-input-border: #758598;
 
   --color-ink: #132030;
@@ -109,7 +119,7 @@
 /* Resizable workspace sidebars. Limits are declared only here; the client reads
    the resolved min-width and max-width values from computed style. */
 .left-sidebar {
-  width: var(--left-sidebar-width, 248px);
+  width: var(--left-sidebar-width, 240px);
   min-width: 212px;
   max-width: 400px;
 }
@@ -119,8 +129,72 @@
   min-width: 360px;
   max-width: max(
     360px,
-    calc(100vw - 52px - clamp(212px, var(--left-sidebar-width, 248px), 400px) - 400px)
+    calc(100vw - 68px - clamp(212px, var(--left-sidebar-width, 240px), 400px) - 400px)
   );
+}
+
+/* Stack the planning channel and its todo list on phones. On short screens
+   the sheet scrolls so both panes retain room for their own controls. */
+@media (width < 48rem) {
+  .workspace-sheet:has(> #workspace-todo-panel) {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .workspace-sheet:has(> #workspace-todo-panel) > main {
+    min-height: 24rem;
+  }
+
+  #workspace-todo-panel {
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    height: 42%;
+    min-height: 18rem;
+    border-left: 0;
+    border-top: 1px solid var(--color-border);
+  }
+}
+
+/* Maritime Slate Ink Rail — active left pill indicator & pure-CSS tooltips */
+.pal-ws-tile-active::before {
+  content: "";
+  position: absolute;
+  left: -12px;
+  width: 3.5px;
+  height: 18px;
+  background: var(--color-chrome-active-bg);
+  border-radius: 0 4px 4px 0;
+}
+
+.pal-rail-ico {
+  position: relative;
+}
+
+.pal-rail-ico[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 46px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: #0F1722;
+  color: #F2F6FB;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  padding: 5px 9px;
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+  z-index: 60;
+}
+
+.pal-rail-ico[data-tip]:hover::after,
+.pal-rail-ico[data-tip]:focus-visible::after {
+  opacity: 1;
 }
 
 @media (min-width: 1400px) {
