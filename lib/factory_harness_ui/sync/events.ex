@@ -90,6 +90,9 @@ defmodule FactoryHarnessUi.Sync.Events do
   defp invalidate_summary(%Message{kind: "chat"} = row, attrs) do
     if Map.has_key?(attrs, :body) or Map.has_key?(attrs, :deleted_at) do
       {:ok, _} = Threads.Compaction.mark_stale_if_affected(row.thread_id, row.id)
+
+      seq = row.local_seq || row.id
+      {:ok, _} = Threads.ModelThreadSession.invalidate_for_message(row.thread_id, seq)
     end
   end
 

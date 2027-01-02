@@ -22,6 +22,7 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
   }
 
   alias FactoryHarnessUi.Journeys.Graph
+  alias FactoryHarnessUi.Runtime.ThreadContext
   alias FactoryHarnessUi.Threads.{Compaction, Thread}
 
   @max_tool_rounds 4
@@ -95,7 +96,18 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
         include_workspace_docs?
       )
 
-    messages = build_llm_messages(system_prompt, context, prompt)
+    scope_parent_id =
+      Keyword.get(opts, :scope_parent_id) || Keyword.get(opts, :reply_to_message_id)
+
+    {:messages, messages, context_meta} =
+      ThreadContext.build_for_http(
+        thread,
+        target_model,
+        system_prompt,
+        prompt,
+        context,
+        Keyword.put(opts, :scope_parent_id, scope_parent_id)
+      )
 
     tools =
       if Models.supports_tools?(target_model) and enable_tools? do
@@ -126,6 +138,7 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
           end
 
         reply_to_message_id = Keyword.get(opts, :reply_to_message_id)
+        asked_by = Keyword.get(opts, :sender_name)
 
         metadata =
           %{
@@ -138,6 +151,11 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
           |> then(fn m ->
             if is_binary(summoned_alias) and summoned_alias != "",
               do: Map.put(m, "summoned_alias", summoned_alias),
+              else: m
+          end)
+          |> then(fn m ->
+            if is_binary(asked_by) and asked_by != "",
+              do: Map.put(m, "asked_by", asked_by),
               else: m
           end)
           |> then(fn m ->
@@ -154,6 +172,16 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
                  body: content,
                  metadata: metadata
                }) do
+          _ =
+            ThreadContext.record_turn(
+              thread,
+              scope_parent_id,
+              target_model,
+              "http",
+              context_meta,
+              message
+            )
+
           if Keyword.get(opts, :auto_compact, true) and Compaction.needs_compaction?(thread.id) do
             Task.start(fn -> _ = Compaction.compact(thread, workspace: workspace) end)
           end
@@ -454,38 +482,5 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
         do: "",
         else: "## Referenced Product Journeys & Surfaces\n" <> Enum.join(lines, "\n")
     end
-  end
-
-  defp build_llm_messages(system_prompt, context, prompt) do
-    history =
-      Enum.map(context.recent_messages, fn msg ->
-        role = if msg.role == "user", do: "user", else: "assistant"
-
-        att_text =
-          msg.attachments
-          |> Enum.map(fn att ->
-            if is_binary(att.vision_summary) and att.vision_summary != "",
-              do: "\n[Attachment #{att.filename} — Vision summary: #{att.vision_summary}]",
-              else: "\n[Attachment #{att.filename}]"
-          end)
-          |> Enum.join("")
-
-        prefix = if role == "assistant", do: "[#{msg.author}] ", else: ""
-        %{"role" => role, "content" => prefix <> String.trim(msg.body || "") <> att_text}
-      end)
-
-    # Avoid duplicating the latest prompt if it was already persisted as the last recent message
-    already_last? =
-      case List.last(history) do
-        %{"role" => "user", "content" => c} ->
-          c == String.trim(prompt) or
-            String.starts_with?(c, String.trim(prompt) <> "\n[Attachment ")
-
-        _ ->
-          false
-      end
-
-    tail = if already_last?, do: [], else: [%{"role" => "user", "content" => prompt}]
-    [%{"role" => "system", "content" => system_prompt} | history] ++ tail
   end
 end

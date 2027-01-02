@@ -20,6 +20,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerStream do
   defstruct [
     :harness,
     :step_id,
+    session_id: nil,
     line_buffer: "",
     stderr_lines: [],
     final_text: nil,
@@ -164,18 +165,47 @@ defmodule FactoryHarnessUi.Runtime.PlannerStream do
   end
 
   defp dispatch_decoded(%__MODULE__{harness: "codex"} = stream, decoded),
-    do: parse_codex(stream, decoded)
+    do: stream |> capture_session_id(decoded) |> parse_codex(decoded)
 
   defp dispatch_decoded(%__MODULE__{harness: "claude"} = stream, decoded),
-    do: parse_claude(stream, decoded)
+    do: stream |> capture_session_id(decoded) |> parse_claude(decoded)
 
   defp dispatch_decoded(%__MODULE__{harness: "agy"} = stream, decoded),
-    do: parse_agy(stream, decoded)
+    do: stream |> capture_session_id(decoded) |> parse_agy(decoded)
 
   defp dispatch_decoded(%__MODULE__{harness: "pi"} = stream, decoded),
-    do: parse_pi(stream, decoded)
+    do: stream |> capture_session_id(decoded) |> parse_pi(decoded)
 
   defp dispatch_decoded(stream, _decoded), do: {stream, []}
+
+  defp capture_session_id(%__MODULE__{session_id: existing} = stream, decoded)
+       when is_map(decoded) do
+    candidate =
+      case stream.harness do
+        "claude" ->
+          non_blank(decoded["session_id"])
+
+        "codex" ->
+          non_blank(decoded["thread_id"]) || non_blank(decoded["session_id"])
+
+        "agy" ->
+          non_blank(decoded["conversation_id"]) ||
+            non_blank(get_in(decoded, ["result", "conversation_id"])) ||
+            non_blank(decoded["session_id"])
+
+        "pi" ->
+          non_blank(decoded["session_id"]) || non_blank(get_in(decoded, ["session", "id"]))
+
+        _ ->
+          nil
+      end
+
+    if is_binary(candidate) and candidate != existing do
+      %{stream | session_id: candidate}
+    else
+      stream
+    end
+  end
 
   # ===========================================================================
   # Codex (`codex exec --json`)

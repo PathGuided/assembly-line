@@ -187,6 +187,16 @@ defmodule FactoryHarnessUi.Toolbox do
       kind: :tool,
       requires_vision?: false,
       source_path: nil
+    },
+    %{
+      id: "read-thread-transcript",
+      label: "Read thread transcript",
+      description:
+        "Read a verbatim range of messages (from_id..to_id) from the current thread's canonical transcript",
+      tier: :read_only,
+      kind: :tool,
+      requires_vision?: false,
+      source_path: nil
     }
   ]
 
@@ -468,14 +478,12 @@ defmodule FactoryHarnessUi.Toolbox do
       |> Enum.map(&resolve_model_chip(&1, preferred, catalog))
       |> Enum.reject(&is_nil/1)
 
-    inline_models =
-      if model_chips == [] do
-        extract_inline_model_mentions(prose, preferred, catalog)
-      else
-        []
-      end
+    inline_models = extract_inline_model_mentions(prose, preferred, catalog)
 
-    model_mentions = Enum.uniq_by(model_chips ++ inline_models, & &1.resolved_key)
+    model_mentions =
+      (model_chips ++ inline_models)
+      |> Enum.uniq_by(& &1.resolved_key)
+      |> Enum.take(4)
 
     repo_mentions =
       resolve_repo_mentions(prose, chips, workspace)
@@ -575,6 +583,27 @@ defmodule FactoryHarnessUi.Toolbox do
               }
             },
             "required" => ["slug"]
+          }
+        }
+      },
+      %{
+        "type" => "function",
+        "function" => %{
+          "name" => "read_thread_transcript",
+          "description" =>
+            "Read a verbatim range of messages from the current thread's canonical transcript (useful when you need exact earlier quotes, logs, or code blocks not in the summary).",
+          "parameters" => %{
+            "type" => "object",
+            "properties" => %{
+              "from_id" => %{
+                "type" => "integer",
+                "description" => "Optional starting message ID (inclusive)"
+              },
+              "to_id" => %{
+                "type" => "integer",
+                "description" => "Optional ending message ID (inclusive)"
+              }
+            }
           }
         }
       },
@@ -938,6 +967,12 @@ defmodule FactoryHarnessUi.Toolbox do
             {:error, reason}
         end
     end
+  end
+
+  def execute_read_tool("read_thread_transcript", args, %{thread: thread}) when is_map(args) do
+    from_id = if is_integer(args["from_id"]), do: args["from_id"], else: nil
+    to_id = if is_integer(args["to_id"]), do: args["to_id"], else: nil
+    FactoryHarnessUi.Threads.Transcript.read_range(thread, from_id, to_id)
   end
 
   def execute_read_tool("search_thread_history", %{"query" => query}, %{workspace: ws})
@@ -1719,8 +1754,8 @@ defmodule FactoryHarnessUi.Toolbox do
           id
 
         is_binary(alias_name) ->
-          case Models.resolve_alias(alias_name, preferred, catalog) do
-            {:ok, key} -> key
+          case resolve_cli_or_http_alias(alias_name, preferred, catalog) do
+            {:ok, key, _harness} -> key
             :error -> nil
           end
 
@@ -1728,20 +1763,69 @@ defmodule FactoryHarnessUi.Toolbox do
           nil
       end
 
-    if is_binary(resolved) and not Models.decision_model?(resolved, catalog),
-      do: %{alias: alias_name, resolved_key: resolved}
+    if is_binary(resolved) and not Models.decision_model?(resolved, catalog) do
+      %{
+        alias: to_string(alias_name || resolved),
+        resolved_key: resolved,
+        harness: harness_for_model_key(resolved)
+      }
+    end
   end
 
   defp extract_inline_model_mentions(body, preferred, catalog) do
-    ~r/(?:^|[\s(])@([a-zA-Z0-9._-]{2,40})\b/
+    ~r/(?:^|[\s(])@([a-zA-Z0-9._:-]{2,64})(?=$|[\s),.!?;])/
     |> Regex.scan(body)
     |> Enum.flat_map(fn [_, token] ->
-      case Models.resolve_alias(token, preferred, catalog) do
-        {:ok, key} -> [%{alias: String.downcase(token), resolved_key: key}]
-        :error -> []
+      case resolve_cli_or_http_alias(token, preferred, catalog) do
+        {:ok, key, harness} ->
+          [%{alias: String.downcase(token), resolved_key: key, harness: harness}]
+
+        :error ->
+          []
       end
     end)
     |> Enum.uniq_by(& &1.resolved_key)
+  end
+
+  defp resolve_cli_or_http_alias(token, preferred, catalog) do
+    lower = token |> String.trim() |> String.downcase()
+
+    cond do
+      lower in ["claude", "codex", "agy", "pi"] ->
+        {:ok, lower, lower}
+
+      String.contains?(lower, ":") ->
+        case FactoryHarnessUi.PlannerSelection.parse(lower) do
+          {:ok, %{harness: h}} when h in ["claude", "codex", "agy", "pi"] ->
+            {:ok, lower, h}
+
+          _ ->
+            resolve_http_alias(token, preferred, catalog)
+        end
+
+      true ->
+        resolve_http_alias(token, preferred, catalog)
+    end
+  end
+
+  defp resolve_http_alias(token, preferred, catalog) do
+    case Models.resolve_alias(token, preferred, catalog) do
+      {:ok, key} -> {:ok, key, harness_for_model_key(key)}
+      :error -> :error
+    end
+  end
+
+  defp harness_for_model_key(key) when is_binary(key) do
+    cond do
+      key in ["claude", "codex", "agy", "pi"] ->
+        key
+
+      String.starts_with?(key, ["claude:", "codex:", "agy:", "pi:"]) ->
+        key |> String.split(":", parts: 2) |> hd()
+
+      true ->
+        "http"
+    end
   end
 
   defp resolve_repo_mentions(body, chips, %Workspace{repo_paths: paths}) do
