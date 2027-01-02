@@ -417,8 +417,16 @@ defmodule FactoryHarnessUiWeb.QaLiveTest do
       {:ok, view, html} = live(conn, ~p"/workspaces/#{ws.id}/qa")
       refute html =~ ~r/\sstyle=/i
       refute has_element?(view, "#flash-group")
-      assert has_element?(view, "nav[aria-label='Workspaces'] a[href='/models']")
-      assert has_element?(view, "nav[aria-label='Workspaces'] a[href='/accounts']")
+
+      assert has_element?(
+               view,
+               "nav[aria-label='Workspaces'] a[href='/models?workspace_id=#{ws.id}']"
+             )
+
+      assert has_element?(
+               view,
+               "nav[aria-label='Workspaces'] a[href='/accounts?workspace_id=#{ws.id}']"
+             )
 
       assert has_element?(
                view,

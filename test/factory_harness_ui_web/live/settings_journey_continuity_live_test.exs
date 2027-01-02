@@ -81,6 +81,49 @@ defmodule FactoryHarnessUiWeb.SettingsJourneyContinuityLiveTest do
     assert_patch(view, ~p"/models?workspace_id=#{ws.id}")
   end
 
+  @tag :workspace_navigation
+  test "all standalone workbenches preserve the 2nd workspace across rail, mobile drawer, and Usage Capsule links",
+       %{conn: conn, ws: first} do
+    {:ok, ws2} =
+      Workspaces.create_workspace(%{name: "Second workspace", repo_paths: first.repo_paths})
+
+    for path <- [
+          ~p"/workspaces/#{ws2.id}/design-systems",
+          ~p"/workspaces/#{ws2.id}/journeys",
+          ~p"/workspaces/#{ws2.id}/qa",
+          ~p"/workspaces/#{ws2.id}/skills",
+          ~p"/workspaces/#{ws2.id}/frozen-data"
+        ] do
+      {:ok, view, html} = live(conn, path)
+
+      assert has_element?(
+               view,
+               "nav[aria-label='Workspaces'] a[href='/models?workspace_id=#{ws2.id}']"
+             ),
+             "expected rail Models link on #{path} to preserve workspace_id=#{ws2.id}"
+
+      assert has_element?(
+               view,
+               "nav[aria-label='Workspaces'] a[href='/accounts?workspace_id=#{ws2.id}']"
+             ),
+             "expected rail Accounts link on #{path} to preserve workspace_id=#{ws2.id}"
+
+      assert has_element?(
+               view,
+               "nav[aria-label='Mobile workspace navigation'] a[href='/models?workspace_id=#{ws2.id}']"
+             ),
+             "expected mobile drawer Models link on #{path} to preserve workspace_id=#{ws2.id}"
+
+      assert has_element?(
+               view,
+               "nav[aria-label='Mobile workspace navigation'] a[href='/accounts?workspace_id=#{ws2.id}']"
+             ),
+             "expected mobile drawer Accounts link on #{path} to preserve workspace_id=#{ws2.id}"
+
+      assert html =~ ~s(href="/accounts?workspace_id=#{ws2.id}")
+    end
+  end
+
   test "Models surfaces inline Accounts action when a selected role lacks credentials and keeps <= 1 solid CTA",
        %{conn: conn, ws: ws} do
     {:ok, view, _initial_html} = live(conn, ~p"/models?workspace_id=#{ws.id}")

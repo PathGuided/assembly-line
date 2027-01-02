@@ -72,8 +72,8 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
     settings_active? = assigns.active_nav in [:settings, :models, :environment]
     accounts_active? = assigns.active_nav == :accounts
     activity_active? = assigns.active_nav == :activity
-    settings_path = assigns.settings_path || ~p"/models"
-    accounts_path = assigns.accounts_path || ~p"/accounts"
+    settings_path = assigns.settings_path || default_settings_path(assigns.workspace)
+    accounts_path = assigns.accounts_path || default_accounts_path(assigns.workspace)
     workspace_name = (assigns.workspace && assigns.workspace.name) || "workspace"
     drawer_id = "#{assigns.id}-mobile-drawer"
     menu_btn_id = "#{assigns.id}-mobile-menu-btn"
@@ -429,8 +429,8 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
     settings_active? = assigns.active_nav in [:settings, :models, :environment]
     accounts_active? = assigns.active_nav == :accounts
     activity_active? = assigns.active_nav == :activity
-    settings_path = assigns.settings_path || ~p"/models"
-    accounts_path = assigns.accounts_path || ~p"/accounts"
+    settings_path = assigns.settings_path || default_settings_path(assigns.workspace)
+    accounts_path = assigns.accounts_path || default_accounts_path(assigns.workspace)
 
     assigns =
       assigns
@@ -1137,6 +1137,12 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
     </svg>
     """
   end
+
+  defp default_settings_path(%{id: id}) when is_integer(id), do: ~p"/models?workspace_id=#{id}"
+  defp default_settings_path(_), do: ~p"/models"
+
+  defp default_accounts_path(%{id: id}) when is_integer(id), do: ~p"/accounts?workspace_id=#{id}"
+  defp default_accounts_path(_), do: ~p"/accounts"
 
   defp close_icon(assigns) do
     ~H"""

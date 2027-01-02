@@ -79,5 +79,22 @@ defmodule FactoryHarnessUiWeb.WorkspaceShellTest do
       )
 
     assert html =~ "Claude · Codex"
+    assert html =~ ~s(href="/models?workspace_id=#{ws1.id}")
+    assert html =~ ~s(href="/accounts?workspace_id=#{ws1.id}")
+  end
+
+  test "falls back to unscoped /models and /accounts paths when workspace is nil" do
+    html =
+      render_component(&WorkspaceShell.workspace_shell/1,
+        id: "nil-ws-shell",
+        workspaces: [],
+        workspace: nil,
+        active_nav: :models,
+        inner_block: [%{__slot__: :inner_block, inner_block: fn _, _ -> "Body" end}]
+      )
+
+    assert html =~ ~s(href="/models")
+    assert html =~ ~s(href="/accounts")
+    refute html =~ "workspace_id="
   end
 end

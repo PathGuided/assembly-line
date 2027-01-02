@@ -262,7 +262,7 @@ defmodule FactoryHarnessUiWeb.ProviderUsageCapsuleTest do
       assert rendered =~ "95% left"
       assert rendered =~ "Codex"
       assert rendered =~ "34% left"
-      assert rendered =~ ~s(href="/accounts")
+      assert rendered =~ ~s(href="/accounts?workspace_id=#{ws.id}")
 
       view |> element("[data-usage-refresh-btn]") |> render_click()
       _ = :sys.get_state(ProviderUsage)
