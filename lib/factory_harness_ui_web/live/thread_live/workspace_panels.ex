@@ -242,7 +242,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
           :if={!@collapsed}
           class={[
             "wb-panel flex min-h-0 shrink-0 flex-col border-r border-hairline bg-canvas",
-            (@path || @entry || @change) && "wb-selected"
+            (@path || @entry || @change) && "wb-selected",
+            @mode == :architecture && @guides == [] && "max-[660px]:h-auto max-[660px]:max-h-[42%]"
           ]}
           aria-label={label(@mode)}
         >
@@ -323,7 +324,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
               {guide(assigns)}
             <% @change -> %>
               {diff(assigns)}
-            <% @loading || @error -> %>
+            <% @loading -> %>
+            <% @mode == :architecture && @checkout -> %>
+              {architecture_state_panel(assigns)}
+            <% @error -> %>
             <% true -> %>
               <div class="m-auto max-w-sm p-5 text-center">
                 <.icon name={mode_icon(@mode)} class="mx-auto mb-3 size-8 text-muted" />
@@ -515,67 +519,152 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
   defp line_class(_), do: nil
 
   defp maintenance(assigns) do
+    pub = assigns.maintenance && assigns.maintenance.publication
+    state = assigns.maintenance && assigns.maintenance.state
+    running? = analysis_running?(state)
+    error? = match?({:error, _}, state)
+
+    assigns =
+      assigns
+      |> assign(:pub, pub)
+      |> assign(:mstate, state)
+      |> assign(:running?, running?)
+      |> assign(:error?, error?)
+
     ~H"""
-    <section class="mx-1 mb-2 space-y-2 border-b border-border pb-3 pt-1 text-xs leading-5">
+    <section
+      id="arch-sidebar-status"
+      class={[
+        "mx-1 mb-2 space-y-2 border-b border-hairline pb-3 pt-1 text-[12px] leading-[1.45]",
+        @guides == [] && "max-[660px]:hidden"
+      ]}
+    >
       <div class="flex items-center justify-between gap-2">
-        <h2 class="font-semibold">Automatic analysis</h2>
-        <span class="text-muted">{if @maintenance.enabled, do: "On", else: "Off"}</span>
+        <span class="font-semibold text-ink">Architecture analysis</span>
+        <span class={[
+          "inline-flex items-center gap-1.5 font-medium",
+          @maintenance.enabled && !@error? && "text-pine-fg",
+          @error? && "text-error-fg",
+          !@maintenance.enabled && "text-muted"
+        ]}>
+          <span
+            aria-hidden="true"
+            class={[
+              "h-1.5 w-1.5 rounded-pill",
+              @maintenance.enabled && !@error? && "bg-pine",
+              @error? && "bg-error-fg",
+              !@maintenance.enabled && "bg-muted/70"
+            ]}
+          ></span>
+          {sidebar_analysis_status(@maintenance)}
+        </span>
       </div>
-      <div :if={pub = @maintenance.publication} class="text-muted">
-        <div class="truncate">{pub["branch"]} · <code>{String.slice(pub["commit"], 0, 9)}</code></div>
-        <div>
-          {pub["count"]} {if pub["count"] == 1, do: "component", else: "components"} · {String.slice(
-            pub["published"],
-            0,
-            16
-          )
-          |> String.replace("T", " ")} UTC
+
+      <div :if={@pub} class="space-y-0.5 text-[11.5px] text-muted">
+        <div class="truncate font-mono" title={"#{@pub["branch"]} @ #{@pub["commit"]}"}>
+          {@pub["branch"]} · {String.slice(@pub["commit"], 0, 9)} · {length(@guides)} {if length(
+                                                                                            @guides
+                                                                                          ) == 1,
+                                                                                          do: "doc",
+                                                                                          else: "docs"}
+        </div>
+        <div class="max-[660px]:hidden">
+          Updated {format_published(@pub["published"])}
         </div>
       </div>
-      <%= if @approval do %>
-        <p class="break-words">{@approval.source}</p>
-        <p>
-          Send eligible committed source paths and up to 48 KB per file to
-          <strong>{@approval.model}</strong> now and on future changes?
-        </p>
-        <p class="text-muted">
-          Checks every five minutes while the app runs. Provider charges may apply. Guides stay available locally after you turn this off.
-        </p>
-        <div class="flex flex-wrap gap-1">
-          <button class="wb-primary" phx-target={@myself} phx-click="start_analysis">Enable analysis</button>
-          <button class="wb-btn" phx-target={@myself} phx-click="dismiss_analysis">Cancel</button>
-        </div>
-      <% else %>
-        <%= if @maintenance.enabled do %>
-          <p role="status" class="text-muted">{activity(@maintenance.state)}</p>
-          <div class="flex flex-wrap gap-1">
-            <button
-              :if={@maintenance.state == {:error, :scope_changed}}
-              class="wb-btn"
-              phx-target={@myself}
-              phx-click="review_analysis"
-            >Review changes</button>
-            <button
-              :if={@maintenance.state != {:error, :scope_changed}}
-              class="wb-btn"
-              phx-target={@myself}
-              phx-click="check_analysis"
-            >Check now</button>
-            <button class="wb-btn" phx-target={@myself} phx-click="stop_analysis">Turn off</button>
-          </div>
+
+      <div
+        :if={@search_index}
+        class="flex items-center justify-between gap-2 text-[11.5px] text-muted"
+      >
+        <span>Search index</span>
+        <%= if @search_index.status in [:off, :repo_excluded] do %>
+          <button
+            type="button"
+            phx-click="open_search_settings"
+            class="inline-flex min-h-[28px] cursor-pointer items-center rounded-control px-1.5 font-medium text-pine-fg hover:bg-pine-bg hover:underline"
+          >
+            {search_index_label(@search_index)} · Enable
+          </button>
         <% else %>
-          <p class="text-muted">Map components and keep guides up to date after merges.</p>
-          <button class="wb-btn" phx-target={@myself} phx-click="review_analysis">Set up analysis</button>
+          <span class={
+            if @search_index.status == :ready, do: "font-medium text-pine-fg", else: "text-ink-2"
+          }>
+            {search_index_label(@search_index)}
+          </span>
         <% end %>
-      <% end %>
+      </div>
+
+      <p
+        :if={@maintenance.enabled && (@running? || @error?) && is_nil(@pub)}
+        role="status"
+        class="text-[11.5px] text-ink-2"
+      >
+        {activity(@mstate)}
+      </p>
+
+      <div :if={@pub && is_nil(@approval)} class="flex flex-wrap gap-1 pt-0.5">
+        <%= if @maintenance.enabled do %>
+          <button
+            :if={@mstate != {:error, :scope_changed}}
+            type="button"
+            class="wb-btn"
+            phx-target={@myself}
+            phx-click="check_analysis"
+          >Check now</button>
+          <button
+            type="button"
+            class="wb-btn"
+            phx-target={@myself}
+            phx-click="stop_analysis"
+          >Turn off</button>
+        <% else %>
+          <button
+            type="button"
+            class="wb-btn"
+            phx-target={@myself}
+            phx-click="review_analysis"
+          >Enable updates</button>
+        <% end %>
+      </div>
     </section>
     """
   end
 
+  defp analysis_running?(state),
+    do: state in [:queued, :checking, :mapping] or match?({:analyzing, _, _}, state)
+
+  defp sidebar_analysis_status(%{enabled: true, state: {:error, :scope_changed}}),
+    do: "Needs review"
+
+  defp sidebar_analysis_status(%{enabled: true, state: {:error, _}}), do: "Error"
+
+  defp sidebar_analysis_status(%{enabled: true, state: state}) do
+    if analysis_running?(state), do: "Analyzing", else: "On"
+  end
+
+  defp sidebar_analysis_status(%{enabled: false, publication: %{}}), do: "Saved locally"
+  defp sidebar_analysis_status(_), do: "Off"
+
+  defp search_index_label(%{status: :ready}), do: "Ready"
+  defp search_index_label(%{status: :running}), do: "Indexing…"
+  defp search_index_label(%{status: :keyword_only}), do: "Keywords ready"
+  defp search_index_label(%{status: :queued}), do: "Queued"
+  defp search_index_label(%{status: :paused}), do: "Paused"
+  defp search_index_label(%{status: :error}), do: "Failed"
+  defp search_index_label(%{status: :repo_excluded}), do: "Repo not selected"
+  defp search_index_label(_), do: "Off"
+
+  defp format_published(ts) when is_binary(ts) do
+    (String.slice(ts, 0, 16) |> String.replace("T", " ")) <> " UTC"
+  end
+
+  defp format_published(_), do: ""
+
   defp activity(:queued), do: "Queued for analysis"
   defp activity(:checking), do: "Checking the default branch…"
   defp activity(:mapping), do: "Mapping source files to components…"
-  defp activity({:analyzing, i, n}), do: "Reviewing component #{i} of #{n}"
+  defp activity({:analyzing, i, n}), do: "Generating guide #{i} of #{n}…"
 
   defp activity({:error, :scope_changed}),
     do: "Repository or model changed. Review before resuming."
@@ -583,66 +672,612 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
   defp activity({:error, :no_sources}), do: "No eligible source files on the default branch yet."
   defp activity({:error, :too_large}), do: "This repository exceeds the analysis limits."
   defp activity({:error, reason}), do: error(reason)
-  defp activity(_), do: "Checks every five minutes"
+  defp activity(_), do: "Up to date · checks every five minutes"
 
   defp guides(assigns) do
+    term = String.trim(assigns[:guide_filter] || "") |> String.downcase()
+
+    overview = Enum.find(assigns.guides, &(&1.id == "component:index"))
+
+    components =
+      assigns.guides
+      |> Enum.reject(&(&1.id == "component:index"))
+      |> Enum.filter(fn item ->
+        term == "" or
+          String.contains?(String.downcase(item.title || ""), term) or
+          String.contains?(String.downcase(item[:file] || ""), term)
+      end)
+
+    assigns =
+      assigns
+      |> assign(:overview, overview)
+      |> assign(:components, components)
+      |> assign(:guide_term, term)
+
     ~H"""
-    <nav aria-label="Architecture" class="min-h-0 flex-1 overflow-auto p-2">
+    <nav aria-label="Architecture documents" class="min-h-0 flex-1 overflow-auto p-2">
       <%= if @maintenance do %>
         {maintenance(assigns)}
-      <% end %>
-      <p :if={@guides == []} class="p-2 text-muted">
-        No architecture documents or supported source files.
-      </p>
-      <section :for={
-        {heading, kind} <- [
-          {"Components", :published},
-          {"Documents", :existing},
-          {"Module guides", :manual}
-        ]
-      }>
-        <% entries =
-          Enum.filter(
-            @guides,
-            &if(kind == :manual,
-              do: &1.status not in [:existing, :published],
-              else: &1.status == kind
-            )
-          ) %>
-        <h2 :if={entries != []} class="px-2 pb-1 pt-3 text-xs font-semibold text-muted">{heading}</h2>
-        <button
-          :for={item <- entries}
-          class="wb-row"
-          title={item.title}
-          phx-click="guide"
-          phx-value-id={item.id}
-          phx-target={@myself}
-          aria-current={to_string(@entry == item)}
-          disabled={@busy}
+      <% else %>
+        <div
+          id="arch-sidebar-run-note"
+          class="mx-1 mb-2 border-b border-hairline pb-3 pt-1 text-[12px] leading-[1.45] text-muted"
         >
-          <.icon :if={kind == :existing} name="hero-document-text" class="size-4 shrink-0 text-muted" />
-          <span class="truncate">{item.title}</span>
-          <span
-            :if={kind == :manual}
-            class={[
-              "ml-auto text-xs",
-              if(item.status == :current, do: "text-pine-fg", else: "text-muted")
-            ]}
-          >{label(item.status)}</span>
-        </button>
-      </section>
+          Architecture docs are generated from the main workspace repository.
+        </div>
+      <% end %>
+
+      <%= if @guides == [] do %>
+        <p
+          id="arch-sidebar-empty"
+          class="px-2 py-2 text-[12.5px] leading-[1.5] text-muted max-[660px]:hidden"
+        >
+          <%= cond do %>
+            <% is_nil(@maintenance) -> %>
+              Switch to a workspace repository to view or generate architecture docs.
+            <% @maintenance.enabled && analysis_running?(@maintenance.state) -> %>
+              Generating Markdown architecture files…
+            <% @maintenance.enabled && match?({:error, _}, @maintenance.state) -> %>
+              No Markdown guides generated yet. Review the error in the main panel.
+            <% true -> %>
+              No generated architecture docs yet. Enable analysis to generate Markdown guides.
+          <% end %>
+        </p>
+      <% else %>
+        <form
+          :if={length(@guides) > 6}
+          id="arch-guide-filter-form"
+          phx-change="filter_guides"
+          phx-submit="filter_guides"
+          phx-target={@myself}
+          class="mb-2 px-1"
+        >
+          <input
+            name="term"
+            type="search"
+            value={@guide_filter}
+            phx-debounce="120"
+            disabled={@busy}
+            placeholder="Filter architecture docs…"
+            aria-label="Filter architecture documents"
+            class="h-8 w-full rounded-control border border-hairline-med bg-white px-2.5 text-[12.5px] text-ink focus:border-pine focus:outline-none"
+          />
+        </form>
+
+        <section :if={@overview && @guide_term == ""}>
+          <h2 class="px-2 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted">
+            Overview
+          </h2>
+          <button
+            id="arch-doc-index"
+            type="button"
+            class="wb-row items-start py-1.5"
+            title={@overview[:file] || "index.md"}
+            phx-click="guide"
+            phx-value-id={@overview.id}
+            phx-target={@myself}
+            aria-current={to_string(@entry == @overview)}
+            disabled={@busy}
+          >
+            <.icon name="hero-document-text" class="mt-0.5 size-4 shrink-0 text-pine-fg" />
+            <span class="min-w-0 flex-1">
+              <span class="block truncate text-[13px] font-medium text-ink">{@overview.title}</span>
+              <span class="block truncate font-mono text-[11px] font-normal text-muted">
+                {@overview[:file] || "index.md"}
+              </span>
+            </span>
+          </button>
+        </section>
+
+        <section class="mt-1">
+          <h2 class="flex items-center justify-between px-2 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted">
+            <span>Generated Markdown</span>
+            <span class="font-mono tabular-nums">{length(@components)}</span>
+          </h2>
+          <p :if={@components == [] && @guide_term != ""} class="px-2 py-2 text-[12.5px] text-muted">
+            No matching architecture docs.
+          </p>
+          <button
+            :for={item <- @components}
+            id={"arch-doc-#{item[:slug] || item.id}"}
+            type="button"
+            class="wb-row items-start py-1.5"
+            title={item[:file] || item.title}
+            phx-click="guide"
+            phx-value-id={item.id}
+            phx-target={@myself}
+            aria-current={to_string(@entry == item)}
+            disabled={@busy}
+          >
+            <.icon name="hero-document-text" class="mt-0.5 size-4 shrink-0 text-muted" />
+            <span class="min-w-0 flex-1">
+              <span class="block truncate text-[13px]">{item.title}</span>
+              <span class="block truncate font-mono text-[11px] font-normal text-muted">
+                {item[:file] || item.id}
+                <span :if={(item[:file_count] || 0) > 0}>
+                  · {item.file_count} {if item.file_count == 1, do: "file", else: "files"}
+                </span>
+              </span>
+            </span>
+          </button>
+        </section>
+      <% end %>
     </nav>
     """
   end
 
+  defp architecture_state_panel(assigns) do
+    m = assigns.maintenance
+    state = m && m.state
+    running? = analysis_running?(state)
+
+    error_reason =
+      case state do
+        {:error, reason} -> reason
+        _ -> nil
+      end
+
+    accounts_path =
+      case assigns[:workspace] do
+        %{id: id} when not is_nil(id) -> ~p"/accounts?workspace_id=#{id}"
+        _ -> ~p"/accounts"
+      end
+
+    main_repo_checkout =
+      if assigns.checkout && assigns.checkout.run_id do
+        Enum.find(assigns.checkouts, &(is_nil(&1.run_id) and &1.repo == assigns.checkout.repo)) ||
+          Enum.find(assigns.checkouts, &is_nil(&1.run_id))
+      end
+
+    assigns =
+      assigns
+      |> assign(:mstate, state)
+      |> assign(:running?, running?)
+      |> assign(:error_reason, error_reason)
+      |> assign(:accounts_path, accounts_path)
+      |> assign(:main_repo_checkout, main_repo_checkout)
+
+    ~H"""
+    <div id="arch-state-panel" class="min-h-0 flex-1 overflow-auto px-5 py-6 sm:px-8 sm:py-10">
+      <div class="mx-auto max-w-2xl space-y-6">
+        <%= cond do %>
+          <% @checkout.run_id != nil -> %>
+            <div id="arch-state-run-checkout" class="space-y-4">
+              <div class="flex items-center gap-3">
+                <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-canvas text-muted">
+                  <.icon name="hero-book-open" class="size-5" />
+                </div>
+                <div class="min-w-0">
+                  <h2 class="font-display text-[18px] font-semibold tracking-[-0.015em] text-ink">
+                    Architecture docs live on the workspace repository
+                  </h2>
+                  <p class="mt-0.5 font-mono text-[12px] text-muted">
+                    Viewing isolated run checkout · {@checkout.name}
+                  </p>
+                </div>
+              </div>
+              <p class="text-[14px] leading-[1.6] text-ink-2">
+                Automatic architecture analysis tracks the default branch of your workspace repository and publishes generated Markdown guides there. Isolated build run checkouts aren’t analyzed separately.
+              </p>
+              <div :if={@main_repo_checkout} class="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  id="arch-switch-main-repo-btn"
+                  type="button"
+                  phx-click="switch_to_workspace_repo"
+                  phx-target={@myself}
+                  class="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-control bg-cta px-4 text-[13px] font-semibold text-white transition-colors hover:bg-cta-hover"
+                >
+                  Switch to {@main_repo_checkout.name}
+                </button>
+              </div>
+            </div>
+          <% @approval != nil -> %>
+            {analysis_approval_card(assigns)}
+          <% @maintenance && @maintenance.enabled && @running? -> %>
+            <div id="arch-state-running" class="space-y-5">
+              <div class="flex items-center gap-3">
+                <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-pine-bg text-pine-fg">
+                  <.icon name="hero-arrow-path" class="size-5 animate-spin" />
+                </div>
+                <div class="min-w-0">
+                  <h2 class="font-display text-[18px] font-semibold tracking-[-0.015em] text-ink">
+                    Analyzing {@checkout.name}…
+                  </h2>
+                  <p role="status" class="mt-0.5 text-[13.5px] text-ink-2">
+                    {activity(@mstate)}
+                  </p>
+                </div>
+              </div>
+
+              <%= case @mstate do %>
+                <% {:analyzing, i, n} when is_integer(i) and is_integer(n) and n > 0 -> %>
+                  <div class="space-y-1.5">
+                    <progress
+                      id="arch-analysis-progress"
+                      class="usage-meter usage-meter-ok h-2 w-full"
+                      value={i}
+                      max={n}
+                      aria-label="Architecture analysis progress"
+                    ></progress>
+                    <div class="flex items-center justify-between font-mono text-[12px] text-muted">
+                      <span>Component {i} of {n}</span>
+                      <span>{round(i * 100 / n)}%</span>
+                    </div>
+                  </div>
+                <% _ -> %>
+                  <progress
+                    id="arch-analysis-progress"
+                    class="usage-meter usage-meter-ok h-2 w-full"
+                    aria-label="Architecture analysis in progress"
+                  ></progress>
+              <% end %>
+
+              <p class="text-[13.5px] leading-[1.55] text-muted">
+                Generated Markdown files (<code class="font-mono text-[12.5px] text-ink-2">index.md</code>
+                and <code class="font-mono text-[12.5px] text-ink-2">analysis/*.md</code>) will open automatically as soon as the first pass finishes.
+              </p>
+
+              <dl class="grid grid-cols-1 gap-3 border-y border-hairline py-4 text-[13px] sm:grid-cols-2">
+                <div :if={match?({:ok, _}, @source_status)}>
+                  <dt class="text-[11.5px] font-medium text-muted">Source</dt>
+                  <dd class="mt-0.5 break-words font-mono text-[12.5px] text-ink">
+                    {elem(@source_status, 1).label}
+                  </dd>
+                </div>
+                <div :if={@arch_model}>
+                  <dt class="text-[11.5px] font-medium text-muted">Utility model</dt>
+                  <dd class="mt-0.5 break-words font-mono text-[12.5px] text-ink">{@arch_model}</dd>
+                </div>
+              </dl>
+
+              <div class="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  phx-click="stop_analysis"
+                  phx-target={@myself}
+                  class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3.5 text-[13px] font-semibold text-ink-2 hover:bg-canvas"
+                >
+                  Turn off analysis
+                </button>
+              </div>
+            </div>
+          <% @maintenance && @maintenance.enabled && @error_reason != nil -> %>
+            <div id="arch-state-error" class="space-y-5">
+              <div class="space-y-2">
+                <h2 class="font-display text-[18px] font-semibold tracking-[-0.015em] text-ink">
+                  Architecture analysis couldn’t complete
+                </h2>
+                <p class="font-mono text-[12px] text-muted">
+                  {@checkout.name} · {@checkout.branch}
+                </p>
+              </div>
+
+              <div
+                role="alert"
+                class="border-l-[3px] border-l-error bg-error-bg/65 px-4 py-3 text-[13.5px] leading-[1.55] text-error-fg"
+              >
+                <p class="font-semibold">{activity(@mstate)}</p>
+                <p :if={@error_reason == :missing_api_key} class="mt-1 text-ink-2">
+                  Add a key for the workspace utility model (<span class="font-mono">{@arch_model}</span>) in Accounts &amp; Credentials, then retry.
+                </p>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2">
+                <%= cond do %>
+                  <% @error_reason == :scope_changed -> %>
+                    <button
+                      id="arch-review-changes-btn"
+                      type="button"
+                      phx-click="review_analysis"
+                      phx-target={@myself}
+                      class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control bg-cta px-4 text-[13px] font-semibold text-white transition-colors hover:bg-cta-hover"
+                    >
+                      Review &amp; re-approve
+                    </button>
+                  <% @error_reason == :missing_api_key -> %>
+                    <.link
+                      id="arch-accounts-link"
+                      patch={@accounts_path}
+                      class="inline-flex min-h-[40px] items-center rounded-control bg-cta px-4 text-[13px] font-semibold text-white transition-colors hover:bg-cta-hover"
+                    >
+                      Open Accounts &amp; keys →
+                    </.link>
+                    <button
+                      type="button"
+                      phx-click="check_analysis"
+                      phx-target={@myself}
+                      class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3.5 text-[13px] font-semibold text-ink hover:bg-canvas"
+                    >
+                      Check again
+                    </button>
+                  <% true -> %>
+                    <button
+                      id="arch-retry-check-btn"
+                      type="button"
+                      phx-click="check_analysis"
+                      phx-target={@myself}
+                      class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control bg-cta px-4 text-[13px] font-semibold text-white transition-colors hover:bg-cta-hover"
+                    >
+                      Check again
+                    </button>
+                <% end %>
+                <button
+                  type="button"
+                  phx-click="stop_analysis"
+                  phx-target={@myself}
+                  class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3.5 text-[13px] font-semibold text-ink-2 hover:bg-canvas"
+                >
+                  Turn off
+                </button>
+              </div>
+            </div>
+          <% true -> %>
+            <div id="arch-state-off" class="space-y-5">
+              <div class="flex items-start gap-3">
+                <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-canvas text-muted">
+                  <.icon name="hero-book-open" class="size-5" />
+                </div>
+                <div class="min-w-0">
+                  <h2 class="font-display text-[19px] font-semibold tracking-[-0.015em] text-ink">
+                    Architecture analysis is off for {@checkout.name}
+                  </h2>
+                  <p class="mt-1 text-[14px] leading-[1.6] text-ink-2">
+                    No generated architecture documentation exists yet. Turn on automatic analysis to map committed source files on the default branch into a versioned collection of Markdown guides (<code class="font-mono text-[12.5px] text-ink">index.md</code>
+                    and <code class="font-mono text-[12.5px] text-ink">analysis/&lt;component&gt;.md</code>) with clickable source citations.
+                  </p>
+                </div>
+              </div>
+
+              <%= case @source_status do %>
+                <% {:error, reason} -> %>
+                  <div
+                    id="arch-prereq-notice"
+                    role="status"
+                    class="border-l-[3px] border-l-caution-fg bg-caution-bg/75 px-4 py-3 text-[13.5px] leading-[1.55] text-caution-fg"
+                  >
+                    <p class="font-semibold">Default branch required before analysis can start</p>
+                    <p class="mt-1 text-ink-2">{error(reason)}</p>
+                  </div>
+                <% _ -> %>
+              <% end %>
+
+              <dl class="grid grid-cols-1 gap-3 border-y border-hairline py-4 text-[13px] sm:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_minmax(0,1fr)]">
+                <div>
+                  <dt class="text-[11.5px] font-medium text-muted">Default source</dt>
+                  <dd class="mt-0.5 break-words font-mono text-[12px] text-ink">
+                    <%= case @source_status do %>
+                      <% {:ok, %{label: lbl}} -> %>
+                        {lbl}
+                      <% _ -> %>
+                        Not configured
+                    <% end %>
+                  </dd>
+                </div>
+                <div>
+                  <dt class="text-[11.5px] font-medium text-muted">Utility model</dt>
+                  <dd class="mt-0.5 break-words font-mono text-[12px] text-ink">
+                    {@arch_model || "Default utility model"}
+                  </dd>
+                </div>
+                <div>
+                  <dt class="text-[11.5px] font-medium text-muted">Architecture search</dt>
+                  <dd class="mt-0.5 flex flex-wrap items-center gap-1 text-[12.5px] text-ink">
+                    <%= if @search_index && @search_index.status in [:off, :repo_excluded] do %>
+                      <span>{search_index_label(@search_index)}</span>
+                      <span aria-hidden="true" class="text-muted">·</span>
+                      <button
+                        type="button"
+                        phx-click="open_search_settings"
+                        class="inline-flex min-h-[32px] cursor-pointer items-center rounded-control px-1.5 font-medium text-pine-fg hover:bg-pine-bg hover:underline"
+                      >
+                        Search settings
+                      </button>
+                    <% else %>
+                      <span>{search_index_label(@search_index)}</span>
+                    <% end %>
+                  </dd>
+                </div>
+              </dl>
+
+              <div class="flex flex-wrap items-center gap-3">
+                <button
+                  :if={match?({:ok, _}, @source_status)}
+                  id="arch-enable-btn"
+                  type="button"
+                  phx-click="review_analysis"
+                  phx-target={@myself}
+                  class="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-control bg-cta px-4 text-[13px] font-semibold text-white transition-colors hover:bg-cta-hover"
+                >
+                  Enable architecture analysis
+                </button>
+                <button
+                  type="button"
+                  phx-click="open_workspace_view"
+                  phx-value-view="files"
+                  class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3.5 text-[13px] font-semibold text-ink-2 hover:bg-canvas"
+                >
+                  Browse repository files
+                </button>
+              </div>
+            </div>
+        <% end %>
+      </div>
+    </div>
+    """
+  end
+
+  defp analysis_approval_card(assigns) do
+    ~H"""
+    <section
+      id="arch-approval-panel"
+      aria-labelledby="arch-approval-heading"
+      class="border-l-[3px] border-l-pine bg-canvas/75 px-5 py-4 text-[13.5px] leading-[1.55] text-ink"
+    >
+      <h3 id="arch-approval-heading" class="font-display text-[16px] font-semibold text-ink">
+        Review automatic architecture analysis
+      </h3>
+      <p class="mt-1.5 text-ink-2">
+        Send eligible committed source paths and up to 48 KB per file from
+        <strong class="font-mono text-[12.5px] text-ink">{@approval.source}</strong>
+        to <strong class="font-mono text-[12.5px] text-ink">{@approval.model}</strong>
+        now and after future default-branch merges?
+      </p>
+      <ul class="mt-3 list-disc space-y-1 pl-5 text-[13px] text-ink-2">
+        <li>
+          Generates a local Markdown collection (<code class="font-mono text-[12px]">index.md</code>
+          and <code class="font-mono text-[12px]">analysis/&lt;component&gt;.md</code>) with verified source citations.
+        </li>
+        <li>
+          Ignores uncommitted local edits, <code class="font-mono text-[12px]">.gitignore</code>
+          paths, binaries, and generated files.
+        </li>
+        <li>
+          Checks every five minutes while PAL runs. Provider charges may apply. Generated guides stay readable locally if you turn updates off later.
+        </li>
+      </ul>
+      <div class="mt-4 flex flex-wrap items-center gap-2">
+        <button
+          id="arch-start-analysis-btn"
+          type="button"
+          phx-click="start_analysis"
+          phx-target={@myself}
+          class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control bg-cta px-4 text-[13px] font-semibold text-white transition-colors hover:bg-cta-hover"
+        >
+          Enable analysis
+        </button>
+        <button
+          id="arch-cancel-approval-btn"
+          type="button"
+          phx-click="dismiss_analysis"
+          phx-target={@myself}
+          class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3.5 text-[13px] font-semibold text-ink-2 hover:bg-canvas"
+        >
+          Cancel
+        </button>
+      </div>
+    </section>
+    """
+  end
+
   defp guide(assigns) do
+    m = assigns.maintenance
+    mstate = m && m.state
+    bg_running? = m && m.enabled && analysis_running?(mstate)
+    bg_error? = m && m.enabled && match?({:error, _}, mstate)
+
+    accounts_path =
+      case assigns[:workspace] do
+        %{id: id} when not is_nil(id) -> ~p"/accounts?workspace_id=#{id}"
+        _ -> ~p"/accounts"
+      end
+
+    assigns =
+      assigns
+      |> assign(:mstate, mstate)
+      |> assign(:bg_running?, bg_running?)
+      |> assign(:bg_error?, bg_error?)
+      |> assign(:accounts_path, accounts_path)
+
     ~H"""
     <article class="min-h-0 flex-1 overflow-auto px-5 py-6 sm:px-8">
-      <div class="mx-auto max-w-3xl">
-        <header class="mb-5 flex flex-wrap items-center gap-3 border-b border-border pb-4">
-          <h2 class="min-w-0 flex-1 break-words text-lg font-semibold">{@entry.title}</h2>
+      <div class="mx-auto max-w-4xl space-y-5">
+        <div :if={@approval} class="mb-2">
+          {analysis_approval_card(assigns)}
+        </div>
+
+        <div
+          :if={@bg_running? && is_nil(@approval)}
+          role="status"
+          class="flex flex-wrap items-center justify-between gap-2 border-l-[3px] border-l-pine bg-pine-bg/55 px-4 py-2.5 text-[13px] text-pine-fg"
+        >
+          <span>Updating architecture guides from latest default branch — {activity(@mstate)}</span>
+          <button
+            type="button"
+            phx-click="stop_analysis"
+            phx-target={@myself}
+            class="cursor-pointer font-semibold underline"
+          >Turn off</button>
+        </div>
+
+        <div
+          :if={@bg_error? && is_nil(@approval)}
+          role="alert"
+          class="flex flex-wrap items-center justify-between gap-3 border-l-[3px] border-l-caution-fg bg-caution-bg/85 px-4 py-2.5 text-[13px] text-ink"
+        >
+          <span class="min-w-0 flex-1">
+            <strong class="font-semibold text-caution-fg">Showing last published guide:</strong>
+            {activity(@mstate)}
+          </span>
+          <div class="flex shrink-0 items-center gap-2">
+            <%= cond do %>
+              <% @mstate == {:error, :scope_changed} -> %>
+                <button
+                  type="button"
+                  phx-click="review_analysis"
+                  phx-target={@myself}
+                  class="inline-flex min-h-[34px] cursor-pointer items-center rounded-control bg-cta px-3 text-[12.5px] font-semibold text-white transition-colors hover:bg-cta-hover"
+                >Review changes</button>
+              <% @mstate == {:error, :missing_api_key} -> %>
+                <.link
+                  patch={@accounts_path}
+                  class="inline-flex min-h-[34px] items-center rounded-control bg-cta px-3 text-[12.5px] font-semibold text-white transition-colors hover:bg-cta-hover"
+                >
+                  Open Accounts →
+                </.link>
+              <% true -> %>
+                <button
+                  type="button"
+                  phx-click="check_analysis"
+                  phx-target={@myself}
+                  class="inline-flex min-h-[34px] cursor-pointer items-center rounded-control bg-cta px-3 text-[12.5px] font-semibold text-white transition-colors hover:bg-cta-hover"
+                >Check again</button>
+            <% end %>
+          </div>
+        </div>
+
+        <header class="flex flex-wrap items-start justify-between gap-3 border-b border-hairline pb-4">
+          <div class="min-w-0 flex-1 space-y-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="min-w-0 break-words font-display text-[20px] font-semibold tracking-[-0.015em] text-ink">
+                {@entry.title}
+              </h2>
+              <span
+                :if={(@guide && @guide[:file]) || @entry[:file]}
+                class="rounded-badge bg-canvas px-2 py-0.5 font-mono text-[11.5px] font-medium text-ink-2"
+              >
+                {(@guide && @guide[:file]) || @entry[:file]}
+              </span>
+            </div>
+            <div
+              :if={@entry.status == :published && @guide}
+              class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-muted"
+            >
+              <span>
+                Analyzed <span class="font-mono text-ink-2">{@guide.revision["branch"]}</span>
+                at
+                <code class="font-mono text-ink-2">{String.slice(@guide.revision["commit"], 0, 9)}</code>
+              </span>
+              <span :if={@guide.revision["published"]} aria-hidden="true">·</span>
+              <span :if={@guide.revision["published"]}>
+                {format_published(@guide.revision["published"])}
+              </span>
+              <span
+                :if={@entry.id != "component:index" && (@guide[:owned_files] || []) != []}
+                aria-hidden="true"
+              >·</span>
+              <span :if={@entry.id != "component:index" && (@guide[:owned_files] || []) != []}>
+                {length(@guide.owned_files)} source {if length(@guide.owned_files) == 1,
+                  do: "file",
+                  else: "files"}
+              </span>
+              <span :if={@maintenance && !@maintenance.enabled} aria-hidden="true">·</span>
+              <span :if={@maintenance && !@maintenance.enabled} class="text-ink-2">
+                Saved locally (automatic updates off)
+              </span>
+            </div>
+          </div>
+
           <button :if={@entry.path} class="wb-btn" phx-click="working_doc" phx-target={@myself}>Open source</button>
-          <span :if={!@entry.path} class="text-muted">{label(@entry.status)}</span>
           <button
             :if={
               Map.has_key?(@entry, :consent) && @entry.status != :current && !@review && !@generating
@@ -652,28 +1287,62 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
             phx-target={@myself}
           >{if @guide, do: "Refresh guide", else: "Generate guide"}</button>
         </header>
-        <div :if={@entry.status == :published && @guide} class="mb-4 text-xs text-muted">
-          Analyzed {@guide.revision["branch"]} at <code>{String.slice(@guide.revision["commit"], 0, 9)}</code>. References open the current checkout.
-          <p :if={@guide.trimmed > 0} class="mt-1">
+
+        <div :if={@entry.status == :published && @guide} class="space-y-3 text-[12.5px] text-muted">
+          <p :if={@guide.trimmed > 0}>
             Analysis used the first 48 KB of {@guide.trimmed} large source {if @guide.trimmed == 1,
               do: "file",
               else: "files"}.
           </p>
-          <div :if={@guide.dependencies != []} class="mt-2 flex flex-wrap items-center gap-1">
-            Depends on
+          <div :if={@guide.dependencies != []} class="flex flex-wrap items-center gap-1.5">
+            <span class="font-medium text-ink-2">Depends on:</span>
             <button
               :for={dep <- @guide.dependencies}
+              type="button"
               phx-click="guide"
               phx-target={@myself}
               phx-value-id={dep.id}
-              class="wb-btn"
-            >{dep.name}</button>
+              class="inline-flex h-7 cursor-pointer items-center rounded-control bg-canvas px-2.5 text-[12px] font-semibold text-pine-fg transition-colors hover:bg-pine-bg"
+            >{dep.name} →</button>
           </div>
         </div>
-        <div :if={@generating} role="status" class="mb-4 text-muted">Generating guide…</div>
+
+        <section
+          :if={@entry.id == "component:index" && @guide && (@guide[:components] || []) != []}
+          id="arch-overview-components"
+          aria-label="Generated component guides"
+          class="space-y-2.5 border-b border-hairline pb-5"
+        >
+          <h3 class="text-[12px] font-semibold uppercase tracking-[0.04em] text-muted">
+            Generated component guides ({length(@guide.components)})
+          </h3>
+          <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <button
+              :for={comp <- @guide.components}
+              type="button"
+              phx-click="guide"
+              phx-target={@myself}
+              phx-value-id={comp.id}
+              class="flex min-h-[52px] cursor-pointer flex-col items-start justify-center border border-hairline bg-canvas/55 px-3.5 py-2.5 text-left transition-colors hover:border-border-strong hover:bg-canvas"
+            >
+              <div class="flex w-full items-baseline justify-between gap-2">
+                <span class="truncate text-[13.5px] font-semibold text-ink">{comp.name}</span>
+                <span class="shrink-0 font-mono text-[11px] text-muted">
+                  {comp.file_count} {if comp.file_count == 1, do: "file", else: "files"}
+                </span>
+              </div>
+              <span class="mt-0.5 truncate font-mono text-[11.5px] text-pine-fg">{comp.file}</span>
+              <span :if={comp.dependencies != []} class="mt-1 truncate text-[11.5px] text-muted">
+                Depends on {Enum.join(comp.dependencies, ", ")}
+              </span>
+            </button>
+          </div>
+        </section>
+
+        <div :if={@generating} role="status" class="text-muted">Generating guide…</div>
         <div
           :if={@review && !@entry.path}
-          class="mb-5 rounded-control border border-caution-border bg-caution-bg p-4 text-caution-fg"
+          class="border-l-[3px] border-l-caution-fg bg-caution-bg p-4 text-caution-fg"
         >
           <h3 class="font-semibold">Send source excerpts to {@entry.model}?</h3>
           <p class="mt-1">{@entry.scope}</p>
@@ -688,7 +1357,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
             <button phx-click="review" phx-target={@myself} class="wb-btn">Cancel</button>
           </div>
         </div>
-        <p :if={@entry.status in [:changed, :failed] && @guide} class="mb-4 text-caution-fg">
+        <p :if={@entry.status in [:changed, :failed] && @guide} class="text-caution-fg">
           Showing the last successful guide. Source references may have moved.
         </p>
         <p
@@ -698,27 +1367,30 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
           Generate a guide to see how this module works, where it starts and which files to read.
         </p>
         <%= if @guide do %>
-          <Markdown.markdown
-            content={
-              if @entry.status == :published,
-                do: String.replace_prefix(@guide.content, "# " <> @entry.title <> "\n\n", ""),
-                else: @guide.content
-            }
-            breaks={false}
-          />
-          <section :if={@guide.citations != []} class="mt-6 border-t border-border pt-4">
-            <h3 class="mb-2 font-semibold">Source files</h3>
-            <button
-              :for={cite <- @guide.citations}
-              class="wb-row font-mono text-pine-fg"
-              disabled={@busy}
-              phx-click="cite"
-              phx-target={@myself}
-              phx-value-path={cite.path}
-              phx-value-line={cite.line}
-            >
-              <.icon name="hero-arrow-up-right" class="size-4 shrink-0" /><span class="break-all">{cite.path}:{cite.line}</span>
-            </button>
+          <div class="text-[14.5px] leading-[1.6] text-ink">
+            <Markdown.markdown
+              content={published_markdown_body(@entry, @guide)}
+              breaks={false}
+            />
+          </div>
+          <section :if={@guide.citations != []} class="border-t border-hairline pt-4">
+            <h3 class="mb-2 text-[12px] font-semibold uppercase tracking-[0.04em] text-muted">
+              Source citations ({length(@guide.citations)})
+            </h3>
+            <div class="space-y-0.5">
+              <button
+                :for={cite <- @guide.citations}
+                type="button"
+                class="wb-row font-mono text-[12.5px] text-pine-fg"
+                disabled={@busy}
+                phx-click="cite"
+                phx-target={@myself}
+                phx-value-path={cite.path}
+                phx-value-line={cite.line}
+              >
+                <.icon name="hero-arrow-up-right" class="size-4 shrink-0" /><span class="break-all">{cite.path}:{cite.line}</span>
+              </button>
+            </div>
           </section>
         <% end %>
       </div>
@@ -799,12 +1471,29 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
 
   defp wb_lines(line, _) when is_integer(line), do: "#{line}"
   defp wb_lines(_, _), do: ""
+
+  defp published_markdown_body(%{status: :published, id: "component:index", title: title}, guide) do
+    body = String.replace_prefix(guide.content, "# " <> title <> "\n\n", "")
+
+    case guide[:revision] do
+      %{"branch" => branch, "commit" => commit} when is_binary(branch) and is_binary(commit) ->
+        String.replace_prefix(body, "#{branch} · #{commit}\n", "") |> String.trim_leading()
+
+      _ ->
+        body
+    end
+  end
+
+  defp published_markdown_body(%{status: :published, title: title}, guide),
+    do: String.replace_prefix(guide.content, "# " <> title <> "\n\n", "")
+
+  defp published_markdown_body(_, guide), do: guide.content
   defp mode_icon(:files), do: "hero-folder-open"
   defp mode_icon(:architecture), do: "hero-book-open"
   defp mode_icon(:changes), do: "hero-document-duplicate"
   defp prompt(:files), do: "Choose a file to preview"
   defp prompt(:changes), do: "Select a change to see its diff"
-  defp prompt(:architecture), do: "Choose a component, document or module"
+  defp prompt(:architecture), do: "Select an architecture guide"
 
   defp error(:checkout_unavailable),
     do: "Checkout unavailable. Check the workspace repositories and refresh."
