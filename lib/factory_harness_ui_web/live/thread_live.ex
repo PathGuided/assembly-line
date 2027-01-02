@@ -506,6 +506,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             socket.assigns.live_action == :workspace and params["view"] == "files" ->
               {:files, nil, :status, false}
 
+            socket.assigns.live_action == :workspace and params["view"] == "changes" ->
+              {:changes, nil, :status, false}
+
+            socket.assigns.live_action == :workspace and params["view"] == "new-thread" ->
+              {:new_thread, nil, :status, false}
+
             socket.assigns.live_action == :workspace and params["view"] == "search" ->
               {:search, nil, :status, false}
 
@@ -781,10 +787,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             do: reset_spawn_epic_modal(socket),
             else: socket
 
-        if view_mode == :thread and is_integer(handoff_id) and handoff_id == next_thread_id do
-          handle_event("open_handoff_modal", %{"target" => "spec"}, socket)
-        else
-          {:noreply, socket}
+        cond do
+          view_mode == :new_thread ->
+            handle_event("start_new_thread", %{}, socket)
+
+          view_mode == :changes ->
+            {:noreply, show_workspace_view(socket, :changes, nil)}
+
+          view_mode == :thread and is_integer(handoff_id) and handoff_id == next_thread_id ->
+            handle_event("open_handoff_modal", %{"target" => "spec"}, socket)
+
+          true ->
+            {:noreply, socket}
         end
     end
   end

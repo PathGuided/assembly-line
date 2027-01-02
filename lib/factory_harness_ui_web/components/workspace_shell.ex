@@ -901,7 +901,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
         </.link>
         <.link
           id="sidebar-new-thread-link"
-          navigate={~p"/workspaces/#{@workspace.id}"}
+          navigate={~p"/workspaces/#{@workspace.id}?view=new-thread"}
           aria-label="New spec thread"
           title="New thread"
           class="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[8px] bg-white/[0.11] text-white transition-colors hover:bg-white/[0.18]"

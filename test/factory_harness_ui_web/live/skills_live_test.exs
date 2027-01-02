@@ -480,4 +480,37 @@ defmodule FactoryHarnessUiWeb.SkillsLiveTest do
              "aside[aria-label='Workspace navigation'] a[href='/workspaces/#{ws.id}/threads/#{live_thread.id}']"
            )
   end
+
+  # mix test --only sidebar_destinations test/factory_harness_ui_web/live/skills_live_test.exs
+  describe "workspace sidebar destinations" do
+    @describetag :sidebar_destinations
+
+    setup %{conn: conn, workspace: ws} do
+      {:ok, _thread} = Threads.create_thread(ws, %{title: "Existing conversation"})
+      {:ok, skills, _} = live(conn, ~p"/workspaces/#{ws.id}/skills")
+      %{skills: skills}
+    end
+
+    test "new thread opens a spec form with the workspace repository", %{
+      conn: conn,
+      skills: skills,
+      repo_app: repo
+    } do
+      {:ok, view, _} =
+        skills |> element("#sidebar-new-thread-link") |> render_click() |> follow_redirect(conn)
+
+      assigns = :sys.get_state(view.pid).socket.assigns
+      assert assigns.view_mode == :new_thread
+      assert %{"thread_type" => "spec", "repo_path" => ^repo} = assigns.new_thread_form
+    end
+
+    test "Git Changes opens the workspace browser in changes mode", %{conn: conn, skills: skills} do
+      {:ok, view, _} =
+        skills |> element("#sidebar-git-changes-link") |> render_click() |> follow_redirect(conn)
+
+      assigns = :sys.get_state(view.pid).socket.assigns
+      assert assigns.view_mode == :changes
+      assert %{mode: :changes} = assigns.browser_request
+    end
+  end
 end
