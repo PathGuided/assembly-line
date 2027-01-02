@@ -2,7 +2,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceBrowser do
   @moduledoc "One checkout and reader shared by the Files, Changes and Architecture views."
   use FactoryHarnessUiWeb, :live_component
 
-  alias FactoryHarnessUi.{Architecture, FileSearch}
+  alias FactoryHarnessUi.{Architecture, FileSearch, Workspaces}
   alias FactoryHarnessUi.Architecture.{Maintenance, Publication}
   alias FactoryHarnessUi.WorkspaceFiles, as: Files
   alias FactoryHarnessUiWeb.ThreadLive.WorkspacePanels
@@ -14,17 +14,29 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceBrowser do
       previous = Enum.find_value(socket.assigns.guides, & &1[:generation])
       socket = monitor(socket)
 
-      if previous != socket.assigns.maintenance.publication["generation"] do
-        guides =
-          Publication.entries(c) ++ Enum.reject(socket.assigns.guides, &(&1.status == :published))
+      current_gen =
+        socket.assigns.maintenance && socket.assigns.maintenance.publication["generation"]
 
+      if previous != current_gen do
+        guides = Publication.entries(c)
         socket = assign(socket, guides: guides)
 
-        case socket.assigns.entry do
-          %{id: id, status: :published} when is_nil(socket.assigns.path) ->
-            {:ok, select_guide(socket, id)}
+        cond do
+          is_binary(socket.assigns.path) ->
+            {:ok, socket}
 
-          _ ->
+          match?(%{id: _, status: :published}, socket.assigns.entry) ->
+            id = socket.assigns.entry.id
+
+            next_id =
+              if Enum.any?(guides, &(&1.id == id)), do: id, else: default_guide_id(guides)
+
+            {:ok, if(next_id, do: select_guide(socket, next_id), else: clear(socket))}
+
+          is_nil(socket.assigns.entry) and guides != [] ->
+            {:ok, select_guide(socket, default_guide_id(guides))}
+
+          true ->
             {:ok, socket}
         end
       else
@@ -91,9 +103,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceBrowser do
       checkouts: [],
       directories: %{},
       filter: "",
+      guide_filter: "",
       matches: [],
       paths: nil,
       guides: [],
+      source_status: nil,
+      arch_model: nil,
+      search_index: nil,
       changes: [],
       statuses: %{},
       status_error: false
@@ -108,10 +124,25 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceBrowser do
 
       panel =
         case {selected, mode} do
-          {nil, _} -> {:error, :checkout_unavailable}
-          {c, :files} -> {Files.list(c, ""), Files.changes(c)}
-          {c, :changes} -> Files.changes(c)
-          {c, :architecture} -> Architecture.list(c)
+          {nil, _} ->
+            {:error, :checkout_unavailable}
+
+          {c, :files} ->
+            {Files.list(c, ""), Files.changes(c)}
+
+          {c, :changes} ->
+            Files.changes(c)
+
+          {c, :architecture} ->
+            ws = Workspaces.get_workspace(ws_id)
+
+            {:ok,
+             %{
+               guides: Publication.entries(c),
+               source_status: Architecture.source_status(c),
+               arch_model: Architecture.model(c),
+               search_index: Architecture.search_index_status(ws, c)
+             }}
         end
 
       {checkouts, selected, panel}
@@ -142,12 +173,33 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceBrowser do
             {:changes, changes} ->
               statuses(socket, changes)
 
-            {:architecture, {:ok, guides}} ->
-              socket = assign(socket, guides: guides)
+            {:architecture, {:ok, %{guides: guides} = info}} ->
+              socket =
+                assign(socket,
+                  guides: guides,
+                  source_status: info.source_status,
+                  arch_model: info.arch_model,
+                  search_index: info.search_index
+                )
+
               if selected.run_id, do: socket, else: monitor(socket)
           end
 
-        {:noreply, if(selected && target, do: restore(socket, target), else: socket)}
+        socket =
+          cond do
+            selected && target &&
+                (Map.has_key?(target, :guide_id) || Map.has_key?(target, :path) ||
+                   Map.has_key?(target, :change)) ->
+              restore(socket, target)
+
+            socket.assigns.mode == :architecture && socket.assigns.guides != [] ->
+              select_guide(socket, default_guide_id(socket.assigns.guides))
+
+            true ->
+              socket
+          end
+
+        {:noreply, socket}
 
       _ ->
         {:noreply, fail(socket, :unavailable)}
@@ -169,14 +221,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceBrowser do
   end
 
   def handle_async({:generate, token}, reply, %{assigns: %{generating: token}} = socket) do
-    %{checkout: checkout, entry: entry} = socket.assigns
-    socket = assign(socket, generating: nil)
-
-    socket =
-      case Architecture.list(checkout) do
-        {:ok, guides} -> select_guide(assign(socket, guides: guides), entry.id)
-        _ -> fail(socket, :unavailable)
-      end
+    # Manual guides opened from Search are independent of the published collection.
+    socket = socket |> assign(generating: nil) |> select_guide(socket.assigns.entry.id)
 
     case reply do
       {:ok, :ok} -> {:noreply, socket}
@@ -189,7 +235,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceBrowser do
 
   defp monitor(socket) do
     token = make_ref()
-    status = Maintenance.status(socket.assigns.checkout)
+    c = socket.assigns.checkout
+    status = Maintenance.status(c)
+    ws = socket.assigns[:workspace] && Workspaces.get_workspace(socket.assigns.workspace.id)
 
     if connected?(socket) do
       send_update_after(
@@ -199,7 +247,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceBrowser do
       )
     end
 
-    assign(socket, monitor: token, maintenance: status)
+    assign(socket,
+      monitor: token,
+      maintenance: status,
+      search_index: Architecture.search_index_status(ws, c)
+    )
+  end
+
+  defp default_guide_id(guides) do
+    case Enum.find(guides, &(&1.id == "component:index")) || List.first(guides) do
+      %{id: id} -> id
+      _ -> nil
+    end
   end
 
   defp restore(socket, %{guide_id: id}), do: select_guide(socket, id)
@@ -338,6 +397,23 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceBrowser do
 
   def handle_event(_, _, %{assigns: %{checkout: nil}} = socket), do: {:noreply, socket}
   def handle_event("filter", %{"term" => term}, socket), do: {:noreply, filter(socket, term)}
+
+  def handle_event("filter_guides", %{"term" => term}, socket),
+    do: {:noreply, assign(socket, guide_filter: term)}
+
+  def handle_event("switch_to_workspace_repo", _, socket) do
+    %{checkout: current, checkouts: checkouts} = socket.assigns
+
+    target =
+      Enum.find(checkouts, &(is_nil(&1.run_id) and &1.repo == current.repo)) ||
+        Enum.find(checkouts, &is_nil(&1.run_id))
+
+    if target do
+      {:noreply, load(socket, %{checkout_id: target.id})}
+    else
+      {:noreply, socket}
+    end
+  end
 
   def handle_event("folder", %{"path" => path}, %{assigns: a} = socket) do
     if Map.has_key?(a.directories, path) do
@@ -532,7 +608,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceBrowser do
   defp select_guide(socket, id) do
     socket = clear(socket)
 
-    case Enum.find(socket.assigns.guides, &(&1.id == id)) do
+    entry =
+      Enum.find(socket.assigns.guides, &(&1.id == id)) ||
+        fallback_guide_entry(socket.assigns.checkout, id)
+
+    case entry do
       nil ->
         fail(socket, :unavailable)
 
@@ -546,6 +626,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspaceBrowser do
         end
     end
   end
+
+  defp fallback_guide_entry(checkout, id) when is_binary(id) do
+    if String.starts_with?(id, ["doc:", "module:"]) do
+      case Architecture.list(checkout) do
+        {:ok, all} -> Enum.find(all, &(&1.id == id))
+        _ -> nil
+      end
+    end
+  end
+
+  defp fallback_guide_entry(_, _), do: nil
 
   defp fail(socket, reason), do: assign(socket, error: reason)
 

@@ -1983,6 +1983,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   def handle_event("toggle_search_settings", _, socket),
     do: {:noreply, update(socket, :search_settings, &(!&1))}
 
+  def handle_event("open_search_settings", _params, socket) do
+    case handle_event("open_search", %{}, socket) do
+      {:noreply, updated} -> {:noreply, assign(updated, :search_settings, true)}
+      other -> other
+    end
+  end
+
   def handle_event("open_search", _params, socket) do
     case socket.assigns.active_workspace do
       nil ->
