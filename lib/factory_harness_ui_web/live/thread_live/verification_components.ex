@@ -150,7 +150,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             aria-label="Planning verification gates"
             class="border-l-[3px] border-l-pine bg-white pl-4"
           >
-            <div class="-ml-4 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-pine-bg/50 py-2.5 pl-4 pr-3">
+            <div class="-ml-4 flex flex-wrap items-center justify-between gap-2 border-b border-hairline bg-pine-bg/50 py-2.5 pl-4 pr-3">
               <div class="flex min-w-0 items-center gap-2">
                 <span class="h-2.5 w-2.5 animate-pulse rounded-pill bg-pine" aria-hidden="true"></span>
                 <span class="text-[14px] font-semibold text-ink">
@@ -178,12 +178,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             aria-label="Verification plan"
             class="border-l-[3px] border-l-waypoint bg-white pl-4"
           >
-            <div class="-ml-4 border-b border-border bg-canvas/85 py-2.5 pl-4 pr-3">
+            <div class="-ml-4 border-b border-hairline bg-canvas/85 py-2.5 pl-4 pr-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex min-w-0 flex-wrap items-center gap-2">
                   <span class="text-pine-fg"><.shield_check_icon /></span>
                   <span class="text-[14px] font-semibold text-ink">Verification Plan</span>
-                  <span class="rounded-pill bg-white px-2 py-0.5 font-mono text-[11.5px] font-medium text-ink-2 ring-1 ring-border">
+                  <span class="rounded-pill bg-white px-2 py-0.5 font-mono text-[11.5px] font-medium text-ink-2 ring-1 ring-hairline-med">
                     {length(@merge_gates)} merge {if length(@merge_gates) == 1,
                       do: "gate",
                       else: "gates"}
@@ -202,7 +202,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                   type="button"
                   phx-click="open_verification_plan"
                   phx-value-verification_id={@verification_id}
-                  class="cursor-pointer rounded-badge bg-white px-2 py-0.5 font-mono text-[11.5px] text-muted ring-1 ring-border hover:bg-canvas hover:text-ink"
+                  class="cursor-pointer rounded-badge bg-white px-2 py-0.5 font-mono text-[11.5px] text-muted ring-1 ring-hairline-med hover:bg-canvas hover:text-ink"
                 >
                   evidence-plan.json
                 </button>
@@ -212,7 +212,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
             <div
               :if={@ai_notes}
-              class="border-b border-border py-2 pr-2 text-[12.5px] leading-[1.45] text-ink-2"
+              class="border-b border-hairline py-2.5 pr-2 text-[12.5px] leading-[1.5] text-ink-2"
             >
               <span class="font-semibold text-ink">Risk summary:</span> {@ai_notes}
             </div>
@@ -225,7 +225,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
               {@v.error_message}
             </div>
 
-            <div :if={@merge_gates != []} class="divide-y divide-border/80">
+            <div :if={@merge_gates != []} class="divide-y divide-hairline">
               <div
                 :for={gate <- @merge_gates}
                 class="flex flex-col gap-1 py-2.5 pr-2"
@@ -267,7 +267,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
             <div
               :if={@exclusions != [] or @gaps != []}
-              class="flex flex-wrap items-center gap-2 border-t border-border py-2 text-[12px]"
+              class="flex flex-wrap items-center gap-2 border-t border-hairline py-2 text-[12px]"
             >
               <span
                 :for={ex <- Enum.take(@exclusions, 3)}
@@ -295,7 +295,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                 utility_model_label={@utility_model_label}
               />
             <% else %>
-              <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 pb-1">
+              <div class="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-3 pb-1">
                 <div class="flex flex-wrap items-center gap-2">
                   <button
                     :if={@verification_id}
@@ -377,16 +377,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                   {@elapsed_label} · isolated snapshot
                 </span>
               </div>
-              <div class="mt-2 h-1.5 w-full overflow-hidden rounded-pill bg-white">
-                <div
-                  class="h-full rounded-pill bg-pine transition-all duration-300"
-                  style={"width: #{max(@progress_pct, 8)}%"}
-                >
-                </div>
-              </div>
+              <progress
+                value={max(@progress_pct, 8)}
+                max="100"
+                aria-label="Verification progress"
+                class="usage-meter usage-meter-ok mt-2"
+              />
             </div>
 
-            <ul class="divide-y divide-border/80 text-[13px]">
+            <ul class="divide-y divide-hairline text-[13px]">
               <li
                 :for={gate <- @verdict_gates}
                 class={[
@@ -469,7 +468,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
               </li>
             </ul>
 
-            <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5 pb-1">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-2.5 pb-1">
               <span class="text-[12px] text-muted">
                 Switching threads keeps verification running in the background.
               </span>
@@ -489,7 +488,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             aria-label="SAFE verification verdict"
             class="border-l-[3px] border-l-pine bg-white pl-4"
           >
-            <div class="-ml-4 border-b border-border bg-pine-bg/55 py-3 pl-4 pr-3">
+            <div class="-ml-4 border-b border-hairline bg-pine-bg/55 py-3 pl-4 pr-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="inline-flex items-center gap-1 rounded-pill bg-pine px-2.5 py-0.5 font-mono text-[11.5px] font-semibold text-white">
@@ -534,7 +533,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
               total_count={length(@enriched_gates)}
             />
 
-            <div :if={@filtered_gates != []} class="divide-y divide-border/80">
+            <div :if={@filtered_gates != []} class="divide-y divide-hairline">
               <.proof_ledger_row
                 :for={row <- @filtered_gates}
                 row={row}
@@ -546,7 +545,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
             <div
               :if={@exclusions != [] or @gaps != [] or @impact_notices != []}
-              class="flex flex-wrap items-center gap-2 border-t border-border py-2 text-[11.5px] text-ink-2"
+              class="flex flex-wrap items-center gap-2 border-t border-hairline py-2 text-[11.5px] text-ink-2"
             >
               <span class="font-mono text-[10.5px] font-semibold uppercase tracking-wide text-muted">
                 Limits &amp; scope:
@@ -575,7 +574,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                 utility_model_label={@utility_model_label}
               />
             <% else %>
-              <div class="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 pb-1">
+              <div class="flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-3 pb-1">
                 <div class="flex flex-wrap items-center gap-2">
                   <button
                     :if={@can_open_pr?}
@@ -668,7 +667,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
               total_count={length(@enriched_gates)}
             />
 
-            <div class="divide-y divide-border/80">
+            <div class="divide-y divide-hairline">
               <.proof_ledger_row
                 :for={row <- @filtered_gates}
                 row={row}
@@ -691,7 +690,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
             <div
               :if={@impact_notices != []}
-              class="-ml-4 border-t border-border bg-caution-bg/40 py-2 pl-4 pr-3 text-[12.5px] text-caution-fg"
+              class="-ml-4 border-t border-hairline bg-caution-bg/40 py-2 pl-4 pr-3 text-[12.5px] text-caution-fg"
             >
               <p
                 :for={notice <- Enum.take(@impact_notices, 2)}
@@ -714,7 +713,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                 utility_model_label={@utility_model_label}
               />
             <% else %>
-              <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 pb-1">
+              <div class="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-3 pb-1">
                 <div class="flex flex-wrap items-center gap-2">
                   <button
                     :if={@verification_id}
@@ -788,7 +787,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
               </span>
             </div>
 
-            <ul class="divide-y divide-border/80 text-[13px]">
+            <ul class="divide-y divide-hairline text-[13px]">
               <li
                 :if={@passed_count > 0}
                 class="flex items-center justify-between gap-2 py-2 pr-2"
@@ -848,7 +847,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                 utility_model_label={@utility_model_label}
               />
             <% else %>
-              <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 pb-1">
+              <div class="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-3 pb-1">
                 <div class="flex flex-wrap items-center gap-2">
                   <button
                     :if={@can_open_pr?}
@@ -899,7 +898,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             aria-label="Local verification unavailable"
             class="border-l-[3px] border-l-border-strong bg-white pl-4"
           >
-            <div class="-ml-4 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface py-2.5 pl-4 pr-3">
+            <div class="-ml-4 flex flex-wrap items-center justify-between gap-2 border-b border-hairline bg-surface py-2.5 pl-4 pr-3">
               <div class="flex items-center gap-2">
                 <span class="text-muted"><.alert_triangle_icon /></span>
                 <span class="text-[14px] font-semibold text-ink">
@@ -931,7 +930,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                 utility_model_label={@utility_model_label}
               />
             <% else %>
-              <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 pb-1">
+              <div class="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-3 pb-1">
                 <div class="flex flex-wrap items-center gap-2">
                   <button
                     :if={@can_open_pr?}
@@ -1021,13 +1020,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
   defp evidence_filter_bar(assigns) do
     ~H"""
-    <div class="flex items-center gap-1 overflow-x-auto border-b border-border/80 py-1.5 pr-2 text-[11.5px]">
+    <div class="no-scrollbar flex items-center gap-1 overflow-x-auto border-b border-hairline py-2 pr-2 text-[11.5px]">
       <button
         type="button"
         phx-click="select_verification_evidence_filter"
         phx-value-filter="all"
         class={[
-          "inline-flex h-6 shrink-0 cursor-pointer items-center rounded-control px-2 transition-colors",
+          "inline-flex min-h-[32px] shrink-0 cursor-pointer items-center rounded-control px-2.5 transition-colors md:h-6 md:min-h-0 md:px-2",
           @active == "all" && "bg-pine-bg font-semibold text-pine-fg",
           @active != "all" && "text-muted hover:bg-canvas hover:text-ink"
         ]}
@@ -1040,7 +1039,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
         phx-click="select_verification_evidence_filter"
         phx-value-filter={kind}
         class={[
-          "inline-flex h-6 shrink-0 cursor-pointer items-center rounded-control px-2 transition-colors",
+          "inline-flex min-h-[32px] shrink-0 cursor-pointer items-center rounded-control px-2.5 transition-colors md:h-6 md:min-h-0 md:px-2",
           @active == kind && "bg-pine-bg font-semibold text-pine-fg",
           @active != kind && "text-muted hover:bg-canvas hover:text-ink"
         ]}
@@ -1075,8 +1074,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
     ~H"""
     <div class={[
       "-ml-4 py-2.5 pl-4 pr-3 transition-colors",
-      @failed? && (@selected? && "bg-error-bg/55" || "bg-error-bg/25 hover:bg-error-bg/40"),
-      not @failed? && (@selected? && "bg-pine-bg/45" || "hover:bg-canvas/70")
+      @failed? && ((@selected? && "bg-error-bg/55") || "bg-error-bg/25 hover:bg-error-bg/40"),
+      not @failed? && ((@selected? && "bg-pine-bg/45") || "hover:bg-canvas/70")
     ]}>
       <button
         id={"inspect-gate-row-#{@gate["id"]}"}
@@ -1093,7 +1092,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                 "font-mono text-[11px] font-semibold",
                 @failed? && "text-error-fg",
                 @passed? && "text-pine-fg",
-                not @failed? and not @passed? && "text-muted"
+                (not @failed? and not @passed?) && "text-muted"
               ]}>
                 {if @row.claim_id, do: "#{@row.claim_id} → #{@gate["id"]}", else: @gate["id"]}
               </span>
@@ -1190,7 +1189,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             <% end %>
           </div>
           <span>
-            <b class="font-medium text-ink-2">{length(captures)} {if length(captures) == 1, do: "capture", else: "captures"}</b>
+            <b class="font-medium text-ink-2">{length(captures)} {if length(captures) == 1,
+              do: "capture",
+              else: "captures"}</b>
             · {checks["consoleErrors"] || "—"} console err · {checks["uxAuditFindings"] || "—"} UX findings
             <span :if={approved?} class="ml-1 font-semibold text-pine-fg">· Human reviewed ✓</span>
           </span>
@@ -1200,8 +1201,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
         <% delta = @data["diffDeltaPct"] %>
         <div class="mt-2 flex flex-wrap items-center gap-3 text-[11.5px]">
           <div class="flex items-center gap-2">
-            <div class="h-2 w-24 overflow-hidden rounded-pill bg-surface">
-              <div class="h-full rounded-pill bg-pine" style={"width: #{min(100, round(diff_pct))}%"}></div>
+            <div class="w-24">
+              <progress
+                value={min(100, round(diff_pct))}
+                max="100"
+                aria-label="Diff coverage percentage"
+                class="usage-meter usage-meter-ok"
+              />
             </div>
             <span class="font-mono font-semibold text-pine-fg">{diff_pct}% diff</span>
             <span
@@ -1212,7 +1218,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             </span>
           </div>
           <span class="text-muted">
-            {if @data["testsTotal"], do: "#{@data["testsPassed"] || "—"}/#{@data["testsTotal"]} tests passed · ", else: ""}{@data["changedLinesCovered"] || 0}/{@data["changedLinesTotal"] || 0} changed lines
+            {if @data["testsTotal"],
+              do: "#{@data["testsPassed"] || "—"}/#{@data["testsTotal"]} tests passed · ",
+              else: ""}{@data["changedLinesCovered"] || 0}/{@data["changedLinesTotal"] || 0} changed lines
           </span>
         </div>
       <% "security" when @ev.structured? -> %>
@@ -1244,7 +1252,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             {c["low"] || "—"} Low
           </span>
           <span class="font-sans text-[11.5px] text-muted">
-            · {stray} stray hosts{if @ev.summary && not String.contains?(@ev.summary, "stray host"), do: " · #{@ev.summary}", else: ""}
+            · {stray} stray hosts{if @ev.summary && not String.contains?(@ev.summary, "stray host"),
+              do: " · #{@ev.summary}",
+              else: ""}
           </span>
         </div>
       <% "performance" when @ev.structured? -> %>
@@ -1261,27 +1271,46 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
           end %>
         <div class="mt-2 flex flex-wrap items-center gap-3 text-[11.5px]">
           <div :if={is_number(p95)} class="flex items-center gap-2">
-            <div class="relative h-2 w-24 overflow-hidden rounded-pill bg-surface">
-              <div
-                class={["h-full rounded-pill", over? && "bg-error", not over? && "bg-pine"]}
-                style={"width: #{bar_pct}%"}
-              >
-              </div>
-              <div
+            <svg
+              viewBox="0 0 100 8"
+              preserveAspectRatio="none"
+              class="block h-2 w-24 overflow-hidden rounded-pill bg-surface"
+              aria-hidden="true"
+            >
+              <rect
+                x="0"
+                y="0"
+                width={bar_pct}
+                height="8"
+                rx="4"
+                class={if over?, do: "fill-error", else: "fill-pine"}
+              />
+              <line
                 :if={is_number(budget)}
-                class="absolute inset-y-0 w-[1.5px] bg-ink/70"
-                style="left: 50%"
-              >
-              </div>
-            </div>
-            <span class={["font-mono font-semibold", over? && "text-error-fg", not over? && "text-pine-fg"]}>
+                x1="50"
+                y1="0"
+                x2="50"
+                y2="8"
+                stroke="currentColor"
+                stroke-width="2"
+                class="text-ink/70"
+              />
+            </svg>
+            <span class={[
+              "font-mono font-semibold",
+              over? && "text-error-fg",
+              not over? && "text-pine-fg"
+            ]}>
               p95 {p95}ms
             </span>
             <span :if={is_number(budget)} class="font-mono text-[10.5px] text-muted">
               / {budget}ms
             </span>
           </div>
-          <span class={[m["nPlusOne"] && "font-semibold text-error-fg", m["nPlusOne"] != true && "text-muted"]}>
+          <span class={[
+            m["nPlusOne"] && "font-semibold text-error-fg",
+            m["nPlusOne"] != true && "text-muted"
+          ]}>
             {if is_integer(m["sqlQueries"]),
               do: "#{m["sqlQueries"]} SQL queries#{n_plus_one_label(m["nPlusOne"])}",
               else: @ev.summary}
@@ -1301,7 +1330,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
           <% end %>
         </div>
       <% _ -> %>
-        <div :if={non_blank(@gate["proof"]) || non_blank(@gate["title"])} class="mt-1 text-[12px] text-muted">
+        <div
+          :if={non_blank(@gate["proof"]) || non_blank(@gate["title"])}
+          class="mt-1 text-[12px] text-muted"
+        >
           <span class="font-medium text-ink-2">{@gate["title"]}</span>
           <span :if={non_blank(@gate["proof"])}> · {@gate["proof"]}</span>
         </div>
@@ -1369,7 +1401,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
     ~H"""
     <div id="verification-plan-drawer" class="flex min-h-0 flex-1 flex-col">
-      <header class="flex h-[52px] shrink-0 items-center justify-between border-b border-border px-4">
+      <header class="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-hairline px-4">
         <div class="flex min-w-0 items-center gap-2">
           <h2 class="truncate font-mono text-[13.5px] font-semibold text-ink">
             evidence-plan.json
@@ -1394,7 +1426,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
           type="button"
           phx-click="close_sidebar"
           aria-label="Close verification plan drawer"
-          class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-canvas hover:text-ink"
+          class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-canvas hover:text-ink md:h-7 md:w-7"
         >
           <.x_icon />
         </button>
@@ -1403,7 +1435,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
       <div
         role="tablist"
         aria-label="Evidence inspector view mode"
-        class="flex h-[40px] shrink-0 items-center gap-4 overflow-x-auto border-b border-border bg-canvas/55 px-4 text-[12px]"
+        class="no-scrollbar flex h-[42px] shrink-0 items-center gap-4 overflow-x-auto border-b border-hairline bg-canvas/45 px-4 text-[12px] md:h-[40px]"
       >
         <button
           id="verification-drawer-tab-evidence"
@@ -1469,7 +1501,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
       <%= case @tab do %>
         <% :evidence -> %>
-          <div id="verification-evidence-viewer" class="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 text-[12.5px]">
+          <div
+            id="verification-evidence-viewer"
+            class="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 text-[12.5px]"
+          >
             <%= if @selected_row do %>
               <% gate = @selected_row.gate %>
               <% ev = @selected_row.evidence %>
@@ -1499,8 +1534,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                     item.gate["status"] == "failed" && "bg-error",
                     item.gate["status"] == "passed" && "bg-pine",
                     item.gate["status"] not in ["passed", "failed"] && "bg-border-strong"
-                  ]}>
-                  </span>
+                  ]}></span>
                   <span>{item.evidence.receipt_meta.short}</span>
                 </button>
               </div>
@@ -1518,7 +1552,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                       failed? && "text-error-fg",
                       not failed? && "text-pine-fg"
                     ]}>
-                      {if @selected_row.claim_id, do: "#{@selected_row.claim_id} → #{gate["id"]}", else: gate["id"]}
+                      {if @selected_row.claim_id,
+                        do: "#{@selected_row.claim_id} → #{gate["id"]}",
+                        else: gate["id"]}
                     </span>
                     <span class="rounded-badge bg-white px-1.5 py-0.5 text-[10.5px] font-semibold text-ink ring-1 ring-border">
                       {ev.epistemic["label"]}
@@ -1552,7 +1588,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
               />
 
               <!-- Re-runnable Command Footer -->
-              <div :if={non_blank(gate["command"])} class="border-t border-border pt-2.5">
+              <div :if={non_blank(gate["command"])} class="border-t border-hairline pt-2.5">
                 <div class="font-mono text-[10.5px] font-semibold uppercase tracking-wide text-muted">
                   Re-runnable command<span :if={gate["signed"] == true}> · Signed Ed25519</span>
                 </div>
@@ -1567,7 +1603,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             <% end %>
           </div>
         <% :pr -> %>
-          <div id="verification-pr-receipts" class="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 text-[12.5px]">
+          <div
+            id="verification-pr-receipts"
+            class="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 text-[12.5px]"
+          >
             <p class="text-muted">
               Copy these receipts into the pull request for detail beyond the automatic verification summary.
             </p>
@@ -1613,7 +1652,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
               <h3 class="mb-2 font-mono text-[11.5px] font-semibold uppercase tracking-wide text-muted">
                 1. Claims → Failure Hypotheses
               </h3>
-              <div class="divide-y divide-border border-y border-border text-[13px]">
+              <div class="divide-y divide-hairline border-y border-hairline text-[13px]">
                 <div :for={claim <- @claims} class="py-2.5">
                   <div class="flex items-baseline gap-2">
                     <span class="shrink-0 font-mono text-[11.5px] font-semibold text-pine-fg">
@@ -1636,7 +1675,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                     <span class="shrink-0 font-mono text-[11.5px] font-semibold text-pine-fg">
                       {fh["id"] || "FH"}
                     </span>
-                    <span class="font-semibold text-ink">{fh["failureMode"] || fh["hypothesis"] || fh["statement"]}</span>
+                    <span class="font-semibold text-ink">{fh["failureMode"] || fh["hypothesis"] ||
+                      fh["statement"]}</span>
                   </div>
                 </div>
               </div>
@@ -1650,7 +1690,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
               </h3>
               <ul
                 :if={@merge_gates != []}
-                class="divide-y divide-border border-y border-border text-[12.5px]"
+                class="divide-y divide-hairline border-y border-hairline text-[12.5px]"
               >
                 <li :for={gate <- @merge_gates} class="py-2">
                   <% ev = EvidenceArtifacts.gate_evidence(gate, gate, @verification) %>
@@ -1676,7 +1716,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
               </p>
             </section>
 
-            <section :if={@change_receipts != [] or @impact_notices != [] or @exclusions != [] or @gaps != [] or @ai_notes != nil}>
+            <section :if={
+              @change_receipts != [] or @impact_notices != [] or @exclusions != [] or @gaps != [] or
+                @ai_notes != nil
+            }>
               <h3 class="mb-1.5 font-mono text-[11.5px] font-semibold uppercase tracking-wide text-muted">
                 {if @claims != [] or @hypotheses != [], do: "3. ", else: "2. "}Change Receipts, Impact &amp; Exclusions
               </h3>
@@ -1719,7 +1762,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
           </div>
       <% end %>
 
-      <div class="flex shrink-0 items-center justify-between border-t border-border bg-canvas px-4 py-2.5">
+      <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-hairline bg-canvas px-4 py-2.5">
         <button
           :if={@verification && @verification.run_id}
           type="button"
@@ -1749,10 +1792,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             disabled={not @dirty?}
             phx-disable-with="Saving…"
             class={[
-              "inline-flex h-8 cursor-pointer items-center rounded-control px-3.5 text-[12.5px] font-semibold disabled:cursor-default disabled:opacity-60",
-              @primary_cta == :verification_save_plan && "bg-cta text-white hover:bg-cta-hover",
-              @primary_cta != :verification_save_plan &&
-                "border border-border-strong bg-white text-ink hover:bg-surface"
+              "inline-flex h-8 items-center rounded-control px-3.5 text-[12.5px] font-semibold",
+              @dirty? && @primary_cta == :verification_save_plan &&
+                "cursor-pointer bg-cta text-white hover:bg-cta-hover",
+              @dirty? && @primary_cta != :verification_save_plan &&
+                "cursor-pointer border border-hairline-med bg-white text-ink hover:bg-canvas",
+              not @dirty? && "cursor-default border border-hairline-med bg-white text-muted"
             ]}
           >
             {if @dirty?, do: "Save plan", else: "Saved"}
@@ -1774,11 +1819,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
   defp evidence_detail_body(assigns) do
     data = assigns.ev.data || %{}
+
     assigns =
       assigns
       |> assign(:data, data)
-      |> assign(:reviewable?, assigns.verification.status in ["safe", "unsafe", "incomplete"] and
-        is_map(assigns.verification.verdict_json))
+      |> assign(
+        :reviewable?,
+        assigns.verification.status in ["safe", "unsafe", "incomplete"] and
+          is_map(assigns.verification.verdict_json)
+      )
 
     ~H"""
     <%= case @ev.kind do %>
@@ -1813,8 +1862,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             </span>
           </div>
 
-          <div :if={active_cap} class="overflow-hidden rounded-[8px] border border-border bg-white">
-            <div class="flex items-center justify-between border-b border-border bg-surface px-3 py-1.5 font-mono text-[10.5px] text-muted">
+          <div
+            :if={active_cap}
+            class="overflow-hidden rounded-[8px] border border-hairline-med bg-white"
+          >
+            <div class="flex items-center justify-between border-b border-hairline bg-surface px-3 py-1.5 font-mono text-[10.5px] text-muted">
               <span class="truncate text-ink-2">{@data["route"] || active_cap["label"]}</span>
               <span>{active_cap["viewport"] || "Capture"}</span>
             </div>
@@ -1837,7 +1889,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             <% end %>
           </div>
 
-          <div class="grid grid-cols-3 divide-x divide-border border-y border-border py-2 text-center">
+          <div class="grid grid-cols-3 divide-x divide-hairline border-y border-hairline py-2 text-center">
             <div>
               <div class={[
                 "font-mono text-[13px] font-semibold",
@@ -1868,9 +1920,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
           <div class="flex flex-wrap items-center justify-between gap-2">
             <button
+              :if={@reviewable?}
               id={"approve-visual-btn-#{@gate["id"]}"}
               type="button"
-              :if={@reviewable?}
               phx-click="record_verification_review"
               phx-value-verification_id={@verification.id}
               phx-value-action="visual_approved"
@@ -1885,8 +1937,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
               <span>{if approved?, do: "Visual review approved ✓", else: "Approve visual review"}</span>
             </button>
             <button
-              type="button"
               :if={@reviewable?}
+              type="button"
               phx-click="record_verification_review"
               phx-value-verification_id={@verification.id}
               phx-value-action="visual_flagged"
@@ -1908,16 +1960,23 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             Enum.find(files, &(Map.get(&1, "snippets", []) != [])) ||
             List.first(files) %>
         <% cover_sent? =
-          active_file && Map.get(@reviews, EvidenceArtifacts.review_key("cover_lines", @gate["id"], active_file["path"])) == true %>
+          active_file &&
+            Map.get(
+              @reviews,
+              EvidenceArtifacts.review_key("cover_lines", @gate["id"], active_file["path"])
+            ) == true %>
 
         <div class="space-y-4">
-          <div class="grid grid-cols-3 divide-x divide-border border-y border-border py-2.5 text-center">
+          <div class="grid grid-cols-3 divide-x divide-hairline border-y border-hairline py-2.5 text-center">
             <div>
               <div class="font-mono text-[15px] font-semibold text-pine-fg">
                 {@data["diffPct"] || 0}%
               </div>
               <div class="text-[11px] text-muted">
-                Diff coverage{if is_number(@data["diffDeltaPct"]), do: " (#{if @data["diffDeltaPct"] >= 0, do: "+", else: ""}#{@data["diffDeltaPct"]}%)", else: ""}
+                Diff coverage{if is_number(@data["diffDeltaPct"]),
+                  do:
+                    " (#{if @data["diffDeltaPct"] >= 0, do: "+", else: ""}#{@data["diffDeltaPct"]}%)",
+                  else: ""}
               </div>
             </div>
             <div>
@@ -1928,7 +1987,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             </div>
             <div>
               <div class="font-mono text-[15px] font-semibold text-ink">
-                {if @data["testsTotal"], do: "#{@data["testsPassed"] || "—"}/#{@data["testsTotal"]}", else: "#{@data["changedLinesCovered"] || 0}/#{@data["changedLinesTotal"] || 0}"}
+                {if @data["testsTotal"],
+                  do: "#{@data["testsPassed"] || "—"}/#{@data["testsTotal"]}",
+                  else: "#{@data["changedLinesCovered"] || 0}/#{@data["changedLinesTotal"] || 0}"}
               </div>
               <div class="text-[11px] text-muted">
                 {if @data["testsTotal"], do: "Tests passed", else: "Lines covered"}
@@ -1938,10 +1999,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
           <div :if={files != []}>
             <div class="mb-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-muted">
-              <span>Changed Files ({@data["changedLinesCovered"] || 0}/{@data["changedLinesTotal"] || 0} lines)</span>
+              <span>Changed Files ({@data["changedLinesCovered"] || 0}/{@data["changedLinesTotal"] ||
+                0} lines)</span>
               <span>Click file to inspect</span>
             </div>
-            <div class="divide-y divide-border border-y border-border">
+            <div class="divide-y divide-hairline border-y border-hairline">
               <button
                 :for={f <- files}
                 type="button"
@@ -1958,21 +2020,30 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                     {Path.basename(f["path"])}
                   </div>
                   <div class="text-[10.5px] text-muted">
-                    {f["covered"]}/{f["total"]} changed lines{if Map.get(f, "uncoveredRanges", []) != [], do: " · uncovered L#{Enum.join(f["uncoveredRanges"], ", ")}", else: if(f["pct"] == 100, do: " · 100% covered", else: "")}
+                    {f["covered"]}/{f["total"]} changed lines{if Map.get(f, "uncoveredRanges", []) !=
+                                                                   [],
+                                                                 do:
+                                                                   " · uncovered L#{Enum.join(f["uncoveredRanges"], ", ")}",
+                                                                 else:
+                                                                   if(f["pct"] == 100,
+                                                                     do: " · 100% covered",
+                                                                     else: ""
+                                                                   )}
                   </div>
                 </div>
                 <div class="flex shrink-0 items-center gap-2">
-                  <div class="h-1.5 w-16 overflow-hidden rounded-pill bg-surface">
-                    <div
+                  <div class="w-16">
+                    <progress
+                      value={min(100, round(f["pct"] || 0))}
+                      max="100"
+                      aria-label={"Coverage for #{Path.basename(f["path"])}"}
                       class={[
-                        "h-full rounded-pill",
-                        (f["pct"] || 0) >= 95 && "bg-pine",
-                        (f["pct"] || 0) >= 80 and (f["pct"] || 0) < 95 && "bg-waypoint",
-                        (f["pct"] || 0) < 80 && "bg-error"
+                        "usage-meter",
+                        (f["pct"] || 0) >= 95 && "usage-meter-ok",
+                        ((f["pct"] || 0) >= 80 and (f["pct"] || 0) < 95) && "usage-meter-warn",
+                        (f["pct"] || 0) < 80 && "usage-meter-low"
                       ]}
-                      style={"width: #{min(100, round(f["pct"] || 0))}%"}
-                    >
-                    </div>
+                    />
                   </div>
                   <span class="w-11 text-right font-mono text-[11.5px] font-semibold text-ink-2">
                     {f["pct"]}%
@@ -1988,8 +2059,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                 {active_file["path"]}
               </span>
               <button
-                type="button"
                 :if={@reviewable?}
+                type="button"
                 phx-click="record_verification_review"
                 phx-value-verification_id={@verification.id}
                 phx-value-action="cover_lines"
@@ -2028,15 +2099,23 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
         <% failed? = @gate["status"] == "failed" %>
 
         <div class="space-y-4">
-          <div class="grid grid-cols-4 divide-x divide-border border-y border-border py-2 text-center font-mono">
+          <div class="grid grid-cols-4 divide-x divide-hairline border-y border-hairline py-2 text-center font-mono">
             <div>
-              <div class={["text-[14px] font-semibold", (counts["critical"] || 0) > 0 && "text-error-fg", counts["critical"] == 0 && "text-ink"]}>
+              <div class={[
+                "text-[14px] font-semibold",
+                (counts["critical"] || 0) > 0 && "text-error-fg",
+                counts["critical"] == 0 && "text-ink"
+              ]}>
                 {counts["critical"] || "—"}
               </div>
               <div class="font-sans text-[10.5px] text-muted">Critical</div>
             </div>
             <div>
-              <div class={["text-[14px] font-semibold", (counts["high"] || 0) > 0 && "text-error-fg", counts["high"] == 0 && "text-ink"]}>
+              <div class={[
+                "text-[14px] font-semibold",
+                (counts["high"] || 0) > 0 && "text-error-fg",
+                counts["high"] == 0 && "text-ink"
+              ]}>
                 {counts["high"] || "—"}
               </div>
               <div class="font-sans text-[10.5px] text-muted">High</div>
@@ -2064,14 +2143,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
               failed? && "text-error-fg",
               not failed? && "text-pine-fg"
             ]}>
-              {if cw && cw["counterexample"], do: "Casework Counterexample Reproduced", else: "Falsification & Egress Proof"}
+              {if cw && cw["counterexample"],
+                do: "Casework Counterexample Reproduced",
+                else: "Falsification & Egress Proof"}
             </div>
             <pre
               :if={cw && cw["counterexample"]}
               class="mt-1 whitespace-pre-wrap break-words bg-white/85 px-2 py-1.5 font-mono text-[10.5px] text-error-fg"
             ><code>{cw["counterexample"]}</code></pre>
             <div :if={falsified && falsified["observed"]} class="text-ink-2">
-              <b class="text-ink">Can fail?</b> {falsified["fault"]} → <b class="text-pine-fg">{falsified["result"]}</b>
+              <b class="text-ink">Can fail?</b> {falsified["fault"]} →
+              <b class="text-pine-fg">{falsified["result"]}</b>
             </div>
             <div class="text-muted">
               Egress proxy ({if egress["blocked"], do: "blocked", else: "observed"}):
@@ -2082,10 +2164,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             </div>
           </div>
 
-          <div :if={findings != []} class="divide-y divide-border border-y border-border">
+          <div :if={findings != []} class="divide-y divide-hairline border-y border-hairline">
             <div :for={f <- findings} class="py-2 space-y-1">
               <% sev = String.downcase(to_string(f["severity"] || "unknown")) %>
-              <% accepted? = Map.get(@reviews, EvidenceArtifacts.review_key("accept_risk", @gate["id"], f["id"] || f["rule"])) == true %>
+              <% accepted? =
+                Map.get(
+                  @reviews,
+                  EvidenceArtifacts.review_key("accept_risk", @gate["id"], f["id"] || f["rule"])
+                ) == true %>
               <div class="flex items-start gap-1.5">
                 <span class={[
                   "mt-0.5 shrink-0 rounded-badge px-1.5 py-0.5 font-mono text-[9.5px] font-semibold uppercase",
@@ -2105,8 +2191,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
               <p class="text-[11.5px] leading-snug text-muted">{f["summary"]}</p>
               <div :if={sev in ["medium", "low"]} class="pt-0.5">
                 <button
-                  type="button"
                   :if={@reviewable?}
+                  type="button"
                   phx-click="record_verification_review"
                   phx-value-verification_id={@verification.id}
                   phx-value-action="accept_risk"
@@ -2156,22 +2242,32 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
         <div class="space-y-4">
           <div :if={bars != []}>
-            <div class="mb-2 flex items-center justify-between text-[11px]">
+            <div class="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
               <span class="font-semibold uppercase tracking-wide text-muted">
-                Latency Percentiles{if @data["samples"], do: " (#{@data["samples"]} samples)", else: ""}
+                Latency Percentiles{if @data["samples"],
+                  do: " (#{@data["samples"]} samples)",
+                  else: ""}
               </span>
-              <span
-                :if={is_number(budget_p95)}
-                class={[
-                  "font-mono font-semibold",
-                  is_number(m["p95Ms"]) and m["p95Ms"] > budget_p95 && "text-error-fg",
-                  not (is_number(m["p95Ms"]) and m["p95Ms"] > budget_p95) && "text-pine-fg"
-                ]}
-              >
-                p95 budget: {budget_p95}ms
-              </span>
+              <div class="flex items-center gap-2.5">
+                <span
+                  :if={@data["baseline"]}
+                  class="inline-flex items-center gap-1.5 text-[10.5px] text-muted"
+                >
+                  <span class="inline-block h-2 w-2 rounded-pill bg-border-strong"></span>Base <span class="inline-block h-2 w-2 rounded-pill bg-pine"></span>Head
+                </span>
+                <span
+                  :if={is_number(budget_p95)}
+                  class={[
+                    "font-mono font-semibold",
+                    (is_number(m["p95Ms"]) and m["p95Ms"] > budget_p95) && "text-error-fg",
+                    not (is_number(m["p95Ms"]) and m["p95Ms"] > budget_p95) && "text-pine-fg"
+                  ]}
+                >
+                  p95 budget: {budget_p95}ms
+                </span>
+              </div>
             </div>
-            <div class="space-y-2.5 border-y border-border py-3">
+            <div class="space-y-2.5 border-y border-hairline py-3">
               <div :for={b <- bars} class="space-y-1">
                 <% w = min(100, round(b.val * 100 / max(max_scale, 1))) %>
                 <% base_w =
@@ -2191,8 +2287,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                   <span>
                     <b class={[
                       over? && "text-error-fg",
-                      not over? and regressed? && "text-waypoint",
-                      not over? and not regressed? && "text-ink"
+                      (not over? and regressed?) && "text-waypoint",
+                      (not over? and not regressed?) && "text-ink"
                     ]}>
                       {b.val}ms
                     </b>
@@ -2201,42 +2297,58 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                     </span>
                   </span>
                 </div>
-                <div class="relative h-2.5 w-full rounded-pill bg-surface">
-                  <div
+                <svg
+                  viewBox="0 0 100 10"
+                  preserveAspectRatio="none"
+                  class="block h-2.5 w-full overflow-hidden rounded-pill bg-surface"
+                  aria-hidden="true"
+                >
+                  <rect
                     :if={base_w}
-                    class="absolute inset-y-0 left-0 rounded-pill bg-border-strong/70"
-                    style={"width: #{base_w}%"}
-                  >
-                  </div>
-                  <div
+                    x="0"
+                    y="0"
+                    width={base_w}
+                    height="10"
+                    rx="5"
+                    class="fill-border-strong/70"
+                  />
+                  <rect
+                    x="0"
+                    y="0"
+                    width={w}
+                    height="10"
+                    rx="5"
                     class={[
-                      "absolute inset-y-0 left-0 rounded-pill",
-                      over? && "bg-error",
-                      not over? and regressed? && "bg-waypoint",
-                      not over? and not regressed? && "bg-pine"
+                      over? && "fill-error",
+                      (not over? and regressed?) && "fill-waypoint",
+                      (not over? and not regressed?) && "fill-pine"
                     ]}
-                    style={"width: #{w}%"}
-                  >
-                  </div>
-                  <div
+                  />
+                  <line
                     :if={b.budget? and budget_left}
-                    class="absolute -top-0.5 -bottom-0.5 w-[2px] bg-ink/80"
-                    style={"left: #{budget_left}%"}
-                  >
-                  </div>
-                </div>
+                    x1={budget_left}
+                    y1="0"
+                    x2={budget_left}
+                    y2="10"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    class="text-ink/80"
+                  />
+                </svg>
               </div>
             </div>
           </div>
 
-          <div class="grid grid-cols-3 divide-x divide-border border-b border-border pb-3 text-center">
+          <div class="grid grid-cols-3 divide-x divide-hairline border-b border-hairline pb-3 text-center">
             <div>
               <div class={[
                 "font-mono text-[14px] font-semibold",
                 m["nPlusOne"] && "text-error-fg",
                 m["nPlusOne"] == false && "text-pine-fg"
               ]}>
-                {if is_integer(m["sqlQueries"]), do: "#{m["sqlQueries"]}#{if m["nPlusOne"], do: " (N+1!)", else: ""}", else: "—"}
+                {if is_integer(m["sqlQueries"]),
+                  do: "#{m["sqlQueries"]}#{if m["nPlusOne"], do: " (N+1!)", else: ""}",
+                  else: "—"}
               </div>
               <div class="text-[11px] text-muted">SQL queries/req</div>
             </div>
@@ -2273,7 +2385,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                 Fix failing gates
               </button>
             </div>
-            <div class="divide-y divide-border border-y border-border font-mono text-[11px]">
+            <div class="divide-y divide-hairline border-y border-hairline font-mono text-[11px]">
               <div
                 :for={sp <- spans}
                 class={[
@@ -2298,7 +2410,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
             <span :if={@data["rowCount"]} class="font-mono">{@data["rowCount"]} seeded rows</span>
           </div>
 
-          <div class="divide-y divide-border border-y border-border">
+          <div class="divide-y divide-hairline border-y border-hairline">
             <div
               :for={{step, idx} <- Enum.with_index(steps, 1)}
               class="flex items-start justify-between gap-3 py-2.5"
@@ -2317,12 +2429,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                 step["status"] == "failed" && "text-error-fg",
                 step["status"] == "passed" && "text-pine-fg"
               ]}>
-                {step_marker(step["status"])}{if is_number(step["durationMs"]), do: " #{format_ms(round(step["durationMs"]))}", else: ""}
+                {step_marker(step["status"])}{if is_number(step["durationMs"]),
+                  do: " #{format_ms(round(step["durationMs"]))}",
+                  else: ""}
               </span>
             </div>
           </div>
 
-          <div :if={watch} class="border-l-[3px] border-l-border-strong bg-canvas px-3 py-2.5 space-y-1">
+          <div
+            :if={watch}
+            class="border-l-[3px] border-l-border-strong bg-canvas px-3 py-2.5 space-y-1"
+          >
             <div class="flex items-center justify-between gap-2">
               <span class="font-mono text-[10.5px] font-semibold uppercase tracking-wide text-ink-2">
                 Post-Deploy Watch · {watch["gateId"] || "EV-WATCH"}
@@ -2452,7 +2569,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
         gate: merged,
         evidence: ev,
         claim_id: first_claim && first_claim["id"],
-        claim_text: first_claim && (first_claim["statement"] || first_claim["text"] || first_claim["title"])
+        claim_text:
+          first_claim && (first_claim["statement"] || first_claim["text"] || first_claim["title"])
       }
     end)
   end
@@ -2497,7 +2615,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
     |> Enum.with_index(1)
     |> Enum.map(fn {item, idx} ->
       id = item["id"] || "EX-#{idx}"
-      label = item["reason"] || item["explanation"] || item["title"] || item["check"] || item["name"] || "Excluded check"
+
+      label =
+        item["reason"] || item["explanation"] || item["title"] || item["check"] || item["name"] ||
+          "Excluded check"
+
       %{id: id, label: label}
     end)
   end
@@ -2509,7 +2631,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
     |> Enum.with_index(1)
     |> Enum.map(fn {gap, idx} ->
       id = gap["id"] || "CG-#{idx}"
-      label = gap["description"] || gap["impact"] || gap["title"] || gap["reason"] || "Capability gap"
+
+      label =
+        gap["description"] || gap["impact"] || gap["title"] || gap["reason"] || "Capability gap"
+
       %{id: id, label: label}
     end)
   end
@@ -2577,7 +2702,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
       %{
         id: id,
         text: text,
-        hypothesis: fh && (fh["failureMode"] || fh["hypothesis"] || fh["statement"] || fh["description"]),
+        hypothesis:
+          fh && (fh["failureMode"] || fh["hypothesis"] || fh["statement"] || fh["description"]),
         gate_ids: linked_gates
       }
     end)
@@ -2706,32 +2832,85 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
     ~H"""
     <%= case @kind do %>
       <% "visual" -> %>
-        <svg class="h-3 w-3 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg
+          class="h-3 w-3 shrink-0"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
           <path d="M1.8 8s2.4-4 6.2-4 6.2 4 6.2 4-2.4 4-6.2 4-6.2-4-6.2-4Z" />
           <circle cx="8" cy="8" r="1.8" />
         </svg>
       <% "coverage" -> %>
-        <svg class="h-3 w-3 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+        <svg
+          class="h-3 w-3 shrink-0"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
           <path d="M3 12.5V8M8 12.5V3.5M13 12.5V6" />
         </svg>
       <% "security" -> %>
-        <svg class="h-3 w-3 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg
+          class="h-3 w-3 shrink-0"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
           <rect x="3.2" y="7" width="9.6" height="6.5" rx="1.5" />
           <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
         </svg>
       <% "performance" -> %>
-        <svg class="h-3 w-3 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg
+          class="h-3 w-3 shrink-0"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
           <path d="M2.5 11.5a6 6 0 1 1 11 0" />
           <path d="m8 9 3-3" />
         </svg>
       <% "migration" -> %>
-        <svg class="h-3 w-3 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg
+          class="h-3 w-3 shrink-0"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
           <ellipse cx="8" cy="4" rx="5" ry="1.8" />
           <path d="M3 4v4c0 1 2.2 1.8 5 1.8s5-.8 5-1.8V4" />
           <path d="M3 8v4c0 1 2.2 1.8 5 1.8s5-.8 5-1.8V8" />
         </svg>
       <% _ -> %>
-        <svg class="h-3 w-3 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg
+          class="h-3 w-3 shrink-0"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
           <path d="M8 1.8 13.2 4v3.8c0 3.2-2.2 5.4-5.2 6.4-3-1-5.2-3.2-5.2-6.4V4Z" />
         </svg>
     <% end %>
@@ -2740,7 +2919,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
   defp shield_check_icon(assigns) do
     ~H"""
-    <svg class="h-4 w-4 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <svg
+      class="h-4 w-4 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
       <path d="M8 1.8 13.2 4v3.8c0 3.2-2.2 5.4-5.2 6.4-3-1-5.2-3.2-5.2-6.4V4Z" />
       <path d="m5.8 8.2 1.5 1.5 3.1-3.3" />
     </svg>
@@ -2765,7 +2953,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
   defp file_doc_icon(assigns) do
     ~H"""
-    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
       <path d="M4 2.5h5.5L12 5v8.5H4ZM9.5 2.5V5H12M6 8h4M6 10.5h4" />
     </svg>
     """
@@ -2773,7 +2970,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
   defp refresh_icon(assigns) do
     ~H"""
-    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
       <path d="M13 8a5 5 0 1 1-1.3-3.4M13 2.8v2.7h-2.7" />
     </svg>
     """
@@ -2781,7 +2987,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
   defp key_icon(assigns) do
     ~H"""
-    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
       <circle cx="5.5" cy="8" r="2.7" />
       <path d="M8.2 8h5.3M11.5 8v2.2M13.5 8v1.5" />
     </svg>
@@ -2790,7 +3005,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
   defp check_icon(assigns) do
     ~H"""
-    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
       <path d="m3.5 8.5 3 3 6-7" />
     </svg>
     """
@@ -2798,7 +3022,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
   defp x_icon(assigns) do
     ~H"""
-    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.8"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
       <path d="m4.5 4.5 7 7M11.5 4.5l-7 7" />
     </svg>
     """
@@ -2806,7 +3039,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
   defp alert_triangle_icon(assigns) do
     ~H"""
-    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
       <path d="M8 2.2 14 13H2L8 2.2ZM8 6.2v3.3M8 11.3v.2" />
     </svg>
     """
@@ -2814,7 +3056,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
   defp wrench_icon(assigns) do
     ~H"""
-    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
       <path d="M10.4 3.1a3 3 0 0 0-3.6 4.1L3 11a1.4 1.4 0 0 0 2 2l3.8-3.8a3 3 0 0 0 4.1-3.6l-1.7 1.7-1.7-1.7Z" />
     </svg>
     """
@@ -2822,7 +3073,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
 
   defp pr_icon(assigns) do
     ~H"""
-    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
       <circle cx="4.5" cy="3.5" r="1.5" />
       <circle cx="4.5" cy="12.5" r="1.5" />
       <circle cx="11.5" cy="12.5" r="1.5" />

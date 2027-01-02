@@ -248,7 +248,9 @@ defmodule FactoryHarnessUiWeb.VerificationLiveTest do
       create_verification_with_message!(ctx.thread, ctx.run, %{
         status: "safe",
         plan_json: sample_plan(),
-        verdict_json: %{"gates" => [%{"id" => "EV-2", "status" => "passed", "evidence" => evidence}]}
+        verdict_json: %{
+          "gates" => [%{"id" => "EV-2", "status" => "passed", "evidence" => evidence}]
+        }
       })
 
     {:ok, view, _} = live(ctx.conn, ~p"/workspaces/#{ctx.ws.id}/threads/#{ctx.thread.id}")
@@ -266,7 +268,11 @@ defmodule FactoryHarnessUiWeb.VerificationLiveTest do
   @tag :decision_routing
   test "a rejected build remains retryable and a verification click runs the existing plan once",
        %{conn: conn, ws: ws, thread: thread, run: run} do
-    {plan, _} = create_verification_with_message!(thread, run, %{status: "planned", plan_json: sample_plan()})
+    {plan, _} =
+      create_verification_with_message!(thread, run, %{
+        status: "planned",
+        plan_json: sample_plan()
+      })
 
     [build, verify] =
       for kind <- ["start_run", "run_verification"] do
@@ -311,7 +317,11 @@ defmodule FactoryHarnessUiWeb.VerificationLiveTest do
       })
 
     {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{thread.id}")
-    render_click(view, "open_verification_plan", %{"verification_id" => to_string(verification.id)})
+
+    render_click(view, "open_verification_plan", %{
+      "verification_id" => to_string(verification.id)
+    })
+
     render_click(view, "save_verification_plan")
     {:ok, original} = StubVerificationRuntime.read_verification_plan(verification)
     render_submit(view, "save_verification_plan", %{"plan_json" => original})
@@ -354,8 +364,9 @@ defmodule FactoryHarnessUiWeb.VerificationLiveTest do
     assert drawer_html =~ "CLM-1"
     assert drawer_html =~ "Verified by → EV-1"
     assert drawer_html =~ "planner_runner.ex:64"
-    # Sole solid-Ink CTA shifts to Save plan in drawer
-    assert length(Regex.scan(~r/bg-cta text-white/, drawer_html)) == 1
+    # Disabled Saved status never wears solid primary CTA; <= 1 solid CTA on screen
+    assert length(Regex.scan(~r/bg-cta text-white/, drawer_html)) <= 1
+    assert has_element?(view, "#save-verification-plan-btn[disabled]", "Saved")
 
     # Switch to Edit JSON tab, test invalid JSON validation + Revert + valid Save
     view |> element("#verification-drawer-tab-json") |> render_click()
@@ -367,6 +378,8 @@ defmodule FactoryHarnessUiWeb.VerificationLiveTest do
 
     assert has_element?(view, "#verification-plan-error")
     assert render(view) =~ "Invalid JSON"
+    # Once dirty, Save plan activates as the sole solid-Ink CTA in the drawer
+    assert length(Regex.scan(~r/bg-cta text-white/, render(view))) == 1
 
     # Revert restores valid JSON and clears error
     view |> element("#revert-verification-plan-btn") |> render_click()

@@ -2929,7 +2929,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             id="header-new-thread-btn"
             type="button"
             phx-click="start_new_thread"
-            class="inline-flex h-[30px] shrink-0 cursor-pointer items-center rounded-[7px] border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink shadow-[0_1px_2px_rgba(19,32,48,0.04)] hover:bg-canvas"
+            class="inline-flex min-h-[36px] shrink-0 cursor-pointer items-center rounded-[7px] border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink shadow-[0_1px_2px_rgba(19,32,48,0.04)] hover:bg-canvas md:h-[30px] md:min-h-0"
           >
             New thread
           </button>
@@ -4302,7 +4302,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                           type="button"
                           phx-click="customize_action_proposal"
                           phx-value-id={@message.id}
-                          class="inline-flex h-8 items-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-medium text-ink hover:bg-surface"
+                          class="inline-flex h-8 items-center rounded-control border border-hairline-med bg-white px-3 text-[13px] font-medium text-ink hover:bg-canvas"
                         >
                           Customize…
                         </button>

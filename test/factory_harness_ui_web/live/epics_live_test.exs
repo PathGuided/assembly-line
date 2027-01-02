@@ -415,6 +415,84 @@ defmodule FactoryHarnessUiWeb.EpicsLiveTest do
       assert created != nil
       assert created.epic_id == epic.id
     end
+
+    test "uses research/design/spec prefixes, collapses empty lanes, surfaces PR links and proof verdicts, and provides mobile Lineage fallback",
+         %{
+           conn: conn,
+           workspace: ws,
+           epic: epic,
+           research: research,
+           design: design,
+           spec_needs: spec_needs,
+           spec_direct: spec_direct,
+           repo_dir: repo_dir
+         } do
+      {:ok, spec_direct} =
+        Threads.update_thread(spec_direct, %{
+          pr_url: "https://github.com/PathGuided/harbor-auth/pull/412"
+        })
+
+      {:ok, run_pr} =
+        %Run{}
+        |> Run.changeset(%{
+          thread_id: spec_direct.id,
+          repo_path: repo_dir,
+          builder_model: "claude-sonnet-4-6",
+          status: "finished"
+        })
+        |> Repo.insert()
+
+      {:ok, _v_safe} =
+        Threads.create_verification(spec_direct, %{
+          run_id: run_pr.id,
+          status: "safe",
+          plan_json: %{"gates" => []},
+          verdict_json: %{"verdict" => "SAFE", "gates" => []}
+        })
+
+      {:ok, view, html} = live(conn, ~p"/workspaces/#{ws.id}/epics/#{epic.slug}")
+
+      # Clean prefix naming without per-type icons
+      assert html =~ "research/"
+      assert html =~ research.slug
+      assert html =~ "design/"
+      assert html =~ design.slug
+      assert html =~ "spec/"
+      assert html =~ spec_needs.slug
+
+      # Empty lanes (Working, Merged) collapse into one quiet summary strip
+      assert has_element?(
+               view,
+               "#epic-empty-lanes-summary #epic-lane-working[data-empty-lane='true']"
+             )
+
+      assert has_element?(
+               view,
+               "#epic-empty-lanes-summary #epic-lane-merged[data-empty-lane='true']"
+             )
+
+      # Inline clickable PR link & SAFE proof verdict right on the member row
+      assert has_element?(
+               view,
+               "a[href='https://github.com/PathGuided/harbor-auth/pull/412']",
+               "PR #412"
+             )
+
+      assert html =~ "SAFE"
+
+      # Strict CSP: zero inline style=
+      refute html =~ "style=\""
+
+      # Deep-linking to Lineage exposes a calm mobile fallback notice that switches back to By status
+      view |> element("#epic-tab-lineage") |> render_click()
+      lineage_html = render(view)
+      assert has_element?(view, "#epic-lineage-mobile-notice")
+      refute lineage_html =~ "style=\""
+      assert_single_h1_and_single_primary_cta(lineage_html)
+
+      view |> element("#epic-lineage-mobile-switch-status") |> render_click()
+      assert has_element?(view, "#epic-status-board")
+    end
   end
 
   describe "In-thread epic label picker & multi-hop lineage breadcrumb strip" do

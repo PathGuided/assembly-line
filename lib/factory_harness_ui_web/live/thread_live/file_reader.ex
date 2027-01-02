@@ -51,7 +51,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.FileReader do
     >
       <%= cond do %>
         <% @file.kind == :text -> %>
-          <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-1.5 text-[13px] text-muted">
+          <div class={[
+            "shrink-0 flex-wrap items-center gap-2 border-b border-hairline px-3 py-1.5 text-[13px] text-muted",
+            @editing && "hidden md:flex",
+            not @editing && "flex"
+          ]}>
             <div
               :if={@preview}
               class="inline-flex items-center gap-0.5 rounded-control bg-surface p-0.5"
@@ -75,7 +79,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.FileReader do
                 min="1"
                 value={@line || 1}
                 title="Go to line (Ctrl or Command + G)"
-                class="h-7 w-[5.5rem] rounded-control border border-border-strong bg-white px-2 font-mono text-xs text-ink focus:border-pine focus:outline-pine"
+                class="h-7 w-[5.5rem] rounded-control border border-input-border bg-white px-2 font-mono text-xs text-ink focus:border-pine focus:outline-pine"
               />
               <span data-total class="tabular-nums"></span>
               <button
@@ -86,11 +90,31 @@ defmodule FactoryHarnessUiWeb.ThreadLive.FileReader do
               >Go</button>
             </div>
           </div>
-          <div data-source class="min-h-0 min-w-0 flex-1 overflow-hidden"></div>
+          <div
+            :if={@editing}
+            id="wb-mobile-editor-notice"
+            class="flex min-h-0 flex-1 flex-col overflow-hidden md:hidden"
+          >
+            <div class="shrink-0 border-b border-hairline border-l-[3px] border-l-pine bg-canvas/70 px-4 py-3 text-[12.5px] leading-[1.5] text-ink-2">
+              <p class="font-semibold text-ink">Best on desktop</p>
+              <p class="mt-0.5">
+                Code editing is best on a wider screen. Showing a stacked read-only preview below.
+              </p>
+            </div>
+            <pre class="min-h-0 flex-1 overflow-auto bg-white p-4 font-mono text-[12px] leading-[1.6] text-ink"><code>{@draft || @file.content}</code></pre>
+          </div>
+          <div
+            data-source
+            class={[
+              "min-h-0 min-w-0 flex-1 overflow-hidden",
+              @editing && "hidden md:block"
+            ]}
+          >
+          </div>
           <div
             :if={@preview == "markdown"}
             data-rendered
-            class="min-h-0 flex-1 overflow-auto px-5 py-5 sm:px-8"
+            class="min-h-0 flex-1 overflow-auto px-4 py-5 sm:px-8"
           >
             <p :if={String.trim(@file.content) == ""} class="text-sm text-muted">
               This file is empty.
@@ -106,7 +130,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.FileReader do
             referrerpolicy="no-referrer"
           ></iframe>
         <% @file.kind == :image and @file.mime in ~w(image/png image/jpeg image/webp image/gif image/avif image/bmp) -> %>
-          <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-1.5 text-[13px] text-muted">
+          <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline px-3 py-1.5 text-[13px] text-muted">
             <span data-dimensions role="status" class="tabular-nums"></span>
             <span>{Helpers.format_bytes(@file.size)}</span>
             <div class="ml-auto flex items-center gap-1">

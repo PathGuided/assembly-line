@@ -7,148 +7,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
 
   use FactoryHarnessUiWeb, :html
 
-  alias FactoryHarnessUiWeb.ThreadLive.{Helpers, ThreadTypeComponents}
-
-  # --- Dark-Graphite Epics Sidebar ---
-
-  attr :workspace, :map, required: true
-  attr :threads, :list, default: []
-  attr :epic_rollups, :list, default: []
-  attr :active_epic_slug, :string, default: nil
-  attr :view_mode, :atom, required: true
-
-  def epics_sidebar(assigns) do
-    needs_count = Enum.count(assigns.threads, &Helpers.needs_attention?/1)
-
-    assigns = assign(assigns, :needs_count, needs_count)
-
-    ~H"""
-    <nav
-      id="left-sidebar"
-      aria-label="Workspace epics"
-      class="left-sidebar flex shrink-0 flex-col overflow-y-auto border-r border-border bg-canvas pb-4 text-[14px] text-ink"
-    >
-      <div class="flex h-[52px] shrink-0 items-center justify-between border-b border-border pl-4 pr-2.5">
-        <span
-          class="truncate font-display text-[15px] font-semibold tracking-[-0.02em] text-ink"
-          title={@workspace.name}
-        >
-          {@workspace.name}
-        </span>
-        <button
-          type="button"
-          phx-click="open_new_epic_modal"
-          aria-label="New epic"
-          title="New epic"
-          class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-control border border-border bg-white text-ink shadow-xs transition-colors hover:bg-surface-2"
-        >
-          <.plus_icon />
-        </button>
-      </div>
-
-      <ul class="mt-2.5 space-y-0.5 px-2">
-        <li>
-          <.link
-            patch={~p"/workspaces/#{@workspace.id}"}
-            class="flex h-8 items-center justify-between rounded-control px-2.5 text-[13.5px] font-medium text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
-          >
-            <span>All threads</span>
-            <span class="font-mono text-[11.5px] text-muted">{length(@threads)}</span>
-          </.link>
-        </li>
-        <li>
-          <.link
-            patch={~p"/workspaces/#{@workspace.id}/epics"}
-            aria-current={if @view_mode == :epics, do: "page", else: nil}
-            class={[
-              "flex h-8 items-center justify-between rounded-control px-2.5 text-[13.5px] transition-colors",
-              @view_mode == :epics &&
-                "border border-pine-border bg-pine-bg font-semibold text-pine-fg",
-              @view_mode != :epics && "font-medium text-ink-2 hover:bg-surface-2 hover:text-ink"
-            ]}
-          >
-            <span>Epics</span>
-            <span class={[
-              "rounded-pill px-1.5 font-mono text-[11.5px]",
-              @view_mode == :epics && "bg-white text-pine-fg",
-              @view_mode != :epics && "text-muted"
-            ]}>
-              {length(@epic_rollups)}
-            </span>
-          </.link>
-        </li>
-        <li
-          :if={@needs_count > 0}
-          class="flex h-8 items-center justify-between rounded-control px-2.5 text-[13.5px] font-medium text-muted"
-        >
-          <span>Needs you</span>
-          <span class="rounded-pill bg-caution-bg px-2 text-[11.5px] font-semibold leading-5 text-caution-fg">
-            {@needs_count}
-          </span>
-        </li>
-      </ul>
-
-      <section :if={@epic_rollups != []} class="mt-5">
-        <h2 class="px-4 pb-1.5 text-[12px] font-semibold text-muted">Epic labels</h2>
-        <ul class="space-y-1 px-2">
-          <li :for={r <- @epic_rollups}>
-            <% active? = @view_mode == :epic and @active_epic_slug == r.epic.slug %>
-            <% shipped? = r.specs_total_count > 0 and r.specs_merged_count == r.specs_total_count %>
-            <.link
-              patch={~p"/workspaces/#{@workspace.id}/epics/#{r.epic.slug}"}
-              aria-current={if active?, do: "page", else: nil}
-              class={[
-                "flex flex-col rounded-control px-2.5 py-1.5 transition-colors",
-                active? && "border border-pine-border bg-pine-bg text-pine-fg",
-                !active? && shipped? && "text-muted hover:bg-surface-2 hover:text-ink",
-                !active? && !shipped? && "text-ink-2 hover:bg-surface-2 hover:text-ink"
-              ]}
-            >
-              <span class="flex items-center justify-between gap-2 text-[13.5px] font-semibold leading-snug">
-                <span class="truncate">{r.epic.slug}</span>
-                <%= cond do %>
-                  <% r.needs_you_count > 0 -> %>
-                    <span class="shrink-0 rounded-pill bg-caution-bg px-1.5 text-[11px] font-semibold leading-5 text-caution-fg">
-                      {r.needs_you_count}
-                    </span>
-                  <% shipped? -> %>
-                    <span class={[
-                      "shrink-0 rounded-pill px-1.5 text-[11px] font-medium leading-5",
-                      active? && "bg-white text-pine-fg",
-                      !active? && "bg-pine-bg text-pine-fg"
-                    ]}>
-                      Shipped
-                    </span>
-                  <% r.specs_total_count > 0 -> %>
-                    <span class={[
-                      "shrink-0 font-mono text-[11px]",
-                      active? && "text-pine-fg",
-                      !active? && "text-pine-fg"
-                    ]}>
-                      {r.specs_merged_count}/{r.specs_total_count}
-                    </span>
-                  <% true -> %>
-                <% end %>
-              </span>
-              <span class={[
-                "mt-0.5 font-mono text-[11px]",
-                active? && "text-pine-fg/75",
-                !active? && "text-muted"
-              ]}>
-                {r.specs_merged_count}/{r.specs_total_count} specs · {r.total_threads} {if r.total_threads ==
-                                                                                             1,
-                                                                                           do:
-                                                                                             "thread",
-                                                                                           else:
-                                                                                             "threads"}
-              </span>
-            </.link>
-          </li>
-        </ul>
-      </section>
-    </nav>
-    """
-  end
+  alias FactoryHarnessUiWeb.ThreadLive.Helpers
 
   # --- Epics Index View (01-epics-index) ---
 
@@ -178,8 +37,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
 
     ~H"""
     <div id="epics-index-view" class="flex min-h-0 flex-1 flex-col bg-white">
-      <header class="shrink-0 border-b border-border bg-white">
-        <div class="flex h-[52px] items-center justify-between gap-4 px-6">
+      <header class="shrink-0 border-b border-hairline bg-white">
+        <div class="flex h-[52px] items-center justify-between gap-3 px-4 sm:px-6">
           <div class="flex min-w-0 items-baseline gap-3">
             <h1 class="font-display text-[17.5px] font-semibold tracking-[-0.015em] text-ink">
               Epics
@@ -191,7 +50,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
           <div class="flex shrink-0 items-center gap-3">
             <span
               :if={@epic_rollups != []}
-              class="font-mono text-[12px] tabular-nums text-muted"
+              class="hidden font-mono text-[12px] tabular-nums text-muted sm:inline"
             >
               {length(@epic_rollups)} {if length(@epic_rollups) == 1, do: "epic", else: "epics"} · {Helpers.format_cost(
                 @total_cost
@@ -202,10 +61,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
               type="button"
               phx-click="open_new_epic_modal"
               class={[
-                "inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-control px-3.5 text-[12.5px] font-semibold",
+                "inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-control px-3.5 text-[12.5px] font-semibold transition-colors md:h-8 md:min-h-0",
                 @primary_cta == :new_epic && "bg-cta text-white hover:bg-cta-hover",
                 @primary_cta != :new_epic &&
-                  "border border-border-strong bg-white text-ink hover:bg-surface"
+                  "border border-hairline-med bg-white text-ink hover:bg-canvas"
               ]}
             >
               <.plus_icon />
@@ -216,9 +75,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
 
         <div
           :if={@epic_rollups != []}
-          class="flex h-[40px] items-center justify-between gap-4 border-t border-border/80 bg-canvas/55 px-6 text-[12.5px]"
+          class="flex h-[42px] items-center justify-between gap-4 border-t border-hairline bg-canvas/45 px-4 text-[12.5px] sm:px-6 md:h-[40px]"
         >
-          <div role="tablist" aria-label="Filter epics" class="flex h-full items-center gap-4">
+          <div
+            role="tablist"
+            aria-label="Filter epics"
+            class="no-scrollbar flex h-full min-w-0 items-center gap-4 overflow-x-auto whitespace-nowrap"
+          >
             <button
               :for={
                 {key, label, count} <- [
@@ -235,7 +98,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
               phx-value-filter={key}
               aria-selected={to_string(@filter == key)}
               class={[
-                "flex h-full cursor-pointer items-center gap-1.5 border-b-2 transition-colors",
+                "flex h-full shrink-0 cursor-pointer items-center gap-1.5 border-b-2 transition-colors",
                 @filter == key && "border-pine font-semibold text-pine-fg",
                 @filter != key && "border-transparent font-medium text-muted hover:text-ink"
               ]}
@@ -274,7 +137,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
 
       <div class="min-h-0 flex-1 overflow-y-auto">
         <%= if @epic_rollups == [] do %>
-          <div class="px-6 py-10">
+          <div class="px-4 py-8 sm:px-6 sm:py-10">
             <div class="max-w-[560px] border-l-[3px] border-l-pine bg-canvas/55 py-5 pl-5 pr-4">
               <p class="font-mono text-[11px] font-semibold uppercase tracking-wide text-pine-fg">
                 Lightweight labels · Zero ticket bloat
@@ -289,7 +152,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
                 id="new-epic-empty-btn"
                 type="button"
                 phx-click="open_new_epic_modal"
-                class="mt-4 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border border-border-strong bg-white px-3.5 text-[12.5px] font-semibold text-ink hover:bg-surface"
+                class="mt-4 inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-control border border-hairline-med bg-white px-3.5 text-[12.5px] font-semibold text-ink hover:bg-canvas md:h-8 md:min-h-0"
               >
                 <.plus_icon />
                 <span>Create first epic</span>
@@ -298,34 +161,34 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
           </div>
         <% else %>
           <%= if @filtered == [] do %>
-            <div class="px-6 py-8">
+            <div class="px-4 py-8 sm:px-6">
               <div class="max-w-[460px] border-l-[3px] border-l-border-strong bg-canvas/55 py-4 pl-4 pr-3">
                 <p class="text-[14px] font-semibold text-ink">No epics match this filter</p>
                 <button
                   type="button"
                   phx-click="set_epics_filter"
                   phx-value-filter="all"
-                  class="mt-2.5 inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-surface"
+                  class="mt-2.5 inline-flex min-h-[36px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-canvas md:h-8 md:min-h-0"
                 >
                   Show all epics
                 </button>
               </div>
             </div>
           <% else %>
-            <div class="w-full divide-y divide-border">
+            <div class="w-full divide-y divide-hairline">
               <article
                 :for={r <- @filtered}
                 id={"epic-card-#{r.epic.slug}"}
                 aria-label={"#{r.epic.title} epic"}
                 class={[
-                  "flex flex-wrap items-center justify-between gap-4 border-l-[3px] px-6 py-4 transition-colors hover:bg-canvas/75",
+                  "flex flex-wrap items-center justify-between gap-3 border-l-[3px] px-4 py-4 transition-colors hover:bg-canvas/75 sm:gap-4 sm:px-6",
                   r.needs_you_count > 0 && "border-l-waypoint",
                   (r.needs_you_count == 0 and epic_shipped?(r)) &&
                     "border-l-border-strong bg-canvas/35",
                   (r.needs_you_count == 0 and not epic_shipped?(r)) && "border-l-pine bg-white"
                 ]}
               >
-                <div class="min-w-[280px] flex-1">
+                <div class="min-w-0 flex-1">
                   <div class="flex flex-wrap items-center gap-2">
                     <.link
                       patch={~p"/workspaces/#{@workspace.id}/epics/#{r.epic.slug}"}
@@ -351,25 +214,25 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
                   </div>
                   <p
                     :if={is_binary(r.epic.goal) and String.trim(r.epic.goal) != ""}
-                    class="mt-1 max-w-[84ch] text-[13.5px] leading-[1.5] text-ink-2"
+                    class="mt-1 max-w-[84ch] text-[13.5px] leading-[1.55] text-ink-2"
                   >
                     {r.epic.goal}
                   </p>
-                  <div class="mt-2.5 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-[12px]">
-                    <div class="w-36 shrink-0">
+                  <div class="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px]">
+                    <div class="w-32 shrink-0 sm:w-36">
                       <.status_progress_bar rollup={r} />
                     </div>
                     <span class="font-semibold text-ink">
                       {r.specs_merged_count} of {r.specs_total_count} specs merged
                     </span>
                     <span :if={r.lane_counts.pr_open > 0} class="text-ink-2">
-                      · {r.lane_counts.pr_open} PR open
+                      {r.lane_counts.pr_open} PR open
                     </span>
                     <span :if={r.lane_counts.working > 0} class="text-ink-2">
-                      · {r.lane_counts.working} working
+                      {r.lane_counts.working} working
                     </span>
                     <span :if={r.lane_counts.needs_you > 0} class="font-semibold text-caution-fg">
-                      · {r.lane_counts.needs_you} needs you
+                      {r.lane_counts.needs_you} needs you
                     </span>
                     <span class="font-mono text-muted">{thread_mix_summary(r)}</span>
                     <span class="font-mono font-semibold tabular-nums text-ink-2">
@@ -381,13 +244,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
                 <div class="flex shrink-0 items-center gap-1.5">
                   <.link
                     patch={~p"/workspaces/#{@workspace.id}/epics/#{r.epic.slug}?tab=status"}
-                    class="inline-flex h-8 items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-canvas"
+                    class="inline-flex min-h-[36px] items-center rounded-control border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-canvas md:h-8 md:min-h-0"
                   >
                     By status
                   </.link>
                   <.link
                     patch={~p"/workspaces/#{@workspace.id}/epics/#{r.epic.slug}?tab=lineage"}
-                    class="inline-flex h-8 items-center gap-1 rounded-control px-2.5 text-[12.5px] font-semibold text-pine-fg hover:bg-pine-bg/60"
+                    class="hidden h-8 items-center gap-1 rounded-control px-2.5 text-[12.5px] font-semibold text-pine-fg hover:bg-pine-bg/60 md:inline-flex"
                   >
                     <span>Lineage</span>
                     <span aria-hidden="true">→</span>
@@ -449,9 +312,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
     ~H"""
     <div id="epic-detail-view" class="flex min-h-0 flex-1 overflow-hidden bg-white">
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header class="@container shrink-0 border-b border-border bg-white">
+        <header class="@container shrink-0 border-b border-hairline bg-white">
           <!-- Row 1: Exact 52px header matching sidebar & right inspector -->
-          <div class="flex h-[52px] items-center justify-between gap-3 px-6">
+          <div class="flex h-[52px] items-center justify-between gap-2 px-4 sm:gap-3 sm:px-6">
             <div class="flex min-w-0 items-center gap-2">
               <.link
                 patch={~p"/workspaces/#{@workspace.id}/epics"}
@@ -483,9 +346,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
                   phx-click="toggle_attach_thread_menu"
                   aria-expanded={to_string(@attach_menu_open?)}
                   aria-haspopup="dialog"
-                  class="inline-flex h-8 cursor-pointer items-center gap-1 rounded-control border border-border-strong bg-white px-2.5 text-[12.5px] font-medium text-ink-2 hover:bg-canvas hover:text-ink"
+                  class="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-control border border-hairline-med bg-white px-2.5 text-[12.5px] font-medium text-ink-2 hover:bg-canvas hover:text-ink md:h-8 md:min-h-0"
                 >
-                  <span>Attach thread</span>
+                  <span class="sm:hidden">Attach</span>
+                  <span class="hidden sm:inline">Attach thread</span>
                 </button>
 
                 <div
@@ -493,7 +357,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
                   id="attach-thread-popover"
                   role="dialog"
                   aria-label="Attach thread to epic"
-                  class="absolute right-0 top-9 z-30 w-[280px] rounded-panel border border-border-strong bg-white p-2 shadow-[0_12px_32px_rgba(19,32,48,0.16)]"
+                  class="absolute right-0 top-10 z-30 w-[264px] max-w-[calc(100vw-2rem)] rounded-panel border border-hairline-med bg-white p-2 shadow-[0_12px_32px_rgba(19,32,48,0.16)] md:top-9 md:w-[280px]"
                 >
                   <p class="px-2 py-1 font-mono text-[11px] font-semibold uppercase tracking-wide text-muted">
                     Unassigned threads
@@ -510,11 +374,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
                           type="button"
                           phx-click="attach_thread_to_epic"
                           phx-value-thread_id={t.id}
-                          class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-control px-2 py-1.5 text-left hover:bg-canvas"
+                          class="flex min-h-[36px] w-full cursor-pointer items-center justify-between gap-2 rounded-control px-2 py-1.5 text-left hover:bg-canvas md:min-h-0"
                         >
-                          <span class="truncate font-mono text-ink">{t.slug}</span>
-                          <span class="shrink-0 rounded-badge bg-surface px-1.5 py-0.5 text-[10.5px] text-muted">
-                            {Helpers.thread_type_label(t.thread_type)}
+                          <span class="truncate font-mono text-ink">
+                            <.prefixed_member_slug thread={t} compact?={true} />
                           </span>
                         </button>
                       </li>
@@ -528,20 +391,21 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
                 type="button"
                 phx-click="start_new_spec_in_epic"
                 class={[
-                  "inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-control px-3 text-[12.5px] font-semibold",
+                  "inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-control px-3 text-[12.5px] font-semibold transition-colors md:h-8 md:min-h-0",
                   @primary_cta == :epic_add_spec && "bg-cta text-white hover:bg-cta-hover",
                   @primary_cta != :epic_add_spec &&
-                    "border border-border-strong bg-white text-ink hover:bg-surface"
+                    "border border-hairline-med bg-white text-ink hover:bg-canvas"
                 ]}
               >
                 <.plus_icon />
-                <span>Add spec to epic</span>
+                <span class="sm:hidden">Add spec</span>
+                <span class="hidden sm:inline">Add spec to epic</span>
               </button>
             </div>
           </div>
 
           <!-- Row 2: Exact 40px underline tabs + inline progress rollup -->
-          <div class="flex h-[40px] items-center justify-between gap-4 border-t border-border/80 bg-canvas/55 px-6 text-[12.5px]">
+          <div class="flex h-[42px] items-center justify-between gap-4 border-t border-hairline bg-canvas/45 px-4 text-[12.5px] sm:px-6 md:h-[40px]">
             <div
               role="tablist"
               aria-label="Epic view mode"
@@ -570,7 +434,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
                 phx-value-tab="lineage"
                 aria-selected={to_string(@tab == :lineage)}
                 class={[
-                  "flex h-full cursor-pointer items-center border-b-2 transition-colors",
+                  "hidden h-full cursor-pointer items-center border-b-2 transition-colors md:flex",
                   @tab == :lineage && "border-pine font-semibold text-pine-fg",
                   @tab != :lineage && "border-transparent font-medium text-muted hover:text-ink"
                 ]}
@@ -601,8 +465,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
               ]}>
                 <.status_progress_bar rollup={@rollup} />
               </div>
-              <span class="hidden shrink-0 whitespace-nowrap font-semibold text-ink @sm:inline">
-                {@rollup.specs_merged_count} of {@rollup.specs_total_count} specs merged
+              <span class="shrink-0 whitespace-nowrap text-[12px] font-semibold text-ink sm:text-[12.5px]">
+                {@rollup.specs_merged_count}/{@rollup.specs_total_count}
+                <span class="hidden sm:inline">specs merged</span>
+                <span class="sm:hidden">merged</span>
               </span>
               <span class={[
                 "hidden truncate font-mono text-[11.5px] text-muted",
@@ -615,7 +481,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
               </span>
               <div
                 :if={@tab == :lineage}
-                class="hidden shrink-0 items-center gap-3 border-l border-border pl-3 text-[11.5px] text-muted @xl:flex"
+                class="hidden shrink-0 items-center gap-3 border-l border-hairline pl-3 text-[11.5px] text-muted @xl:flex"
               >
                 <span class="inline-flex items-center gap-1 whitespace-nowrap">
                   <svg
@@ -650,12 +516,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
         </header>
 
         <!-- Quiet 1-line inline editable goal strip -->
-        <div class="shrink-0 border-b border-border/70 bg-white px-6 py-2 text-[13px]">
+        <div class="shrink-0 border-b border-hairline bg-white px-4 py-2 text-[13px] sm:px-6">
           <%= if @editing_goal? do %>
             <form
               id="edit-epic-goal-form"
               phx-submit="save_epic_goal"
-              class="flex items-center gap-2"
+              class="flex flex-wrap items-center gap-2 sm:flex-nowrap"
             >
               <label for="epic-goal-edit-input" class="sr-only">Epic goal</label>
               <input
@@ -664,19 +530,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
                 type="text"
                 value={@goal_input}
                 placeholder="Add a 1-line goal for this epic…"
-                class="h-8 flex-1 rounded-control border border-input-border bg-white px-3 text-[13px] text-ink transition-shadow focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15"
+                class="h-9 min-w-0 flex-1 rounded-control border border-input-border bg-white px-3 text-[13px] text-ink transition-shadow focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/15 md:h-8"
               />
               <button
                 type="submit"
                 phx-disable-with="Saving…"
-                class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12px] font-semibold text-ink hover:bg-canvas disabled:cursor-wait disabled:opacity-60"
+                class="inline-flex h-9 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink hover:bg-canvas disabled:cursor-wait disabled:opacity-60 md:h-8"
               >
                 Save goal
               </button>
               <button
                 type="button"
                 phx-click="cancel_edit_epic_goal"
-                class="inline-flex h-8 cursor-pointer items-center rounded-control px-2 text-[12px] text-muted hover:text-ink"
+                class="inline-flex h-9 cursor-pointer items-center rounded-control px-2 text-[12px] text-muted hover:text-ink md:h-8"
               >
                 Cancel
               </button>
@@ -715,12 +581,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
         <% end %>
       </div>
 
-      <!-- Right-Hand Lineage Inspector (04-epic-lineage-selected-node) -->
+      <!-- Right-Hand Lineage Inspector (desktop only, hidden on < 768px) -->
       <aside
         :if={@selected_node}
         id="lineage-inspector"
         aria-label="Lineage inspector"
-        class="flex w-[336px] shrink-0 flex-col border-l border-border bg-white min-[1400px]:w-[380px]"
+        class="hidden w-[336px] shrink-0 flex-col border-l border-hairline bg-white md:flex min-[1400px]:w-[380px]"
       >
         <.lineage_inspector_body
           workspace={@workspace}
@@ -779,20 +645,35 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
       }
     ]
 
-    assigns = assign(assigns, :lane_defs, lanes)
+    {populated_lanes, empty_lanes} =
+      Enum.split_with(lanes, fn lane ->
+        Map.get(assigns.epic_view.lanes, lane.key, []) != []
+      end)
+
+    assigns =
+      assigns
+      |> assign(:populated_lanes, populated_lanes)
+      |> assign(:empty_lanes, empty_lanes)
 
     ~H"""
-    <div id="epic-status-board" class="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-      <div class="space-y-4">
-        <section
-          :for={lane <- @lane_defs}
-          id={"epic-lane-#{lane.key}"}
-          aria-label={lane.label}
-        >
-          <% lane_items = Map.get(@epic_view.lanes, lane.key, []) %>
-          <div class="mb-1.5 flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-              <h2 class={["text-[12px] font-semibold uppercase tracking-wide", lane.heading]}>
+    <div id="epic-status-board" class="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+      <%= if @populated_lanes == [] do %>
+        <div class="max-w-[480px] border-l-[3px] border-l-pine bg-canvas/55 py-4 pl-4 pr-3">
+          <p class="text-[14px] font-semibold text-ink">No threads attached to this epic yet</p>
+          <p class="mt-1 text-[13px] leading-[1.5] text-ink-2">
+            Attach an existing Research, Design, or Spec thread above, or add a new spec to start tracking delivery lanes.
+          </p>
+        </div>
+      <% else %>
+        <div class="space-y-5">
+          <section
+            :for={lane <- @populated_lanes}
+            id={"epic-lane-#{lane.key}"}
+            aria-label={lane.label}
+          >
+            <% lane_items = Map.get(@epic_view.lanes, lane.key, []) %>
+            <div class="mb-2 flex items-center gap-2">
+              <h2 class={["text-[11.5px] font-semibold uppercase tracking-wide", lane.heading]}>
                 {lane.label}
               </h2>
               <span class={[
@@ -802,62 +683,73 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
                 {length(lane_items)}
               </span>
             </div>
-            <span :if={lane_items == []} class="text-[12px] text-muted">
-              No threads
-            </span>
-          </div>
 
-          <div
-            :if={lane_items != []}
-            class="divide-y divide-border/80 border-t border-b border-border/80"
-          >
-            <.link
-              :for={item <- lane_items}
-              id={"status-card-#{item.thread.id}"}
-              patch={~p"/workspaces/#{@workspace.id}/threads/#{item.thread.id}"}
-              class={[
-                "flex flex-wrap items-center justify-between gap-3 border-l-[3px] py-2.5 pl-4 pr-3 transition-colors hover:bg-canvas/75",
-                lane.rail
-              ]}
-            >
-              <div class="min-w-[240px] flex-1">
-                <div class="flex flex-wrap items-center gap-2">
-                  <span class={thread_type_badge_class(item.thread.thread_type)}>
-                    <ThreadTypeComponents.thread_type_icon
-                      type={item.thread.thread_type || "spec"}
-                      class="h-3 w-3 shrink-0"
-                    />
-                    <span>{Helpers.thread_type_label(item.thread.thread_type)}</span>
-                  </span>
-                  <span class="font-mono text-[13px] font-semibold tracking-tight text-ink">
-                    {thread_display_slug(item.thread)}
-                  </span>
-                  <.item_status_pill item={item} />
-                </div>
-                <p
-                  :if={item.stop_reason}
-                  class="mt-1 max-w-[82ch] text-[12.5px] leading-snug text-ink-2"
+            <div class="divide-y divide-hairline border-y border-hairline">
+              <div
+                :for={item <- lane_items}
+                class={[
+                  "flex flex-wrap items-center justify-between gap-2.5 border-l-[3px] py-2.5 pl-3.5 pr-3 transition-colors hover:bg-canvas/75 sm:gap-3 sm:pl-4",
+                  lane.rail
+                ]}
+              >
+                <.link
+                  id={"status-card-#{item.thread.id}"}
+                  patch={~p"/workspaces/#{@workspace.id}/threads/#{item.thread.id}"}
+                  class="min-w-0 flex-1"
                 >
-                  {item.stop_reason}
-                </p>
-              </div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <.prefixed_member_slug thread={item.thread} />
+                    <.item_status_pill item={item} />
+                    <.member_proof_badge verification={item.latest_verification} />
+                  </div>
+                  <p
+                    :if={item.stop_reason}
+                    class="mt-1 max-w-[82ch] text-[12.5px] leading-snug text-ink-2"
+                  >
+                    {item.stop_reason}
+                  </p>
+                </.link>
 
-              <div class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11.5px] text-muted">
-                <span :if={item.parent_thread} class="hidden truncate md:inline">
-                  ← {item.parent_thread.slug}
-                </span>
-                <span :if={item.spawned_count > 0} class="font-medium text-pine-fg">
-                  ↳ {item.spawned_count} spawned
-                </span>
-                <span>{Helpers.repo_basename(item.thread.repo_path)}</span>
-                <span :if={item.cost_usd > 0} class="font-semibold tabular-nums text-ink-2">
-                  {Helpers.format_cost(item.cost_usd)}
-                </span>
-                <span class="font-sans text-[12px] font-semibold text-pine-fg">Open →</span>
+                <div class="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[11.5px] text-muted">
+                  <.member_pr_badge thread={item.thread} />
+                  <span :if={item.parent_thread} class="hidden truncate md:inline">
+                    ← {item.parent_thread.slug}
+                  </span>
+                  <span :if={item.spawned_count > 0} class="font-medium text-pine-fg">
+                    ↳ {item.spawned_count} spawned
+                  </span>
+                  <span class="hidden sm:inline">{Helpers.repo_basename(item.thread.repo_path)}</span>
+                  <span :if={item.cost_usd > 0} class="font-semibold tabular-nums text-ink-2">
+                    {Helpers.format_cost(item.cost_usd)}
+                  </span>
+                  <.link
+                    patch={~p"/workspaces/#{@workspace.id}/threads/#{item.thread.id}"}
+                    class="font-sans text-[12px] font-semibold text-pine-fg hover:underline"
+                  >
+                    Open →
+                  </.link>
+                </div>
               </div>
-            </.link>
-          </div>
-        </section>
+            </div>
+          </section>
+        </div>
+      <% end %>
+
+      <div
+        :if={@empty_lanes != []}
+        id="epic-empty-lanes-summary"
+        class="mt-5 flex flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-hairline pt-3 text-[11.5px] text-muted"
+      >
+        <span class="font-medium">No threads in:</span>
+        <span
+          :for={lane <- @empty_lanes}
+          id={"epic-lane-#{lane.key}"}
+          data-empty-lane="true"
+          class="inline-flex items-center gap-1 rounded-badge bg-canvas px-2 py-0.5 font-mono text-[11px] text-muted"
+        >
+          <span>{lane.label}</span>
+          <span class="opacity-70">0</span>
+        </span>
       </div>
     </div>
     """
@@ -874,39 +766,60 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
     ~H"""
     <div
       id="epic-lineage-canvas"
-      class="min-h-0 flex-1 overflow-auto bg-canvas bg-[radial-gradient(#D8DCE3_1px,transparent_1px)] [background-size:20px_20px] px-6 py-5"
+      class="min-h-0 flex-1 overflow-auto bg-canvas bg-[radial-gradient(#D8DCE3_1px,transparent_1px)] [background-size:20px_20px] px-4 py-5 sm:px-6"
     >
-      <%= if @graph.nodes == [] do %>
-        <div class="mx-auto mt-10 max-w-[460px] rounded-panel border border-border-strong bg-white px-6 py-7 text-center">
-          <p class="text-[14.5px] font-semibold text-ink">No threads in this epic yet</p>
-          <p class="mt-1 text-[13px] text-muted">
-            Add a spec or attach existing Research, Design, and Spec threads to visualize their multi-hop lineage.
-          </p>
-        </div>
-      <% else %>
-        <div class="mx-auto" style={"width: #{@graph.width}px;"}>
-          <!-- Column Stage Labels -->
-          <div class="relative mb-2 h-5" style={"width: #{@graph.width}px;"}>
-            <span
-              :for={{col, idx} <- Enum.with_index(@graph.columns, 1)}
-              style={"left: #{col.x}px;"}
-              class="absolute top-0 font-mono text-[11px] font-semibold uppercase tracking-wide text-muted"
-            >
-              {idx} · {col.label} ({Enum.count(@graph.nodes, &(&1.col == idx - 1))})
-            </span>
-          </div>
-
-          <!-- Graph SVG + Positioned Node Cards -->
-          <div
-            class="relative"
-            style={"width: #{@graph.width}px; height: #{@graph.height}px;"}
+      <!-- Calm mobile (< 768px) desktop-recommended notice with one-tap switch -->
+      <div
+        id="epic-lineage-mobile-notice"
+        class="border-l-[3px] border-l-pine bg-white px-4 py-4 md:hidden"
+      >
+        <p class="font-mono text-[11px] font-semibold uppercase tracking-wide text-pine-fg">
+          Best on desktop
+        </p>
+        <h2 class="mt-1 font-display text-[16px] font-semibold text-ink">
+          Multi-hop Lineage DAG requires a wider screen
+        </h2>
+        <p class="mt-1 text-[13px] leading-[1.55] text-ink-2">
+          Switch to a wider viewport to inspect the interactive provenance graph, or triage this epic cleanly on mobile using By status or List.
+        </p>
+        <div class="mt-3.5 flex flex-wrap items-center gap-2">
+          <button
+            id="epic-lineage-mobile-switch-status"
+            type="button"
+            phx-click="set_epic_tab"
+            phx-value-tab="status"
+            class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-pine-border bg-pine-bg px-3.5 text-[13px] font-semibold text-pine-fg hover:bg-pine-bg/80"
           >
+            Switch to By status
+          </button>
+          <button
+            type="button"
+            phx-click="set_epic_tab"
+            phx-value-tab="list"
+            class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3.5 text-[13px] font-semibold text-ink hover:bg-canvas"
+          >
+            View as list
+          </button>
+        </div>
+      </div>
+
+      <div class="hidden md:block">
+        <%= if @graph.nodes == [] do %>
+          <div class="mx-auto mt-10 max-w-[460px] rounded-panel border border-hairline-med bg-white px-6 py-7 text-center">
+            <p class="text-[14.5px] font-semibold text-ink">No threads in this epic yet</p>
+            <p class="mt-1 text-[13px] text-muted">
+              Add a spec or attach existing Research, Design, and Spec threads to visualize their multi-hop lineage.
+            </p>
+          </div>
+        <% else %>
+          <div class="mx-auto w-fit">
             <svg
               id="epic-lineage-svg"
-              class="pointer-events-none absolute inset-0 h-full w-full"
+              width={@graph.width}
+              height={@graph.height}
               viewBox={"0 0 #{@graph.width} #{@graph.height}"}
               fill="none"
-              aria-hidden="true"
+              class="block overflow-visible"
             >
               <defs>
                 <marker
@@ -939,7 +852,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
                   <path
                     d="M1 2 8 5 1 8"
                     fill="none"
-                    stroke="#5A5753"
+                    stroke="#5A6878"
                     stroke-width="1.7"
                     stroke-linecap="round"
                     stroke-linejoin="round"
@@ -965,6 +878,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
                 </marker>
               </defs>
 
+              <!-- Column Stage Labels -->
+              <text
+                :for={{col, idx} <- Enum.with_index(@graph.columns, 1)}
+                x={col.x}
+                y="24"
+                fill="#5A6878"
+                font-family="JetBrains Mono, ui-monospace, monospace"
+                font-size="11"
+                font-weight="600"
+              >
+                {idx} · {String.upcase(col.label)} ({Enum.count(@graph.nodes, &(&1.col == idx - 1))})
+              </text>
+
               <%= for edge <- @graph.edges do %>
                 <% edge_active? =
                   is_nil(@active_path_ids) or
@@ -974,7 +900,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
                   cond do
                     not edge_active? -> "#CBD0D8"
                     not is_nil(@active_path_ids) -> "#196456"
-                    edge.direct_handoff? -> "#5A5753"
+                    edge.direct_handoff? -> "#5A6878"
                     true -> "#196456"
                   end %>
                 <% stroke_width =
@@ -1015,66 +941,70 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
                     x={edge.label_x}
                     y={edge.label_y - 10}
                     text-anchor="middle"
-                    fill="#5A5753"
-                    font-family="OpenMono, monospace"
+                    fill="#5A6878"
+                    font-family="JetBrains Mono, ui-monospace, monospace"
                     font-size="10.5"
                   >
                     direct handoff
                   </text>
                 </g>
               <% end %>
+
+              <!-- Positioned Node Cards via strict-CSP SVG foreignObject -->
+              <foreignObject
+                :for={node <- @graph.nodes}
+                x={node.x}
+                y={node.y}
+                width={node.width}
+                height={node.height}
+                class="overflow-visible"
+              >
+                <button
+                  xmlns="http://www.w3.org/1999/xhtml"
+                  id={"lineage-node-#{node.id}"}
+                  type="button"
+                  phx-click="select_lineage_node"
+                  phx-value-thread_id={node.id}
+                  aria-pressed={to_string(@selected_node != nil and @selected_node.id == node.id)}
+                  data-on-path={
+                    to_string(is_nil(@active_path_ids) or MapSet.member?(@active_path_ids, node.id))
+                  }
+                  class={lineage_node_class(node, @selected_node, @active_path_ids)}
+                >
+                  <div class="flex w-full items-center justify-between gap-1.5">
+                    <.node_status_pill node={node} />
+                    <.member_proof_badge verification={node.latest_verification} compact?={true} />
+                  </div>
+
+                  <p class="mt-1.5 w-full truncate text-left font-mono text-[12px] font-semibold text-ink">
+                    <.prefixed_member_slug thread={node.thread} compact?={true} />
+                  </p>
+
+                  <div class="mt-auto flex w-full items-center justify-between gap-2 border-t border-hairline pt-1.5 font-mono text-[10.5px] text-muted">
+                    <span class="truncate">
+                      <%= cond do %>
+                        <% node.external? -> %>
+                          External ancestor
+                        <% node.stop_reason -> %>
+                          {node.stop_reason}
+                        <% node.thread.pr_number -> %>
+                          PR #{node.thread.pr_number}
+                        <% node.spawned_count > 0 -> %>
+                          → {node.spawned_count} spawned
+                        <% true -> %>
+                          {Helpers.repo_basename(node.thread.repo_path)}
+                      <% end %>
+                    </span>
+                    <span :if={node.cost_usd > 0} class="shrink-0 text-ink-2">
+                      {Helpers.format_cost(node.cost_usd)}
+                    </span>
+                  </div>
+                </button>
+              </foreignObject>
             </svg>
-
-            <!-- Positioned Node Cards -->
-            <button
-              :for={node <- @graph.nodes}
-              id={"lineage-node-#{node.id}"}
-              type="button"
-              phx-click="select_lineage_node"
-              phx-value-thread_id={node.id}
-              aria-pressed={to_string(@selected_node != nil and @selected_node.id == node.id)}
-              data-on-path={
-                to_string(is_nil(@active_path_ids) or MapSet.member?(@active_path_ids, node.id))
-              }
-              style={"left: #{node.x}px; top: #{node.y}px; width: #{node.width}px; height: #{node.height}px;"}
-              class={lineage_node_class(node, @selected_node, @active_path_ids)}
-            >
-              <div class="flex w-full items-center justify-between gap-1.5">
-                <span class={thread_type_badge_class(node.thread.thread_type)}>
-                  <ThreadTypeComponents.thread_type_icon
-                    type={node.thread.thread_type || "spec"}
-                    class="h-3 w-3 shrink-0"
-                  />
-                  <span>{Helpers.thread_type_label(node.thread.thread_type)}</span>
-                </span>
-                <.node_status_pill node={node} />
-              </div>
-
-              <p class="mt-1.5 w-full truncate text-left font-mono text-[12px] font-semibold text-ink">
-                {thread_display_slug(node.thread)}
-              </p>
-
-              <div class="mt-auto flex w-full items-center justify-between gap-2 border-t border-border/80 pt-1.5 font-mono text-[10.5px] text-muted">
-                <span class="truncate">
-                  <%= cond do %>
-                    <% node.external? -> %>
-                      External ancestor
-                    <% node.stop_reason -> %>
-                      {node.stop_reason}
-                    <% node.spawned_count > 0 -> %>
-                      → {node.spawned_count} spawned
-                    <% true -> %>
-                      {Helpers.repo_basename(node.thread.repo_path)}
-                  <% end %>
-                </span>
-                <span :if={node.cost_usd > 0} class="shrink-0 text-ink-2">
-                  {Helpers.format_cost(node.cost_usd)}
-                </span>
-              </div>
-            </button>
           </div>
-        </div>
-      <% end %>
+        <% end %>
+      </div>
     </div>
     """
   end
@@ -1115,14 +1045,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
       |> assign(:siblings, siblings)
 
     ~H"""
-    <header class="flex h-[52px] shrink-0 items-center justify-between border-b border-border px-4">
+    <header class="flex h-[52px] shrink-0 items-center justify-between border-b border-hairline px-4">
       <div class="flex min-w-0 items-center gap-2">
         <h2 class="truncate font-mono text-[13.5px] font-semibold text-ink">
-          {thread_display_slug(@node.thread)}
+          <.prefixed_member_slug thread={@node.thread} compact?={true} />
         </h2>
-        <span class="shrink-0 rounded-badge bg-surface px-1.5 py-0.5 font-mono text-[11px] font-medium text-ink-2">
-          {Helpers.thread_type_label(@node.thread.thread_type)}
-        </span>
       </div>
       <button
         id="close-lineage-inspector-btn"
@@ -1146,8 +1073,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
           @node.lane not in [:needs_you, :pr_open, :merged] && "border-l-border-strong bg-canvas"
         ]}
       >
-        <div class="flex items-center justify-between gap-2 text-[12.5px]">
-          <span class="font-semibold text-ink">{lane_label(@node.lane)}</span>
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="font-semibold text-ink">{lane_label(@node.lane)}</span>
+            <.member_pr_badge thread={@node.thread} />
+            <.member_proof_badge verification={@node.latest_verification} />
+          </div>
           <span :if={@node.cost_usd > 0} class="font-mono text-[11.5px] text-muted">
             {Helpers.format_cost(@node.cost_usd)}
           </span>
@@ -1168,17 +1099,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
         <h3 class="mb-2 font-mono text-[11px] font-semibold uppercase tracking-wide text-muted">
           Upstream provenance ({length(@upstream)} {if length(@upstream) == 1, do: "hop", else: "hops"})
         </h3>
-        <ol class="divide-y divide-border border-y border-border text-[13px]">
+        <ol class="divide-y divide-hairline border-y border-hairline text-[13px]">
           <li :for={anc <- @upstream} class="flex items-center justify-between gap-2 py-2">
-            <div class="min-w-0">
-              <div class="flex items-center gap-1.5">
-                <span class={thread_type_badge_class(anc.thread.thread_type)}>
-                  {Helpers.thread_type_label(anc.thread.thread_type)}
-                </span>
-                <span class="truncate font-mono text-[12px] font-semibold text-ink">
-                  {anc.thread.slug}
-                </span>
-              </div>
+            <div class="min-w-0 truncate">
+              <.prefixed_member_slug thread={anc.thread} compact?={true} />
             </div>
             <.link
               patch={~p"/workspaces/#{@workspace.id}/threads/#{anc.thread.id}"}
@@ -1195,13 +1119,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
         <h3 class="mb-2 font-mono text-[11px] font-semibold uppercase tracking-wide text-muted">
           Downstream threads ({length(@downstream)})
         </h3>
-        <ul class="divide-y divide-border border-y border-border text-[12.5px]">
+        <ul class="divide-y divide-hairline border-y border-hairline text-[12.5px]">
           <li :for={desc <- @downstream} class="flex items-center justify-between gap-2 py-2">
             <.link
               patch={~p"/workspaces/#{@workspace.id}/threads/#{desc.thread.id}"}
               class="truncate font-mono text-ink hover:text-pine-fg"
             >
-              {thread_display_slug(desc.thread)}
+              <.prefixed_member_slug thread={desc.thread} compact?={true} />
             </.link>
             <.node_status_pill node={desc} />
           </li>
@@ -1216,13 +1140,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
           </h3>
           <span class="font-mono text-[11px] text-pine-fg">{@epic.slug}</span>
         </div>
-        <ul class="divide-y divide-border border-y border-border text-[12.5px]">
+        <ul class="divide-y divide-hairline border-y border-hairline text-[12.5px]">
           <li :for={sib <- @siblings} class="flex items-center justify-between gap-2 py-2">
             <.link
               patch={~p"/workspaces/#{@workspace.id}/threads/#{sib.thread.id}"}
               class="truncate font-mono text-ink-2 hover:text-pine-fg"
             >
-              {thread_display_slug(sib.thread)}
+              <.prefixed_member_slug thread={sib.thread} compact?={true} />
             </.link>
             <.item_status_pill item={sib} />
           </li>
@@ -1230,7 +1154,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
       </section>
     </div>
 
-    <div class="flex shrink-0 flex-col gap-2 border-t border-border bg-canvas px-4 py-3">
+    <div class="flex shrink-0 flex-col gap-2 border-t border-hairline bg-canvas px-4 py-3">
       <.link
         id="inspector-open-thread-btn"
         patch={~p"/workspaces/#{@workspace.id}/threads/#{@node.thread.id}"}
@@ -1238,7 +1162,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
           "inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-control px-4 text-[13px] font-semibold",
           @primary_cta == :epic_open_selected_thread && "bg-cta text-white hover:bg-cta-hover",
           @primary_cta != :epic_open_selected_thread &&
-            "border border-border-strong bg-white text-ink hover:bg-surface"
+            "border border-hairline-med bg-white text-ink hover:bg-canvas"
         ]}
       >
         <span>Open thread</span>
@@ -1251,7 +1175,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
         phx-click="spawn_child_spec_from_inspector"
         phx-value-thread_id={@node.thread.id}
         phx-disable-with="Opening…"
-        class="inline-flex h-8 w-full cursor-pointer items-center justify-center gap-1 rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-surface disabled:cursor-wait disabled:opacity-60"
+        class="inline-flex h-8 w-full cursor-pointer items-center justify-center gap-1 rounded-control border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-canvas disabled:cursor-wait disabled:opacity-60"
       >
         <span>Spawn child spec</span>
         <span aria-hidden="true">→</span>
@@ -1267,7 +1191,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
 
   defp epic_list_view(assigns) do
     ~H"""
-    <div id="epic-list-view" class="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+    <div id="epic-list-view" class="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
       <%= if @epic_view.items == [] do %>
         <div class="max-w-[460px] border-l-[3px] border-l-border-strong bg-canvas/55 py-4 pl-4 pr-3 text-[13.5px] text-muted">
           No threads attached to this epic yet.
@@ -1275,45 +1199,43 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
       <% else %>
         <div class="w-full overflow-x-auto">
           <table class="w-full border-collapse text-[13px]">
-            <thead class="border-b border-border text-left text-[11.5px] uppercase tracking-wide text-muted">
+            <thead class="border-b border-hairline text-left text-[11px] uppercase tracking-wide text-muted">
               <tr>
-                <th scope="col" class="py-2 pr-3 font-semibold">Thread</th>
-                <th scope="col" class="px-3 py-2 font-semibold">Type</th>
-                <th scope="col" class="px-3 py-2 font-semibold">Status</th>
-                <th scope="col" class="px-3 py-2 font-semibold">Parent lineage</th>
-                <th scope="col" class="px-3 py-2 font-semibold text-right">Cost</th>
-                <th scope="col" class="py-2 pl-3 font-semibold text-right">Epic</th>
+                <th scope="col" class="py-2 pr-3 font-semibold">Member</th>
+                <th scope="col" class="px-2.5 py-2 font-semibold">Status &amp; Proof</th>
+                <th scope="col" class="hidden px-3 py-2 font-semibold md:table-cell">
+                  Parent lineage
+                </th>
+                <th scope="col" class="hidden px-3 py-2 font-semibold text-right sm:table-cell">
+                  Cost
+                </th>
+                <th scope="col" class="py-2 pl-2 text-right font-semibold">Epic</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-border/80">
+            <tbody class="divide-y divide-hairline">
               <tr
                 :for={item <- @epic_view.items}
                 id={"epic-list-row-#{item.thread.id}"}
                 class="transition-colors hover:bg-canvas/75"
               >
                 <th scope="row" class="py-2.5 pr-3 text-left font-normal">
-                  <.link
-                    patch={~p"/workspaces/#{@workspace.id}/threads/#{item.thread.id}"}
-                    class="font-mono text-[13px] font-semibold text-ink hover:text-pine-fg"
-                  >
-                    {thread_display_slug(item.thread)}
-                  </.link>
-                  <span
-                    :if={item.thread.pr_number}
-                    class="ml-2 font-mono text-[11.5px] text-pine-fg"
-                  >
-                    PR #{item.thread.pr_number}
-                  </span>
+                  <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <.link
+                      patch={~p"/workspaces/#{@workspace.id}/threads/#{item.thread.id}"}
+                      class="hover:text-pine-fg"
+                    >
+                      <.prefixed_member_slug thread={item.thread} />
+                    </.link>
+                    <.member_pr_badge thread={item.thread} />
+                  </div>
                 </th>
-                <td class="px-3 py-2.5">
-                  <span class={thread_type_badge_class(item.thread.thread_type)}>
-                    {Helpers.thread_type_label(item.thread.thread_type)}
-                  </span>
+                <td class="px-2.5 py-2.5">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <.item_status_pill item={item} />
+                    <.member_proof_badge verification={item.latest_verification} />
+                  </div>
                 </td>
-                <td class="px-3 py-2.5">
-                  <.item_status_pill item={item} />
-                </td>
-                <td class="px-3 py-2.5 font-mono text-[12px] text-muted">
+                <td class="hidden px-3 py-2.5 font-mono text-[12px] text-muted md:table-cell">
                   <%= if item.parent_thread do %>
                     <.link
                       patch={~p"/workspaces/#{@workspace.id}/threads/#{item.parent_thread.id}"}
@@ -1325,10 +1247,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
                     —
                   <% end %>
                 </td>
-                <td class="px-3 py-2.5 text-right font-mono text-[12px] tabular-nums text-ink-2">
+                <td class="hidden px-3 py-2.5 text-right font-mono text-[12px] tabular-nums text-ink-2 sm:table-cell">
                   {if item.cost_usd > 0, do: Helpers.format_cost(item.cost_usd), else: "—"}
                 </td>
-                <td class="py-2.5 pl-3 text-right">
+                <td class="py-2.5 pl-2 text-right">
                   <button
                     id={"detach-thread-btn-#{item.thread.id}"}
                     type="button"
@@ -1337,7 +1259,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
                     phx-disable-with="…"
                     aria-label={"Remove #{item.thread.slug} from epic"}
                     title="Remove from epic"
-                    class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-error-bg hover:text-error-fg disabled:cursor-wait disabled:opacity-50"
+                    class="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-error-bg hover:text-error-fg disabled:cursor-wait disabled:opacity-50 md:h-7 md:w-7"
                   >
                     <.close_icon />
                   </button>
@@ -1808,7 +1730,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
               </div>
             </div>
 
-            <div class={["grid gap-3", not @adding_to_existing? && "grid-cols-2"]}>
+            <div class={["grid gap-3", not @adding_to_existing? && "sm:grid-cols-2"]}>
               <div :if={not @adding_to_existing?}>
                 <label
                   for="spawn-epic-title"
@@ -1995,38 +1917,158 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
 
   # --- Shared Visual Helpers ---
 
+  attr :thread, :map, required: true
+  attr :compact?, :boolean, default: false
+
+  defp prefixed_member_slug(assigns) do
+    {prefix, tone} =
+      case assigns.thread.thread_type do
+        "research" -> {"research/", "text-muted font-medium"}
+        "design" -> {"design/", "text-pine-fg font-medium"}
+        _ -> {"spec/", "text-muted font-medium"}
+      end
+
+    assigns =
+      assigns
+      |> assign(:prefix, prefix)
+      |> assign(:tone, tone)
+
+    ~H"""
+    <span class={[
+      "font-mono font-semibold tracking-tight text-ink",
+      if(@compact?, do: "text-[12px]", else: "text-[13px]")
+    ]}>
+      <span class={@tone}>{@prefix}</span>{@thread.slug}
+    </span>
+    """
+  end
+
+  attr :thread, :map, required: true
+
+  defp member_pr_badge(assigns) do
+    has_url? = is_binary(assigns.thread.pr_url) and String.trim(assigns.thread.pr_url) != ""
+    pr_num = assigns.thread.pr_number
+
+    assigns =
+      assigns
+      |> assign(:has_url?, has_url?)
+      |> assign(:pr_num, pr_num)
+
+    ~H"""
+    <%= cond do %>
+      <% @has_url? -> %>
+        <a
+          href={@thread.pr_url}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex shrink-0 items-center gap-0.5 rounded-badge bg-pine-bg px-1.5 py-0.5 font-mono text-[11px] font-semibold text-pine-fg transition-colors hover:bg-pine-bg/80 hover:underline"
+        >
+          <span>{if @pr_num, do: "PR ##{@pr_num}", else: "PR"}</span>
+          <span aria-hidden="true">↗</span>
+        </a>
+      <% not is_nil(@pr_num) -> %>
+        <span class="inline-flex shrink-0 items-center rounded-badge bg-pine-bg px-1.5 py-0.5 font-mono text-[11px] font-semibold text-pine-fg">
+          PR #{@pr_num}
+        </span>
+      <% true -> %>
+    <% end %>
+    """
+  end
+
+  attr :verification, :map, default: nil
+  attr :compact?, :boolean, default: false
+
+  defp member_proof_badge(assigns) do
+    status = assigns.verification && assigns.verification.status
+    assigns = assign(assigns, :status, status)
+
+    ~H"""
+    <%= case @status do %>
+      <% "safe" -> %>
+        <span class={[
+          "inline-flex shrink-0 items-center gap-1 rounded-badge bg-pine-bg px-1.5 py-0.5 font-mono font-semibold text-pine-fg",
+          if(@compact?, do: "text-[10px]", else: "text-[10.5px]")
+        ]}>
+          <span>✓</span>
+          <span>SAFE</span>
+        </span>
+      <% "unsafe" -> %>
+        <span class={[
+          "inline-flex shrink-0 items-center gap-1 rounded-badge bg-error-bg px-1.5 py-0.5 font-mono font-semibold text-error-fg",
+          if(@compact?, do: "text-[10px]", else: "text-[10.5px]")
+        ]}>
+          <span>✕</span>
+          <span>UNSAFE</span>
+        </span>
+      <% "incomplete" -> %>
+        <span class={[
+          "inline-flex shrink-0 items-center gap-1 rounded-badge bg-caution-bg px-1.5 py-0.5 font-mono font-semibold text-caution-fg",
+          if(@compact?, do: "text-[10px]", else: "text-[10.5px]")
+        ]}>
+          <span>!</span>
+          <span>INCOMPLETE</span>
+        </span>
+      <% "running" -> %>
+        <span class={[
+          "inline-flex shrink-0 items-center gap-1 rounded-badge bg-pine-bg/70 px-1.5 py-0.5 font-mono font-medium text-pine-fg",
+          if(@compact?, do: "text-[10px]", else: "text-[10.5px]")
+        ]}>
+          <span>Verifying</span>
+        </span>
+      <% "planned" -> %>
+        <span class={[
+          "inline-flex shrink-0 items-center rounded-badge bg-canvas px-1.5 py-0.5 font-mono font-medium text-ink-2 ring-1 ring-hairline-med",
+          if(@compact?, do: "text-[10px]", else: "text-[10.5px]")
+        ]}>
+          Plan ready
+        </span>
+      <% _ -> %>
+    <% end %>
+    """
+  end
+
   attr :rollup, :map, required: true
 
   defp status_progress_bar(assigns) do
     lanes = assigns.rollup.lane_counts
     total = Enum.sum(Map.values(lanes))
 
-    segments =
+    {segments, _offset} =
       if total == 0 do
-        []
+        {[], 0.0}
       else
         [
-          {lanes.merged, "bg-pine"},
-          {lanes.pr_open, "bg-pine-border"},
-          {lanes.working, "bg-ink-2"},
-          {lanes.needs_you, "bg-[#C98A1A]"},
-          {lanes.explore_draft, "bg-[#9CA3AF]"}
+          {lanes.merged, "fill-pine"},
+          {lanes.pr_open, "fill-pine-border"},
+          {lanes.working, "fill-ink-2"},
+          {lanes.needs_you, "fill-[#C98A1A]"},
+          {lanes.explore_draft, "fill-[#9CA3AF]"}
         ]
         |> Enum.filter(fn {count, _} -> count > 0 end)
-        |> Enum.map(fn {count, cls} -> {Float.round(count * 100 / total, 1), cls} end)
+        |> Enum.map_reduce(0.0, fn {count, cls}, acc ->
+          w = Float.round(count * 100.0 / total, 2)
+          {{Float.round(acc, 2), w, cls}, acc + w}
+        end)
       end
 
     assigns = assign(assigns, :segments, segments)
 
     ~H"""
-    <div class="flex h-2 w-full gap-0.5 overflow-hidden rounded-pill bg-surface">
-      <div
-        :for={{pct, cls} <- @segments}
-        class={["h-full", cls]}
-        style={"width: #{pct}%"}
-      >
-      </div>
-    </div>
+    <svg
+      viewBox="0 0 100 8"
+      preserveAspectRatio="none"
+      class="block h-2 w-full overflow-hidden rounded-pill bg-surface"
+      aria-hidden="true"
+    >
+      <rect
+        :for={{x, w, cls} <- @segments}
+        x={x}
+        y="0"
+        width={w}
+        height="8"
+        class={cls}
+      />
+    </svg>
     """
   end
 
@@ -2039,13 +2081,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
         <span class="shrink-0 rounded-pill bg-pine-bg px-1.5 py-0.5 text-[10.5px] font-semibold text-pine-fg">
           Merged
         </span>
-      <% @item.lane == :pr_open and @item.latest_verification && @item.latest_verification.status == "safe" -> %>
-        <span class="shrink-0 rounded-badge bg-pine px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-white">
-          SAFE
-        </span>
       <% @item.lane == :pr_open -> %>
         <span class="shrink-0 rounded-pill bg-pine-bg px-1.5 py-0.5 text-[10.5px] font-semibold text-pine-fg">
-          {if @item.thread.pr_number, do: "PR ##{@item.thread.pr_number}", else: "PR open"}
+          PR open
         </span>
       <% @item.lane == :needs_you -> %>
         <span class="shrink-0 rounded-pill bg-caution-bg px-1.5 py-0.5 text-[10.5px] font-semibold text-caution-fg">
@@ -2076,14 +2114,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
     on_path? = is_nil(active_path_ids) or MapSet.member?(active_path_ids, node.id)
 
     base =
-      "absolute flex cursor-pointer flex-col justify-between rounded-panel p-3 text-left transition-colors"
+      "flex h-full w-full cursor-pointer flex-col justify-between rounded-panel p-3 text-left transition-colors"
 
     cond do
       selected? ->
         base <> " border-2 border-pine bg-white shadow-sm ring-4 ring-pine-bg"
 
       not on_path? ->
-        base <> " border border-border bg-canvas text-muted hover:border-border-strong"
+        base <> " border border-hairline-med bg-canvas text-muted hover:border-border-strong"
 
       not is_nil(active_path_ids) ->
         base <> " border-2 border-pine bg-white shadow-xs"
@@ -2095,20 +2133,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.EpicComponents do
         base <> " border border-pine-border bg-white shadow-xs hover:border-pine"
 
       true ->
-        base <> " border border-border-strong bg-white shadow-xs hover:border-pine"
+        base <> " border border-hairline-med bg-white shadow-xs hover:border-pine"
     end
   end
-
-  defp thread_type_badge_class("design"),
-    do:
-      "inline-flex items-center gap-1 rounded-badge bg-pine-bg px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-pine-fg"
-
-  defp thread_type_badge_class("research"),
-    do:
-      "inline-flex items-center gap-1 rounded-badge bg-surface px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-ink-2"
-
-  defp thread_type_badge_class(_),
-    do: "inline-flex items-center gap-1 font-mono text-[10.5px] font-medium text-muted"
 
   defp thread_display_slug(%{thread_type: t, slug: slug}) when t in ["spec", nil], do: "##{slug}"
   defp thread_display_slug(%{slug: slug}), do: slug
