@@ -33,7 +33,10 @@ defmodule FactoryHarnessUi.Threads.Transcript do
         else: "thread-#{thread.id}"
 
     safe = String.replace(token, ~r/[^a-zA-Z0-9_-]/, "_")
-    Path.join(transcripts_dir(opts), "#{safe}.md")
+    # Each running CLI owns its snapshot. A parallel branch may finish and
+    # refresh the main transcript before this CLI reads the file.
+    suffix = if opts[:trigger_message_id], do: "-#{Ecto.UUID.generate()}", else: ""
+    Path.join(transcripts_dir(opts), "#{safe}#{suffix}.md")
   end
 
   @doc """
@@ -49,7 +52,7 @@ defmodule FactoryHarnessUi.Threads.Transcript do
              last_id: integer() | nil
            }}
   def sync(%Thread{} = thread, opts \\ []) do
-    messages = list_transcript_messages(thread.id)
+    messages = transcript_query(thread.id, opts) |> Repo.all()
     attachments_by_msg = ChatAttachments.grouped_by_message(thread.id)
     path = transcript_path(thread, opts)
 
@@ -105,12 +108,7 @@ defmodule FactoryHarnessUi.Threads.Transcript do
     max_msgs = Keyword.get(opts, :limit, @default_max_range_messages)
     max_bytes = Keyword.get(opts, :max_bytes, @default_max_range_bytes)
 
-    query =
-      from m in Message,
-        where:
-          m.thread_id == ^thread.id and is_nil(m.deleted_at) and
-            m.kind in @transcript_kinds,
-        order_by: [asc: m.inserted_at, asc: m.id]
+    query = transcript_query(thread.id, opts)
 
     query =
       if is_integer(from_id) and from_id > 0,
@@ -152,14 +150,16 @@ defmodule FactoryHarnessUi.Threads.Transcript do
 
   # --- Helpers ---
 
-  defp list_transcript_messages(thread_id) do
-    from(m in Message,
-      where:
-        m.thread_id == ^thread_id and is_nil(m.deleted_at) and
-          m.kind in @transcript_kinds,
-      order_by: [asc: m.inserted_at, asc: m.id]
-    )
-    |> Repo.all()
+  defp transcript_query(thread_id, opts) do
+    query =
+      from m in Message,
+        where: m.thread_id == ^thread_id and is_nil(m.deleted_at) and m.kind in @transcript_kinds,
+        order_by: [asc: m.local_seq, asc: m.id]
+
+    case opts[:trigger_message_id] do
+      id when is_integer(id) -> where(query, [m], m.id <= ^id)
+      _ -> query
+    end
   end
 
   defp format_message(%Message{} = msg, attachments_by_msg) do

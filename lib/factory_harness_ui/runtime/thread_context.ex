@@ -53,23 +53,17 @@ defmodule FactoryHarnessUi.Runtime.ThreadContext do
           {:resume, String.t(), String.t(), map()} | {:fresh, String.t(), map()}
   def build_for_cli(%Thread{} = thread, model_key, prompt, opts \\ [])
       when is_binary(model_key) and is_binary(prompt) do
-    workspace = Keyword.get(opts, :workspace) || Workspaces.get_workspace!(thread.workspace_id)
     scope_parent_id = Keyword.get(opts, :scope_parent_id)
     trigger_msg_id = Keyword.get(opts, :trigger_message_id)
     sender_name = Keyword.get(opts, :sender_name) || "User"
-    summoned_alias = Keyword.get(opts, :summoned_alias)
-    force_fresh? = Keyword.get(opts, :force_fresh, false)
+    snapshot_max_seq = current_max_local_seq(thread.id, trigger_msg_id)
+    snapshot_max_msg_id = current_max_message_id(thread.id, trigger_msg_id)
+
+    session =
+      ModelThreadSession.begin_turn(thread.id, scope_parent_id, model_key, snapshot_max_seq)
 
     {:ok, transcript_info} = Transcript.sync(thread, opts)
     pointer = Transcript.pointer_line(transcript_info)
-
-    session =
-      if force_fresh?,
-        do: nil,
-        else: ModelThreadSession.get(thread.id, scope_parent_id, model_key)
-
-    snapshot_max_seq = current_max_local_seq(thread.id, trigger_msg_id)
-    snapshot_max_msg_id = current_max_message_id(thread.id, trigger_msg_id)
 
     base_meta = %{
       transcript: transcript_info,
@@ -77,16 +71,19 @@ defmodule FactoryHarnessUi.Runtime.ThreadContext do
       scope_parent_id: scope_parent_id,
       snapshot_max_seq: snapshot_max_seq,
       snapshot_max_msg_id: snapshot_max_msg_id,
-      session: session
+      turn_token: session.turn_token
     }
 
-    case session do
+    case if(opts[:force_fresh], do: nil, else: session) do
       %ModelThreadSession{
         external_session_id: sid,
         last_seen_local_seq: seen_seq
       }
       when is_binary(sid) and sid != "" and is_integer(seen_seq) and seen_seq > 0 ->
-        delta_msgs = unseen_messages(thread.id, seen_seq, trigger_msg_id, scope_parent_id)
+        delta_msgs =
+          unseen_messages(thread.id, seen_seq, trigger_msg_id, scope_parent_id)
+          |> Enum.reject(&(&1.id in session.pending_reply_ids))
+
         attachments = ChatAttachments.grouped_by_message(thread.id)
 
         delta_prompt =
@@ -96,27 +93,34 @@ defmodule FactoryHarnessUi.Runtime.ThreadContext do
             delta_msgs,
             attachments,
             sender_name,
-            prompt,
+            prompt <> attachment_text(Map.get(attachments, trigger_msg_id, [])),
             pointer
           )
 
         {:resume, sid, delta_prompt, Map.put(base_meta, :delta_count, length(delta_msgs))}
 
       _ ->
-        cold_prompt =
-          format_cold_cli_prompt(
-            workspace,
-            thread,
-            scope_parent_id,
-            trigger_msg_id,
-            sender_name,
-            summoned_alias,
-            prompt,
-            pointer
-          )
-
-        {:fresh, cold_prompt, Map.put(base_meta, :delta_count, 0)}
+        cold_start(thread, prompt, opts, base_meta)
     end
+  end
+
+  # Reuse the same reservation and transcript if the CLI rejects a stale session.
+  def cold_start(thread, prompt, opts, meta) do
+    workspace = Keyword.get(opts, :workspace) || Workspaces.get_workspace!(thread.workspace_id)
+
+    cold_prompt =
+      format_cold_cli_prompt(
+        workspace,
+        thread,
+        meta.scope_parent_id,
+        opts[:trigger_message_id],
+        opts[:sender_name] || "User",
+        opts[:summoned_alias],
+        prompt,
+        meta.pointer
+      )
+
+    {:fresh, cold_prompt, Map.put(meta, :delta_count, 0)}
   end
 
   @doc """
@@ -131,10 +135,13 @@ defmodule FactoryHarnessUi.Runtime.ThreadContext do
     sender_name = Keyword.get(opts, :sender_name) || "User"
     max_anchored = Keyword.get(opts, :max_anchored_messages, @default_http_anchor_max_messages)
 
-    {:ok, transcript_info} = Transcript.sync(thread, opts)
-    pointer = Transcript.pointer_line(transcript_info)
+    snapshot_max_seq = current_max_local_seq(thread.id, trigger_msg_id)
 
-    session = ModelThreadSession.get(thread.id, scope_parent_id, model_key)
+    session =
+      ModelThreadSession.begin_turn(thread.id, scope_parent_id, model_key, snapshot_max_seq)
+
+    pointer =
+      "Full verbatim thread transcript is available via read_thread_transcript for exact earlier quotes."
 
     compaction_cutoff =
       (context.compaction && context.compaction.compacted_through_message_id) || 0
@@ -211,11 +218,10 @@ defmodule FactoryHarnessUi.Runtime.ThreadContext do
     llm_messages = [%{"role" => "system", "content" => full_system} | formatted_history] ++ tail
 
     meta = %{
-      transcript: transcript_info,
-      pointer: pointer,
+      turn_token: session.turn_token,
       scope_parent_id: scope_parent_id,
       prefix_anchor_msg_id: anchor_msg_id,
-      snapshot_max_seq: current_max_local_seq(thread.id, trigger_msg_id),
+      snapshot_max_seq: snapshot_max_seq,
       snapshot_max_msg_id: current_max_message_id(thread.id, trigger_msg_id)
     }
 
@@ -228,32 +234,25 @@ defmodule FactoryHarnessUi.Runtime.ThreadContext do
   @spec record_turn(Thread.t(), integer() | nil, String.t(), String.t(), map(), Message.t() | nil) ::
           {:ok, ModelThreadSession.t()} | {:error, term()}
   def record_turn(%Thread{} = thread, scope_parent_id, model_key, harness, meta, reply_msg) do
-    reply_seq =
-      case reply_msg do
-        %Message{local_seq: seq} when is_integer(seq) and seq > 0 -> seq
-        %Message{id: id} when is_integer(id) -> fetch_local_seq(id) || id
-        _ -> 0
-      end
+    # A reply may land after unrelated messages. Only advance through the
+    # input snapshot, and skip the model's own replies separately next time.
+    attrs = %{
+      harness: harness,
+      last_seen_local_seq: meta.snapshot_max_seq,
+      last_seen_message_id: if(reply_msg, do: reply_msg.id, else: meta.snapshot_max_msg_id),
+      last_used_at: DateTime.utc_now() |> DateTime.truncate(:second),
+      external_session_id: meta[:external_session_id],
+      prefix_anchor_msg_id: meta[:prefix_anchor_msg_id]
+    }
 
-    seen_seq = max(meta[:snapshot_max_seq] || 0, reply_seq)
-
-    seen_msg_id =
-      case reply_msg do
-        %Message{id: id} when is_integer(id) -> id
-        _ -> meta[:snapshot_max_msg_id]
-      end
-
-    attrs =
-      %{
-        harness: harness,
-        last_seen_local_seq: seen_seq,
-        last_seen_message_id: seen_msg_id,
-        last_used_at: DateTime.utc_now() |> DateTime.truncate(:second)
-      }
-      |> maybe_put(:external_session_id, meta[:external_session_id])
-      |> maybe_put(:prefix_anchor_msg_id, meta[:prefix_anchor_msg_id])
-
-    ModelThreadSession.upsert(thread.id, scope_parent_id, model_key, attrs)
+    ModelThreadSession.finish_turn(
+      thread.id,
+      scope_parent_id,
+      model_key,
+      meta.turn_token,
+      meta.snapshot_max_msg_id,
+      attrs
+    )
   end
 
   @doc "Formats one message body with explicit `[Author]` speaker attribution."
@@ -264,16 +263,17 @@ defmodule FactoryHarnessUi.Runtime.ThreadContext do
         _ -> if(msg.role == "user", do: "User", else: "Assistant")
       end
 
-    att_text =
-      attachments
-      |> Enum.map(fn att ->
-        if is_binary(att.vision_summary) and att.vision_summary != "",
-          do: "\n[Attachment #{att.filename} — Vision summary: #{att.vision_summary}]",
-          else: "\n[Attachment #{att.filename}]"
-      end)
-      |> Enum.join("")
+    "[#{author}] " <> String.trim(msg.body || "") <> attachment_text(attachments)
+  end
 
-    "[#{author}] " <> String.trim(msg.body || "") <> att_text
+  defp attachment_text(attachments) do
+    attachments
+    |> Enum.map(fn att ->
+      if is_binary(att.vision_summary) and att.vision_summary != "",
+        do: "\n[Attachment #{att.filename} — Vision summary: #{att.vision_summary}]",
+        else: "\n[Attachment #{att.filename}]"
+    end)
+    |> Enum.join("")
   end
 
   # --- Internal Helpers ---
@@ -290,8 +290,11 @@ defmodule FactoryHarnessUi.Runtime.ThreadContext do
     all_scope_msgs = list_scope_messages(thread_id, scope_parent_id, trigger_msg_id)
 
     cond do
-      all_scope_msgs == [] ->
+      all_scope_msgs == [] and is_nil(trigger_msg_id) and is_nil(scope_parent_id) ->
         {fallback_recent, nil}
+
+      all_scope_msgs == [] ->
+        {[], nil}
 
       is_integer(scope_parent_id) ->
         # Side threads are compact and self-contained: anchor at parent message
@@ -334,7 +337,7 @@ defmodule FactoryHarnessUi.Runtime.ThreadContext do
     base =
       from m in Message,
         where: m.thread_id == ^thread_id and is_nil(m.deleted_at) and m.kind == "chat",
-        order_by: [asc: m.inserted_at, asc: m.id]
+        order_by: [asc: m.local_seq, asc: m.id]
 
     all = Repo.all(base)
 
@@ -352,7 +355,7 @@ defmodule FactoryHarnessUi.Runtime.ThreadContext do
     base =
       from m in Message,
         where: m.thread_id == ^thread_id and is_nil(m.deleted_at) and m.kind in @chat_kinds,
-        order_by: [asc: m.inserted_at, asc: m.id]
+        order_by: [asc: m.local_seq, asc: m.id]
 
     Repo.all(base)
     |> Enum.filter(fn m ->
@@ -537,7 +540,8 @@ defmodule FactoryHarnessUi.Runtime.ThreadContext do
       main_brief,
       history_block,
       "## Canonical Thread Transcript\n" <> pointer,
-      "## New Message from #{sender_name}\n#{String.trim(prompt)}"
+      "## New Message from #{sender_name}\n#{String.trim(prompt)}" <>
+        attachment_text(Map.get(attachments, trigger_msg_id, []))
     ]
     |> Enum.reject(&(&1 == ""))
     |> Enum.join("\n\n")
@@ -586,8 +590,4 @@ defmodule FactoryHarnessUi.Runtime.ThreadContext do
         select: coalesce(m.local_seq, m.id)
     )
   end
-
-  defp maybe_put(map, _key, nil), do: map
-  defp maybe_put(map, _key, ""), do: map
-  defp maybe_put(map, key, val), do: Map.put(map, key, val)
 end

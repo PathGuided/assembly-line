@@ -23,7 +23,7 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
 
   alias FactoryHarnessUi.Journeys.Graph
   alias FactoryHarnessUi.Runtime.ThreadContext
-  alias FactoryHarnessUi.Threads.{Compaction, Thread}
+  alias FactoryHarnessUi.Threads.{Compaction, ModelThreadSession, Thread}
 
   @max_tool_rounds 4
 
@@ -120,7 +120,7 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
            target_model,
            messages,
            tools,
-           %{workspace: workspace, thread: thread},
+           %{workspace: workspace, thread: thread, trigger_message_id: opts[:trigger_message_id]},
            opts,
            0,
            []
@@ -190,6 +190,11 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
         end
 
       {:error, reason} ->
+        ModelThreadSession.cancel_turn(
+          thread.id,
+          context_meta.turn_token
+        )
+
         {:error, reason}
     end
   end

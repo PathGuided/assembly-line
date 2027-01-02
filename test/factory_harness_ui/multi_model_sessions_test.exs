@@ -13,7 +13,8 @@ defmodule FactoryHarnessUi.MultiModelSessionsTest do
     CliChatRunner,
     ConversationRunner,
     DecisionRouter,
-    PlannerStream
+    PlannerStream,
+    ThreadContext
   }
 
   alias FactoryHarnessUi.Threads.{Message, ModelThreadSession, Transcript}
@@ -45,6 +46,250 @@ defmodule FactoryHarnessUi.MultiModelSessionsTest do
     end)
 
     {:ok, workspace: ws, thread: thread, state_dir: state_dir}
+  end
+
+  defp chat(thread, body) do
+    {:ok, message} =
+      Threads.create_message(thread, %{role: "user", author: "Alice", kind: "chat", body: body})
+
+    message
+  end
+
+  defp turn(thread, state_dir, trigger, during) do
+    CliChatRunner.run_turn(thread, "claude", trigger.body,
+      state_dir: state_dir,
+      trigger_message_id: trigger.id,
+      cli_cmd_fun: fn _, _, _ ->
+        during.()
+
+        {Jason.encode!(%{type: "result", session_id: "test-session", result: "own answer"}) <>
+           "\n", 0}
+      end
+    )
+  end
+
+  test "a warm delta includes a teammate arriving mid-turn without echoing the model", %{
+    thread: thread,
+    state_dir: dir
+  } do
+    first = chat(thread, "first question")
+    assert {:ok, _} = turn(thread, dir, first, fn -> chat(thread, "while busy") end)
+    next = chat(thread, "second question")
+
+    assert {:resume, "test-session", prompt, _} =
+             ThreadContext.build_for_cli(thread, "claude", next.body,
+               state_dir: dir,
+               trigger_message_id: next.id
+             )
+
+    assert prompt =~ "while busy"
+    refute prompt =~ "own answer"
+  end
+
+  test "overlapping triggers do not replay earlier replies or hide edits to them", %{
+    thread: thread,
+    state_dir: dir
+  } do
+    first = chat(thread, "one")
+    second = chat(thread, "two")
+    assert {:ok, reply} = turn(thread, dir, first, fn -> :ok end)
+    assert {:ok, _} = turn(thread, dir, second, fn -> :ok end)
+    third = chat(thread, "three")
+
+    assert {:resume, _, prompt, meta} =
+             ThreadContext.build_for_cli(thread, "claude", third.body,
+               state_dir: dir,
+               trigger_message_id: third.id
+             )
+
+    refute prompt =~ "own answer"
+    ModelThreadSession.cancel_turn(thread.id, meta.turn_token)
+    assert {:ok, _} = Threads.update_message(reply, %{body: "edited"})
+    refute ModelThreadSession.get(thread.id, nil, "claude").external_session_id
+  end
+
+  test "a queued stale prompt is not sent after its trigger changes", %{
+    thread: thread,
+    state_dir: dir
+  } do
+    msg = chat(thread, "initial")
+    assert {:ok, _} = Threads.edit_message(msg, "corrected")
+    assert {:error, :unavailable} = turn(thread, dir, msg, fn -> flunk("provider was called") end)
+  end
+
+  test "empty scoped HTTP history never imports unrelated fallback messages", %{thread: thread} do
+    parent = chat(thread, "removed")
+    assert {:ok, _} = Threads.soft_delete_message(parent)
+    msg = chat(thread, "unrelated")
+    context = %{compaction: nil, recent_messages: [%{id: msg.id, role: "user", body: msg.body}]}
+
+    assert {:messages, [_, last], _} =
+             ThreadContext.build_for_http(thread, "test-model", "system", "ask", context,
+               scope_parent_id: parent.id,
+               trigger_message_id: msg.id
+             )
+
+    assert last["content"] == "[User] ask"
+  end
+
+  test "CLI prompts include attachments from the triggering message", %{
+    thread: thread,
+    workspace: ws,
+    state_dir: dir
+  } do
+    for expected <- [:fresh, :resume] do
+      msg = chat(thread, "inspect")
+
+      {:ok, att} =
+        FactoryHarnessUi.ChatAttachments.store_bytes(ws, thread, "notes.md", "body",
+          state_dir: dir,
+          message_id: msg.id
+        )
+
+      {:ok, _} =
+        FactoryHarnessUi.ChatAttachments.save_vision_summary(att, "new information", "test")
+
+      assert {:ok, _} =
+               CliChatRunner.run_turn(thread, "claude", msg.body,
+                 state_dir: dir,
+                 trigger_message_id: msg.id,
+                 cli_cmd_fun: fn _, args, opts ->
+                   assert opts[:mode] == expected
+                   assert List.last(args) =~ "notes.md — Vision summary: new information"
+
+                   {Jason.encode!(%{type: "result", session_id: "test-session", result: "answer"}) <>
+                      "\n", 0}
+                 end
+               )
+    end
+  end
+
+  test "a late result cannot reverse a session reset or an edit", %{
+    thread: thread,
+    state_dir: dir
+  } do
+    first = chat(thread, "first question")
+
+    assert {:ok, _} =
+             turn(thread, dir, first, fn -> ModelThreadSession.reset_thread(thread.id) end)
+
+    refute ModelThreadSession.get(thread.id, nil, "claude")
+    next = chat(thread, "before")
+
+    assert {:ok, _} =
+             turn(thread, dir, next, fn ->
+               assert {:ok, _} = Threads.edit_message(next, "after")
+             end)
+
+    refute ModelThreadSession.get(thread.id, nil, "claude").external_session_id
+  end
+
+  test "a timeout does not spend another request or discard the existing session", %{
+    thread: thread,
+    state_dir: dir
+  } do
+    first = chat(thread, "first question")
+    assert {:ok, _} = turn(thread, dir, first, fn -> :ok end)
+    next = chat(thread, "second question")
+
+    assert {:error, :timeout} =
+             CliChatRunner.run_turn(thread, "claude", next.body,
+               state_dir: dir,
+               trigger_message_id: next.id,
+               cli_cmd_fun: fn _, _, opts ->
+                 send(self(), opts[:mode])
+                 {:error, :timeout}
+               end
+             )
+
+    assert_received :resume
+    refute_received :fresh
+    session = ModelThreadSession.get(thread.id, nil, "claude")
+    assert session.external_session_id == "test-session"
+    refute session.turn_token
+  end
+
+  test "Pi resumes the selected file and rotates it after a reset", %{
+    thread: thread,
+    state_dir: dir
+  } do
+    cmd = fn "pi", args, _ ->
+      send(self(), {:path, Enum.at(args, Enum.find_index(args, &(&1 == "--session")) + 1)})
+      session = Jason.encode!(%{type: "session", session_id: "native-id"})
+
+      reply =
+        Jason.encode!(%{
+          type: "agent_end",
+          messages: [%{role: "assistant", content: [%{type: "text", text: "reply"}]}]
+        })
+
+      {session <> "\n" <> reply <> "\n", 0}
+    end
+
+    run = fn ->
+      msg = chat(thread, "hello")
+
+      assert {:ok, _} =
+               CliChatRunner.run_turn(thread, "pi", msg.body,
+                 state_dir: dir,
+                 trigger_message_id: msg.id,
+                 cli_cmd_fun: cmd
+               )
+
+      assert_received {:path, path}
+      path
+    end
+
+    path = run.()
+    assert String.ends_with?(path, ".jsonl")
+    assert run.() == path
+    ModelThreadSession.reset_thread(thread.id)
+    refute run.() == path
+  end
+
+  test "resume keeps exec-only options before the subcommand", %{thread: thread} do
+    args =
+      CliChatRunner.build_cli_args(
+        thread,
+        %{harness: "codex", model: nil},
+        :resume,
+        "session",
+        "hello"
+      )
+
+    {exec, ["resume" | resume]} = Enum.split_while(args, &(&1 != "resume"))
+    assert "--sandbox" in exec and "read-only" in exec and "--color" in exec
+    assert "session" in resume and "--json" in resume
+  end
+
+  test "later replies stay out of both transcript readers during fan-out", %{
+    thread: thread,
+    state_dir: dir
+  } do
+    trigger = chat(thread, "original")
+    later = chat(thread, "peer reply")
+    {:ok, snapshot} = Transcript.sync(thread, trigger_message_id: trigger.id, state_dir: dir)
+    {:ok, _} = Transcript.sync(thread, state_dir: dir)
+    assert File.read!(snapshot.path) =~ "original"
+    refute File.read!(snapshot.path) =~ "peer reply"
+    ctx = %{thread: thread, trigger_message_id: trigger.id}
+
+    assert {:ok, range} =
+             Toolbox.execute_read_tool("read_thread_transcript", %{"to_id" => later.id}, ctx)
+
+    assert range.last_id == trigger.id
+  end
+
+  test "mentions preserve qualified names and stop before punctuation", %{
+    thread: thread,
+    workspace: ws
+  } do
+    assert {:summon_models, %{models: models}} =
+             DecisionRouter.route(thread, "Ask @claude. @codex: check @pi:openai/gpt-4.1.", nil,
+               workspace: ws
+             )
+
+    assert Enum.map(models, & &1.resolved_key) == ["claude", "codex", "pi:openai/gpt-4.1"]
   end
 
   describe "messages.local_seq, ModelThreadSession, and edit/delete invalidation" do
@@ -458,7 +703,8 @@ defmodule FactoryHarnessUi.MultiModelSessionsTest do
                )
 
       assert_receive {:http_payload, payload2}
-      [_sys2 | history2] = payload2["messages"]
+      [sys2 | history2] = payload2["messages"]
+      assert sys1 == sys2
 
       anchor2 =
         ModelThreadSession.get(thread.id, nil, "openrouter/anthropic/claude-opus-4").prefix_anchor_msg_id

@@ -969,10 +969,14 @@ defmodule FactoryHarnessUi.Toolbox do
     end
   end
 
-  def execute_read_tool("read_thread_transcript", args, %{thread: thread}) when is_map(args) do
+  def execute_read_tool("read_thread_transcript", args, %{thread: thread} = ctx)
+      when is_map(args) do
     from_id = if is_integer(args["from_id"]), do: args["from_id"], else: nil
     to_id = if is_integer(args["to_id"]), do: args["to_id"], else: nil
-    FactoryHarnessUi.Threads.Transcript.read_range(thread, from_id, to_id)
+
+    FactoryHarnessUi.Threads.Transcript.read_range(thread, from_id, to_id,
+      trigger_message_id: ctx[:trigger_message_id]
+    )
   end
 
   def execute_read_tool("search_thread_history", %{"query" => query}, %{workspace: ws})
@@ -1773,7 +1777,7 @@ defmodule FactoryHarnessUi.Toolbox do
   end
 
   defp extract_inline_model_mentions(body, preferred, catalog) do
-    ~r/(?:^|[\s(])@([a-zA-Z0-9._:-]{2,64})(?=$|[\s),.!?;])/
+    ~r/(?:^|[\s(])@([a-zA-Z0-9._:\/-]{1,63}[a-zA-Z0-9])(?=$|[\s),.!?:;])/
     |> Regex.scan(body)
     |> Enum.flat_map(fn [_, token] ->
       case resolve_cli_or_http_alias(token, preferred, catalog) do

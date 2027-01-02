@@ -9,7 +9,7 @@ defmodule FactoryHarnessUi.Runtime.CliChatRunner do
   - Maintains per-`(thread, scope, model_key)` persistent local sessions in
     `ModelThreadSession`, resuming warm CLI sessions with ONLY the unseen delta
     prompt from `ThreadContext.build_for_cli/4` and falling back transparently
-    to a cold start if a resume fails.
+    to a cold start for a missing or expired session.
   - Streams normalized events through `PlannerStream` & `PlannerTrace` so
     live tool/thinking traces can be opened in the Planner Stream sidebar.
   - Enforces `Sync.Policy.permit_local_execution/1` and supports deterministic
@@ -37,6 +37,13 @@ defmodule FactoryHarnessUi.Runtime.CliChatRunner do
           {:ok, Threads.Message.t()} | {:error, term()}
   def run_turn(%Thread{} = thread, model_key, prompt, opts \\ [])
       when is_binary(model_key) and is_binary(prompt) do
+    scope = opts[:scope_parent_id] || opts[:reply_to_message_id]
+    # A CLI session is stateful. Only serialize turns that share that session.
+    lock = {{__MODULE__, thread.id, scope, model_key}, self()}
+    :global.trans(lock, fn -> do_run_turn(thread, model_key, prompt, opts) end, [node()])
+  end
+
+  defp do_run_turn(thread, model_key, prompt, opts) do
     with :ok <- FactoryHarnessUi.Sync.Policy.permit_local_execution(thread),
          {:ok, selection} <- PlannerSelection.parse(model_key) do
       workspace = Keyword.get(opts, :workspace) || Workspaces.get_workspace!(thread.workspace_id)
@@ -59,59 +66,34 @@ defmodule FactoryHarnessUi.Runtime.CliChatRunner do
           {:fresh, p, m} -> {:fresh, nil, p, m}
         end
 
-      pi_session_path =
-        if selection.harness == "pi" do
-          pi_session_file(thread, scope_parent_id, model_key, opts)
-        end
+      fresh_id = fn ->
+        if selection.harness == "pi",
+          do: pi_session_file(thread, scope_parent_id, model_key, opts)
+      end
 
-      effective_sid =
-        if selection.harness == "pi", do: session_id || pi_session_path, else: session_id
+      effective_sid = session_id || fresh_id.()
 
-      exec_result =
-        execute_cli(
-          thread,
-          workspace,
-          selection,
-          mode,
-          effective_sid,
-          built_prompt,
-          meta,
-          opts
-        )
+      {final_result, final_mode, final_sid} =
+        try do
+          result =
+            if current_prompt?(thread, opts[:trigger_message_id], prompt) do
+              execute_cli(thread, selection, mode, effective_sid, built_prompt, opts)
+            else
+              {:error, :unavailable}
+            end
 
-      # Transparent cold-start fallback if resuming a stale/expired CLI session fails
-      {final_result, final_mode, final_meta} =
-        case {mode, exec_result} do
-          {:resume, {:error, _reason}} ->
-            ModelThreadSession.reset(thread.id, scope_parent_id, model_key)
+          if mode == :resume and stale_session?(result) and
+               current_prompt?(thread, opts[:trigger_message_id], prompt) do
+            {:fresh, fresh_prompt, _} = ThreadContext.cold_start(thread, prompt, build_opts, meta)
+            fresh_sid = fresh_id.()
 
-            {:fresh, fresh_prompt, fresh_meta} =
-              ThreadContext.build_for_cli(
-                thread,
-                model_key,
-                prompt,
-                Keyword.put(build_opts, :force_fresh, true)
-              )
-
-            fresh_sid = if selection.harness == "pi", do: pi_session_path, else: nil
-
-            {
-              execute_cli(
-                thread,
-                workspace,
-                selection,
-                :fresh,
-                fresh_sid,
-                fresh_prompt,
-                fresh_meta,
-                opts
-              ),
-              :fresh,
-              fresh_meta
-            }
-
-          _ ->
-            {exec_result, mode, meta}
+            {execute_cli(thread, selection, :fresh, fresh_sid, fresh_prompt, opts), :fresh,
+             fresh_sid}
+          else
+            {result, mode, effective_sid}
+          end
+        after
+          if opts[:trigger_message_id], do: File.rm(meta.transcript.path)
         end
 
       case final_result do
@@ -142,8 +124,8 @@ defmodule FactoryHarnessUi.Runtime.CliChatRunner do
                  }) do
             saved_sid =
               cond do
+                selection.harness == "pi" -> final_sid
                 is_binary(captured_sid) and captured_sid != "" -> captured_sid
-                selection.harness == "pi" -> pi_session_path
                 final_mode == :resume -> session_id
                 true -> nil
               end
@@ -154,7 +136,7 @@ defmodule FactoryHarnessUi.Runtime.CliChatRunner do
                 scope_parent_id,
                 model_key,
                 selection.harness,
-                Map.put(final_meta, :external_session_id, saved_sid),
+                Map.put(meta, :external_session_id, saved_sid),
                 message
               )
 
@@ -162,6 +144,7 @@ defmodule FactoryHarnessUi.Runtime.CliChatRunner do
           end
 
         {:error, reason} ->
+          ModelThreadSession.cancel_turn(thread.id, meta.turn_token)
           {:error, reason}
       end
     end
@@ -221,32 +204,13 @@ defmodule FactoryHarnessUi.Runtime.CliChatRunner do
             do: thread.repo_path,
             else: thread.spec_dir || File.cwd!()
 
+        exec = ["exec", "--cd", cd] ++ dir_args ++ ["--sandbox", "read-only", "--color", "never"]
+        output = ["--json", "--skip-git-repo-check"]
+
         if mode == :resume and is_binary(session_id) and session_id != "" do
-          ["exec", "resume", session_id] ++
-            model_args ++
-            [
-              "--sandbox",
-              "read-only",
-              "--color",
-              "never",
-              "--json",
-              "--skip-git-repo-check",
-              full_prompt
-            ]
+          exec ++ ["resume"] ++ model_args ++ output ++ [session_id, full_prompt]
         else
-          ["exec"] ++
-            model_args ++
-            ["--cd", cd] ++
-            dir_args ++
-            [
-              "--sandbox",
-              "read-only",
-              "--color",
-              "never",
-              "--json",
-              "--skip-git-repo-check",
-              full_prompt
-            ]
+          exec ++ model_args ++ output ++ [full_prompt]
         end
 
       "agy" ->
@@ -285,7 +249,31 @@ defmodule FactoryHarnessUi.Runtime.CliChatRunner do
 
   # --- Execution ---
 
-  defp execute_cli(thread, _workspace, selection, mode, session_id, full_prompt, _meta, opts) do
+  # The triggering message may have changed while waiting for the session lock.
+  defp current_prompt?(_, nil, _), do: true
+
+  defp current_prompt?(thread, id, prompt) do
+    case FactoryHarnessUi.Repo.get_by(Threads.Message,
+           thread_id: thread.id,
+           id: id,
+           kind: "chat",
+           role: "user"
+         ) do
+      %{body: ^prompt, deleted_at: nil} -> true
+      _ -> false
+    end
+  end
+
+  defp stale_session?({:error, {:cli_failed, _, text}}) do
+    Regex.match?(
+      ~r/\b(?:(?:session|conversation|thread) (?:not found|expired|does not exist)|(?:unknown|invalid|expired|no|could not find) (?:session|conversation|thread)\b)/i,
+      text
+    )
+  end
+
+  defp stale_session?(_), do: false
+
+  defp execute_cli(thread, selection, mode, session_id, full_prompt, opts) do
     if selection.harness == "pi" and is_binary(session_id) do
       File.mkdir_p!(Path.dirname(session_id))
     end
@@ -386,7 +374,13 @@ defmodule FactoryHarnessUi.Runtime.CliChatRunner do
       :crypto.hash(:sha256, model_key) |> Base.encode16(case: :lower) |> String.slice(0, 10)
 
     token = (thread.sync_id || "thread-#{thread.id}") |> String.replace(~r/[^a-zA-Z0-9_-]/, "_")
-    Path.join([base, "cli_sessions", "pi", "#{token}_#{scope_tag}_#{model_hash}.jsonl"])
+
+    Path.join([
+      base,
+      "cli_sessions",
+      "pi",
+      "#{token}_#{scope_tag}_#{model_hash}_#{Ecto.UUID.generate()}.jsonl"
+    ])
   end
 
   defp format_cli_author(alias_name, selection) do
