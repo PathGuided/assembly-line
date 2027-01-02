@@ -71,6 +71,8 @@ defmodule FactoryHarnessUi.UserTools.Manifest do
     with {:ok, map} <- decode_yaml_or_json(raw) do
       validate_map(map, opts)
     end
+  rescue
+    Protocol.UndefinedError -> {:error, ["expected a scalar value in the manifest"]}
   end
 
   @doc "Validates a decoded map into a normalized manifest struct-map."
@@ -123,6 +125,10 @@ defmodule FactoryHarnessUi.UserTools.Manifest do
       |> check(
         match?({:ok, _}, validate_slug(slug)),
         "slug must be lowercase alphanumeric with hyphens (2-64 chars)"
+      )
+      |> check(
+        is_nil(fallback_slug) or slug == fallback_slug,
+        "slug must match the tool directory"
       )
       |> check(name != "", "name is required")
       |> check(description != "", "description is required")
@@ -444,7 +450,7 @@ defmodule FactoryHarnessUi.UserTools.Manifest do
     Enum.split_while(lines, fn {line, _} -> String.starts_with?(line, " ") end)
   end
 
-  defp parse_block([], _line_no), do: {:ok, %{}}
+  defp parse_block([], line_no), do: {:error, ["missing value on line #{line_no}"]}
 
   defp parse_block([{first, _} | _] = children, _line_no) do
     if String.starts_with?(String.trim_leading(first), "- ") do

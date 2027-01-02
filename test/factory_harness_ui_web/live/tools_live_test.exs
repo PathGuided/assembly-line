@@ -64,7 +64,7 @@ defmodule FactoryHarnessUiWeb.ToolsLiveTest do
 
     # Store EXA_API_KEY in LocalVault (write-only; plaintext never echoed in DOM!)
     view
-    |> form("#tool-secret-form", %{"name" => "EXA_API_KEY", "value" => secret_val})
+    |> form("#tool-secret-form", %{"name" => "EXA_API_KEY", "secret_value" => secret_val})
     |> render_submit()
 
     after_secret = render(view)
@@ -83,6 +83,21 @@ defmodule FactoryHarnessUiWeb.ToolsLiveTest do
     assert dry_html =~ "Elixir OTP Guide"
     assert dry_html =~ "[REDACTED]"
     refute dry_html =~ secret_val
+  end
+
+  # mix test test/factory_harness_ui_web/live/tools_live_test.exs --only tool_stale
+  @tag :tool_stale
+  test "saving a draft preserves another editor's intervening change", %{
+    conn: conn,
+    workspace: ws
+  } do
+    {:ok, original} = UserTools.install_template(ws, "exa-search")
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}/tools/exa-search")
+    draft = String.replace(original.raw_yaml, "EXA Web Search", "Local draft")
+    render_change(view, "update_yaml_draft", %{"yaml" => draft})
+    {:ok, latest} = UserTools.set_enabled(ws, "exa-search", false)
+    render_submit(view, "save_tool_yaml", %{"yaml" => draft})
+    assert File.read!(original.path) == latest.raw_yaml
   end
 
   test "InternalToolsController enforces Bearer capability tokens on /internal/tools/v1", %{

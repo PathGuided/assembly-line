@@ -50,6 +50,8 @@ defmodule FactoryHarnessUi.UserTools.Runner do
     with {:ok, tool} <- UserTools.get_tool(workspace, slug, opts),
          :ok <- check_enabled(tool.manifest, dry_run?),
          :ok <- check_side_effects(tool.manifest, allow_write?),
+         :ok <- reserve_call(tool.manifest, opts),
+         args = apply_defaults(tool.manifest.input_schema, args),
          :ok <- validate_required_args(tool.manifest, args) do
       result =
         case tool.manifest.tier do
@@ -80,6 +82,30 @@ defmodule FactoryHarnessUi.UserTools.Runner do
   defp check_side_effects(%{side_effects: "read_only"}, _allow_write?), do: :ok
   defp check_side_effects(%{side_effects: "write"}, true), do: :ok
   defp check_side_effects(%{side_effects: "write"}, false), do: {:error, :write_tool_not_allowed}
+
+  defp reserve_call(manifest, opts) do
+    case opts[:reserve_call] do
+      reserve when is_function(reserve, 1) ->
+        reserve.(manifest)
+
+      nil ->
+        if Keyword.get(opts, :prior_calls, 0) < manifest.limits.max_calls_per_turn,
+          do: :ok,
+          else: {:error, :call_limit_exceeded}
+    end
+  end
+
+  defp apply_defaults(%{"properties" => properties}, args) when is_map(properties) do
+    Enum.reduce(properties, args, fn
+      {key, %{"default" => value}}, acc ->
+        if fetch_arg(acc, key) == :error, do: Map.put(acc, key, value), else: acc
+
+      _, acc ->
+        acc
+    end)
+  end
+
+  defp apply_defaults(_, args), do: args
 
   defp validate_required_args(%{input_schema: %{"required" => required}}, args)
        when is_list(required) do
@@ -507,13 +533,12 @@ defmodule FactoryHarnessUi.UserTools.Runner do
     manifest = tool.manifest
     cred_opts = Keyword.get(opts, :cred_opts, [])
 
-    with {:ok, secrets_map} <- resolve_exec_secrets(workspace, manifest, cred_opts) do
-      {proxy_pid, proxy_env} = maybe_start_tool_proxy(manifest)
-
+    with {:ok, secrets_map} <- resolve_exec_secrets(workspace, manifest, cred_opts),
+         {:ok, proxy_pid, port, proxy_env} <- maybe_start_tool_proxy(manifest) do
       try do
         base_env = [
-          {"PATH", System.get_env("PATH") || @default_safe_path},
-          {"HOME", System.tmp_dir!()},
+          {"PATH", @default_safe_path},
+          {"HOME", Path.dirname(tool.path)},
           {"PATHGUIDED_TOOL_SLUG", manifest.slug},
           {"PATHGUIDED_TOOL_ARGS", Jason.encode!(args)}
         ]
@@ -540,7 +565,11 @@ defmodule FactoryHarnessUi.UserTools.Runner do
 
         exec_fun = Keyword.get(opts, :exec_fun, &default_exec/4)
 
-        case exec_fun.(exe, cmd_args, env, cd: cd, timeout_ms: manifest.limits.timeout_ms) do
+        case exec_fun.(exe, cmd_args, env,
+               cd: cd,
+               proxy_port: port,
+               timeout_ms: manifest.limits.timeout_ms
+             ) do
           {output, 0} when is_binary(output) ->
             all_secrets =
               Map.values(secrets_map) ++
@@ -597,7 +626,7 @@ defmodule FactoryHarnessUi.UserTools.Runner do
     )
   end
 
-  defp maybe_start_tool_proxy(%{allowed_domains: []}), do: {nil, []}
+  defp maybe_start_tool_proxy(%{allowed_domains: []}), do: {:ok, nil, nil, []}
 
   defp maybe_start_tool_proxy(%{allowed_domains: domains}) do
     policy = %SandboxPolicy{
@@ -609,31 +638,94 @@ defmodule FactoryHarnessUi.UserTools.Runner do
     case EgressProxy.start_for_run(policy) do
       {:ok, pid, port} ->
         url = "http://127.0.0.1:#{port}"
-        {pid, [{"HTTP_PROXY", url}, {"HTTPS_PROXY", url}, {"NO_PROXY", "127.0.0.1,localhost"}]}
+        {:ok, pid, port, [{"HTTP_PROXY", url}, {"HTTPS_PROXY", url}]}
 
       _ ->
-        {nil, []}
+        {:error, :proxy_unavailable}
     end
+  catch
+    :exit, _ -> {:error, :proxy_unavailable}
   end
 
   defp default_exec(exe, cmd_args, env, opts) do
-    case System.find_executable(exe) do
-      nil ->
-        {:error, {:executable_not_found, exe}}
+    cd = SandboxPolicy.canonicalize(opts[:cd])
 
-      bin ->
-        timeout = Keyword.get(opts, :timeout_ms, 15_000)
-        cd = Keyword.get(opts, :cd, File.cwd!())
+    with {:ok, launcher, flags} <- sandbox(cd, opts[:proxy_port]) do
+      # System.cmd merges env into the parent environment. Explicitly unset
+      # every other variable, keeping tool credentials out of the command line.
+      allowed = Map.new(env)
 
-        task =
-          Task.async(fn ->
-            System.cmd(bin, cmd_args, cd: cd, env: env, stderr_to_stdout: true)
-          end)
+      clear =
+        for key <- Map.keys(System.get_env()), not Map.has_key?(allowed, key), do: {key, nil}
 
-        case Task.yield(task, timeout) || Task.shutdown(task, :brutal_kill) do
-          {:ok, {out, code}} -> {out, code}
-          _ -> {:error, :timeout}
-        end
+      task =
+        Task.async(fn ->
+          try do
+            System.cmd(launcher, flags ++ [exe | cmd_args],
+              cd: cd,
+              env: clear ++ env,
+              stderr_to_stdout: true
+            )
+          rescue
+            _ in [ArgumentError, ErlangError] -> {:error, :sandbox_launch_failed}
+          end
+        end)
+
+      case Task.yield(task, opts[:timeout_ms]) || Task.shutdown(task, :brutal_kill) do
+        {:ok, result} -> result
+        _ -> {:error, :timeout}
+      end
+    end
+  end
+
+  # Scripts need read access to their own files and system runtimes, not
+  # the writable project checkout granted to a build.
+  defp sandbox(cd, port) do
+    case SandboxPolicy.resolve_backend(%SandboxPolicy{}, []) do
+      {:ok, :seatbelt} ->
+        network =
+          if is_integer(port),
+            do: ~s|(allow network-outbound (remote tcp "localhost:#{port}"))|,
+            else: ""
+
+        profile = """
+        (version 1)
+        (deny default)
+        (import "system.sb")
+        (allow process-exec process-fork sysctl-read)
+        (allow file-read-metadata)
+        (allow file-read* (subpath (param "TOOL_DIR"))
+          (subpath "/usr") (subpath "/bin")
+          (subpath "/opt/homebrew") (subpath "/private/etc/ssl")
+          (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random"))
+        (allow file-write* (literal "/dev/null"))
+        #{network}
+        """
+
+        {:ok, "/usr/bin/sandbox-exec", ["-D", "TOOL_DIR=" <> cd, "-p", profile]}
+
+      {:ok, :bwrap} when is_nil(port) ->
+        mounts =
+          for dir <- ~w(/usr /bin /lib /lib64), File.dir?(dir), reduce: [] do
+            flags -> flags ++ ["--ro-bind", dir, dir]
+          end
+
+        {:ok, "/usr/bin/bwrap",
+         [
+           "--unshare-all",
+           "--die-with-parent",
+           "--new-session",
+           "--dev",
+           "/dev",
+           "--proc",
+           "/proc"
+         ] ++
+           mounts ++
+           ["--ro-bind", cd, cd, "--chdir", cd, "--"]}
+
+      _ ->
+        # An isolated Linux network namespace cannot reach the host proxy.
+        {:error, :sandbox_unavailable}
     end
   end
 

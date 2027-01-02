@@ -136,6 +136,7 @@ defmodule FactoryHarnessUiWeb.ToolsLive do
               tool: updated,
               yaml_draft: updated.raw_yaml,
               yaml_saved: updated.raw_yaml,
+              yaml_saved_sha: updated.sha256,
               yaml_errors: []
             )
           else
@@ -165,7 +166,9 @@ defmodule FactoryHarnessUiWeb.ToolsLive do
 
   def handle_event("save_tool_yaml", %{"yaml" => yaml}, socket) do
     case socket.assigns.tool do
-      %{slug: slug, sha256: sha} ->
+      %{slug: slug} ->
+        sha = socket.assigns.yaml_saved_sha
+
         case UserTools.save_tool(socket.assigns.workspace, slug, yaml, expected_sha256: sha) do
           {:ok, updated} ->
             {:noreply,
@@ -174,6 +177,7 @@ defmodule FactoryHarnessUiWeb.ToolsLive do
                tool: updated,
                yaml_draft: updated.raw_yaml,
                yaml_saved: updated.raw_yaml,
+               yaml_saved_sha: updated.sha256,
                yaml_errors: [],
                notice: "Saved #{slug}/tool.yaml.",
                error: nil
@@ -195,7 +199,7 @@ defmodule FactoryHarnessUiWeb.ToolsLive do
     end
   end
 
-  def handle_event("save_tool_secret", %{"name" => name, "value" => value}, socket) do
+  def handle_event("save_tool_secret", %{"name" => name, "secret_value" => value}, socket) do
     case socket.assigns.tool do
       %{slug: slug, manifest: manifest} ->
         scope =
@@ -341,6 +345,7 @@ defmodule FactoryHarnessUiWeb.ToolsLive do
           page_title: "#{tool.manifest.name} · User Tools · #{socket.assigns.workspace.name}",
           yaml_draft: tool.raw_yaml,
           yaml_saved: tool.raw_yaml,
+          yaml_saved_sha: tool.sha256,
           yaml_errors: [],
           secret_name_input: List.first(tool.manifest.secrets) || "",
           secret_value_input: "",
@@ -751,7 +756,7 @@ defmodule FactoryHarnessUiWeb.ToolsLive do
             <input
               id="tool-secret-value-input"
               type="password"
-              name="value"
+              name="secret_value"
               value={@secret_value_input}
               placeholder="Paste secret key (write-only)…"
               required

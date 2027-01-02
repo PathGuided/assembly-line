@@ -56,6 +56,7 @@ defmodule FactoryHarnessUi.UserTools.Gateway do
       caller: Keyword.get(opts, :caller, "gateway"),
       max_calls: Keyword.get(opts, :max_calls, @default_max_calls),
       call_count: 0,
+      tool_counts: %{},
       expires_at: expires_at,
       runner_opts: Keyword.get(opts, :runner_opts, [])
     }
@@ -67,9 +68,7 @@ defmodule FactoryHarnessUi.UserTools.Gateway do
   @doc "Immediately revokes a capability token."
   @spec revoke_token(String.t()) :: :ok
   def revoke_token(token) when is_binary(token) do
-    ensure_table()
-    :ets.delete(@table, Secret.sha256_hex(token))
-    :ok
+    GenServer.call(__MODULE__, {:revoke, Secret.sha256_hex(token)})
   end
 
   def revoke_token(_), do: :ok
@@ -111,11 +110,16 @@ defmodule FactoryHarnessUi.UserTools.Gateway do
   def invoke_for_token(token, slug, args, opts)
       when is_binary(token) and is_binary(slug) and is_map(args) do
     with {:ok, hash, meta} <- verify_token(token),
-         :ok <- enforce_budget(hash, meta),
          %{} = ws <- Workspaces.get_workspace(meta.workspace_id) do
       exec_opts =
         meta.runner_opts
         |> Keyword.merge(opts)
+        |> Keyword.put(:reserve_call, fn manifest ->
+          GenServer.call(
+            __MODULE__,
+            {:reserve, hash, manifest.slug, manifest.limits.max_calls_per_turn}
+          )
+        end)
         |> Keyword.put(:allow_write, meta.mode == :all)
         |> Keyword.put(:caller, meta.caller)
         |> Keyword.put(:thread_id, meta.thread_id)
@@ -138,6 +142,35 @@ defmodule FactoryHarnessUi.UserTools.Gateway do
     {:ok, %{}}
   end
 
+  # Only the reservation and revocation are serialized. Tool I/O stays in the caller.
+  @impl true
+  def handle_call({:revoke, hash}, _from, state) do
+    :ets.delete(@table, hash)
+    {:reply, :ok, state}
+  end
+
+  def handle_call({:reserve, hash, slug, limit}, _from, state) do
+    result =
+      with {:ok, ^hash, meta} <- lookup(hash) do
+        count = Map.get(meta.tool_counts, slug, 0)
+
+        if meta.call_count >= meta.max_calls or count >= limit do
+          {:error, :call_limit_exceeded}
+        else
+          counts = Map.put(meta.tool_counts, slug, count + 1)
+
+          :ets.insert(
+            @table,
+            {hash, %{meta | call_count: meta.call_count + 1, tool_counts: counts}}
+          )
+
+          :ok
+        end
+      end
+
+    {:reply, result, state}
+  end
+
   @impl true
   def handle_info(:sweep, state) do
     sweep_expired()
@@ -151,31 +184,21 @@ defmodule FactoryHarnessUi.UserTools.Gateway do
     ensure_table()
 
     if String.starts_with?(token, @token_prefix) do
-      hash = Secret.sha256_hex(token)
-
-      case :ets.lookup(@table, hash) do
-        [{^hash, meta}] ->
-          if DateTime.compare(meta.expires_at, DateTime.utc_now()) == :gt do
-            {:ok, hash, meta}
-          else
-            :ets.delete(@table, hash)
-            {:error, :expired}
-          end
-
-        _ ->
-          {:error, :unauthorized}
-      end
+      lookup(Secret.sha256_hex(token))
     else
       {:error, :unauthorized}
     end
   end
 
-  defp enforce_budget(hash, %{call_count: count, max_calls: max_calls} = meta) do
-    if count >= max_calls do
-      {:error, :call_limit_exceeded}
-    else
-      :ets.insert(@table, {hash, %{meta | call_count: count + 1}})
-      :ok
+  defp lookup(hash) do
+    case :ets.lookup(@table, hash) do
+      [{^hash, meta}] ->
+        if DateTime.compare(meta.expires_at, DateTime.utc_now()) == :gt,
+          do: {:ok, hash, meta},
+          else: {:error, :expired}
+
+      _ ->
+        {:error, :unauthorized}
     end
   end
 

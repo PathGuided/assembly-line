@@ -229,7 +229,11 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
             args = decode_args(raw_args)
 
             result =
-              case Toolbox.execute_read_tool(name, args, ctx) do
+              case Toolbox.execute_read_tool(
+                     name,
+                     args,
+                     Map.put(ctx, :prior_calls, Enum.count(acc, &(&1 == name)))
+                   ) do
                 {:ok, data} -> Jason.encode!(data)
                 {:error, err} -> Jason.encode!(%{error: inspect(err)})
               end
@@ -250,11 +254,11 @@ defmodule FactoryHarnessUi.Runtime.ConversationRunner do
           ctx,
           opts,
           round + 1,
-          Enum.uniq(used_names)
+          used_names
         )
 
       {:ok, %{content: content, model: used_model}} when is_binary(content) and content != "" ->
-        {:ok, %{content: content, model: used_model, tools_used: tools_used}}
+        {:ok, %{content: content, model: used_model, tools_used: Enum.uniq(tools_used)}}
 
       {:error, reason} ->
         {:error, reason}

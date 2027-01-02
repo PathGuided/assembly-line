@@ -62,6 +62,15 @@ defmodule FactoryHarnessUi.UserTools.Agent do
     end
   end
 
+  def prompt(%{instructions: ""}, original), do: original
+  def prompt(prepared, original), do: prepared.instructions <> "\n" <> original
+
+  def pi_tools(base, nil), do: base
+
+  def pi_tools(base, prepared) do
+    Enum.join([base | Enum.map(prepared.tools, &"user_tool__#{&1.slug}")], ",")
+  end
+
   defp harness_args("codex", bun, adapter, _tools) do
     vars = ~w(PATHGUIDED_TOOLS_URL PATHGUIDED_TOOLS_TOKEN)
 
@@ -102,7 +111,7 @@ defmodule FactoryHarnessUi.UserTools.Agent do
   end
 
   defp harness_args("pi", _bun, adapter, _tools), do: ["--extension", adapter]
-  defp harness_args("agy", _bun, _adapter, _tools), do: []
+  defp harness_args("agy", _bun, _adapter, _tools), do: ["--no-server"]
   defp harness_args(_, _bun, _adapter, _tools), do: []
 
   defp harness_instructions(harness, tools) do

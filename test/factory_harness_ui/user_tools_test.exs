@@ -106,6 +106,14 @@ defmodule FactoryHarnessUi.UserToolsTest do
   end
 
   describe "Manifest validation and YAML serialization" do
+    # mix test test/factory_harness_ui/user_tools_test.exs --only manifest_identity
+    @tag :manifest_identity
+    test "rejects a different tool directory and incomplete scalar edits" do
+      yaml = Templates.yaml_for("exa-search")
+      assert {:error, _} = Manifest.parse(yaml, slug: "other")
+      assert {:error, _} = Manifest.parse(String.replace(yaml, ~r/^name: .*$/m, "name:"))
+    end
+
     test "round-trips EXA starter template and rejects unsafe manifests" do
       yaml = Templates.yaml_for("exa-search")
       assert {:ok, parsed} = Manifest.parse(yaml)
@@ -164,12 +172,13 @@ defmodule FactoryHarnessUi.UserToolsTest do
                  resolve: fn "api.exa.ai", _ms -> {:ok, [{169, 254, 169, 254}]} end
                )
 
-      # Blocks 302 redirects
+      # Query-only requests use the declared default even when the destination redirects.
       assert {:error, :redirect_refused} =
                Runner.execute(ws, "exa-search", %{"query" => "elixir"},
                  cred_opts: cred_opts,
                  resolve: fn "api.exa.ai", _ms -> {:ok, [{93, 184, 216, 34}]} end,
-                 http_request: fn _req ->
+                 http_request: fn req ->
+                   assert Jason.decode!(req.body)["numResults"] == 5
                    {:ok, %{status: 302, headers: [{"location", "https://evil.test"}], body: ""}}
                  end
                )
@@ -311,6 +320,78 @@ defmodule FactoryHarnessUi.UserToolsTest do
   end
 
   describe "Gateway tokens, CLI/MCP Agent adapter, and Toolbox integration" do
+    # mix test test/factory_harness_ui/user_tools_test.exs --only tool_budget
+    @tag :tool_budget
+    test "one turn shares the manifest limit across overlapping gateway calls", %{workspace: ws} do
+      {:ok, _} = UserTools.install_template(ws, "custom-rest-json")
+      {:ok, tool} = UserTools.set_enabled(ws, "custom-rest-json", true)
+
+      {:ok, %{token: token}} =
+        Gateway.issue_token(ws,
+          runner_opts: [
+            resolve: fn _, _ -> {:ok, [{93, 184, 216, 34}]} end,
+            http_request: fn _ -> {:ok, %{status: 200, headers: [], body: "{}"}} end
+          ]
+        )
+
+      on_exit(fn -> Gateway.revoke_token(token) end)
+
+      calls =
+        1..8
+        |> Task.async_stream(
+          fn _ -> Gateway.invoke_for_token(token, tool.slug, %{"id" => "status"}) end,
+          max_concurrency: 8
+        )
+        |> Enum.frequencies_by(fn
+          {:ok, {:ok, _}} -> :ok
+          {:ok, {:error, reason}} -> reason
+        end)
+
+      assert calls == %{ok: 4, call_limit_exceeded: 4}
+
+      assert {:error, :call_limit_exceeded} =
+               Toolbox.execute_read_tool("user_tool__custom-rest-json", %{"id" => "status"}, %{
+                 workspace: ws,
+                 prior_calls: 4
+               })
+    end
+
+    # mix test test/factory_harness_ui/user_tools_test.exs --only tool_chat
+    @tag :tool_chat
+    test "chat grants a capability only for the CLI invocation", %{workspace: ws, tmp: tmp} do
+      {:ok, _} = UserTools.install_template(ws, "custom-rest-json")
+      {:ok, _} = UserTools.set_enabled(ws, "custom-rest-json", true)
+
+      {:ok, thread} =
+        FactoryHarnessUi.Threads.create_thread(ws, %{
+          title: "Tool chat",
+          thread_type: "spec",
+          repo_path: hd(ws.repo_paths)
+        })
+
+      parent = self()
+
+      assert {:ok, reply} =
+               FactoryHarnessUi.Runtime.CliChatRunner.run_turn(thread, "claude", "Check status",
+                 state_dir: tmp,
+                 cli_cmd_fun: fn "claude", args, opts ->
+                   token = Map.fetch!(Map.new(opts[:env]), "PATHGUIDED_TOOLS_TOKEN")
+
+                   assert {:ok, [%{slug: "custom-rest-json"}]} =
+                            Gateway.list_tools_for_token(token)
+
+                   assert "mcp__factory_tools__user_tool__custom-rest-json" in args
+                   refute Enum.any?(args, &String.contains?(&1, token))
+                   send(parent, {:issued, token})
+                   {Jason.encode!(%{type: "result", result: "Done #{token}"}) <> "\n", 0}
+                 end
+               )
+
+      assert_receive {:issued, token}
+      refute reply.body =~ token
+      assert {:error, :unauthorized} = Gateway.list_tools_for_token(token)
+    end
+
     test "enforces read_only mode, call limits, revocation, and projects tools to Toolbox & CLI harnesses",
          %{workspace: ws} do
       public_tool = """

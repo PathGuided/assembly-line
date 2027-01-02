@@ -908,6 +908,7 @@ defmodule FactoryHarnessUi.Toolbox do
     FactoryHarnessUi.UserTools.Runner.execute(ws, slug, args,
       allow_write: false,
       caller: "conversation",
+      prior_calls: Map.get(ctx, :prior_calls, 0),
       thread_id: thread_id
     )
   end
