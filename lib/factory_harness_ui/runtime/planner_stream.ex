@@ -25,6 +25,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerStream do
     final_text: nil,
     last_assistant_text: nil,
     streamed_text: "",
+    pending_deltas: %{},
     result_error: nil,
     turn_seq: 0,
     claude_blocks: %{},
@@ -51,7 +52,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerStream do
   `{updated_stream, normalized_events}`.
   """
   @spec consume_chunk(t(), binary(), term()) :: {t(), [map()]}
-  def consume_chunk(%__MODULE__{} = stream, chunk, key_pattern \\ nil) when is_binary(chunk) do
+  def consume_chunk(%__MODULE__{} = stream, chunk, redactor \\ nil) when is_binary(chunk) do
     combined = stream.line_buffer <> chunk
     parts = String.split(combined, "\n")
     {complete_lines, [trailing]} = Enum.split(parts, -1)
@@ -60,7 +61,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerStream do
 
     {next_stream, rev_events} =
       Enum.reduce(complete_lines, {stream, []}, fn line, {acc_stream, acc_events} ->
-        {s, evs} = process_line(acc_stream, line, key_pattern)
+        {s, evs} = process_line(acc_stream, line, redactor)
         {s, Enum.reverse(evs) ++ acc_events}
       end)
 
@@ -71,10 +72,10 @@ defmodule FactoryHarnessUi.Runtime.PlannerStream do
   Flushes any remaining partial line at EOF and returns `{updated_stream, normalized_events}`.
   """
   @spec finish(t(), term()) :: {t(), [map()]}
-  def finish(%__MODULE__{line_buffer: ""} = stream, _key_pattern), do: {stream, []}
-
-  def finish(%__MODULE__{line_buffer: buffered} = stream, key_pattern) do
-    process_line(%{stream | line_buffer: ""}, buffered, key_pattern)
+  def finish(stream, redactor) do
+    {stream, events} = process_line(%{stream | line_buffer: ""}, stream.line_buffer, redactor)
+    tails = Map.values(stream.pending_deltas)
+    {record_text(%{stream | pending_deltas: %{}}, tails), events ++ tails}
   end
 
   @doc """
@@ -116,23 +117,50 @@ defmodule FactoryHarnessUi.Runtime.PlannerStream do
 
   # --- Line decoding ---
 
-  defp process_line(stream, raw_line, key_pattern) do
-    trimmed =
-      raw_line
-      |> redact(key_pattern)
-      |> String.trim()
+  defp process_line(stream, raw_line, redactor) do
+    case String.trim(raw_line) do
+      "" ->
+        {stream, []}
 
-    if trimmed == "" do
-      {stream, []}
-    else
-      case Jason.decode(trimmed) do
-        {:ok, %{} = decoded} ->
-          dispatch_decoded(%{stream | saw_json?: true}, decoded)
+      line ->
+        case Jason.decode(line) do
+          {:ok, %{} = decoded} ->
+            {stream, events} =
+              dispatch_decoded(%{stream | saw_json?: true}, redact(decoded, redactor))
 
-        _ ->
-          {record_stderr(stream, trimmed), []}
-      end
+            {events, stream} = Enum.map_reduce(events, stream, &safe_event(&1, &2, redactor))
+            events = Enum.reject(events, &is_nil/1)
+            {record_text(stream, events), events}
+
+          _ ->
+            {record_stderr(stream, redact(line, redactor)), []}
+        end
     end
+  end
+
+  # Keep possible secret prefixes per block, upstream of both the preview and
+  # the timed trace flush. Interleaved tool events must not release a prefix.
+  defp safe_event(%{"type" => type, "block_id" => id} = event, stream, {_, split} = redactor)
+       when type in ["text_delta", "thinking_delta"] do
+    key = {type, id}
+    {previous, pending} = Map.pop(stream.pending_deltas, key)
+    text = if previous, do: previous["text"] <> event["text"], else: event["text"]
+    {safe, tail} = split.(redact(text, redactor))
+    pending = if tail == "", do: pending, else: Map.put(pending, key, %{event | "text" => tail})
+    emitted = if safe != "", do: %{event | "text" => safe}
+    {emitted, %{stream | pending_deltas: pending}}
+  end
+
+  defp safe_event(event, stream, redactor), do: {redact(event, redactor), stream}
+
+  defp record_text(stream, events) do
+    Enum.reduce(events, stream, fn
+      %{"type" => "text_delta", "text" => text}, acc ->
+        %{acc | streamed_text: acc.streamed_text <> text}
+
+      _, acc ->
+        acc
+    end)
   end
 
   defp dispatch_decoded(%__MODULE__{harness: "codex"} = stream, decoded),
@@ -460,11 +488,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerStream do
                 "text" => text
               }
 
-              {%{
-                 stream
-                 | streamed_text: stream.streamed_text <> text,
-                   claude_turn_streamed_text?: true
-               }, [event]}
+              {%{stream | claude_turn_streamed_text?: true}, [event]}
             else
               {stream, []}
             end
@@ -688,7 +712,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerStream do
               "text" => text_delta
             }
 
-            {%{stream | streamed_text: stream.streamed_text <> text_delta}, events ++ [ev]}
+            {stream, events ++ [ev]}
           else
             {stream, events}
           end
@@ -809,11 +833,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerStream do
             "text" => delta
           }
 
-          {%{
-             stream
-             | streamed_text: stream.streamed_text <> delta,
-               pi_turn_streamed_text?: true
-           }, [ev]}
+          {%{stream | pi_turn_streamed_text?: true}, [ev]}
         else
           {stream, []}
         end
@@ -840,6 +860,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerStream do
   end
 
   defp parse_pi(stream, %{"type" => "message_end", "message" => %{"role" => "assistant"} = msg}) do
+    stream = pi_outcome(stream, msg)
     content = if is_list(msg["content"]), do: msg["content"], else: []
 
     thinking_text =
@@ -851,13 +872,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerStream do
       end)
       |> Enum.join("\n")
 
-    assistant_text =
-      content
-      |> Enum.flat_map(fn
-        %{"type" => "text", "text" => t} when is_binary(t) -> [t]
-        _ -> []
-      end)
-      |> Enum.join("")
+    assistant_text = pi_assistant_text(msg["content"])
 
     events = []
 
@@ -988,30 +1003,15 @@ defmodule FactoryHarnessUi.Runtime.PlannerStream do
 
   defp parse_pi(stream, %{"type" => "agent_end", "messages" => messages})
        when is_list(messages) do
-    final =
-      messages
-      |> Enum.reverse()
-      |> Enum.find_value(fn
-        %{"role" => "assistant", "content" => content} when is_list(content) ->
-          text =
-            content
-            |> Enum.flat_map(fn
-              %{"type" => "text", "text" => t} when is_binary(t) -> [t]
-              _ -> []
-            end)
-            |> Enum.join("")
+    case Enum.find(Enum.reverse(messages), &(&1["role"] == "assistant")) do
+      nil ->
+        {stream, []}
 
-          non_blank(text)
-
-        %{"role" => "assistant", "content" => text} when is_binary(text) ->
-          non_blank(text)
-
-        _ ->
-          nil
-      end)
-
-    stream = if final, do: %{stream | final_text: final}, else: stream
-    {stream, []}
+      message ->
+        stream = pi_outcome(stream, message)
+        final = pi_assistant_text(message["content"])
+        {%{stream | final_text: non_blank(final)}, []}
+    end
   end
 
   defp parse_pi(stream, %{"type" => "error"} = err) do
@@ -1027,6 +1027,29 @@ defmodule FactoryHarnessUi.Runtime.PlannerStream do
   end
 
   defp parse_pi(stream, _other), do: {stream, []}
+
+  defp pi_assistant_text(content) when is_list(content) do
+    for %{"type" => "text", "text" => text} <- content, is_binary(text), into: "", do: text
+  end
+
+  defp pi_assistant_text(text) when is_binary(text), do: text
+  defp pi_assistant_text(_), do: ""
+
+  # JSON mode exits zero even on failure. Pi can retry after agent_end,
+  # so a later successful assistant message supersedes the earlier outcome.
+  defp pi_outcome(stream, %{"stopReason" => reason} = message)
+       when reason in ["error", "aborted", "length"] do
+    error =
+      non_blank(message["errorMessage"]) ||
+        "Pi stopped before completing the response (#{reason})."
+
+    %{stream | result_error: error, final_text: nil}
+  end
+
+  defp pi_outcome(stream, %{"stopReason" => reason}) when reason in ["stop", "toolUse"],
+    do: %{stream | result_error: nil, final_text: nil}
+
+  defp pi_outcome(stream, _message), do: stream
 
   # ===========================================================================
   # Shared Formatting & Extraction Helpers
@@ -1271,10 +1294,44 @@ defmodule FactoryHarnessUi.Runtime.PlannerStream do
     %{stream | stderr_lines: stderr_lines}
   end
 
-  defp redact(text, nil), do: text
+  @doc false
+  def redactor([]), do: nil
 
-  defp redact(text, pattern) when is_binary(text),
+  def redactor(secrets) do
+    # Keep credentials out of the printable runner state.
+    split = fn text ->
+      held =
+        Enum.reduce(secrets, 0, fn secret, longest ->
+          max(longest, prefix_length(text, secret, min(byte_size(text), byte_size(secret) - 1)))
+        end)
+
+      size = byte_size(text) - held
+      {binary_part(text, 0, size), binary_part(text, size, held)}
+    end
+
+    {:binary.compile_pattern(secrets), split}
+  end
+
+  defp prefix_length(_text, _secret, 0), do: 0
+
+  defp prefix_length(text, secret, size) do
+    if binary_part(text, byte_size(text) - size, size) == binary_part(secret, 0, size),
+      do: size,
+      else: prefix_length(text, secret, size - 1)
+  end
+
+  @doc false
+  def redact(value, nil), do: value
+
+  def redact(text, {pattern, _}) when is_binary(text),
     do: :binary.replace(text, pattern, "[REDACTED]", [:global])
+
+  def redact(list, redactor) when is_list(list), do: Enum.map(list, &redact(&1, redactor))
+
+  def redact(map, redactor) when is_map(map),
+    do: Map.new(map, fn {key, val} -> {redact(key, redactor), redact(val, redactor)} end)
+
+  def redact(other, _), do: other
 
   defp non_blank(val) when is_binary(val) do
     case String.trim(val) do

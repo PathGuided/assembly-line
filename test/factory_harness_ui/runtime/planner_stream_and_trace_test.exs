@@ -39,9 +39,63 @@ defmodule FactoryHarnessUi.Runtime.PlannerStreamAndTraceTest do
   end
 
   describe "PlannerStream parsers" do
+    # mix test test/factory_harness_ui/runtime/planner_stream_and_trace_test.exs --only split_secret
+    @tag :split_secret
+    test "interleaved text and thinking never publish a split secret or lose a harmless tail" do
+      redactor = PlannerStream.redactor(["sk-private", "search-token"])
+
+      delta = fn kind, text ->
+        Jason.encode!(%{
+          type: "message_update",
+          assistantMessageEvent: %{type: kind, delta: text}
+        }) <> "\n"
+      end
+
+      stream = PlannerStream.new("pi", "research")
+      first = delta.("text_delta", "Found sk-pri") <> delta.("thinking_delta", "Read search-")
+      {stream, events} = PlannerStream.consume_chunk(stream, first, redactor)
+      assert stream.streamed_text == "Found "
+      assert Enum.map(events, & &1["text"]) == ["Found ", "Read "]
+
+      last = delta.("thinking_delta", "token") <> delta.("text_delta", "vate near sk")
+      {stream, more} = PlannerStream.consume_chunk(stream, last, redactor)
+      {stream, tails} = PlannerStream.finish(stream, redactor)
+      assert stream.streamed_text == "Found [REDACTED] near sk"
+      assert [reply, thinking] = PlannerTrace.reduce_entries(events ++ more ++ tails)
+      assert reply.text == stream.streamed_text
+      assert thinking.text == "Read [REDACTED]"
+    end
+
+    # mix test test/factory_harness_ui/runtime/planner_stream_and_trace_test.exs --only pi_retry
+    @tag :pi_retry
+    test "a successful Pi retry replaces a failed or truncated assistant outcome" do
+      for reason <- ["error", "aborted", "length"] do
+        failed = %{role: "assistant", stopReason: reason, content: []}
+        recovered = %{role: "assistant", stopReason: "stop", content: "Recovered"}
+        stream = PlannerStream.new("pi", "research")
+
+        {stream, _} =
+          PlannerStream.consume_chunk(
+            stream,
+            Jason.encode!(%{type: "agent_end", messages: [failed]}) <> "\n"
+          )
+
+        assert stream.result_error =~ reason
+
+        {stream, _} =
+          PlannerStream.consume_chunk(
+            stream,
+            Jason.encode!(%{type: "agent_end", messages: [failed, recovered]}) <> "\n"
+          )
+
+        assert is_nil(stream.result_error)
+        assert PlannerStream.final_output(stream, 0, nil) == "Recovered"
+      end
+    end
+
     test "parses Claude stream-json thinking, tools, text deltas, redaction, and final result" do
       stream = PlannerStream.new("claude", "research")
-      key_pattern = :binary.compile_pattern(["sk-secret-123"])
+      redactor = PlannerStream.redactor(["sk-secret-123"])
 
       lines = [
         Jason.encode!(%{"type" => "stream_event", "event" => %{"type" => "message_start"}}),
@@ -133,9 +187,9 @@ defmodule FactoryHarnessUi.Runtime.PlannerStreamAndTraceTest do
       # Feed split across chunk boundaries
       raw = Enum.join(lines, "\n") <> "\n"
       {part1, part2} = String.split_at(raw, div(String.length(raw), 2))
-      {stream, evs1} = PlannerStream.consume_chunk(stream, part1, key_pattern)
-      {stream, evs2} = PlannerStream.consume_chunk(stream, part2, key_pattern)
-      {stream, evs3} = PlannerStream.finish(stream, key_pattern)
+      {stream, evs1} = PlannerStream.consume_chunk(stream, part1, redactor)
+      {stream, evs2} = PlannerStream.consume_chunk(stream, part2, redactor)
+      {stream, evs3} = PlannerStream.finish(stream, redactor)
 
       entries = PlannerTrace.reduce_entries(evs1 ++ evs2 ++ evs3)
 
@@ -361,6 +415,49 @@ defmodule FactoryHarnessUi.Runtime.PlannerStreamAndTraceTest do
   end
 
   describe "end-to-end PlannerRunner streaming" do
+    # mix test test/factory_harness_ui/runtime/planner_stream_and_trace_test.exs --only pi_terminal
+    @tag :pi_terminal
+    test "a zero-exit Pi error fails research instead of posting an earlier reply",
+         %{workspace: workspace, repo_dir: repo_dir, tmp_root: home} do
+      bin = Path.join(home, ".local/bin/pi")
+      File.mkdir_p!(Path.dirname(bin))
+
+      File.write!(bin, """
+      #!/bin/sh
+      echo '{"type":"message_end","message":{"role":"assistant","content":"Earlier","stopReason":"toolUse"}}'
+      echo '{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"Denied sk-private","content":[]}}'
+      """)
+
+      File.chmod!(bin, 0o700)
+
+      {:ok, thread} =
+        Threads.create_thread(workspace, %{
+          title: "Failed research",
+          thread_type: "research",
+          repo_path: repo_dir,
+          planner: "pi"
+        })
+
+      Threads.subscribe_thread(thread.id)
+      id = thread.id
+
+      assert {:ok, _} =
+               Runtime.run_planner(thread, "Inspect",
+                 home: home,
+                 openrouter_key: "sk-private",
+                 find_executable: fn _ -> nil end
+               )
+
+      assert_receive {:planner_status, ^id, :error}, 3_000
+      wait_until(fn -> not Runtime.planner_active?(id) end)
+      messages = Threads.list_messages(id)
+      progress = Enum.find(messages, &(&1.kind == "progress"))
+      assert progress.metadata["state"] == "failed"
+      assert progress.metadata["error"] =~ "Denied [REDACTED]"
+      refute Enum.any?(messages, &(&1.kind == "chat"))
+      refute File.read!(PlannerTrace.trace_path(progress.metadata["trace_id"])) =~ "sk-private"
+    end
+
     test "streams claude, agy, and pi over Port, persists JSONL traces, broadcasts PubSub events, and records outputs",
          %{workspace: workspace, repo_dir: repo_dir, tmp_root: tmp_root} do
       fake_home = Path.join(tmp_root, "fake_home")
@@ -534,7 +631,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerStreamAndTraceTest do
       pi_args = pi_args_file |> File.read!() |> Jason.decode!()
       assert "--mode" in pi_args
       assert "json" in pi_args
-      assert "--approve" in pi_args
+      refute "--approve" in pi_args
       assert "--thinking" in pi_args
       assert "xhigh" in pi_args
 

@@ -67,7 +67,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
     :worker_ref,
     :planner_selection,
     :planner_reasoning,
-    :key_pattern,
+    :redactor,
     :replaced_status,
     manages_status?: true,
     stream_mode?: false,
@@ -279,7 +279,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
           ["--add-dir", thread.spec_dir] ++
           output_dirs ++
           search_args ++
-          [full_prompt]
+          ["--", full_prompt]
 
       "codex" ->
         output_args =
@@ -334,7 +334,8 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
         tools = "read,grep,find,ls,edit,write"
         tools = if search_args == [], do: tools, else: tools <> ",local_search"
 
-        ["-p", "--no-session", "--mode", "json", "--approve"] ++
+        # JSON mode is noninteractive. Leave project trust to Pi's saved decisions.
+        ["-p", "--no-session", "--mode", "json"] ++
           model_args ++
           level_args ++
           search_args ++
@@ -671,7 +672,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
   def handle_info({port, {:exit_status, status}}, %{port: port} = state) do
     {state, final_stream_events} =
       if state.stream_mode? and state.stream_parser do
-        {finished_parser, evs} = PlannerStream.finish(state.stream_parser, state.key_pattern)
+        {finished_parser, evs} = PlannerStream.finish(state.stream_parser, state.redactor)
         {%{state | stream_parser: finished_parser}, evs}
       else
         {state, []}
@@ -698,10 +699,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
       end
 
     # Redact after joining chunks so a key split across port messages stays private.
-    output =
-      if state.key_pattern,
-        do: :binary.replace(output, state.key_pattern, "[REDACTED]", [:global]),
-        else: output
+    output = PlannerStream.redact(output, state.redactor)
 
     if state.progress_flush_timer, do: Process.cancel_timer(state.progress_flush_timer)
     if state.delta_flush_timer, do: Process.cancel_timer(state.delta_flush_timer)
@@ -718,13 +716,18 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
         delta_flush_timer: nil,
         pending_delta: nil,
         output_chunks: [],
-        key_pattern: nil
+        redactor: nil
     }
 
-    if state.cancelled do
-      {:stop, :normal, next_state}
-    else
-      handle_step_finished(next_state, {output, status})
+    case {state.cancelled, status, state.stream_parser} do
+      {true, _, _} ->
+        {:stop, :normal, next_state}
+
+      {false, 0, %PlannerStream{harness: "pi", result_error: error}} when is_binary(error) ->
+        handle_step_finished(next_state, {:error, PlannerStream.redact(error, state.redactor)})
+
+      _ ->
+        handle_step_finished(next_state, {output, status})
     end
   end
 
@@ -936,7 +939,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
             search = SearchAgent.prepare(state.thread, cli, full_prompt)
             env = search.env ++ env
             secrets = provider_secrets ++ search.secrets
-            key_pattern = if secrets != [], do: :binary.compile_pattern(secrets)
+            redactor = PlannerStream.redactor(secrets)
 
             sh_path = System.find_executable("sh") || "/bin/sh"
 
@@ -989,7 +992,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
                      codex_output_file: codex_output_file,
                      progress_last_flush_ms: nil,
                      pending_delta: nil,
-                     key_pattern: key_pattern
+                     redactor: redactor
                  }}
             end
         end
@@ -1539,7 +1542,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
 
   defp consume_stream_chunk(state, chunk) do
     {next_parser, events} =
-      PlannerStream.consume_chunk(state.stream_parser, chunk, state.key_pattern)
+      PlannerStream.consume_chunk(state.stream_parser, chunk, state.redactor)
 
     state = %{state | stream_parser: next_parser}
     handle_stream_events(state, events, false)
@@ -1570,6 +1573,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
 
           preview =
             preview_source
+            |> PlannerStream.redact(state.redactor)
             |> String.trim()
             |> truncate_bytes(@max_live_preview_bytes)
 
@@ -1756,12 +1760,9 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunner do
   defp append_unique_output(meta, entry) do
     existing = if is_list(meta["outputs"]), do: meta["outputs"], else: []
 
-    dup? =
-      Enum.any?(existing, fn item ->
-        item["kind"] == entry["kind"] and
-          ((entry["filename"] && item["filename"] == entry["filename"]) or
-             (entry["url"] && item["url"] == entry["url"]))
-      end)
+    key = if entry["kind"] == "design_revision", do: "url", else: "filename"
+
+    dup? = Enum.any?(existing, &(&1["kind"] == entry["kind"] and &1[key] == entry[key]))
 
     if dup?, do: meta, else: Map.put(meta, "outputs", existing ++ [entry])
   end

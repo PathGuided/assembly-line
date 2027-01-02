@@ -375,6 +375,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunnerTest do
              "--dangerously-skip-permissions",
              "--add-dir",
              _,
+             "--",
              "hi"
            ] = PlannerRunner.cli_args("claude", thread, "hi")
 
@@ -413,6 +414,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunnerTest do
              "opus",
              "--add-dir",
              _,
+             "--",
              "hi"
            ] = PlannerRunner.cli_args("claude:opus", thread, "hi")
 
@@ -438,7 +440,6 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunnerTest do
              "--no-session",
              "--mode",
              "json",
-             "--approve",
              "--model",
              "openrouter/deepseek/deepseek-v4",
              "--tools",
@@ -456,7 +457,6 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunnerTest do
              "--no-session",
              "--mode",
              "json",
-             "--approve",
              "--tools",
              "read,grep,find,ls,edit,write",
              "hi"
@@ -732,6 +732,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunnerTest do
              "high",
              "--add-dir",
              _,
+             "--",
              "hi"
            ] =
              PlannerRunner.cli_args("claude:opus", thread, "hi", "high")
@@ -763,7 +764,7 @@ defmodule FactoryHarnessUi.Runtime.PlannerRunnerTest do
              |> drop_model("gemini-test")
 
     pi_args = PlannerRunner.cli_args("pi:openrouter/acme/model", thread, "hi", "high")
-    assert ["--thinking", "high"] == Enum.slice(pi_args, 7, 2)
+    assert ["--thinking", "high"] == Enum.slice(pi_args, 6, 2)
 
     pi_none_args = PlannerRunner.cli_args("pi:openrouter/acme/model", thread, "hi", "none")
     assert "--thinking" in pi_none_args
