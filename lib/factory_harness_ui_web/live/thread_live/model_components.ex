@@ -3080,8 +3080,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
           </li>
         </ul>
 
-        <div
+        <form
           :if={@show_other_form?}
+          id={"#{@popover_id}-workhorse-form"}
+          phx-change="workhorse_model_input"
+          phx-submit="use_workhorse_model"
           class="mt-2 rounded-control border border-border bg-canvas px-2.5 py-2"
         >
           <label
@@ -3098,7 +3101,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
             placeholder="vendor/model"
             autocomplete="off"
             spellcheck="false"
-            phx-keyup="workhorse_model_input"
             class="mt-1 h-8 w-full rounded-control border border-input-border bg-white px-2.5 text-[12.5px] text-ink focus:border-pine focus:outline-none"
           />
           <p
@@ -3110,10 +3112,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
           </p>
           <div class="mt-2 flex items-center gap-1.5">
             <button
-              type="button"
-              phx-click="use_workhorse_model"
-              phx-value-location={@other_location}
-              phx-value-model={@planner_other_value}
+              type="submit"
               class="inline-flex h-7 items-center rounded-control bg-cta px-2.5 text-[12px] font-semibold text-white hover:bg-cta-hover"
             >
               Use model
@@ -3127,7 +3126,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
               Cancel
             </button>
           </div>
-        </div>
+        </form>
 
         <div class="mt-2 flex items-center justify-between border-t border-border pt-2">
           <.link

@@ -5208,16 +5208,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   def handle_event("workhorse_model_input", params, socket) do
-    value = params["value"] || ""
+    value = params["workhorse_model"] || params["value"] || ""
     {:noreply, assign(socket, :planner_other_value, value)}
   end
 
   def handle_event("use_workhorse_model", params, socket) do
     location = params["location"] || socket.assigns.planner_other_location
 
+    # A cleared field must reach validation. The new-thread button relies on
+    # the preceding form change instead of echoing a possibly stale model ID.
     typed =
-      non_blank(params["model"]) ||
-        non_blank(params["workhorse_model"]) ||
+      params["workhorse_model"] ||
+        non_blank(params["model"]) ||
         non_blank(params["value"]) ||
         socket.assigns.planner_other_value
 

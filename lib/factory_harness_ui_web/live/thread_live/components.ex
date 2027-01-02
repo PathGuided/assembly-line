@@ -5507,7 +5507,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           placeholder="vendor/model"
           autocomplete="off"
           spellcheck="false"
-          phx-keyup="workhorse_model_input"
           class="mt-1 h-8 w-full rounded-control border border-input-border bg-white px-2.5 text-[12.5px] text-ink focus:border-pine focus:outline-none"
         />
         <p :if={@other_error} role="alert" class="mt-1 text-[12px] font-medium text-error-fg">
@@ -5518,7 +5517,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             type="button"
             phx-click="use_workhorse_model"
             phx-value-location={@location}
-            phx-value-model={@other_value}
             class="inline-flex h-7 items-center rounded-control bg-cta px-2.5 text-[12px] font-semibold text-white hover:bg-cta-hover"
           >
             Use model
