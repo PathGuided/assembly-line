@@ -20,7 +20,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
   attr :cloud_busy, :atom, default: false
   attr :selected_id, :string, default: "key:openrouter"
   attr :filter, :string, default: "all"
-  attr :has_workspace, :boolean, default: false
+  attr :models_path, :string, default: nil
   attr :scan, :any, default: :idle
 
   def accounts_view(assigns) do
@@ -149,9 +149,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
               <span class="sm:hidden">{if is_list(@scan), do: "Scanning…", else: "Rescan"}</span>
             </button>
             <.link
-              :if={@has_workspace}
+              :if={@models_path}
               id="accounts-models-link"
-              patch={~p"/models"}
+              patch={@models_path}
               class="inline-flex min-h-[40px] items-center gap-1 rounded-control border border-pine-border bg-pine-bg/55 px-2.5 text-[12.5px] font-semibold text-pine-fg transition-colors hover:bg-pine-bg sm:px-3 md:min-h-0 md:h-8"
             >
               <span class="hidden sm:inline">Models &amp; defaults</span>
@@ -389,7 +389,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
               cloud_account={@cloud_account}
               cloud_workspaces={@cloud_workspaces}
               cloud_busy={@cloud_busy}
-              has_workspace={@has_workspace}
+              models_path={@models_path}
             />
           <% end %>
           <div
@@ -419,7 +419,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
   attr :cloud_account, :map, default: nil
   attr :cloud_workspaces, :list, default: []
   attr :cloud_busy, :atom, default: false
-  attr :has_workspace, :boolean, default: false
+  attr :models_path, :string, default: nil
 
   defp inspector(%{entry: %{kind: :key}} = assigns) do
     cred = assigns.entry.raw
@@ -503,7 +503,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
       </div>
 
       <div
-        :if={@cred.connected and @has_workspace}
+        :if={@cred.connected && @models_path}
         id="accounts-inspector-next-step"
         class="flex flex-wrap items-center justify-between gap-3 border-l-[3px] border-l-pine bg-canvas px-4 py-3 text-[13.5px]"
       >
@@ -514,7 +514,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
           </p>
         </div>
         <.link
-          patch={~p"/models"}
+          patch={@models_path}
           class="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-control border border-pine-border bg-pine-bg/60 px-3 text-[12.5px] font-semibold text-pine-fg transition-colors hover:bg-pine-bg md:min-h-0 md:h-8"
         >
           <span>Assign in Models</span>
@@ -655,7 +655,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
       </div>
 
       <div
-        :if={@cli.installed and @has_workspace}
+        :if={@cli.installed && @models_path}
         class="flex flex-wrap items-center justify-between gap-3 border-l-[3px] border-l-pine bg-canvas px-4 py-3 text-[13.5px]"
       >
         <div class="min-w-0">
@@ -665,7 +665,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
           </p>
         </div>
         <.link
-          patch={~p"/models"}
+          patch={@models_path}
           class="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-control border border-pine-border bg-pine-bg/60 px-3 text-[12.5px] font-semibold text-pine-fg transition-colors hover:bg-pine-bg md:min-h-0 md:h-8"
         >
           <span>Assign in Models</span>

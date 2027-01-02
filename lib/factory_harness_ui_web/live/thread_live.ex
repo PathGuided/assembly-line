@@ -812,7 +812,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             cloud_busy={@cloud_busy}
             selected_id={@accounts_selected_id}
             filter={@accounts_filter}
-            has_workspace={false}
+            models_path={nil}
             scan={@accounts_scan}
             back_label="Back to setup"
             model_catalog={@model_catalog}
@@ -1034,7 +1034,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 cloud_busy={@cloud_busy}
                 selected_id={@accounts_selected_id}
                 filter={@accounts_filter}
-                has_workspace={@active_workspace != nil}
+                models_path={Helpers.models_path(@active_workspace, @active_thread)}
                 scan={@accounts_scan}
                 back_label="Back"
                 model_catalog={@model_catalog}

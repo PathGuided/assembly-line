@@ -1199,7 +1199,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
 
     ~H"""
     <div class="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-white">
-      <div class="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
+      <div class="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-white md:overflow-hidden">
         <header class="shrink-0 border-b border-hairline bg-white">
           <div class="flex min-h-[54px] flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 sm:px-6">
             <div class="flex min-w-0 items-center gap-2.5">
@@ -1385,7 +1385,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
         <section
           :if={@freshness_alerts != []}
           id="models-freshness-banner"
-          class="shrink-0 border-b border-hairline border-l-[3px] border-l-waypoint bg-caution-bg/55 px-4 py-3 text-[13.5px] sm:px-6"
+          class="shrink-0 border-b border-hairline border-l-[3px] border-l-waypoint bg-caution-bg/55 px-4 py-3 text-[13.5px] sm:px-6 md:max-h-[30vh] md:overflow-y-auto"
         >
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div class="min-w-0">
@@ -1507,7 +1507,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
             </form>
           </div>
 
-          <div id="models-page-scroll" class="min-h-0 flex-1 overflow-y-auto pb-8">
+          <div id="models-page-scroll" class="shrink-0 pb-8 md:min-h-0 md:flex-1 md:overflow-y-auto">
             <div
               :if={@preferred_models == []}
               id="models-empty-preferred"
@@ -1699,7 +1699,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
             </div>
           </div>
         <% else %>
-          <div id="models-page-scroll" class="min-h-0 flex-1 overflow-y-auto pb-8">
+          <div id="models-page-scroll" class="shrink-0 pb-8 md:min-h-0 md:flex-1 md:overflow-y-auto">
             <div class="border-b border-hairline bg-canvas/50 px-4 py-3.5 sm:px-6">
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <div class="min-w-0">

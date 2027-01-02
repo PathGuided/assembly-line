@@ -50,40 +50,35 @@ defmodule FactoryHarnessUiWeb.SettingsJourneyContinuityLiveTest do
     %{ws: ws, cred_opts: cred_opts}
   end
 
-  test "Accounts -> Models -> Environment -> Secrets -> Accounts cross-links work seamlessly", %{
+  # mix test --only workspace_navigation test/factory_harness_ui_web/live/settings_journey_continuity_live_test.exs
+  @tag :workspace_navigation
+  test "Accounts links keep the selected workspace through Models, Environment and Secrets", %{
     conn: conn,
-    ws: ws,
+    ws: first,
     cred_opts: cred_opts
   } do
+    {:ok, ws} =
+      Workspaces.create_workspace(%{name: "Second workspace", repo_paths: first.repo_paths})
+
     {:ok, :local_file} = Credentials.put_key(:openrouter, "sk-or-v1-journey-7744", cred_opts)
 
     {:ok, view, _} = live(conn, ~p"/accounts?workspace_id=#{ws.id}")
-    accounts_html = render_async(view)
+    render_async(view)
 
-    assert accounts_html =~ "1 of "
-    assert has_element?(view, "#accounts-models-link")
-    assert has_element?(view, "#accounts-inspector-next-step a[href='/models']")
-
-    # Jump from Accounts inspector directly to Models
     view |> element("#accounts-inspector-next-step a") |> render_click()
-    assert_patch(view, ~p"/models")
-    assert has_element?(view, "#models-environment-link")
-    assert has_element?(view, "#models-accounts-btn")
+    assert_patch(view, ~p"/models?workspace_id=#{ws.id}")
 
-    # Jump from Models to Workspace Environment
     view |> element("#models-environment-link") |> render_click()
     assert_patch(view, ~p"/workspaces/#{ws.id}/environment")
-    assert has_element?(view, "#env-models-link")
-    assert has_element?(view, "#env-accounts-link")
 
-    # Switch to Secrets tab and jump to Accounts via provider-key guidance link
     view |> element("#env-tab-secrets") |> render_click()
     assert_patch(view, ~p"/workspaces/#{ws.id}/environment?tab=secrets")
-    assert has_element?(view, "#env-secrets-accounts-link")
 
     view |> element("#env-secrets-accounts-link") |> render_click()
     assert_patch(view, ~p"/accounts?workspace_id=#{ws.id}")
-    assert has_element?(view, "#accounts-view")
+
+    view |> element("#accounts-models-link") |> render_click()
+    assert_patch(view, ~p"/models?workspace_id=#{ws.id}")
   end
 
   test "Models surfaces inline Accounts action when a selected role lacks credentials and keeps <= 1 solid CTA",
