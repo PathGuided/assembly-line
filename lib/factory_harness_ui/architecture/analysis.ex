@@ -1,7 +1,9 @@
 defmodule FactoryHarnessUi.Architecture.Analysis do
   @moduledoc "Reconcile file ownership and regenerate changed components and their consumers."
 
-  alias FactoryHarnessUi.UtilityModel
+  require Logger
+
+  alias FactoryHarnessUi.{Reasoning, UtilityModel, Workspaces}
   alias FactoryHarnessUi.Architecture.{Citations, Publication, Snapshot, Store}
 
   @map_skill Path.expand("../../../priv/skills/architecture-map/SKILL.md", __DIR__)
@@ -14,7 +16,7 @@ defmodule FactoryHarnessUi.Architecture.Analysis do
   def run(c, source, consent, authorize, progress) do
     previous = Publication.current(c)
 
-    with {:ok, revision} <- Snapshot.tip(c, source) do
+    with {:ok, revision} <- snapshot_result(Snapshot.tip(c, source)) do
       revision = Map.put(revision, "consent", consent)
 
       if previous && Map.take(previous, Map.keys(revision)) == revision do
@@ -22,7 +24,7 @@ defmodule FactoryHarnessUi.Architecture.Analysis do
       else
         progress.(:mapping)
 
-        with {:ok, dir, files} <- Snapshot.files(c, source, revision) do
+        with {:ok, dir, files} <- snapshot_result(Snapshot.files(c, source, revision)) do
           context = %{
             checkout: c,
             dir: dir,
@@ -44,6 +46,10 @@ defmodule FactoryHarnessUi.Architecture.Analysis do
   catch
     {:analysis, reason} -> {:error, reason}
   end
+
+  # Only snapshot timeouts are safe to repeat on the maintenance poll.
+  defp snapshot_result({:error, :timeout}), do: {:error, :snapshot}
+  defp snapshot_result(result), do: result
 
   defp reconcile(ctx, previous, files) do
     old = Publication.manifest(previous)
@@ -134,18 +140,24 @@ defmodule FactoryHarnessUi.Architecture.Analysis do
     input = %{catalog: catalog(targets), files: Enum.with_index(paths, &%{id: &2, path: &1})}
 
     groups =
-      request(ctx, @map, input, fn response ->
-        with %{"targets" => groups} when is_list(groups) <- response,
-             true <- Enum.all?(groups, &valid_group?/1),
-             true <- Enum.uniq_by(groups, & &1["slug"]) == groups,
-             true <-
-               Enum.sort(Enum.flat_map(groups, & &1["files"])) ===
-                 Enum.to_list(0..(length(paths) - 1)) do
-          groups
-        else
-          _ -> fail(:invalid_map)
+      request(
+        ctx,
+        @map,
+        input,
+        [reasoning: "none", max_tokens: 8_192, timeout_ms: 90_000],
+        fn response ->
+          with %{"targets" => groups} when is_list(groups) <- response,
+               true <- Enum.all?(groups, &valid_group?/1),
+               true <- Enum.uniq_by(groups, & &1["slug"]) == groups,
+               true <-
+                 Enum.sort(Enum.flat_map(groups, & &1["files"])) ===
+                   Enum.to_list(0..(length(paths) - 1)) do
+            groups
+          else
+            _ -> fail(:invalid_map)
+          end
         end
-      end)
+      )
 
     Enum.reduce(groups, targets, fn group, acc ->
       slug = group["slug"]
@@ -206,24 +218,33 @@ defmodule FactoryHarnessUi.Architecture.Analysis do
           dependency_changes: changes
         }
 
-        request(ctx, @component, input, fn
-          %{"guide" => text, "dependencies" => deps}
-          when is_binary(text) and byte_size(text) <= 16_384 and is_list(deps) ->
-            if Citations.extract(text, limits) == [], do: fail(:invalid_guide)
+        request(
+          ctx,
+          @component,
+          input,
+          [max_tokens: 16_384, timeout_ms: 120_000],
+          fn
+            %{"guide" => text, "dependencies" => deps}
+            when is_binary(text) and byte_size(text) <= 16_384 and is_list(deps) ->
+              if Citations.extract(text, limits) == [], do: fail(:invalid_guide)
 
-            if not Enum.all?(deps, &(is_binary(&1) and &1 != slug and Map.has_key?(targets, &1))),
-              do: fail(:invalid_guide)
+              if not Enum.all?(
+                   deps,
+                   &(is_binary(&1) and &1 != slug and Map.has_key?(targets, &1))
+                 ),
+                 do: fail(:invalid_guide)
 
-            %{
-              guide: text,
-              limits: limits,
-              deps: deps,
-              trimmed: Enum.count(excerpts, & &1["trimmed"])
-            }
+              %{
+                guide: text,
+                limits: limits,
+                deps: deps,
+                trimmed: Enum.count(excerpts, & &1["trimmed"])
+              }
 
-          _ ->
-            fail(:invalid_guide)
-        end)
+            _ ->
+              fail(:invalid_guide)
+          end
+        )
       end)
 
     content = ["# ", target["name"], "\n\n", Enum.map_join(parts, "\n\n", & &1.guide), "\n"]
@@ -249,7 +270,7 @@ defmodule FactoryHarnessUi.Architecture.Analysis do
 
   # Resume interrupted generations at validated response boundaries without
   # persisting source prompts or reusing work across revisions or approvals.
-  defp request(ctx, instructions, input, validate) do
+  defp request(ctx, instructions, input, opts, validate) do
     ws = ctx.authorize.()
     prompt = Jason.encode!(input)
     if byte_size(prompt) > 180_000, do: fail(:too_large)
@@ -262,7 +283,7 @@ defmodule FactoryHarnessUi.Architecture.Analysis do
         validate.(Jason.decode!(raw))
 
       _ ->
-        case UtilityModel.complete(ws, instructions, prompt, max_tokens: 4096, timeout_ms: 90_000) do
+        case complete_with_fallback(ctx, ws, instructions, prompt, opts) do
           {:ok, %{content: raw}} when byte_size(raw) <= 65_536 ->
             raw =
               raw
@@ -270,6 +291,7 @@ defmodule FactoryHarnessUi.Architecture.Analysis do
               |> String.replace_prefix("```json", "")
               |> String.replace_prefix("```", "")
               |> String.replace_suffix("```", "")
+              |> String.trim()
 
             with {:ok, json} <- Jason.decode(raw) do
               result = validate.(json)
@@ -281,12 +303,78 @@ defmodule FactoryHarnessUi.Architecture.Analysis do
               _ -> fail(:invalid_response)
             end
 
+          {:ok, _oversized} ->
+            fail(:invalid_response)
+
           {:error, {:missing_api_key, _}} ->
             fail(:missing_api_key)
 
-          _ ->
+          {:error, {:http_error, status, _}} when status in [401, 403] ->
+            fail(:missing_api_key)
+
+          {:error, reason} when reason in [:invalid_response, :empty_response] ->
+            Logger.warning("Architecture analysis utility response rejected: #{inspect(reason)}")
+            fail(:invalid_response)
+
+          {:error, {:request_failed, detail}} ->
+            Logger.warning("Architecture analysis utility request failed")
+
+            if is_binary(detail) and String.contains?(String.downcase(detail), "timeout") do
+              fail(:timeout)
+            else
+              fail(:provider_unavailable)
+            end
+
+          {:error, {:http_error, status, _}} when is_integer(status) ->
+            Logger.warning("Architecture analysis utility returned HTTP #{status}")
+            fail(:provider_unavailable)
+
+          {:error, _} ->
+            Logger.warning("Architecture analysis utility call failed")
             fail(:provider_unavailable)
         end
+    end
+  end
+
+  # Reasoning models can exhaust max_tokens on hidden reasoning and return
+  # finish_reason: "length" (mapped to :invalid_response) or empty content.
+  # Retry once without reasoning only when reasoning was actually enabled and
+  # the model supports "none", re-checking authorization before the retry.
+  defp complete_with_fallback(ctx, ws, instructions, prompt, opts) do
+    case UtilityModel.complete(ws, instructions, prompt, opts) do
+      {:error, reason} when reason in [:invalid_response, :empty_response] ->
+        if reasoning_fallback_available?(ws, opts) do
+          ws = ctx.authorize.()
+
+          retry_opts =
+            opts
+            |> Keyword.put(:reasoning, "none")
+            |> Keyword.update(:max_tokens, 16_384, &max(&1, 16_384))
+
+          UtilityModel.complete(ws, instructions, prompt, retry_opts)
+        else
+          {:error, reason}
+        end
+
+      other ->
+        other
+    end
+  end
+
+  defp reasoning_fallback_available?(ws, opts) do
+    requested =
+      if Keyword.has_key?(opts, :reasoning),
+        do: Keyword.get(opts, :reasoning),
+        else: Workspaces.effective_utility_reasoning(ws)
+
+    model = Workspaces.effective_utility_model(ws)
+
+    case Reasoning.support(:utility, model) do
+      {:selectable, levels} ->
+        is_binary(requested) and requested not in ["", "none"] and "none" in levels
+
+      _ ->
+        false
     end
   end
 

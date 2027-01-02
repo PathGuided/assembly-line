@@ -22,6 +22,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
   attr :filter, :string, default: "all"
   attr :models_path, :string, default: nil
   attr :scan, :any, default: :idle
+  attr :profile_version, :string, default: nil
+  attr :profile_display_name, :string, default: "You"
+  attr :profile_editable, :boolean, default: false
+  attr :profile_viewer_error, :boolean, default: false
 
   def accounts_view(assigns) do
     catalog = Map.get(assigns, :model_catalog) || %{}
@@ -57,7 +61,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
         cli_list,
         assigns.github_user,
         assigns.cloud_account,
-        runner_images_enabled?
+        runner_images_enabled?,
+        assigns.profile_version
       )
 
     flat_entries = Enum.flat_map(all_entries, & &1.items)
@@ -390,8 +395,20 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
               cloud_workspaces={@cloud_workspaces}
               cloud_busy={@cloud_busy}
               models_path={@models_path}
+              profile_version={@profile_version}
             />
           <% end %>
+          <div
+            hidden={is_nil(@selected_entry) or @selected_entry.kind != :profile_image}
+            class="max-w-[660px] p-4 sm:p-6"
+          >
+            <.profile_image_picker
+              profile_version={@profile_version}
+              profile_display_name={@profile_display_name}
+              profile_editable={@profile_editable}
+              profile_viewer_error={@profile_viewer_error}
+            />
+          </div>
           <div
             :if={@runner_images_enabled?}
             hidden={is_nil(@selected_entry) or @selected_entry.kind != :runners}
@@ -420,6 +437,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
   attr :cloud_workspaces, :list, default: []
   attr :cloud_busy, :atom, default: false
   attr :models_path, :string, default: nil
+  attr :profile_version, :string, default: nil
 
   defp inspector(%{entry: %{kind: :key}} = assigns) do
     cred = assigns.entry.raw
@@ -788,7 +806,218 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
     """
   end
 
-  defp build_entries(credentials, clis, github_user, cloud_account, runner_images_enabled?) do
+  defp inspector(%{entry: %{kind: :profile_image}} = assigns) do
+    ~H"""
+    <div class="border-b border-hairline bg-canvas/35 px-4 py-4 sm:px-6">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <h2
+          id="accounts-profile-image-heading"
+          class="font-display text-[17px] font-semibold text-ink sm:text-[18px]"
+        >
+          Profile image
+        </h2>
+        <span class={[
+          "inline-flex items-center gap-1.5 text-[12.5px] font-semibold",
+          @profile_version != nil && "text-pine-fg",
+          is_nil(@profile_version) && "text-muted"
+        ]}>
+          <span class={[
+            "h-2 w-2 rounded-full",
+            @profile_version != nil && "bg-[#10B981]",
+            is_nil(@profile_version) && "bg-border-strong"
+          ]} />
+          {if @profile_version, do: "Custom portrait", else: "Monogram fallback"}
+        </span>
+      </div>
+      <p class="mt-1.5 text-[14px] leading-[1.55] text-ink-2">
+        People viewing this instance can see this image beside your messages across all workspaces on this instance.
+        Anyone sharing this browser profile can edit it. Switching browsers or losing this browser's cookie can
+        leave the old image beyond your control.
+      </p>
+    </div>
+    """
+  end
+
+  attr :profile_version, :string, default: nil
+  attr :profile_display_name, :string, default: "You"
+  attr :profile_editable, :boolean, default: false
+  attr :profile_viewer_error, :boolean, default: false
+
+  defp profile_image_picker(assigns) do
+    ~H"""
+    <section aria-labelledby="accounts-profile-image-heading">
+      <div
+        id="profile-image-picker"
+        phx-hook="ProfileImage"
+        data-profile-image-mode="accounts"
+        data-profile-editable={to_string(@profile_editable)}
+        data-profile-viewer-error={to_string(@profile_viewer_error)}
+        data-profile-version={@profile_version || ""}
+        class="rounded-panel border border-hairline-med bg-white px-4 py-4"
+      >
+        <div class="flex flex-wrap items-center gap-3.5">
+          <span
+            aria-hidden="true"
+            class="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-control bg-[#EBF0F4] font-mono text-[13px] font-semibold text-[#243447]"
+          >
+            <span data-profile-image-fallback-text>{Helpers.monogram(@profile_display_name)}</span>
+            <img
+              :if={@profile_version}
+              data-profile-saved-image
+              data-version={@profile_version}
+              src={"/profile-images/#{@profile_version}"}
+              alt=""
+              class="absolute inset-0 hidden h-full w-full object-cover"
+            />
+          </span>
+          <div class="min-w-0 flex-1">
+            <label
+              for="profile-image-input"
+              class="block text-[13.5px] font-semibold text-ink"
+            >
+              Profile image
+            </label>
+            <p class="mt-0.5 text-[12.5px] leading-[1.45] text-muted">
+              JPG, PNG, or WebP up to 5,242,880 bytes (5 MB) and 8,192 pixels on either side.
+              The center square is used.
+            </p>
+            <input
+              id="profile-image-input"
+              data-profile-image-input
+              type="file"
+              accept=".jpg,.jpeg,.png,.webp"
+              disabled={not @profile_editable}
+              class="mt-2 block text-[13px] text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-pine"
+            />
+          </div>
+        </div>
+
+        <div
+          :if={not @profile_editable}
+          class="mt-3.5 border-l-[3px] border-l-error bg-error-bg/75 px-3.5 py-2.5 text-[13px] text-error-fg"
+          role="alert"
+        >
+          <p>
+            Profile editing is unavailable because this page has no valid browser identity.
+            Reload the page to create one; your messages remain available.
+          </p>
+          <button
+            type="button"
+            data-profile-image-reload
+            class="mt-2 inline-flex h-8 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink hover:border-border-strong hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pine"
+          >
+            Reload page
+          </button>
+        </div>
+
+        <div
+          :if={@profile_viewer_error}
+          class="mt-3.5 border-l-[3px] border-l-error bg-error-bg/75 px-3.5 py-2.5 text-[13px] text-error-fg"
+          role="alert"
+        >
+          <p>Your current profile image could not be loaded. Reload before saving a new image.</p>
+          <button
+            type="button"
+            data-profile-image-reload
+            class="mt-2 inline-flex h-8 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink hover:border-border-strong hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pine"
+          >
+            Reload page
+          </button>
+        </div>
+
+        <div data-profile-image-candidate hidden class="mt-3.5 flex items-center gap-3">
+          <canvas
+            data-profile-image-preview
+            width="96"
+            height="96"
+            class="h-16 w-16 shrink-0 rounded-control border border-hairline-med"
+            aria-label="Proposed square crop"
+          ></canvas>
+          <p class="text-[13px] text-muted">Proposed crop. Save to replace your current portrait.</p>
+        </div>
+
+        <p
+          data-profile-image-error
+          role="alert"
+          hidden
+          class="mt-3.5 border-l-[3px] border-l-error bg-error-bg/75 px-3.5 py-2.5 text-[13px] font-medium text-error-fg"
+        >
+        </p>
+        <p
+          data-profile-image-status
+          role="status"
+          aria-live="polite"
+          class="mt-2 text-[13px] text-muted"
+        >
+        </p>
+
+        <div class="mt-3.5 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-profile-image-save
+            hidden
+            disabled={not @profile_editable}
+            class="inline-flex h-9 cursor-pointer items-center rounded-control bg-cta px-4 text-[13px] font-semibold text-white hover:bg-cta-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pine disabled:opacity-50"
+          >
+            Save image
+          </button>
+          <button
+            type="button"
+            data-profile-image-cancel
+            hidden
+            class="inline-flex h-9 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3.5 text-[13px] font-semibold text-ink-2 hover:border-border-strong hover:bg-surface hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pine"
+          >
+            Cancel
+          </button>
+          <button
+            :if={@profile_version}
+            type="button"
+            data-profile-image-remove
+            disabled={not @profile_editable}
+            class="inline-flex h-9 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3.5 text-[13px] font-semibold text-ink hover:border-border-strong hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pine disabled:opacity-50"
+          >
+            Remove image
+          </button>
+        </div>
+
+        <div
+          data-profile-image-remove-confirm
+          hidden
+          class="mt-3.5 border-l-[3px] border-l-error bg-error-bg/75 px-3.5 py-2.5 text-[13px] text-error-fg"
+        >
+          <p>
+            Remove your profile image? It will clear the image from all messages attributed to you.
+          </p>
+          <div class="mt-2 flex gap-2">
+            <button
+              type="button"
+              data-profile-image-remove-confirm-btn
+              class="inline-flex h-8 cursor-pointer items-center rounded-control border border-error-border bg-error-bg px-3 text-[12.5px] font-semibold text-error-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pine"
+            >
+              Confirm removal
+            </button>
+            <button
+              type="button"
+              data-profile-image-remove-cancel
+              class="inline-flex h-8 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink hover:border-border-strong hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pine"
+            >
+              Keep image
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+    """
+  end
+
+  defp build_entries(
+         credentials,
+         clis,
+         github_user,
+         cloud_account,
+         runner_images_enabled?,
+         profile_version
+       ) do
     key_items =
       Enum.map(credentials, fn cred ->
         {badge, tone} =
@@ -897,10 +1126,31 @@ defmodule FactoryHarnessUiWeb.ThreadLive.AccountsComponents do
           []
         end
 
+    profile_items = [
+      %{
+        id: "profile:image",
+        dom_id: "account-row-profile-image",
+        kind: :profile_image,
+        title: "Profile image",
+        badge: nil,
+        badge_tone: :neutral,
+        meta:
+          if(profile_version,
+            do: "Custom portrait · local instance",
+            else: "Monogram fallback · local instance"
+          ),
+        submeta: nil,
+        connected?: not is_nil(profile_version),
+        warn?: false,
+        raw: %{version: profile_version}
+      }
+    ]
+
     [
       %{label: "Build & Review (API Keys)", items: key_items},
       %{label: "Plan (Local CLIs)", items: cli_items},
-      %{label: "Ship & Team Sync", items: ship_items}
+      %{label: "Ship & Team Sync", items: ship_items},
+      %{label: "Browser Profile", items: profile_items}
     ]
   end
 

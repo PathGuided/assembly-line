@@ -4,10 +4,15 @@ defmodule FactoryHarnessUiWeb.Router do
   pipeline :browser do
     plug :accepts, ["html"]
     plug :fetch_session
+    plug :establish_browser_profile
     plug :fetch_live_flash
     plug :put_root_layout, html: {FactoryHarnessUiWeb.Layouts, :root}
     plug :protect_from_forgery
     plug :put_secure_browser_headers
+  end
+
+  pipeline :profile_images do
+    plug :fetch_session
   end
 
   pipeline :api do
@@ -28,6 +33,10 @@ defmodule FactoryHarnessUiWeb.Router do
 
     get "/api/v1/workspaces/:workspace_id/*path", LocalSearchController, :proxy, log: false
     post "/api/v1/workspaces/:workspace_id/*path", LocalSearchController, :proxy, log: false
+  end
+
+  defp establish_browser_profile(conn, _opts) do
+    FactoryHarnessUiWeb.BrowserProfile.establish(conn)
   end
 
   pipeline :design_assets do
@@ -75,6 +84,11 @@ defmodule FactoryHarnessUiWeb.Router do
         :show
 
     get "/custom-emojis/:id", CustomEmojiController, :show, log: false
+  end
+
+  scope "/", FactoryHarnessUiWeb do
+    pipe_through :profile_images
+    get "/profile-images/:version", ProfileImageController, :show
   end
 
   scope "/", FactoryHarnessUiWeb do

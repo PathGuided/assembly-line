@@ -627,14 +627,23 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :active_workspace, :map, default: nil
   attr :active_thread, :map, default: nil
   attr :profile_popover_open?, :boolean, default: false
+  attr :profile_version, :string, default: nil
 
   def rail_profile_menu(assigns) do
+    show_profile_image? =
+      is_binary(assigns.profile_version) and
+        FactoryHarnessUi.ProfileImages.valid_id?(assigns.profile_version)
+
+    assigns = assign(assigns, :show_profile_image?, show_profile_image?)
+
     ~H"""
     <div class="relative">
       <button
         id="rail-profile-btn"
         type="button"
         phx-click="toggle_profile_popover"
+        phx-hook="ProfileImage"
+        data-profile-image-fallback={if @show_profile_image?, do: @profile_version, else: nil}
         aria-expanded={to_string(@profile_popover_open?)}
         aria-label={
           if @github_user.authenticated and @github_user.login,
@@ -646,11 +655,21 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             do: "@#{@github_user.login} · Local engine",
             else: "Local mode"
         }
-        class="grid h-[34px] w-[34px] cursor-pointer place-items-center rounded-[8px] bg-white/[0.12] font-display text-[11.5px] font-semibold text-chrome-ink transition-colors hover:bg-white/[0.20] hover:text-white"
+        class="relative grid h-[34px] w-[34px] cursor-pointer place-items-center overflow-hidden rounded-[8px] bg-white/[0.12] font-display text-[11.5px] font-semibold text-chrome-ink transition-colors hover:bg-white/[0.20] hover:text-white"
       >
-        {if @github_user.authenticated and @github_user.login,
-          do: Helpers.monogram(@github_user.login),
-          else: "LO"}
+        <span data-profile-image-fallback-text>
+          {if @github_user.authenticated and @github_user.login,
+            do: Helpers.monogram(@github_user.login),
+            else: "LO"}
+        </span>
+        <img
+          :if={@show_profile_image?}
+          data-profile-image-img
+          data-version={@profile_version}
+          src={"/profile-images/#{@profile_version}"}
+          alt=""
+          class="absolute inset-0 hidden h-full w-full object-cover"
+        />
       </button>
 
       <div
@@ -661,10 +680,25 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         class="fixed bottom-4 left-[68px] z-50 w-[252px] rounded-panel border border-hairline-med bg-white p-3 text-left text-ink shadow-[0_14px_36px_rgba(0,0,0,0.28)]"
       >
         <div class="flex items-center gap-2.5 border-b border-hairline pb-2.5">
-          <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-pine-bg font-display text-[12px] font-semibold text-pine-fg">
-            {if @github_user.authenticated and @github_user.login,
-              do: Helpers.monogram(@github_user.login),
-              else: "LO"}
+          <div
+            id="rail-profile-popover-avatar"
+            phx-hook="ProfileImage"
+            data-profile-image-fallback={if @show_profile_image?, do: @profile_version, else: nil}
+            class="relative flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-[8px] bg-pine-bg font-display text-[12px] font-semibold text-pine-fg"
+          >
+            <span data-profile-image-fallback-text>
+              {if @github_user.authenticated and @github_user.login,
+                do: Helpers.monogram(@github_user.login),
+                else: "LO"}
+            </span>
+            <img
+              :if={@show_profile_image?}
+              data-profile-image-img
+              data-version={@profile_version}
+              src={"/profile-images/#{@profile_version}"}
+              alt=""
+              class="absolute inset-0 hidden h-full w-full object-cover"
+            />
           </div>
           <div class="min-w-0">
             <div class="truncate text-[13px] font-semibold text-ink">
@@ -694,6 +728,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           </div>
         </div>
         <div class="mt-2.5 flex flex-col gap-0.5 border-t border-hairline pt-2">
+          <button
+            type="button"
+            phx-click="open_profile_image"
+            class="w-full cursor-pointer rounded-control px-2.5 py-1.5 text-left text-[12.5px] font-medium text-ink hover:bg-canvas"
+          >
+            Profile image
+          </button>
           <button
             type="button"
             phx-click="open_accounts"
@@ -2885,9 +2926,31 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 <span>Planning</span>
               </span>
             <% @thread.status in ["blocked", "waiting_decision"] -> %>
-              <span class="inline-flex h-5 shrink-0 items-center rounded-pill bg-caution-bg px-2.5 text-[11.5px] font-semibold text-caution-fg">
-                {if @thread.status == "waiting_decision", do: "Needs answer", else: "Blocked"}
-              </span>
+              <%= if Helpers.needs_attention?(@thread) do %>
+                <span class="inline-flex h-5 shrink-0 items-center rounded-pill bg-caution-bg px-2.5 text-[11.5px] font-semibold text-caution-fg">
+                  {if @thread.status == "waiting_decision", do: "Needs answer", else: "Blocked"}
+                </span>
+                <button
+                  id="thread-header-clear-alert"
+                  type="button"
+                  phx-click="clear_thread_alert"
+                  phx-value-revision={@thread.alert_revision}
+                  phx-value-id={@thread.id}
+                  phx-disable-with="Clearing…"
+                  class="inline-flex h-5 shrink-0 cursor-pointer items-center rounded-pill border border-hairline-med bg-white px-2 text-[11px] font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-ink disabled:opacity-60"
+                >
+                  Clear alert
+                </button>
+              <% else %>
+                <span
+                  id="thread-header-cleared-pill"
+                  class="inline-flex h-5 shrink-0 items-center rounded-pill bg-surface-2 px-2.5 text-[11.5px] font-medium text-muted"
+                >
+                  {if @thread.status == "waiting_decision",
+                    do: "Waiting for decision",
+                    else: "Blocked"}
+                </span>
+              <% end %>
             <% @thread.status == "pr_open" -> %>
               <span class="inline-flex h-5 shrink-0 items-center rounded-pill bg-pine-bg px-2.5 text-[11.5px] font-semibold text-pine-fg">
                 PR #{@thread.pr_number || "open"} open
@@ -2899,6 +2962,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                   · {@cost_text}
                 </span>
               </span>
+              <button
+                :if={Helpers.needs_attention?(@thread) and not @run_active?}
+                id="thread-header-clear-alert"
+                type="button"
+                phx-click="clear_thread_alert"
+                phx-value-revision={@thread.alert_revision}
+                phx-value-id={@thread.id}
+                phx-disable-with="Clearing…"
+                class="inline-flex h-5 shrink-0 cursor-pointer items-center rounded-pill border border-hairline-med bg-white px-2 text-[11px] font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-ink disabled:opacity-60"
+              >
+                Clear alert
+              </button>
             <% true -> %>
               <span class="hidden h-5 shrink-0 items-center rounded-pill bg-canvas px-2.5 text-[11.5px] font-medium text-muted @md:inline-flex">
                 {Helpers.header_status_text(
@@ -3278,14 +3353,24 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         Wait for the active run to finish before retargeting this thread.
       </p>
 
-      <p
+      <div
         :if={@error}
         id="thread-repo-retarget-error"
         role="alert"
-        class="mt-2 text-[12.5px] font-medium text-error-fg"
+        class="mt-2 flex items-center justify-between gap-2 border-l-[3px] border-l-error-fg bg-error-bg/75 px-3 py-1.5 text-[12.5px] font-medium text-error-fg"
       >
-        {@error}
-      </p>
+        <span class="min-w-0 flex-1">{@error}</span>
+        <button
+          id="dismiss-thread-repo-error-btn"
+          type="button"
+          phx-click="dismiss_thread_repo_error"
+          aria-label="Dismiss error"
+          class="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-badge px-2 text-[11.5px] font-semibold text-error-fg hover:bg-white/60"
+        >
+          <span>Dismiss</span>
+          <.close_icon />
+        </button>
+      </div>
     </div>
     """
   end
@@ -3432,6 +3517,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             class="inline-flex h-8 items-center rounded-control border border-caution-border bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-surface"
           >
             Open PR anyway
+          </button>
+          <button
+            :if={@thread != nil}
+            id="blocked-banner-clear-alert"
+            type="button"
+            phx-click="clear_thread_alert"
+            phx-value-revision={@thread.alert_revision}
+            phx-value-id={@thread.id}
+            phx-disable-with="Clearing…"
+            class="inline-flex h-8 cursor-pointer items-center rounded-control border border-caution-border bg-white px-3 text-[12.5px] font-semibold text-ink-2 transition-colors hover:bg-surface hover:text-ink disabled:opacity-60"
+          >
+            Clear alert
           </button>
         </div>
       </div>
@@ -4179,11 +4276,21 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :editing_message_body, :string, default: ""
   attr :attachments, :list, default: []
   attr :now, :any, default: nil
+  attr :profile_versions, :map, default: %{}
+  attr :viewer_profile_id, :string, default: nil
 
   def message_item(assigns) do
     assigns =
       assigns
       |> assign(:reactions, Helpers.message_reactions(assigns.message, assigns.shared_reactions))
+      |> assign(
+        :display_author,
+        Helpers.display_author(assigns.message, assigns.viewer_profile_id)
+      )
+      |> assign(
+        :profile_version,
+        Helpers.profile_image_version(assigns.message, assigns.profile_versions || %{})
+      )
       |> assign(
         :thread_open?,
         assigns.sidebar_mode == :message_thread and
@@ -4256,14 +4363,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       </div>
 
       <.avatar_badge
+        id={"avatar-#{@message.id}"}
         role={@message.role}
-        author={@message.author}
+        author={@display_author}
         message={@message}
         thread={@thread}
+        image_version={@profile_version}
       />
       <div class="min-w-0 flex-1">
         <h3 class="flex flex-wrap items-baseline gap-2 text-[15px] font-bold text-ink">
-          <span>{@message.author}</span>
+          <span title={@display_author}>{@display_author}</span>
           <span
             :if={@message.role != "user"}
             class="rounded-badge bg-pine-bg px-1.5 py-0.5 font-mono text-[10.5px] font-semibold leading-none text-pine-fg"
@@ -4739,10 +4848,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           <span class="flex items-center -space-x-1">
             <ModelLogos.avatar
               :for={reply <- Enum.take(@thread_replies, 3)}
+              id={"facepile-avatar-#{@message.id}-#{reply.id}"}
               role={reply.role}
-              author={reply.author}
+              author={Helpers.display_author(reply, @viewer_profile_id)}
               message={reply}
               thread={@thread}
+              profile_image_version={Helpers.profile_image_version(reply, @profile_versions || %{})}
               size={:xs}
               class="shadow-[0_0_0_1.5px_#FFFFFF]"
             />
@@ -4792,19 +4903,23 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     """
   end
 
+  attr :id, :string, default: nil
   attr :role, :string, default: nil
   attr :author, :string, default: nil
   attr :message, :map, default: nil
   attr :thread, :map, default: nil
+  attr :image_version, :string, default: nil
   attr :size, :atom, default: :md
 
   defp avatar_badge(assigns) do
     ~H"""
     <ModelLogos.avatar
+      id={@id}
       role={@role}
       author={@author}
       message={@message}
       thread={@thread}
+      profile_image_version={@image_version}
       size={@size}
     />
     """
@@ -5957,6 +6072,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :proactive_drafts, :list, default: []
   attr :proactive_runs, :list, default: []
   attr :proactive_running?, :boolean, default: false
+  attr :profile_versions, :map, default: %{}
+  attr :viewer_profile_id, :string, default: nil
 
   def right_sidebar(assigns) do
     grant =
@@ -6065,6 +6182,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             reply_body={@thread_reply_body}
             reply_broadcast={@thread_reply_broadcast}
             custom_emojis={@custom_emojis}
+            profile_versions={@profile_versions}
+            viewer_profile_id={@viewer_profile_id}
           />
         <% @sidebar_mode == :planner_thread -> %>
           <% planner_msg = Enum.find(@messages, &(&1.id == @sidebar_planner_message_id)) %>
@@ -6105,6 +6224,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             queued_follow_ups={@queued_follow_ups}
             focus_on_open={@focus_on_open}
             custom_emojis={@custom_emojis}
+            profile_versions={@profile_versions}
+            viewer_profile_id={@viewer_profile_id}
           />
         <% true -> %>
       <% end %>
@@ -6130,6 +6251,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :reply_body, :string, default: ""
   attr :reply_broadcast, :boolean, default: false
   attr :custom_emojis, :list, default: []
+  attr :profile_versions, :map, default: %{}
+  attr :viewer_profile_id, :string, default: nil
 
   defp message_thread_pane(assigns) do
     parent = Enum.find(assigns.messages, &(&1.id == assigns.parent_message_id))
@@ -6178,16 +6301,20 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
 
       <div class="min-h-0 flex-1 overflow-y-auto px-4 py-3">
         <%= if @parent do %>
+          <% parent_display_author = Helpers.display_author(@parent, @viewer_profile_id) %>
+          <% parent_profile_version = Helpers.profile_image_version(@parent, @profile_versions || %{}) %>
           <div class="flex items-start gap-2.5 pb-3">
             <.avatar_badge
+              id={"thread-parent-avatar-#{@parent.id}"}
               role={@parent.role}
-              author={@parent.author}
+              author={parent_display_author}
               message={@parent}
               thread={@thread}
+              image_version={parent_profile_version}
             />
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2">
-                <span class="text-[13.5px] font-semibold text-ink">{@parent.author}</span>
+                <span class="text-[13.5px] font-semibold text-ink" title={parent_display_author}>{parent_display_author}</span>
                 <time class="text-[11px] tabular-nums text-muted">
                   {Helpers.format_time(@parent.inserted_at)}
                 </time>
@@ -6215,15 +6342,20 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               id={"thread-reply-#{reply.id}"}
               class="group/reply flex items-start gap-2.5"
             >
+              <% reply_display_author = Helpers.display_author(reply, @viewer_profile_id) %>
+              <% reply_profile_version =
+                Helpers.profile_image_version(reply, @profile_versions || %{}) %>
               <.avatar_badge
+                id={"thread-reply-avatar-#{reply.id}"}
                 role={reply.role}
-                author={reply.author}
+                author={reply_display_author}
                 message={reply}
                 thread={@thread}
+                image_version={reply_profile_version}
               />
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2">
-                  <span class="text-[13.5px] font-semibold text-ink">{reply.author}</span>
+                  <span class="text-[13.5px] font-semibold text-ink" title={reply_display_author}>{reply_display_author}</span>
                   <time class="text-[11px] tabular-nums text-muted">
                     {Helpers.format_time(reply.inserted_at)}
                   </time>

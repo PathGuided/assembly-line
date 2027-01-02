@@ -337,6 +337,37 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Helpers do
     end
   end
 
+  @doc """
+  Displayed author label. Only exact stored `You` user rows attributed to a
+  different valid profile are shown as Participant.
+  """
+  def display_author(message, viewer_profile_id) do
+    author_id = Map.get(message, :author_profile_id)
+
+    if Map.get(message, :role) == "user" and Map.get(message, :author) == "You" and
+         FactoryHarnessUi.ProfileImages.valid_id?(viewer_profile_id) and
+         FactoryHarnessUi.ProfileImages.valid_id?(author_id) and
+         author_id != viewer_profile_id do
+      "Participant"
+    else
+      Map.get(message, :author)
+    end
+  end
+
+  @doc "Current image version for a user message's author, if any."
+  def profile_image_version(message, versions) when is_map(versions) do
+    author_id = Map.get(message, :author_profile_id)
+
+    if Map.get(message, :role) == "user" and
+         FactoryHarnessUi.ProfileImages.valid_id?(author_id) do
+      Map.get(versions, author_id)
+    else
+      nil
+    end
+  end
+
+  def profile_image_version(_message, _versions), do: nil
+
   def repo_basename(nil), do: "All repos"
   def repo_basename(""), do: "All repos"
 
@@ -396,6 +427,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Helpers do
 
   def needs_attention?(%Thread{thread_type: type}) when type in ["research", "design", "general"],
     do: false
+
+  def needs_attention?(%Thread{alert_cleared_at: %DateTime{}}), do: false
 
   def needs_attention?(%Thread{status: status}) do
     status in ["waiting_decision", "review", "blocked"]
@@ -939,6 +972,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Helpers do
   def blocked_run_notice(%Thread{status: status}, _latest_run, _messages)
       when status in ["merged", "pr_open", "closed", "finished"],
       do: nil
+
+  def blocked_run_notice(%Thread{alert_cleared_at: %DateTime{}}, _latest_run, _messages), do: nil
 
   def blocked_run_notice(%Thread{} = thread, %Run{status: status} = run, messages)
       when status in ["blocked", "error"] or thread.status == "blocked" do
@@ -1486,6 +1521,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Helpers do
   defp channel_message?(%Message{} = msg, run_ids) do
     meta = Map.get(msg, :metadata) || %{}
     run_id = meta["run_id"]
+
     thread_reply_only? =
       is_integer(meta["reply_to_message_id"]) and meta["also_send_to_channel"] != true
 

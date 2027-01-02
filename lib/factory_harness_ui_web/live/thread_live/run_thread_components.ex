@@ -194,6 +194,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
   attr :shared_trace, :list, default: []
   attr :shared_control, :boolean, default: false
   attr :custom_emojis, :list, default: []
+  attr :profile_versions, :map, default: %{}
+  attr :viewer_profile_id, :string, default: nil
 
   def run_thread_pane(assigns) do
     now = assigns.now || DateTime.utc_now()
@@ -598,6 +600,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
                   latest_run={@latest_run}
                   active_decision_id={@active_decision_id}
                   primary_cta={@primary_cta}
+                  profile_versions={@profile_versions}
+                  viewer_profile_id={@viewer_profile_id}
                 />
               </li>
             </ol>
@@ -939,14 +943,23 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
         </div>
       </div>
 
-      <p
+      <div
         :if={@error}
         id="builder-composer-error"
         role="alert"
-        class="border-l-[3px] border-l-error-fg bg-error-bg/70 px-3 py-1.5 text-[12px] font-medium text-error-fg"
+        class="flex items-center justify-between gap-2 border-l-[3px] border-l-error-fg bg-error-bg/70 px-3 py-1.5 text-[12px] font-medium text-error-fg"
       >
-        {@error}
-      </p>
+        <span class="min-w-0 flex-1">{@error}</span>
+        <button
+          id="dismiss-builder-error-btn"
+          type="button"
+          phx-click="dismiss_builder_error"
+          aria-label="Dismiss error"
+          class="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-badge px-1.5 text-[11px] font-semibold text-error-fg hover:bg-white/60"
+        >
+          <span>Dismiss</span>
+        </button>
+      </div>
     </form>
     """
   end
@@ -1087,18 +1100,35 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
           </div>
         </div>
       </form>
-      <button
-        :if={@can_open_pr_anyway?}
-        type="button"
-        phx-click="start_open_pr"
-        phx-value-run_id={@run.id}
-        phx-value-result_id={@latest_result_id}
-        phx-value-allow_blocked="true"
-        phx-value-location="pane"
-        class="inline-flex h-8 cursor-pointer items-center rounded-[7px] border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-canvas"
+      <div
+        :if={@can_open_pr_anyway? or (@thread != nil and Helpers.needs_attention?(@thread))}
+        class="flex flex-wrap items-center gap-2"
       >
-        Open PR anyway
-      </button>
+        <button
+          :if={@can_open_pr_anyway?}
+          type="button"
+          phx-click="start_open_pr"
+          phx-value-run_id={@run.id}
+          phx-value-result_id={@latest_result_id}
+          phx-value-allow_blocked="true"
+          phx-value-location="pane"
+          class="inline-flex h-8 cursor-pointer items-center rounded-[7px] border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-canvas"
+        >
+          Open PR anyway
+        </button>
+        <button
+          :if={@thread != nil and Helpers.needs_attention?(@thread)}
+          id="run-pane-clear-alert"
+          type="button"
+          phx-click="clear_thread_alert"
+          phx-value-revision={@thread.alert_revision}
+          phx-value-id={@thread.id}
+          phx-disable-with="Clearing…"
+          class="inline-flex h-8 cursor-pointer items-center rounded-[7px] border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-ink disabled:opacity-60"
+        >
+          Clear alert
+        </button>
+      </div>
     </div>
     """
   end
@@ -1197,6 +1227,18 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
             class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-surface"
           >
             Start follow-up run
+          </button>
+          <button
+            :if={@thread != nil and Helpers.needs_attention?(@thread)}
+            id="run-pane-clear-alert"
+            type="button"
+            phx-click="clear_thread_alert"
+            phx-value-revision={@thread.alert_revision}
+            phx-value-id={@thread.id}
+            phx-disable-with="Clearing…"
+            class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink-2 transition-colors hover:bg-surface hover:text-ink disabled:opacity-60"
+          >
+            Clear alert
           </button>
         </div>
 
@@ -1459,11 +1501,23 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
             phx-click="start_follow_up_run"
             phx-value-run_id={@run.id}
             phx-value-result_id={@latest_result_id}
-            class="inline-flex h-9 items-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-semibold text-ink hover:bg-surface"
+            class="inline-flex h-9 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-semibold text-ink hover:bg-surface"
           >
             Start follow-up run
           </button>
         <% end %>
+        <button
+          :if={@thread != nil and Helpers.needs_attention?(@thread)}
+          id="run-pane-clear-alert"
+          type="button"
+          phx-click="clear_thread_alert"
+          phx-value-revision={@thread.alert_revision}
+          phx-value-id={@thread.id}
+          phx-disable-with="Clearing…"
+          class="inline-flex h-9 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[13px] font-semibold text-ink-2 transition-colors hover:bg-surface hover:text-ink disabled:opacity-60"
+        >
+          Clear alert
+        </button>
       </div>
       <p :if={@no_pr_changed?} class="text-[12.5px] text-muted">
         Starts from the repository's current commit. Run #{@run.id}'s changes are not included. After it starts, you can no longer open a pull request for run #{@run.id} here.
@@ -1480,6 +1534,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
   attr :latest_run, :map, default: nil
   attr :active_decision_id, :integer, default: nil
   attr :primary_cta, :atom, required: true
+  attr :profile_versions, :map, default: %{}
+  attr :viewer_profile_id, :string, default: nil
 
   defp stream_item(assigns) do
     msg = assigns.item.message
@@ -1493,6 +1549,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
       |> assign(:msg, msg)
       |> assign(:active_decision?, active_decision?)
       |> assign(:scopes, scopes_string(assigns.item.scopes))
+      |> assign(:display_author, Helpers.display_author(msg, assigns.viewer_profile_id))
+      |> assign(
+        :profile_version,
+        if(assigns.item.type == :user_chat,
+          do: Helpers.profile_image_version(msg, assigns.profile_versions || %{}),
+          else: nil
+        )
+      )
 
     ~H"""
     <%= if @item.type == :tool_segment do %>
@@ -1572,20 +1636,52 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
             data-rs-entry
             data-rs-row
             data-rs-scope={@scopes}
-            title={"#{@msg.author} · #{@msg.role}"}
+            title={
+              if type == :user_chat,
+                do: "#{@display_author} · #{@msg.role}",
+                else: "#{@msg.author} · #{@msg.role}"
+            }
           >
-            <span
-              class={[
-                "inline-block min-w-0 select-none font-bold",
-                type == :user_chat && delivery_glyph_class(@msg),
-                type == :assistant_chat && "text-term-green"
-              ]}
-              aria-hidden="true"
-            >
-              {if type == :user_chat, do: "❯", else: "✦"}
-            </span>
+            <%= if type == :user_chat do %>
+              <span
+                id={"stream-avatar-#{@msg.id}"}
+                phx-hook="ProfileImage"
+                data-profile-image-fallback={@profile_version}
+                class="relative inline-flex h-5 w-5 min-w-0 select-none items-center justify-center overflow-hidden font-bold"
+                aria-hidden="true"
+              >
+                <span
+                  data-profile-image-fallback-text
+                  class={delivery_glyph_class(@msg)}
+                >❯</span>
+                <img
+                  :if={@profile_version}
+                  data-profile-image-img
+                  data-version={@profile_version}
+                  src={"/profile-images/#{@profile_version}"}
+                  alt=""
+                  class="absolute inset-0 hidden h-5 w-5 object-cover"
+                />
+              </span>
+            <% else %>
+              <span
+                class="inline-block min-w-0 select-none font-bold text-term-green"
+                aria-hidden="true"
+              >
+                ✦
+              </span>
+            <% end %>
             <div class="min-w-0 [overflow-wrap:anywhere]">
-              <span class="sr-only select-none" data-rs-sr>{@msg.author} {@msg.role}</span>
+              <span
+                :if={type == :user_chat}
+                class="sr-only select-none"
+                data-rs-sr
+              >{@display_author} {@msg.role}</span>
+              <span
+                :if={type != :user_chat}
+                class="sr-only select-none"
+                data-rs-sr
+              >{@msg.author} {@msg.role}</span>
               <span
                 :if={delivery_label(@msg)}
                 class={[

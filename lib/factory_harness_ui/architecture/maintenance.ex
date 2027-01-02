@@ -113,7 +113,7 @@ defmodule FactoryHarnessUi.Architecture.Maintenance do
 
   # Provider failures require a deliberate retry to avoid repeated billable requests.
   defp retry?({:error, reason}),
-    do: reason in [:remote, :snapshot, :git_failed, :timeout, :no_sources]
+    do: reason in [:remote, :snapshot, :git_failed, :no_sources]
 
   defp retry?(_), do: true
 

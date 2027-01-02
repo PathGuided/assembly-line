@@ -1517,6 +1517,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.WorkspacePanels do
   defp error(:snapshot), do: "Cannot read the default branch. Will retry automatically."
   defp error(:invalid_map), do: "The component map was incomplete. Check again to retry."
   defp error(:invalid_response), do: "The model returned invalid data. Check again to retry."
+  defp error(:timeout), do: "The utility model timed out before finishing. Check again to retry."
 
   defp error(:analysis_failed),
     do: "Analysis failed. Check storage and repository access, then retry."

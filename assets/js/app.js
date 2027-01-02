@@ -32,6 +32,7 @@ import {WorkspaceFile} from "./workspace_file.mjs"
 import {WorkspaceGuard} from "./workspace_guard"
 import {PaneResizer} from "./pane_resizer"
 import {RunStream} from "./run_stream"
+import {ProfileImage} from "./profile_image"
 import {Dictation} from "./dictation.mjs"
 import {Readback} from "./readback.mjs"
 import {DiscardDialog, MarkdownEditor} from "./markdown_editor"
@@ -372,6 +373,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     ProviderUsageCapsule,
     MessageScroller,
     RunStream,
+    ProfileImage,
     Dictation,
     Readback,
   },

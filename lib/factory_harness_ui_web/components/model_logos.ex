@@ -138,6 +138,7 @@ defmodule FactoryHarnessUiWeb.ModelLogos do
   Renders a crisp inline SVG model/provider avatar (or human monogram/photo
   avatar for `role == "user"`).
   """
+  attr :id, :string, default: nil
   attr :role, :string, default: nil
   attr :author, :string, default: nil
   attr :model, :string, default: nil
@@ -145,6 +146,7 @@ defmodule FactoryHarnessUiWeb.ModelLogos do
   attr :metadata, :map, default: nil
   attr :thread, :map, default: nil
   attr :avatar_url, :string, default: nil
+  attr :profile_image_version, :string, default: nil
   attr :size, :atom, default: :md, values: [:xs, :sm, :md]
   attr :class, :any, default: nil
 
@@ -162,37 +164,65 @@ defmodule FactoryHarnessUiWeb.ModelLogos do
     author = assigns.author || field(assigns.message, :author)
     avatar_url = safe_avatar_url(assigns.avatar_url || field(assigns.message, :actor_avatar_url))
 
+    show_profile_image? =
+      provider == :user and is_binary(assigns.profile_image_version) and
+        FactoryHarnessUi.ProfileImages.valid_id?(assigns.profile_image_version)
+
+    attach_profile_hook? = provider == :user and is_binary(assigns.id)
+
     assigns =
       assigns
       |> assign(:provider, provider)
       |> assign(:display_author, author)
       |> assign(:safe_avatar_url, avatar_url)
+      |> assign(:show_profile_image?, show_profile_image?)
+      |> assign(:attach_profile_hook?, attach_profile_hook?)
       |> assign(:tile_class, tile_size_class(assigns.size))
       |> assign(:tone_class, tile_tone_class(provider))
       |> assign(:icon_class, icon_size_class(assigns.size))
       |> assign(:monogram_class, monogram_size_class(assigns.size))
 
     ~H"""
-    <%= if @provider == :user and is_binary(@safe_avatar_url) do %>
-      <img
-        src={@safe_avatar_url}
-        alt=""
-        aria-hidden="true"
-        data-provider="user"
-        class={[@tile_class, "bg-[#EBF0F4] object-cover", @class]}
-      />
-    <% else %>
-      <span
-        aria-hidden="true"
-        data-provider={@provider}
-        class={[@tile_class, @tone_class, @class]}
-      >
-        <%= if @provider in [:user, :unknown] do %>
-          <span class={@monogram_class}>{monogram(@display_author)}</span>
-        <% else %>
-          <.provider_svg provider={@provider} class={@icon_class} />
-        <% end %>
-      </span>
+    <%= cond do %>
+      <% @provider == :user and (@show_profile_image? or (@attach_profile_hook? and not is_binary(@safe_avatar_url))) -> %>
+        <span
+          id={@id}
+          aria-hidden="true"
+          data-provider="user"
+          phx-hook={@attach_profile_hook? && "ProfileImage"}
+          data-profile-image-fallback={if @show_profile_image?, do: @profile_image_version, else: nil}
+          class={["relative overflow-hidden", @tile_class, @tone_class, @class]}
+        >
+          <span data-profile-image-fallback-text class={@monogram_class}>{monogram(@display_author)}</span>
+          <img
+            :if={@show_profile_image?}
+            data-profile-image-img
+            data-version={@profile_image_version}
+            src={"/profile-images/#{@profile_image_version}"}
+            alt=""
+            class="absolute inset-0 hidden h-full w-full object-cover"
+          />
+        </span>
+      <% @provider == :user and is_binary(@safe_avatar_url) -> %>
+        <img
+          src={@safe_avatar_url}
+          alt=""
+          aria-hidden="true"
+          data-provider="user"
+          class={[@tile_class, "bg-[#EBF0F4] object-cover", @class]}
+        />
+      <% true -> %>
+        <span
+          aria-hidden="true"
+          data-provider={@provider}
+          class={[@tile_class, @tone_class, @class]}
+        >
+          <%= if @provider in [:user, :unknown] do %>
+            <span class={@monogram_class}>{monogram(@display_author)}</span>
+          <% else %>
+            <.provider_svg provider={@provider} class={@icon_class} />
+          <% end %>
+        </span>
     <% end %>
     """
   end

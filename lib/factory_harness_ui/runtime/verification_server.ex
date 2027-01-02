@@ -766,6 +766,7 @@ defmodule FactoryHarnessUi.Runtime.VerificationServer do
                   })
 
                 _ = upsert_verification_message(thread, finished)
+                if status == "unsafe", do: Threads.reset_thread_alert(thread.id)
                 {:ok, finished}
 
               {:error, reason} ->
