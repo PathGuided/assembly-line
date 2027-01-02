@@ -17,6 +17,7 @@ defmodule FactoryHarnessUi.Toolbox do
     ModelPreferences,
     Models,
     Qa,
+    ResearchTopics,
     Search,
     Skills,
     Threads,
@@ -162,6 +163,26 @@ defmodule FactoryHarnessUi.Toolbox do
       label: "Inspect QA run",
       description:
         "Inspect a QA run's 4-pillar summary, failure groups, failing scenarios, console/network errors, and affected SCRN-### screens",
+      tier: :read_only,
+      kind: :tool,
+      requires_vision?: false,
+      source_path: nil
+    },
+    %{
+      id: "list-research-topics",
+      label: "List research topics",
+      description:
+        "List workspace Research Topics (research/<slug>) with summary status, validity, source counts, and used_by links",
+      tier: :read_only,
+      kind: :tool,
+      requires_vision?: false,
+      source_path: nil
+    },
+    %{
+      id: "read-research-topic",
+      label: "Read research topic",
+      description:
+        "Read a workspace Research Topic's summary.md, notes.md, todo.md, inventory, used_by links, or a specific file inside research/<slug>/",
       tier: :read_only,
       kind: :tool,
       requires_vision?: false,
@@ -510,7 +531,7 @@ defmodule FactoryHarnessUi.Toolbox do
         "function" => %{
           "name" => "read_workspace_index",
           "description" =>
-            "Read the auto-derived workspace knowledge index (initiatives.md, workspace todo counts, and every active thread's summary.md status and gist).",
+            "Read the auto-derived workspace knowledge index (initiatives.md, workspace todo counts, research topics, and every active thread's summary.md status and gist).",
           "parameters" => %{
             "type" => "object",
             "properties" => %{
@@ -519,6 +540,41 @@ defmodule FactoryHarnessUi.Toolbox do
                 "description" => "Include archived threads (default false)"
               }
             }
+          }
+        }
+      },
+      %{
+        "type" => "function",
+        "function" => %{
+          "name" => "list_research_topics",
+          "description" =>
+            "List workspace Research Topics (research/<slug>) with summary status, validity, gist, source count, open todos, and used_by reverse links.",
+          "parameters" => %{
+            "type" => "object",
+            "properties" => %{}
+          }
+        }
+      },
+      %{
+        "type" => "function",
+        "function" => %{
+          "name" => "read_research_topic",
+          "description" =>
+            "Read a Research Topic's summary.md, notes.md, todo.md, inventory, used_by links, or a specific relative file path (e.g. 'notes.md' or 'sources/...').",
+          "parameters" => %{
+            "type" => "object",
+            "properties" => %{
+              "slug" => %{
+                "type" => "string",
+                "description" => "Research Topic slug (without the 'research/' prefix)"
+              },
+              "path" => %{
+                "type" => "string",
+                "description" =>
+                  "Optional relative file inside the topic (e.g. 'summary.md', 'notes.md', 'todo.md', or 'sources/source-....md')"
+              }
+            },
+            "required" => ["slug"]
           }
         }
       },
@@ -800,6 +856,88 @@ defmodule FactoryHarnessUi.Toolbox do
        markdown:
          FactoryHarnessUi.WorkspaceIndex.to_markdown(ws, include_archived: include_archived?)
      }}
+  end
+
+  def execute_read_tool("list_research_topics", _args, %{workspace: ws}) do
+    topics =
+      ws
+      |> ResearchTopics.list_topics()
+      |> Enum.map(fn t ->
+        %{
+          slug: t.slug,
+          title: t.title,
+          path: t.path,
+          status: t.summary.status,
+          still_true: t.summary.still_true,
+          gist: t.summary.gist,
+          doc_count: t.doc_count,
+          source_count: t.source_count,
+          open_todo_count: t.open_todo_count,
+          used_by: Enum.map(t.used_by, &%{kind: &1.kind, slug: &1.slug, title: &1.title})
+        }
+      end)
+
+    {:ok, %{workspace: ws.name, topics: topics}}
+  end
+
+  def execute_read_tool("read_research_topic", %{"slug" => raw_slug} = args, %{workspace: ws})
+      when is_binary(raw_slug) do
+    slug = raw_slug |> String.trim() |> String.replace_prefix("research/", "")
+
+    case args["path"] do
+      path when is_binary(path) and path != "" ->
+        case ResearchTopics.read_document(ws, slug, path) do
+          {:ok, doc} ->
+            {:ok,
+             %{
+               slug: slug,
+               path: doc.path,
+               immutable: doc.immutable?,
+               content: String.slice(doc.content, 0, 12_000)
+             }}
+
+          {:error, reason} ->
+            {:error, reason}
+        end
+
+      _ ->
+        case ResearchTopics.get_topic(ws, slug) do
+          {:ok, topic} ->
+            summary =
+              case ResearchTopics.read_document(ws, slug, "summary.md") do
+                {:ok, d} -> d.content
+                _ -> nil
+              end
+
+            notes =
+              case ResearchTopics.read_document(ws, slug, "notes.md") do
+                {:ok, d} -> String.slice(d.content, 0, 6_000)
+                _ -> nil
+              end
+
+            todo =
+              case ResearchTopics.read_document(ws, slug, "todo.md") do
+                {:ok, d} -> String.slice(d.content, 0, 2_000)
+                _ -> nil
+              end
+
+            {:ok,
+             %{
+               slug: topic.slug,
+               title: topic.title,
+               path: topic.path,
+               summary: summary,
+               notes: notes,
+               todo: todo,
+               docs: Enum.map(topic.inventory.docs, & &1.path),
+               sources: Enum.map(topic.inventory.sources, & &1.path),
+               used_by: Enum.map(topic.used_by, &%{kind: &1.kind, slug: &1.slug, title: &1.title})
+             }}
+
+          {:error, reason} ->
+            {:error, reason}
+        end
+    end
   end
 
   def execute_read_tool("search_thread_history", %{"query" => query}, %{workspace: ws})

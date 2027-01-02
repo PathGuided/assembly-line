@@ -67,6 +67,10 @@ defmodule FactoryHarnessUiWeb.Router do
         VerificationArtifactController,
         :show
 
+    get "/workspaces/:workspace_id/research/:slug/sources/*path",
+        ResearchAssetController,
+        :show
+
     get "/custom-emojis/:id", CustomEmojiController, :show, log: false
   end
 
@@ -90,6 +94,8 @@ defmodule FactoryHarnessUiWeb.Router do
       live "/workspaces/:workspace_id/design-systems/:slug", DesignSystemsLive, :show
       live "/workspaces/:workspace_id/journeys", JourneysLive, :index
       live "/workspaces/:workspace_id/journeys/:journey_id", JourneysLive, :show
+      live "/workspaces/:workspace_id/research", ResearchLive, :index
+      live "/workspaces/:workspace_id/research/:slug", ResearchLive, :show
       live "/workspaces/:workspace_id/skills", SkillsLive, :index
       live "/workspaces/:workspace_id/skills/:scope/:slug", SkillsLive, :show
       live "/workspaces/:workspace_id/frozen-data", FrozenDataLive, :index

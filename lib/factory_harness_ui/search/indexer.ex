@@ -7,7 +7,15 @@ defmodule FactoryHarnessUi.Search.Indexer do
 
   import Ecto.Query, warn: false
 
-  alias FactoryHarnessUi.{ChatAttachments, Repo, SpecFiles, WorkspaceDocs, Workspaces}
+  alias FactoryHarnessUi.{
+    ChatAttachments,
+    Repo,
+    ResearchTopics,
+    SpecFiles,
+    WorkspaceDocs,
+    Workspaces
+  }
+
   alias FactoryHarnessUi.Search
   alias FactoryHarnessUi.Search.{Chunk, Chunker, Embedder}
   alias FactoryHarnessUi.Threads.{Message, Thread}
@@ -434,26 +442,41 @@ defmodule FactoryHarnessUi.Search.Indexer do
         []
 
       ws ->
-        [
-          {"workspace:initiatives.md", WorkspaceDocs.initiatives_path(ws)},
-          {"workspace:todo.md", WorkspaceDocs.todo_path(ws)}
-        ]
-        |> Enum.flat_map(fn {key, path} ->
-          case File.stat(path, time: :posix) do
-            {:ok, %File.Stat{type: :regular, size: size, mtime: mtime}}
-            when size > 0 and size <= @max_scan_bytes ->
-              updated_at =
-                case DateTime.from_unix(mtime) do
-                  {:ok, dt} -> dt
-                  _ -> nil
-                end
+        root_docs =
+          [
+            {"workspace:initiatives.md", WorkspaceDocs.initiatives_path(ws)},
+            {"workspace:todo.md", WorkspaceDocs.todo_path(ws)}
+          ]
+          |> Enum.flat_map(fn {key, path} ->
+            case File.stat(path, time: :posix) do
+              {:ok, %File.Stat{type: :regular, size: size, mtime: mtime}}
+              when size > 0 and size <= @max_scan_bytes ->
+                updated_at =
+                  case DateTime.from_unix(mtime) do
+                    {:ok, dt} -> dt
+                    _ -> nil
+                  end
 
-              [%{key: key, path: path, updated_at: updated_at}]
+                [%{key: key, path: path, updated_at: updated_at}]
 
-            _ ->
-              []
-          end
-        end)
+              _ ->
+                []
+            end
+          end)
+
+        research_docs =
+          ResearchTopics.indexable_entries(ws)
+          |> Enum.filter(fn entry ->
+            case File.stat(entry.path) do
+              {:ok, %File.Stat{type: :regular, size: size}} ->
+                size > 0 and size <= @max_scan_bytes
+
+              _ ->
+                false
+            end
+          end)
+
+        root_docs ++ research_docs
     end
   end
 

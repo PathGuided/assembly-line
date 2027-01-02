@@ -8557,6 +8557,23 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                  |> assign(:pending_scroll_target, nil)
                  |> push_patch(to: ~p"/workspaces/#{workspace_id}/general")}
 
+              "research:" <> rest ->
+                case String.split(rest, ":", parts: 2) do
+                  [slug, file_path] when slug != "" and file_path != "" ->
+                    {:noreply,
+                     push_navigate(socket,
+                       to:
+                         "/workspaces/#{workspace_id}/research/#{slug}?file=#{URI.encode_www_form(file_path)}"
+                     )}
+
+                  [slug] when slug != "" ->
+                    {:noreply,
+                     push_navigate(socket, to: "/workspaces/#{workspace_id}/research/#{slug}")}
+
+                  _ ->
+                    {:noreply, socket}
+                end
+
               _ ->
                 socket =
                   socket

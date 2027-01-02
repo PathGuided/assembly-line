@@ -37,6 +37,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
       :files,
       :design_systems,
       :journeys,
+      :research,
       :skills,
       :frozen_data,
       :qa,
@@ -404,6 +405,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
                   :for={
                     {nav_key, label, path} <- [
                       {:journeys, "Journeys", ~p"/workspaces/#{@workspace.id}/journeys"},
+                      {:research, "Research", ~p"/workspaces/#{@workspace.id}/research"},
                       {:design_systems, "Design Systems",
                        ~p"/workspaces/#{@workspace.id}/design-systems"},
                       {:skills, "Skills", ~p"/workspaces/#{@workspace.id}/skills"},
@@ -682,6 +684,24 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
             ]}
           >
             <.journeys_tool_icon />
+          </.link>
+
+          <!-- 3b. Research Topics -->
+          <.link
+            id="rail-research"
+            navigate={~p"/workspaces/#{@workspace.id}/research"}
+            data-tip="Research Topics"
+            title="Research Topics"
+            aria-label="Research Topics"
+            aria-current={if @active_nav == :research, do: "page", else: nil}
+            class={[
+              "pal-rail-ico grid h-[34px] w-[34px] place-items-center rounded-[8px] transition-colors",
+              @active_nav == :research && "bg-white/[0.15] text-white",
+              @active_nav != :research &&
+                "text-[#EBF2F9]/[0.86] hover:bg-white/[0.08] hover:text-white"
+            ]}
+          >
+            <.research_tool_icon />
           </.link>
 
           <!-- 4. Skills -->
@@ -1296,6 +1316,26 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
       <circle cx="6" cy="19" r="2.5" />
       <circle cx="18" cy="5" r="2.5" />
       <path d="M8.5 19h5a3.5 3.5 0 0 0 0-7h-3a3.5 3.5 0 0 1 0-7h5" />
+    </svg>
+    """
+  end
+
+  defp research_tool_icon(assigns) do
+    ~H"""
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.8"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+      <path d="M8 7h8" />
+      <path d="M8 11h6" />
     </svg>
     """
   end
