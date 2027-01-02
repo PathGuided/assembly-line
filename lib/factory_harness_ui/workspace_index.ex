@@ -11,7 +11,15 @@ defmodule FactoryHarnessUi.WorkspaceIndex do
   without maintaining a separate manual wiki index.
   """
 
-  alias FactoryHarnessUi.{SpecFiles, ThreadKnowledge, Threads, WorkspaceDocs, Workspaces}
+  alias FactoryHarnessUi.{
+    ResearchTopics,
+    SpecFiles,
+    ThreadKnowledge,
+    Threads,
+    WorkspaceDocs,
+    Workspaces
+  }
+
   alias FactoryHarnessUi.Threads.Thread
   alias FactoryHarnessUi.Workspaces.Workspace
 
@@ -48,6 +56,7 @@ defmodule FactoryHarnessUi.WorkspaceIndex do
             top_open: [String.t()]
           },
           threads: [thread_entry()],
+          research_topics: [map()],
           generated_at: DateTime.t()
         }
 
@@ -85,6 +94,11 @@ defmodule FactoryHarnessUi.WorkspaceIndex do
       |> Enum.take(max_threads)
       |> Enum.map(&summarize_thread/1)
 
+    research_topics =
+      workspace
+      |> ResearchTopics.list_topics(opts)
+      |> Enum.take(25)
+
     %{
       workspace_id: workspace.id,
       workspace_name: workspace.name,
@@ -96,6 +110,7 @@ defmodule FactoryHarnessUi.WorkspaceIndex do
         top_open: open_todos |> Enum.take(5) |> Enum.map(& &1.text)
       },
       threads: threads,
+      research_topics: research_topics,
       generated_at: DateTime.utc_now() |> DateTime.truncate(:second)
     }
   end
@@ -123,6 +138,7 @@ defmodule FactoryHarnessUi.WorkspaceIndex do
         "# Workspace Index — #{name}",
         format_initiatives_section(index.initiatives),
         format_workspace_todo_section(index.workspace_todo),
+        format_research_section(Map.get(index, :research_topics, [])),
         format_threads_section(index.threads)
       ]
       |> Enum.reject(&(&1 == ""))
@@ -200,6 +216,31 @@ defmodule FactoryHarnessUi.WorkspaceIndex do
       [] -> header
       list -> header <> "\n" <> Enum.map_join(list, "\n", &"- [ ] #{&1}")
     end
+  end
+
+  defp format_research_section([]), do: ""
+
+  defp format_research_section(topics) do
+    lines =
+      Enum.map(topics, fn t ->
+        status = (t.summary && t.summary.status) || "active"
+
+        validity =
+          case t.summary && t.summary.still_true do
+            false -> " · stale"
+            true -> " · still true"
+            _ -> ""
+          end
+
+        sources = if t.source_count > 0, do: " · #{t.source_count} sources", else: ""
+        todos = if t.open_todo_count > 0, do: " · #{t.open_todo_count} open todo", else: ""
+        used = if length(t.used_by) > 0, do: " · used by #{length(t.used_by)}", else: ""
+        gist = if t.summary && t.summary.gist != "", do: " — #{t.summary.gist}", else: ""
+
+        "- **research/#{t.slug}** (#{t.title}) [#{status}#{validity}#{sources}#{todos}#{used}]#{gist}"
+      end)
+
+    "## Research Topics\n" <> Enum.join(lines, "\n")
   end
 
   defp format_threads_section([]), do: "## Threads\n- (No active threads yet.)"

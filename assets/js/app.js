@@ -384,6 +384,22 @@ topbar.config({barColors: {0: "#29d"}, shadowColor: "rgba(0, 0, 0, .3)"})
 window.addEventListener("phx:page-loading-start", _info => topbar.show(300))
 window.addEventListener("phx:page-loading-stop", _info => topbar.hide())
 
+function hasResearchDraft() {
+  const page = document.getElementById("research-page")
+  return page && (page.dataset.fileDirty === "true" || page.querySelector("#research-doc-edit-form.phx-change-loading"))
+}
+
+window.addEventListener("click", event => {
+  if (event.defaultPrevented || event.button !== 0) return
+  const action = event.target.closest?.('a[data-phx-link], [phx-click="select_file"], [phx-click="start_linked_thread"]')
+  if (!action?.closest("#research-page") || !hasResearchDraft()) return
+  if (action.tagName === "A" && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) return
+  if (!window.confirm("Discard your unsaved research changes and leave this file?")) {
+    event.preventDefault()
+    event.stopImmediatePropagation()
+  }
+}, true)
+
 // Live navigation bypasses beforeunload. Guard both shell clicks and the
 // search shortcut, including edits still in flight to the Skills LiveView.
 window.addEventListener("click", event => {
@@ -419,6 +435,7 @@ window.addEventListener("beforeunload", event => {
   const shell = document.getElementById("thread-live-shell")
   const dirty =
     (shell && shell.dataset.fileDirty === "true") ||
+    hasResearchDraft() ||
     window.__factoryHarnessMarkdownUnsent === true
   if (dirty) {
     event.preventDefault()

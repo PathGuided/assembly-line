@@ -7,7 +7,15 @@ defmodule FactoryHarnessUi.Search.Indexer do
 
   import Ecto.Query, warn: false
 
-  alias FactoryHarnessUi.{ChatAttachments, Repo, SpecFiles, WorkspaceDocs, Workspaces}
+  alias FactoryHarnessUi.{
+    ChatAttachments,
+    Repo,
+    ResearchTopics,
+    SpecFiles,
+    WorkspaceDocs,
+    Workspaces
+  }
+
   alias FactoryHarnessUi.Search
   alias FactoryHarnessUi.Search.{Chunk, Chunker, Embedder}
   alias FactoryHarnessUi.Threads.{Message, Thread}
@@ -434,26 +442,41 @@ defmodule FactoryHarnessUi.Search.Indexer do
         []
 
       ws ->
-        [
-          {"workspace:initiatives.md", WorkspaceDocs.initiatives_path(ws)},
-          {"workspace:todo.md", WorkspaceDocs.todo_path(ws)}
-        ]
-        |> Enum.flat_map(fn {key, path} ->
-          case File.stat(path, time: :posix) do
-            {:ok, %File.Stat{type: :regular, size: size, mtime: mtime}}
-            when size > 0 and size <= @max_scan_bytes ->
-              updated_at =
-                case DateTime.from_unix(mtime) do
-                  {:ok, dt} -> dt
-                  _ -> nil
-                end
+        root_docs =
+          [
+            {"workspace:initiatives.md", WorkspaceDocs.initiatives_path(ws)},
+            {"workspace:todo.md", WorkspaceDocs.todo_path(ws)}
+          ]
+          |> Enum.flat_map(fn {key, path} ->
+            case File.stat(path, time: :posix) do
+              {:ok, %File.Stat{type: :regular, size: size, mtime: mtime}}
+              when size > 0 and size <= @max_scan_bytes ->
+                updated_at =
+                  case DateTime.from_unix(mtime) do
+                    {:ok, dt} -> dt
+                    _ -> nil
+                  end
 
-              [%{key: key, path: path, updated_at: updated_at}]
+                [%{key: key, path: path, updated_at: updated_at}]
 
-            _ ->
-              []
-          end
-        end)
+              _ ->
+                []
+            end
+          end)
+
+        research_docs =
+          ResearchTopics.indexable_entries(ws)
+          |> Enum.filter(fn entry ->
+            case File.stat(entry.path) do
+              {:ok, %File.Stat{type: :regular, size: size}} ->
+                size > 0 and size <= @max_scan_bytes
+
+              _ ->
+                false
+            end
+          end)
+
+        root_docs ++ research_docs
     end
   end
 
@@ -463,7 +486,7 @@ defmodule FactoryHarnessUi.Search.Indexer do
     case File.read(path) do
       {:ok, content} ->
         if eligible_file_content?(content) do
-          text = indexed_prefix(content)
+          text = content |> workspace_search_text(key) |> indexed_prefix()
           hash = hash(text)
 
           unless unchanged?(thread.id, "file", key, hash) do
@@ -483,6 +506,23 @@ defmodule FactoryHarnessUi.Search.Indexer do
         notify_chunks_changed(remove_source(thread.id, "file", key))
     end
   end
+
+  # Only the search index needs the plain text. Keep the snapshot inert on
+  # disk and in Markdown previews, and leave ordinary uploads untouched.
+  defp workspace_search_text("# Source snapshot" <> _ = content, "research:" <> key) do
+    if Regex.match?(~r/:sources\/source-[0-9a-f]{64}\.md\z/, key) do
+      Regex.replace(~r/&#([0-9]{1,7});/, content, fn entity, digits ->
+        case String.to_integer(digits) do
+          cp when cp in 1..0x10FFFF and cp not in 0xD800..0xDFFF -> <<cp::utf8>>
+          _ -> entity
+        end
+      end)
+    else
+      content
+    end
+  end
+
+  defp workspace_search_text(content, _key), do: content
 
   defp process_file(%Thread{} = thread, %{name: name} = entry) do
     with :ok <- FactoryHarnessUi.WorkspaceFiles.Paths.allowed?(name),
