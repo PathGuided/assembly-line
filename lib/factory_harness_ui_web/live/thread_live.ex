@@ -4829,7 +4829,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   def handle_event("toggle_preferred_model", params, socket) do
-    value = params["value"] || params["model"]
+    value = non_blank(params["model"]) || non_blank(params["value"])
 
     case ModelPreferences.key(value) do
       {:ok, key} ->
@@ -5216,11 +5216,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     location = params["location"] || socket.assigns.planner_other_location
 
     typed =
-      cond do
-        Map.has_key?(params, "value") -> params["value"]
-        Map.has_key?(params, "workhorse_model") -> params["workhorse_model"]
-        true -> socket.assigns.planner_other_value
-      end
+      non_blank(params["model"]) ||
+        non_blank(params["workhorse_model"]) ||
+        non_blank(params["value"]) ||
+        socket.assigns.planner_other_value
 
     case PlannerSelection.planner_workhorse_value(typed) do
       {:error, message} ->

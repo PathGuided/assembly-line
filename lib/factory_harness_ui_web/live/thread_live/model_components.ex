@@ -484,6 +484,178 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     end
   end
 
+  @variant_level_regex ~r/^(.+?)\s+\((Off|None|Minimal|Min|Low|Medium|Med|High|XHigh|Extra High|Max)\)$/i
+  @variant_level_order %{
+    "off" => 0,
+    "none" => 0,
+    "minimal" => 1,
+    "min" => 1,
+    "low" => 2,
+    "medium" => 3,
+    "med" => 3,
+    "high" => 4,
+    "xhigh" => 5,
+    "extra high" => 5,
+    "max" => 6
+  }
+
+  @doc """
+  Groups catalog rows that share `{harness_id, base_label}` across reasoning/level
+  variants (for example `Gemini Neon (Low)`, `(Medium)`, `(High)`, `(XHigh)`) into
+  a single row with ordered, individually star-able `variants`.
+  """
+  def group_catalog_rows(rows) when is_list(rows) do
+    annotated =
+      Enum.with_index(rows, fn row, idx ->
+        case parse_variant_label(row.label) do
+          {:ok, base_label, level_key, level_label} ->
+            {idx, {:group, row.harness_id, base_label}, row, level_key, level_label}
+
+          :none ->
+            {idx, {:single, idx}, row, nil, nil}
+        end
+      end)
+
+    grouped = Enum.group_by(annotated, &elem(&1, 1))
+
+    grouped
+    |> Enum.map(fn
+      {{:single, _}, [{idx, _, row, _, _}]} ->
+        {idx, Map.put(row, :grouped?, false)}
+
+      {{:group, _harness_id, _base_label}, [{idx, _, row, _, _}]} ->
+        {idx, Map.put(row, :grouped?, false)}
+
+      {{:group, _harness_id, base_label}, members} ->
+        first_idx = members |> Enum.map(&elem(&1, 0)) |> Enum.min()
+
+        variants =
+          members
+          |> Enum.sort_by(fn {idx, _, _, level_key, _} ->
+            {Map.get(@variant_level_order, level_key, 99), idx}
+          end)
+          |> Enum.map(fn {_, _, row, level_key, level_label} ->
+            %{
+              level_key: level_key,
+              level_label: level_label,
+              key: row.key,
+              value: row.value,
+              id: row.id,
+              label: row.label,
+              preferred?: row.preferred?,
+              row: row
+            }
+          end)
+
+        primary =
+          Enum.find(variants, & &1.preferred?) ||
+            Enum.find(variants, &(&1.level_key == "high")) ||
+            Enum.find(variants, &(&1.level_key == "medium")) ||
+            hd(variants)
+
+        first_level = hd(variants).level_label
+        last_level = List.last(variants).level_label
+
+        range =
+          if first_level == last_level, do: first_level, else: "#{first_level}–#{last_level}"
+
+        merged =
+          primary.row
+          |> Map.put(:label, base_label)
+          |> Map.put(:grouped?, true)
+          |> Map.put(:variants, variants)
+          |> Map.put(:preferred?, Enum.any?(variants, & &1.preferred?))
+          |> Map.put(:reasoning_range, range)
+          |> Map.put(:not_installed?, Enum.all?(variants, & &1.row.not_installed?))
+          |> Map.put(:missing_key?, Enum.all?(variants, & &1.row.missing_key?))
+          |> Map.put(:unavailable?, Enum.all?(variants, & &1.row.unavailable?))
+          |> Map.put(:not_in_list?, Enum.all?(variants, & &1.row.not_in_list?))
+
+        {first_idx, merged}
+    end)
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.map(&elem(&1, 1))
+  end
+
+  defp parse_variant_label(label) when is_binary(label) do
+    case Regex.run(@variant_level_regex, String.trim(label)) do
+      [_, base, raw_level] ->
+        norm = String.downcase(raw_level)
+
+        short =
+          case norm do
+            "off" -> "Off"
+            "none" -> "Off"
+            "minimal" -> "Min"
+            "min" -> "Min"
+            "low" -> "Low"
+            "medium" -> "Med"
+            "med" -> "Med"
+            "high" -> "High"
+            "xhigh" -> "XHigh"
+            "extra high" -> "XHigh"
+            "max" -> "Max"
+            _ -> raw_level
+          end
+
+        {:ok, String.trim(base), norm, short}
+
+      _ ->
+        :none
+    end
+  end
+
+  defp parse_variant_label(_), do: :none
+
+  defp group_role_labels(row, default_roles) do
+    if Map.get(row, :grouped?) do
+      row.variants
+      |> Enum.flat_map(fn v ->
+        Map.get(default_roles, v.key, [])
+        |> Enum.map(&"#{&1} (#{v.level_label})")
+      end)
+      |> Enum.uniq()
+    else
+      Map.get(default_roles, row.key, [])
+    end
+  end
+
+  @provider_chip_order %{
+    "claude" => 0,
+    "codex" => 1,
+    "agy" => 2,
+    "openrouter" => 3,
+    "opencode_go" => 4
+  }
+
+  @core_provider_chips [
+    {"openrouter", "OpenRouter"},
+    {"opencode_go", "OpenCode Go"}
+  ]
+
+  def build_provider_chips(rows) when is_list(rows) do
+    grouped_by_provider =
+      rows
+      |> group_catalog_rows()
+      |> Enum.group_by(& &1.harness_id)
+
+    present =
+      Map.new(grouped_by_provider, fn {prov_id, prov_rows} ->
+        first = hd(prov_rows)
+        {prov_id, "#{first.harness_name} (#{length(prov_rows)})"}
+      end)
+
+    merged =
+      Enum.reduce(@core_provider_chips, present, fn {prov_id, label}, acc ->
+        Map.put_new(acc, prov_id, label)
+      end)
+
+    merged
+    |> Enum.sort_by(fn {prov_id, label} ->
+      {Map.get(@provider_chip_order, prov_id, 100), String.downcase(label)}
+    end)
+  end
+
   defp format_context(n) when is_integer(n) and n >= 1_000_000,
     do: "#{Float.round(n / 1_000_000, 1)}M ctx"
 
@@ -1036,7 +1208,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
 
     rows = workspace_models_list(catalog, prefs, assigns.credential_statuses, picker_keys)
     rows_by_key = Map.new(rows, &{&1.key, &1})
-    filtered_rows = filter_rows(rows, assigns.search, assigns.models_filter)
+
+    filtered_rows =
+      rows
+      |> filter_rows(assigns.search, assigns.models_filter)
+      |> group_catalog_rows()
+
     default_roles = default_role_labels(workspace)
     freshness_alerts = ModelFreshness.analyze(prefs, workspaces, catalog)
     missing_openrouter? = openrouter_missing_key?(assigns.credential_statuses)
@@ -1131,22 +1308,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
       {"decisions", "Decision"}
     ]
 
-    provider_chips =
-      [
-        {"openrouter", "OpenRouter"},
-        {"opencode_go", "OpenCode Go"},
-        {"cli", "Local CLIs"}
-      ] ++
-        (rows
-         |> Enum.filter(
-           &(&1.kind == :workhorse and &1.harness_id not in ["openrouter", "opencode_go"])
-         )
-         |> Enum.group_by(& &1.harness_id)
-         |> Enum.map(fn {prov_id, prov_rows} ->
-           first = hd(prov_rows)
-           {prov_id, "#{first.harness_name} (#{length(prov_rows)})"}
-         end)
-         |> Enum.sort_by(fn {_id, label} -> String.downcase(label) end))
+    provider_chips = build_provider_chips(rows)
 
     picker_options =
       if assigns.models_picker_role do
@@ -1558,38 +1720,98 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                       <div class="flex flex-wrap items-center gap-2">
                         <span class="text-[14px] font-semibold text-ink">{row.label}</span>
                         <span class={[
-                          "shrink-0 rounded-badge px-1.5 py-0.5 font-mono text-[10.5px] font-semibold",
-                          row.tier == :premium && "bg-ink text-white",
-                          row.tier != :premium && "bg-surface text-ink-2"
+                          "shrink-0 rounded-badge px-1.5 py-0.5 font-mono text-[10.5px] font-medium",
+                          row.tier == :premium &&
+                            "border border-hairline-med bg-surface-2/80 text-ink-2",
+                          row.tier != :premium && "bg-canvas text-muted"
                         ]}>
                           {if row.tier == :premium, do: "Premium", else: "Workhorse"}
                         </span>
+                        <% row_roles = group_role_labels(row, @default_roles) %>
                         <span
-                          :if={Map.get(@default_roles, row.key, []) != []}
+                          :if={row_roles != []}
                           class="rounded-pill bg-pine-bg px-2 py-0.5 text-[11px] font-semibold text-pine-fg"
                         >
-                          Role: {Enum.join(Map.get(@default_roles, row.key, []), ", ")}
+                          Role: {Enum.join(row_roles, ", ")}
                         </span>
                       </div>
-                      <div class="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11.5px] text-muted">
-                        <span class="break-all sm:break-normal">{row.id}</span>
-                        <span :if={ctx = format_context(Map.get(row, :context_length))}>
-                          · {ctx}
-                        </span>
-                        <span>· Reasoning: {reasoning_summary(row)}</span>
-                        <span
-                          :if={get_in(row, [:capabilities, :vision]) == true}
-                          class="font-medium text-ink-2"
+                      <%= if Map.get(row, :grouped?) do %>
+                        <div class="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11.5px] text-muted">
+                          <span>{length(row.variants)} levels</span>
+                          <span>· Reasoning: {row.reasoning_range}</span>
+                          <span
+                            :if={get_in(row, [:capabilities, :vision]) == true}
+                            class="font-medium text-ink-2"
+                          >
+                            · Vision
+                          </span>
+                        </div>
+                        <div
+                          class="mt-2 flex flex-wrap items-center gap-1.5"
+                          role="group"
+                          aria-label={"#{row.label} levels"}
                         >
-                          · Vision
-                        </span>
-                        <span
-                          :if={get_in(row, [:capabilities, :decisions]) == true}
-                          class="font-medium text-pine-fg"
-                        >
-                          · Decision
-                        </span>
-                      </div>
+                          <button
+                            :for={variant <- row.variants}
+                            type="button"
+                            data-variant-key={variant.key}
+                            phx-click="toggle_preferred_model"
+                            phx-value-model={variant.value}
+                            aria-pressed={to_string(variant.preferred?)}
+                            aria-label={
+                              if(variant.preferred?,
+                                do: "Remove #{variant.label} from preferred models",
+                                else: "Add #{variant.label} to preferred models"
+                              )
+                            }
+                            title={
+                              if(variant.preferred?,
+                                do: "Preferred · click to remove #{variant.label}",
+                                else: "Click to prefer #{variant.label}"
+                              )
+                            }
+                            class={[
+                              "inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-control border px-2 text-[11.5px] transition-colors md:min-h-0 md:h-6",
+                              variant.preferred? &&
+                                "border-pine-border bg-pine-bg font-semibold text-pine-fg hover:bg-pine-border/40",
+                              not variant.preferred? &&
+                                "border-hairline-med bg-white font-medium text-ink-2 hover:border-border-strong hover:bg-canvas hover:text-ink"
+                            ]}
+                          >
+                            <svg
+                              class="h-3 w-3 shrink-0"
+                              viewBox="0 0 16 16"
+                              fill={if variant.preferred?, do: "currentColor", else: "none"}
+                              stroke="currentColor"
+                              stroke-width="1.5"
+                              aria-hidden="true"
+                            >
+                              <path d="M8 1.75l1.92 3.89 4.3.62-3.11 3.03.73 4.28L8 11.55l-3.84 2.02.73-4.28-3.11-3.03 4.3-.62L8 1.75Z" />
+                            </svg>
+                            <span>{variant.level_label}</span>
+                          </button>
+                        </div>
+                      <% else %>
+                        <div class="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11.5px] text-muted">
+                          <span class="break-all sm:break-normal">{row.id}</span>
+                          <span :if={ctx = format_context(Map.get(row, :context_length))}>
+                            · {ctx}
+                          </span>
+                          <span>· Reasoning: {reasoning_summary(row)}</span>
+                          <span
+                            :if={get_in(row, [:capabilities, :vision]) == true}
+                            class="font-medium text-ink-2"
+                          >
+                            · Vision
+                          </span>
+                          <span
+                            :if={get_in(row, [:capabilities, :decisions]) == true}
+                            class="font-medium text-pine-fg"
+                          >
+                            · Decision
+                          </span>
+                        </div>
+                      <% end %>
                     </th>
 
                     <td class="mt-2 flex flex-wrap items-center gap-2 font-mono text-[12px] md:mt-0 md:table-cell md:whitespace-nowrap md:px-3 md:py-3.5">
@@ -1661,10 +1883,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                           Assign…
                         </button>
                         <button
-                          :if={row.key}
+                          :if={row.key && not Map.get(row, :grouped?, false)}
                           type="button"
                           phx-click="toggle_preferred_model"
-                          phx-value-value={row.value}
+                          phx-value-model={row.value}
                           aria-pressed={to_string(row.preferred?)}
                           aria-label={
                             if(row.preferred?,
@@ -2005,9 +2227,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
             <div class="flex flex-wrap items-center gap-1.5">
               <span class="truncate text-[14px] font-semibold text-ink">{@state.display_label}</span>
               <span class={[
-                "shrink-0 rounded-badge px-1.5 py-0.5 font-mono text-[10.5px] font-semibold",
-                @state.tier == :premium && "bg-ink text-white",
-                @state.tier != :premium && "bg-surface text-ink-2"
+                "shrink-0 rounded-badge px-1.5 py-0.5 font-mono text-[10.5px] font-medium",
+                @state.tier == :premium && "border border-hairline-med bg-surface-2/80 text-ink-2",
+                @state.tier != :premium && "bg-canvas text-muted"
               ]}>
                 {if @state.tier == :premium, do: "Premium", else: "Workhorse"}
               </span>
@@ -2181,9 +2403,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
             {@opt.label}
           </span>
           <span class={[
-            "shrink-0 rounded-badge px-1.5 py-0.5 font-mono text-[10px] font-semibold",
-            @opt.tier == :premium && "bg-ink text-white",
-            @opt.tier != :premium && "bg-surface text-ink-2"
+            "shrink-0 rounded-badge px-1.5 py-0.5 font-mono text-[10px] font-medium",
+            @opt.tier == :premium && "border border-hairline-med bg-surface-2/80 text-ink-2",
+            @opt.tier != :premium && "bg-canvas text-muted"
           ]}>
             {if @opt.tier == :premium, do: "Premium", else: "Workhorse"}
           </span>
@@ -2829,7 +3051,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                 :if={not option.other? and option.key != nil}
                 type="button"
                 phx-click="toggle_preferred_model"
-                phx-value-value={option.value}
+                phx-value-model={option.value}
                 aria-pressed={to_string(option.preferred?)}
                 aria-label={
                   if(option.preferred?,
@@ -2891,7 +3113,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
               type="button"
               phx-click="use_workhorse_model"
               phx-value-location={@other_location}
-              phx-value-value={@planner_other_value}
+              phx-value-model={@planner_other_value}
               class="inline-flex h-7 items-center rounded-control bg-cta px-2.5 text-[12px] font-semibold text-white hover:bg-cta-hover"
             >
               Use model

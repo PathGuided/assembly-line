@@ -4303,7 +4303,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           </span>
           <span
             :if={is_binary((@message.metadata || %{})["summoned_alias"])}
-            class="rounded-badge bg-ink px-1.5 py-0.5 font-mono text-[10.5px] font-medium leading-none text-white"
+            class="rounded-badge border border-hairline-med bg-surface px-1.5 py-0.5 font-mono text-[10.5px] font-medium leading-none text-ink-2"
           >
             @{@message.metadata["summoned_alias"]} · Second opinion
           </span>
@@ -5518,7 +5518,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             type="button"
             phx-click="use_workhorse_model"
             phx-value-location={@location}
-            phx-value-value={@other_value}
+            phx-value-model={@other_value}
             class="inline-flex h-7 items-center rounded-control bg-cta px-2.5 text-[12px] font-semibold text-white hover:bg-cta-hover"
           >
             Use model
