@@ -1498,6 +1498,8 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
     assert inherited.planner == "codex:gpt-test-1"
   end
 
+  # mix test test/factory_harness_ui_web/live/thread_live_test.exs --only workhorse_choice
+  @tag :workhorse_choice
   test "other workhorse model validates, cancels, and stores only after Use model",
        %{conn: conn} do
     stub_catalog(%{
@@ -1525,14 +1527,8 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
 
     # Invalid typed model: error beside the field, typed text kept, nothing stored.
     view
-    |> render_change("update_models", %{
-      "models" => %{"planner" => sentinel},
-      "workhorse_model" => "not-a-model"
-    })
-
-    view
-    |> element("button[phx-click='use_workhorse_model']")
-    |> render_click()
+    |> form("#role-model-popover-planner-workhorse-form", workhorse_model: "not-a-model")
+    |> render_submit()
 
     html = render(view)
     assert html =~ "vendor/model"
@@ -1560,20 +1556,50 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
     view
     |> render_change("update_models", %{"models" => %{"planner" => sentinel}})
 
+    # The last change received by the server can lag behind a paste or clear.
     view
-    |> render_change("update_models", %{
-      "models" => %{"planner" => sentinel},
-      "workhorse_model" => "deepseek/deepseek-v4-test"
-    })
+    |> form("#role-model-popover-planner-workhorse-form", workhorse_model: "vendor/previous")
+    |> render_change()
 
     view
-    |> element("button[phx-click='use_workhorse_model']")
-    |> render_click()
+    |> form("#role-model-popover-planner-workhorse-form", workhorse_model: "")
+    |> render_submit()
+
+    assert Threads.get_thread!(thread.id).planner == "claude"
+
+    view
+    |> form("#role-model-popover-planner-workhorse-form",
+      workhorse_model: "deepseek/deepseek-v4-test"
+    )
+    |> render_submit()
 
     assert Threads.get_thread!(thread.id).planner ==
              "pi:openrouter/deepseek/deepseek-v4-test"
 
     assert Workspaces.get_workspace!(ws.id).default_planner == "claude"
+  end
+
+  # mix test test/factory_harness_ui_web/live/thread_live_test.exs --only workhorse_choice
+  @tag :workhorse_choice
+  test "new thread uses the latest custom planner change when the button sends an empty value",
+       %{conn: conn} do
+    stub_catalog(%{"claude" => catalog_entry("claude", true, [], nil)})
+    {:ok, ws} = Workspaces.create_workspace(%{name: "Planner", repo_paths: ["/tmp/harbor-api"]})
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}")
+    render_click(view, "start_new_thread")
+    sentinel = FactoryHarnessUi.PlannerSelection.other_workhorse_sentinel()
+
+    view |> form("#new-thread-form", thread: %{planner: sentinel}) |> render_change()
+
+    for id <- ["vendor/previous", "vendor/current"] do
+      view |> form("#new-thread-form", workhorse_model: id) |> render_change()
+    end
+
+    view |> element("button[phx-click='use_workhorse_model']") |> render_click(%{"value" => ""})
+    view |> form("#new-thread-form", thread: %{title: "Custom planner"}) |> render_submit()
+
+    assert [thread] = Threads.list_threads(ws.id)
+    assert thread.planner == "pi:openrouter/vendor/current"
   end
 
   test "accounts page shows model counts and failed-refresh status per CLI", %{conn: conn} do
