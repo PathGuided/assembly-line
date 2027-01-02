@@ -3026,6 +3026,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           </button>
 
           <button
+            :for={std_file <- FactoryHarnessUi.ThreadKnowledge.missing_standard_files(@spec_files)}
+            id={"create-thread-knowledge-#{String.replace(std_file, ".", "-")}"}
+            type="button"
+            phx-click="ensure_thread_knowledge_file"
+            phx-value-filename={std_file}
+            class="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap border-b-2 border-b-transparent text-[12.5px] font-medium text-muted transition-colors hover:text-pine-fg"
+          >
+            <span>+ {std_file}</span>
+          </button>
+
+          <button
             :if={@latest_run != nil}
             type="button"
             phx-click="open_diff"
@@ -4453,6 +4464,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                             "edit_todo" ->
                               "Stage todo.md update"
 
+                            "edit_initiatives" ->
+                              "Stage initiatives.md update"
+
                             "edit_containerfile" ->
                               "Stage Containerfile update"
 
@@ -4475,6 +4489,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                               "map_journeys",
                               "refine_surfaces",
                               "edit_todo",
+                              "edit_initiatives",
                               "edit_containerfile",
                               "start_run",
                               "run_verification",
@@ -6313,6 +6328,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           </span>
         </div>
         <div class="flex shrink-0 items-center gap-1.5">
+          <button
+            :if={@filename == "summary.md" and @writable? and not @dirty?}
+            id="refresh-thread-summary-btn"
+            type="button"
+            phx-click="refresh_thread_summary"
+            phx-disable-with="Refreshing…"
+            class="inline-flex h-8 cursor-pointer items-center whitespace-nowrap rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink hover:bg-surface disabled:cursor-wait disabled:opacity-60"
+          >
+            Refresh summary
+          </button>
           <button
             :if={
               @mode == :file_view and @filename == "spec.md" and @spec_ready? and

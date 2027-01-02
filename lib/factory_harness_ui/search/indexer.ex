@@ -7,7 +7,7 @@ defmodule FactoryHarnessUi.Search.Indexer do
 
   import Ecto.Query, warn: false
 
-  alias FactoryHarnessUi.{ChatAttachments, Repo, SpecFiles}
+  alias FactoryHarnessUi.{ChatAttachments, Repo, SpecFiles, WorkspaceDocs, Workspaces}
   alias FactoryHarnessUi.Search
   alias FactoryHarnessUi.Search.{Chunk, Chunker, Embedder}
   alias FactoryHarnessUi.Threads.{Message, Thread}
@@ -400,6 +400,8 @@ defmodule FactoryHarnessUi.Search.Indexer do
       end
 
     listed_names = MapSet.new(listing, fn entry -> entry.name end)
+    workspace_entries = workspace_doc_entries(thread)
+    all_keys = MapSet.union(listed_names, MapSet.new(workspace_entries, & &1.key))
 
     existing_keys =
       Repo.all(
@@ -409,7 +411,7 @@ defmodule FactoryHarnessUi.Search.Indexer do
           distinct: true
       )
 
-    stale_keys = Enum.reject(existing_keys, fn key -> MapSet.member?(listed_names, key) end)
+    stale_keys = Enum.reject(existing_keys, fn key -> MapSet.member?(all_keys, key) end)
 
     Enum.each(stale_keys, fn key ->
       guarded(thread.id, "file", fn ->
@@ -420,6 +422,66 @@ defmodule FactoryHarnessUi.Search.Indexer do
     Enum.each(listing, fn entry ->
       guarded(thread.id, "file", fn -> process_file(thread, entry) end)
     end)
+
+    Enum.each(workspace_entries, fn entry ->
+      guarded(thread.id, "file", fn -> process_workspace_doc(thread, entry) end)
+    end)
+  end
+
+  defp workspace_doc_entries(%Thread{thread_type: "general", workspace_id: ws_id}) do
+    case Workspaces.get_workspace(ws_id) do
+      nil ->
+        []
+
+      ws ->
+        [
+          {"workspace:initiatives.md", WorkspaceDocs.initiatives_path(ws)},
+          {"workspace:todo.md", WorkspaceDocs.todo_path(ws)}
+        ]
+        |> Enum.flat_map(fn {key, path} ->
+          case File.stat(path, time: :posix) do
+            {:ok, %File.Stat{type: :regular, size: size, mtime: mtime}}
+            when size > 0 and size <= @max_scan_bytes ->
+              updated_at =
+                case DateTime.from_unix(mtime) do
+                  {:ok, dt} -> dt
+                  _ -> nil
+                end
+
+              [%{key: key, path: path, updated_at: updated_at}]
+
+            _ ->
+              []
+          end
+        end)
+    end
+  end
+
+  defp workspace_doc_entries(_), do: []
+
+  defp process_workspace_doc(%Thread{} = thread, %{key: key, path: path, updated_at: updated_at}) do
+    case File.read(path) do
+      {:ok, content} ->
+        if eligible_file_content?(content) do
+          text = indexed_prefix(content)
+          hash = hash(text)
+
+          unless unchanged?(thread.id, "file", key, hash) do
+            result =
+              case Chunker.chunk(text) do
+                [] -> remove_source(thread.id, "file", key)
+                chunks -> replace_chunks(thread.id, "file", key, chunks, hash, updated_at)
+              end
+
+            notify_chunks_changed(result)
+          end
+        else
+          notify_chunks_changed(remove_source(thread.id, "file", key))
+        end
+
+      _ ->
+        notify_chunks_changed(remove_source(thread.id, "file", key))
+    end
   end
 
   defp process_file(%Thread{} = thread, %{name: name} = entry) do

@@ -28,6 +28,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     RunnerImages,
     Search,
     SpecFiles,
+    ThreadKnowledge,
     Threads,
     Toolbox,
     UtilityModel,
@@ -1853,6 +1854,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
               Helpers.general_thread?(@active_thread) and is_nil(@sidebar_mode)
           }
           workspace={@active_workspace}
+          workspace_doc_active={@workspace_doc_active}
           todo_content={@workspace_todo_content}
           todo_tab={@workspace_todo_tab}
           todo_ai_open={@workspace_todo_ai_open}
@@ -1862,6 +1864,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           todo_ai_prompt={@workspace_todo_ai_prompt}
           todo_ai_proposal={@workspace_todo_ai_proposal}
           todo_undo_available={not is_nil(@workspace_todo_undo)}
+          initiatives_content={@workspace_initiatives_content}
+          initiatives_tab={@workspace_initiatives_tab}
+          initiatives_ai_open={@workspace_initiatives_ai_open}
+          initiatives_ai_error={@workspace_initiatives_ai_error}
+          initiatives_status_label={@workspace_initiatives_status_label}
+          initiatives_ai_prompt={@workspace_initiatives_ai_prompt}
+          initiatives_ai_proposal={@workspace_initiatives_ai_proposal}
+          initiatives_undo_available={not is_nil(@workspace_initiatives_undo)}
           threads_by_slug={
             (@threads ++ @archived_threads)
             |> Enum.reject(&Helpers.general_thread?/1)
@@ -4138,6 +4148,72 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     end
   end
 
+  def handle_event("ensure_thread_knowledge_file", %{"filename" => filename}, socket) do
+    thread = socket.assigns.active_thread
+
+    cond do
+      is_nil(thread) or not ThreadKnowledge.standard_file?(filename) ->
+        {:noreply, socket}
+
+      not workspace_writable?(thread) ->
+        {:noreply, read_only_notice(socket)}
+
+      file_has_changes?(socket.assigns) and socket.assigns.sidebar_file != filename ->
+        {:noreply,
+         assign(socket, :pending_discard, %{
+           event: "ensure_thread_knowledge_file",
+           params: %{"filename" => filename}
+         })}
+
+      true ->
+        case ThreadKnowledge.ensure_file(thread, filename) do
+          {:ok, _status, _content} ->
+            {:noreply,
+             socket
+             |> load_thread_details(thread.id)
+             |> open_sidebar_file_socket(filename, :file_edit)}
+
+          {:error, _reason} ->
+            {:noreply, put_flash(socket, :error, "Could not create #{filename}.")}
+        end
+    end
+  end
+
+  def handle_event("refresh_thread_summary", _params, socket) do
+    thread = socket.assigns.active_thread
+
+    cond do
+      is_nil(thread) ->
+        {:noreply, socket}
+
+      not workspace_writable?(thread) ->
+        {:noreply, read_only_notice(socket)}
+
+      true ->
+        opts =
+          credentials_opts()
+          |> Keyword.put(:workspace, socket.assigns.active_workspace)
+          |> Keyword.put(:apply, true)
+
+        case ThreadKnowledge.refresh_summary(thread, opts) do
+          {:ok, %{source: source}} ->
+            msg =
+              if source == :llm,
+                do: "Refreshed summary.md from thread state.",
+                else: "Refreshed summary.md (offline deterministic summary)."
+
+            {:noreply,
+             socket
+             |> load_thread_details(thread.id)
+             |> open_sidebar_file_socket("summary.md", :file_view)
+             |> put_flash(:info, msg)}
+
+          {:error, _reason} ->
+            {:noreply, put_flash(socket, :error, "Could not refresh summary.md.")}
+        end
+    end
+  end
+
   def handle_event("open_file", %{"filename" => filename}, socket) do
     if file_has_changes?(socket.assigns) and socket.assigns.sidebar_file != filename do
       {:noreply,
@@ -4279,6 +4355,20 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
           %{event: "create_starter_spec"} ->
             {:noreply, do_create_starter_spec(socket)}
+
+          %{event: "ensure_thread_knowledge_file", params: %{"filename" => filename}} ->
+            thread = socket.assigns.active_thread
+
+            case thread && ThreadKnowledge.ensure_file(thread, filename) do
+              {:ok, _status, _content} ->
+                {:noreply,
+                 socket
+                 |> load_thread_details(thread.id)
+                 |> open_sidebar_file_socket(filename, :file_edit)}
+
+              _ ->
+                {:noreply, put_flash(socket, :error, "Could not create #{filename}.")}
+            end
 
           %{event: "discard_file_edits"} ->
             perform_discard_file(socket)
@@ -5158,9 +5248,42 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply, assign(socket, :show_compact_models, !socket.assigns.show_compact_models)}
   end
 
+  def handle_event("switch_workspace_doc", %{"doc" => doc}, socket)
+      when doc in ["todo", "initiatives"] do
+    socket =
+      socket
+      |> assign(:workspace_doc_active, doc)
+      |> then(fn s ->
+        if doc == "initiatives" and s.assigns.active_workspace != nil do
+          assign(
+            s,
+            :workspace_initiatives_content,
+            WorkspaceDocs.read_initiatives(s.assigns.active_workspace)
+          )
+        else
+          s
+        end
+      end)
+
+    {:noreply, socket}
+  end
+
   def handle_event("switch_todo_tab", %{"tab" => tab}, socket)
       when tab in ["checklist", "markdown"] do
     {:noreply, assign(socket, :workspace_todo_tab, tab)}
+  end
+
+  def handle_event("switch_initiatives_tab", %{"tab" => tab}, socket)
+      when tab in ["overview", "markdown"] do
+    {:noreply, assign(socket, :workspace_initiatives_tab, tab)}
+  end
+
+  def handle_event("toggle_initiatives_ai_drawer", _params, socket) do
+    {:noreply,
+     assign(socket,
+       workspace_initiatives_ai_open: not socket.assigns.workspace_initiatives_ai_open,
+       workspace_initiatives_ai_error: nil
+     )}
   end
 
   def handle_event("toggle_todo_ai_drawer", _params, socket) do
@@ -5236,6 +5359,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       when event in ~w(toggle_workspace_todo_item save_workspace_todo quick_add_workspace_todo
                       ai_edit_workspace_todo ai_preset_workspace_todo apply_todo_ai_proposal
                       discard_todo_ai_proposal undo_workspace_todo promote_todo_to_spec
+                      create_starter_initiatives save_workspace_initiatives
+                      ai_edit_workspace_initiatives apply_initiatives_ai_proposal
+                      discard_initiatives_ai_proposal undo_workspace_initiatives
                       generate_workspace_containerfile save_workspace_containerfile
                       refine_workspace_containerfile refine_preset_workspace_containerfile
                       apply_containerfile_proposal discard_containerfile_proposal
@@ -5440,11 +5566,25 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         %{kind: :todo, proposal: proposal} ->
           socket =
             socket
+            |> assign(:workspace_doc_active, "todo")
             |> set_todo(proposal.previous)
             |> assign(:workspace_todo_ai_proposal, proposal)
             |> refresh_workspace_threads()
             |> load_thread_details(thread.id)
             |> put_flash(:info, "Staged todo.md update in #general for review")
+            |> push_patch(to: ~p"/workspaces/#{workspace.id}/general")
+
+          {:noreply, socket}
+
+        %{kind: :initiatives, proposal: proposal} ->
+          socket =
+            socket
+            |> assign(:workspace_doc_active, "initiatives")
+            |> set_initiatives(proposal.previous)
+            |> assign(:workspace_initiatives_ai_proposal, proposal)
+            |> refresh_workspace_threads()
+            |> load_thread_details(thread.id)
+            |> put_flash(:info, "Staged initiatives.md update in #general for review")
             |> push_patch(to: ~p"/workspaces/#{workspace.id}/general")
 
           {:noreply, socket}
@@ -7182,6 +7322,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   defp reset_workspace_documents(socket) do
     socket
     |> assign(
+      workspace_doc_active: "todo",
       workspace_todo_content: "",
       workspace_todo_tab: "checklist",
       workspace_todo_ai_open: false,
@@ -7191,6 +7332,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       workspace_todo_ai_prompt: "",
       workspace_todo_ai_proposal: nil,
       workspace_todo_undo: nil,
+      workspace_initiatives_content: "",
+      workspace_initiatives_tab: "overview",
+      workspace_initiatives_ai_open: false,
+      workspace_initiatives_ai_error: nil,
+      workspace_initiatives_status_label: nil,
+      workspace_initiatives_ai_prompt: "",
+      workspace_initiatives_ai_proposal: nil,
+      workspace_initiatives_undo: nil,
       workspace_container_prompt: "",
       workspace_container_undo: nil,
       workspace_env_tab: "containerfile",
@@ -7220,11 +7369,20 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           else: set_recipe(socket, current)
 
       mode == :thread and Helpers.general_thread?(thread) ->
-        current = WorkspaceDocs.read_todo(ws)
+        current_todo = WorkspaceDocs.read_todo(ws)
+        current_init = WorkspaceDocs.read_initiatives(ws)
 
-        if current == socket.assigns.workspace_todo_content,
-          do: socket,
-          else: set_todo(socket, current)
+        socket
+        |> then(fn s ->
+          if current_todo == s.assigns.workspace_todo_content,
+            do: s,
+            else: set_todo(s, current_todo)
+        end)
+        |> then(fn s ->
+          if current_init == s.assigns.workspace_initiatives_content,
+            do: s,
+            else: set_initiatives(s, current_init)
+        end)
 
       true ->
         socket
@@ -7238,6 +7396,16 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       workspace_todo_ai_error: nil,
       workspace_todo_ai_proposal: nil,
       workspace_todo_undo: nil
+    )
+  end
+
+  defp set_initiatives(socket, content) do
+    assign(socket,
+      workspace_initiatives_content: content,
+      workspace_initiatives_status_label: nil,
+      workspace_initiatives_ai_error: nil,
+      workspace_initiatives_ai_proposal: nil,
+      workspace_initiatives_undo: nil
     )
   end
 
@@ -7388,7 +7556,113 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     end
   end
 
+  defp todo_event("create_starter_initiatives", _, socket, ws) do
+    starter = WorkspaceDocs.default_initiatives()
+
+    case WorkspaceDocs.write_initiatives(ws, starter) do
+      {:ok, saved} ->
+        socket
+        |> set_initiatives(saved)
+        |> assign(:workspace_initiatives_tab, "markdown")
+        |> assign(:workspace_initiatives_status_label, "Created")
+
+      error ->
+        initiatives_error(socket, error)
+    end
+  end
+
+  defp todo_event("save_workspace_initiatives", %{"content" => content}, socket, ws) do
+    expected =
+      if WorkspaceDocs.initiatives_exists?(ws),
+        do: socket.assigns.workspace_initiatives_content,
+        else: nil
+
+    case WorkspaceDocs.write_initiatives(ws, content, expected: expected) do
+      {:ok, saved} ->
+        socket
+        |> set_initiatives(saved)
+        |> assign(:workspace_initiatives_status_label, "Saved")
+
+      error ->
+        initiatives_error(socket, error)
+    end
+  end
+
+  defp todo_event("ai_edit_workspace_initiatives", %{"instruction" => instruction}, socket, ws) do
+    case String.trim(to_string(instruction)) do
+      "" ->
+        socket
+
+      trimmed ->
+        case WorkspaceDocs.ai_edit_initiatives(ws, trimmed, credentials_opts()) do
+          {:ok, proposal} ->
+            assign(socket,
+              workspace_initiatives_ai_prompt: "",
+              workspace_initiatives_ai_open: false,
+              workspace_initiatives_ai_error: nil,
+              workspace_initiatives_ai_proposal: proposal
+            )
+
+          {:error, _} ->
+            assign(socket,
+              workspace_initiatives_ai_error:
+                "Could not draft an initiatives.md update. Try again or edit Markdown directly.",
+              workspace_initiatives_status_label: nil,
+              workspace_initiatives_ai_proposal: nil
+            )
+        end
+    end
+  end
+
+  defp todo_event("apply_initiatives_ai_proposal", _, socket, ws) do
+    case socket.assigns.workspace_initiatives_ai_proposal do
+      %{previous: previous, proposed: proposed} ->
+        expected = if WorkspaceDocs.initiatives_exists?(ws), do: previous, else: nil
+
+        case WorkspaceDocs.write_initiatives(ws, proposed, expected: expected) do
+          {:ok, saved} ->
+            socket
+            |> set_initiatives(saved)
+            |> assign(:workspace_initiatives_undo, %{previous: previous, applied: saved})
+            |> assign(:workspace_initiatives_status_label, "Updated")
+            |> put_flash(:info, "Applied update to initiatives.md")
+
+          error ->
+            initiatives_error(socket, error)
+        end
+
+      _ ->
+        socket
+    end
+  end
+
+  defp todo_event("discard_initiatives_ai_proposal", _, socket, _),
+    do: assign(socket, :workspace_initiatives_ai_proposal, nil)
+
+  defp todo_event("undo_workspace_initiatives", _, socket, ws) do
+    case socket.assigns.workspace_initiatives_undo do
+      %{previous: previous, applied: applied} ->
+        case WorkspaceDocs.write_initiatives(ws, previous, expected: applied) do
+          {:ok, saved} ->
+            socket
+            |> set_initiatives(saved)
+            |> assign(:workspace_initiatives_status_label, "Reverted")
+            |> put_flash(:info, "Reverted initiatives.md update")
+
+          error ->
+            initiatives_error(socket, error)
+        end
+
+      _ ->
+        socket
+    end
+  end
+
   defp todo_event(_, _, socket, _), do: socket
+
+  defp initiatives_error(socket, error) do
+    socket |> assign(:workspace_initiatives_status_label, nil) |> document_error(error)
+  end
 
   defp todo_error(socket, error) do
     socket |> assign(:workspace_todo_status_label, nil) |> document_error(error)
@@ -8280,16 +8554,35 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             {:noreply, push_patch(socket, to: path)}
 
           :file ->
-            socket =
-              socket
-              |> assign(:auto_open_file, %{
-                thread_id: result.thread_id,
-                filename: result.filename
-              })
-              |> assign(:pending_scroll_target, nil)
+            case result.filename do
+              "workspace:initiatives.md" ->
+                {:noreply,
+                 socket
+                 |> assign(:workspace_doc_active, "initiatives")
+                 |> assign(:auto_open_file, nil)
+                 |> assign(:pending_scroll_target, nil)
+                 |> push_patch(to: ~p"/workspaces/#{workspace_id}/general")}
 
-            {:noreply,
-             push_patch(socket, to: "/workspaces/#{workspace_id}/threads/#{result.thread_id}")}
+              "workspace:todo.md" ->
+                {:noreply,
+                 socket
+                 |> assign(:workspace_doc_active, "todo")
+                 |> assign(:auto_open_file, nil)
+                 |> assign(:pending_scroll_target, nil)
+                 |> push_patch(to: ~p"/workspaces/#{workspace_id}/general")}
+
+              _ ->
+                socket =
+                  socket
+                  |> assign(:auto_open_file, %{
+                    thread_id: result.thread_id,
+                    filename: result.filename
+                  })
+                  |> assign(:pending_scroll_target, nil)
+
+                {:noreply,
+                 push_patch(socket, to: "/workspaces/#{workspace_id}/threads/#{result.thread_id}")}
+            end
 
           _ ->
             {:noreply, socket}

@@ -508,6 +508,23 @@ defmodule FactoryHarnessUi.Toolbox do
       %{
         "type" => "function",
         "function" => %{
+          "name" => "read_workspace_index",
+          "description" =>
+            "Read the auto-derived workspace knowledge index (initiatives.md, workspace todo counts, and every active thread's summary.md status and gist).",
+          "parameters" => %{
+            "type" => "object",
+            "properties" => %{
+              "include_archived" => %{
+                "type" => "boolean",
+                "description" => "Include archived threads (default false)"
+              }
+            }
+          }
+        }
+      },
+      %{
+        "type" => "function",
+        "function" => %{
           "name" => "search_thread_history",
           "description" =>
             "Search older messages and notes in this thread or workspace channels.",
@@ -774,6 +791,17 @@ defmodule FactoryHarnessUi.Toolbox do
   end
 
   @doc "Executes a Tier 1 read-only tool confined strictly to `workspace` and `thread`."
+  def execute_read_tool("read_workspace_index", args, %{workspace: ws}) when is_map(args) do
+    include_archived? = args["include_archived"] == true
+
+    {:ok,
+     %{
+       workspace: ws.name,
+       markdown:
+         FactoryHarnessUi.WorkspaceIndex.to_markdown(ws, include_archived: include_archived?)
+     }}
+  end
+
   def execute_read_tool("search_thread_history", %{"query" => query}, %{workspace: ws})
       when is_binary(query) do
     case Search.query(ws.id, query, "threads") do
