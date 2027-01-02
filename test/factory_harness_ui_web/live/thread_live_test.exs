@@ -944,6 +944,7 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
 
     # 6. Rescan works cleanly
     stub_account_catalog()
+
     view
     |> element("button", "Rescan CLIs")
     |> render_click()
@@ -2353,7 +2354,9 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
       assert has_element?(view, "#models-picker-drawer")
 
       view
-      |> element("#models-picker-drawer button[phx-click='pick_role_model'][phx-value-model='meta/muse-ember-1.1']")
+      |> element(
+        "#models-picker-drawer button[phx-click='pick_role_model'][phx-value-model='meta/muse-ember-1.1']"
+      )
       |> render_click()
 
       view |> element("#models-role-reasoning-builder-medium") |> render_click()
@@ -2693,7 +2696,7 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
       reindex_and_wait(deleted_thread)
 
       {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}/threads/#{other_thread.id}")
-      view |> element("#left-sidebar button[phx-click='open_search']") |> render_click()
+      view |> element("#topbar-search-btn") |> render_click()
       view |> form("#search-form", query: "secret") |> render_submit()
       wait_until(fn -> render(view) =~ "secret file body" end)
 
@@ -2726,7 +2729,7 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
       |> form("#thread-composer-form", composer: %{body: "unsaved composer text"})
       |> render_change()
 
-      view |> element("#left-sidebar button[phx-click='open_search']") |> render_click()
+      view |> element("#topbar-search-btn") |> render_click()
       view |> element("#search-view button", "Close search") |> render_click()
 
       html = render(view)
@@ -2751,14 +2754,14 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
 
       reindex_and_wait(thread_a)
       {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws_a.id}/threads/#{thread_a.id}")
-      view |> element("#left-sidebar button[phx-click='open_search']") |> render_click()
+      view |> element("#topbar-search-btn") |> render_click()
       view |> form("#search-form", query: "uniquealpha") |> render_submit()
       wait_until(fn -> render(view) =~ "uniquealpha result" end)
 
       render_patch(view, ~p"/workspaces/#{ws_b.id}/threads/#{thread_b.id}")
       refute render(view) =~ "uniquealpha result"
 
-      view |> element("#left-sidebar button[phx-click='open_search']") |> render_click()
+      view |> element("#topbar-search-btn") |> render_click()
       refute render(view) =~ "uniquealpha result"
       assert render(view) =~ "Search thread titles, messages and spec files."
     end
@@ -3535,7 +3538,7 @@ defmodule FactoryHarnessUiWeb.ThreadLiveTest do
   end
 
   defp open_search_and_wait(view) do
-    view |> element("#left-sidebar button[phx-click='open_search']") |> render_click()
+    view |> element("#topbar-search-btn") |> render_click()
     # A restored query can run again when workspace indexing completes. Let it
     # release the shared sandbox connection before navigating or resubmitting.
     wait_until(fn -> not Search.status().indexing end)

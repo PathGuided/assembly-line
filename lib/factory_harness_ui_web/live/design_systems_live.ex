@@ -15,14 +15,19 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
   }
 
   alias FactoryHarnessUi.Design.{DesignSystem, DesignTokens, ThemeTokens, UrlIntake}
-  alias FactoryHarnessUiWeb.Markdown
+  alias FactoryHarnessUiWeb.{Markdown, WorkspaceShell}
 
   @sources [
-    {"package", "Link local package", "Connect an existing folder with specimens, DESIGN.md, and theme.css."},
-    {"repo_paths", "Select repository files", "Pick specific HTML, CSS, or Markdown files from a repo checkout."},
-    {"new", "Create new package", "Scaffold a fresh design system package in local workspace state."},
-    {"url", "Extract from URL", "Capture a public webpage or local app and extract tokens & specimens."},
-    {"repository", "Extract from repository", "Have the Designer inspect a repository and synthesize a design system."}
+    {"package", "Link local package",
+     "Connect an existing folder with specimens, DESIGN.md, and theme.css."},
+    {"repo_paths", "Select repository files",
+     "Pick specific HTML, CSS, or Markdown files from a repo checkout."},
+    {"new", "Create new package",
+     "Scaffold a fresh design system package in local workspace state."},
+    {"url", "Extract from URL",
+     "Capture a public webpage or local app and extract tokens & specimens."},
+    {"repository", "Extract from repository",
+     "Have the Designer inspect a repository and synthesize a design system."}
   ]
 
   @tabs [
@@ -254,7 +259,9 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
     with true <- value == "" or is_integer(id),
          {:ok, workspace} <- DesignSystems.assign_system(socket.assigns.workspace, repo_key, id) do
       label = if repo_key, do: Path.basename(repo_key), else: "Workspace default"
-      {:noreply, assign(socket, workspace: workspace, error: nil, notice: "Saved assignment for #{label}.")}
+
+      {:noreply,
+       assign(socket, workspace: workspace, error: nil, notice: "Saved assignment for #{label}.")}
     else
       _ -> {:noreply, assign(socket, error: "Choose a design system in this workspace.")}
     end
@@ -335,7 +342,9 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
 
   defp start_thread(socket, system, repo_path, prompt) do
     workspace = socket.assigns.workspace
-    repo = if repo_path in workspace.repo_paths, do: repo_path, else: List.first(workspace.repo_paths)
+
+    repo =
+      if repo_path in workspace.repo_paths, do: repo_path, else: List.first(workspace.repo_paths)
 
     with {:ok, path} <- iteration_path(workspace, system),
          {:ok, thread} <-
@@ -423,135 +432,30 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <div
+    <WorkspaceShell.workspace_shell
       id="design-systems"
-      phx-hook="DesignSwatches"
-      class="flex h-screen w-screen overflow-hidden bg-white text-ink antialiased"
+      hook="DesignSwatches"
+      workspaces={@workspaces}
+      workspace={@workspace}
+      active_nav={:design_systems}
+      workspace_switch_suffix="/design-systems"
+      sidebar_counts={%{design_systems: length(@systems)}}
     >
-      <!-- 52px Workspace Rail -->
-      <nav
-        aria-label="Workspaces"
-        class="flex w-[52px] shrink-0 flex-col items-center justify-between border-r border-border bg-surface py-3"
-      >
-        <div class="flex flex-col items-center gap-2">
-          <.link
-            navigate={~p"/"}
-            title="Home"
-            class="mb-1 flex h-8 w-8 items-center justify-center rounded-[9px]"
-          >
-            <.pal_brand_mark />
-          </.link>
-          <div :for={ws <- @workspaces} class="relative flex items-center justify-center">
-            <span
-              :if={ws.id == @workspace.id}
-              class="absolute -left-[10px] h-4 w-[3px] rounded-r-full bg-pine"
-              aria-hidden="true"
-            >
-            </span>
-            <.link
-              navigate={~p"/workspaces/#{ws.id}/design-systems"}
-              title={ws.name}
-              class={[
-                "flex h-8 w-8 items-center justify-center rounded-[8px] border text-[11.5px] font-semibold transition-colors",
-                ws.id == @workspace.id && "border-pine-border bg-white text-pine-fg",
-                ws.id != @workspace.id &&
-                  "border-border bg-canvas text-ink-2 hover:bg-white hover:text-ink"
-              ]}
-            >
-              {workspace_initials(ws.name)}
-            </.link>
-          </div>
+      <:sidebar_extra :if={@design_threads != []}>
+        <div class="mb-1 px-2.5 text-[11px] font-semibold uppercase tracking-wide text-chrome-muted">
+          Design Threads
         </div>
-        <div class="flex flex-col items-center gap-1.5">
+        <div class="space-y-0.5 text-[12.5px]">
           <.link
-            navigate={~p"/models"}
-            title="Models"
-            class="flex h-8 w-8 items-center justify-center rounded-[8px] border border-border bg-white text-muted hover:bg-canvas hover:text-ink"
+            :for={t <- Enum.take(@design_threads, 8)}
+            navigate={~p"/workspaces/#{@workspace.id}/threads/#{t.id}"}
+            class="flex h-7 items-center truncate rounded-[7px] px-2.5 text-chrome-ink/85 hover:bg-white/[0.08] hover:text-white"
           >
-            <.sliders_icon />
-          </.link>
-          <.link
-            navigate={~p"/accounts"}
-            title="Accounts & credentials"
-            class="flex h-8 w-8 items-center justify-center rounded-[8px] border border-border bg-white text-muted hover:bg-canvas hover:text-ink"
-          >
-            <.key_icon />
+            <span class="mr-1 font-mono text-chrome-muted">#</span>
+            <span class="truncate">{t.slug || t.title}</span>
           </.link>
         </div>
-      </nav>
-
-      <!-- 224px Workspace Sidebar -->
-      <aside
-        aria-label="Workspace navigation"
-        class="hidden w-[224px] shrink-0 flex-col border-r border-border bg-canvas md:flex"
-      >
-        <div class="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-border px-3.5">
-          <.link
-            navigate={~p"/workspaces/#{@workspace.id}"}
-            class="truncate text-[15px] font-semibold tracking-[-0.02em] text-ink hover:text-pine-fg"
-          >
-            {@workspace.name}
-          </.link>
-          <span class="shrink-0 rounded-pill bg-white px-2 py-0.5 font-mono text-[10px] text-muted ring-1 ring-border">
-            {length(@workspace.repo_paths)} {if length(@workspace.repo_paths) == 1, do: "repo", else: "repos"}
-          </span>
-        </div>
-
-        <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-2 py-2.5 text-[13px]">
-          <div class="space-y-0.5">
-            <.link
-              navigate={~p"/workspaces/#{@workspace.id}/general"}
-              class="flex h-8 items-center rounded-control px-2.5 text-ink-2 hover:bg-surface hover:text-ink"
-            >
-              <span class="mr-1.5 font-mono text-muted">#</span>general
-            </.link>
-            <.link
-              navigate={~p"/workspaces/#{@workspace.id}/epics"}
-              class="flex h-8 items-center rounded-control px-2.5 text-ink-2 hover:bg-surface hover:text-ink"
-            >
-              Epics
-            </.link>
-            <.link
-              navigate={~p"/workspaces/#{@workspace.id}/journeys"}
-              class="flex h-8 items-center rounded-control px-2.5 text-ink-2 hover:bg-surface hover:text-ink"
-            >
-              Journeys
-            </.link>
-            <.link
-              navigate={@catalog}
-              class="flex h-8 items-center justify-between rounded-control border border-pine-border bg-pine-bg px-2.5 font-semibold text-pine-fg"
-            >
-              <span class="flex items-center gap-2">
-                <.palette_icon />
-                <span>Design Systems</span>
-              </span>
-              <span class="font-mono text-[10.5px]">{length(@systems)}</span>
-            </.link>
-            <.link
-              navigate={~p"/workspaces/#{@workspace.id}/environment"}
-              class="flex h-8 items-center rounded-control px-2.5 text-ink-2 hover:bg-surface hover:text-ink"
-            >
-              Environment
-            </.link>
-          </div>
-
-          <div :if={@design_threads != []} class="border-t border-border pt-3">
-            <div class="mb-1 px-2.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
-              Design Threads
-            </div>
-            <div class="space-y-0.5 text-[12.5px]">
-              <.link
-                :for={t <- Enum.take(@design_threads, 8)}
-                navigate={~p"/workspaces/#{@workspace.id}/threads/#{t.id}"}
-                class="flex h-7 items-center truncate rounded-control px-2.5 text-ink-2 hover:bg-surface hover:text-ink"
-              >
-                <span class="mr-1 font-mono text-muted">#</span>
-                <span class="truncate">{t.slug || t.title}</span>
-              </.link>
-            </div>
-          </div>
-        </div>
-      </aside>
+      </:sidebar_extra>
 
       <!-- Main Stage -->
       <main class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
@@ -593,7 +497,7 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
           error={@error}
         />
       </main>
-    </div>
+    </WorkspaceShell.workspace_shell>
     """
   end
 
@@ -601,12 +505,12 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
 
   defp catalog(assigns) do
     ~H"""
-    <header class="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-border px-6">
+    <header class="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-border px-4 sm:px-6">
       <div class="flex min-w-0 items-center gap-2.5">
         <h1 class="truncate text-[17px] font-semibold tracking-[-0.02em] text-ink">
           Design systems
         </h1>
-        <span class="shrink-0 rounded-pill bg-canvas px-2 py-0.5 font-mono text-[11px] text-muted">
+        <span class="hidden shrink-0 rounded-pill bg-canvas px-2 py-0.5 font-mono text-[11px] text-muted sm:inline-flex">
           {length(@cards)} {if length(@cards) == 1, do: "package", else: "packages"}
         </span>
       </div>
@@ -665,7 +569,10 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
 
         <%= if @cards == [] do %>
           <!-- Calm Prompt-First Blank Slate (zero dashed boxes) -->
-          <section aria-label="Get started with design systems" class="mx-auto max-w-[680px] space-y-6 py-8">
+          <section
+            aria-label="Get started with design systems"
+            class="mx-auto max-w-[680px] space-y-6 py-8"
+          >
             <div class="space-y-1.5">
               <div class="font-mono text-[11px] font-semibold uppercase tracking-wide text-pine-fg">
                 Shared Visual Language
@@ -730,7 +637,9 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
                     <.folder_icon />
                   </span>
                   <div>
-                    <div class="text-[14px] font-semibold text-ink">Select repository files or link a package</div>
+                    <div class="text-[14px] font-semibold text-ink">
+                      Select repository files or link a package
+                    </div>
                     <div class="mt-0.5 text-[12.5px] text-muted">
                       Point directly to existing HTML specimens, CSS tokens, or Markdown guides in your checkout.
                     </div>
@@ -775,8 +684,14 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
                         not row.highlight? && "border-border-strong"
                       ]}
                     >
-                      <option value="">{if row.repo == "", do: "None", else: "Inherit default"}</option>
-                      <option :for={system <- @systems} value={system.id} selected={row.selected == system.id}>
+                      <option value="">
+                        {if row.repo == "", do: "None", else: "Inherit default"}
+                      </option>
+                      <option
+                        :for={system <- @systems}
+                        value={system.id}
+                        selected={row.selected == system.id}
+                      >
                         {system.name}
                       </option>
                     </select>
@@ -833,15 +748,21 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
                       {card.error}
                     </p>
 
-                    <div :if={!card.error} class="mt-2.5 flex flex-wrap items-center gap-3.5 text-[12px]">
-                      <div :if={card.swatches != []} class="flex items-center gap-1" title="Palette tokens">
+                    <div
+                      :if={!card.error}
+                      class="mt-2.5 flex flex-wrap items-center gap-3.5 text-[12px]"
+                    >
+                      <div
+                        :if={card.swatches != []}
+                        class="flex items-center gap-1"
+                        title="Palette tokens"
+                      >
                         <span
                           :for={color <- Enum.take(card.swatches, 6)}
                           data-swatch={color}
                           title={color}
                           class="h-4 w-4 rounded-[4px] ring-1 ring-inset ring-ink/25"
-                        >
-                        </span>
+                        ></span>
                       </div>
                       <span
                         :if={card.display_font}
@@ -1041,8 +962,10 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
               </h2>
               <%= if @bound_repos == [] do %>
                 <p class="text-[13px] text-muted">
-                  No repositories currently use this system. Assign it from the
-                  <.link navigate={@catalog} class="font-semibold text-pine-fg hover:underline">
+                  No repositories currently use this system. Assign it from the <.link
+                    navigate={@catalog}
+                    class="font-semibold text-pine-fg hover:underline"
+                  >
                     Design systems catalog
                   </.link>.
                 </p>
@@ -1237,8 +1160,7 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
         :if={@color}
         data-swatch={@color}
         class="inline-block h-3.5 w-3.5 shrink-0 rounded-[3px] ring-1 ring-inset ring-ink/25"
-      >
-      </span>
+      ></span>
       <span class="truncate">{@value || "—"}</span>
     </span>
     """
@@ -1582,10 +1504,32 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
           String.contains?(lower, ["ink", "text", "muted", "fg", "sublabel"]) ->
             :ink
 
-          String.contains?(lower, ["accent", "pine", "cta", "brand", "error", "warn", "caution", "status", "waypoint", "selection", "primary"]) ->
+          String.contains?(lower, [
+            "accent",
+            "pine",
+            "cta",
+            "brand",
+            "error",
+            "warn",
+            "caution",
+            "status",
+            "waypoint",
+            "selection",
+            "primary"
+          ]) ->
             :brand
 
-          String.contains?(lower, ["bg", "surface", "canvas", "rail", "border", "white", "chrome", "panel", "paper"]) ->
+          String.contains?(lower, [
+            "bg",
+            "surface",
+            "canvas",
+            "rail",
+            "border",
+            "white",
+            "chrome",
+            "panel",
+            "paper"
+          ]) ->
             :surfaces
 
           true ->
@@ -1647,50 +1591,19 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
 
   defp extract_font_name(_, _), do: nil
 
-  defp workspace_initials(name) when is_binary(name) do
-    name
-    |> String.split(~r/[\s_-]+/, trim: true)
-    |> Enum.take(2)
-    |> Enum.map_join("", &String.first/1)
-    |> String.upcase()
-    |> case do
-      "" -> "WS"
-      abbr -> abbr
-    end
-  end
-
-  defp workspace_initials(_), do: "WS"
-
   # --- Inline SVG Icons ---
-
-  defp pal_brand_mark(assigns) do
-    ~H"""
-    <svg class="h-8 w-8 shrink-0 rounded-[9px]" viewBox="0 0 128 128" fill="none" aria-hidden="true">
-      <rect width="128" height="128" rx="28" fill="#196456" />
-      <g fill="none" stroke="#F4F1EA" stroke-width="9.5" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M28 62 V26 H43 C55 26 55 46 43 46 H28" />
-        <path d="M74 62 L84 31 C86 25 90 25 92 31 L102 62" />
-        <path d="M78 50 H98" />
-        <path d="M28 76 V91 C28 100 35 104 47 104 H88 C96 104 100 99 102 92" />
-      </g>
-    </svg>
-    """
-  end
-
-  defp palette_icon(assigns) do
-    ~H"""
-    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M8 2a6 6 0 1 0 0 12h1a1.5 1.5 0 0 0 1.2-2.4c-.3-.4-.1-1.1.5-1.1H12a2 2 0 0 0 2-2A6 6 0 0 0 8 2Z" />
-      <circle cx="5.2" cy="6.5" r=".8" fill="currentColor" />
-      <circle cx="8" cy="5" r=".8" fill="currentColor" />
-      <circle cx="10.8" cy="6.5" r=".8" fill="currentColor" />
-    </svg>
-    """
-  end
 
   defp plus_icon(assigns) do
     ~H"""
-    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.8"
+      stroke-linecap="round"
+      aria-hidden="true"
+    >
       <path d="M8 3.2v9.6M3.2 8h9.6" />
     </svg>
     """
@@ -1698,7 +1611,16 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
 
   defp repo_icon(assigns) do
     ~H"""
-    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.5"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
       <path d="M3.5 2.5h7.5a1.5 1.5 0 0 1 1.5 1.5v9.5l-2-.8h-7A1.5 1.5 0 0 1 2 11.2V4a1.5 1.5 0 0 1 1.5-1.5Z" />
       <path d="M5 6h5M5 8.8h3.5" />
     </svg>
@@ -1707,7 +1629,16 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
 
   defp globe_icon(assigns) do
     ~H"""
-    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.5"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
       <circle cx="8" cy="8" r="5.8" />
       <path d="M2.5 8h11M8 2.2c1.7 1.6 2.5 3.6 2.5 5.8S9.7 12.2 8 13.8C6.3 12.2 5.5 10.2 5.5 8S6.3 3.8 8 2.2Z" />
     </svg>
@@ -1716,7 +1647,16 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
 
   defp folder_icon(assigns) do
     ~H"""
-    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.5"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
       <path d="M2.2 4.2A1.2 1.2 0 0 1 3.4 3h2.8l1.4 1.6h5A1.2 1.2 0 0 1 13.8 5.8v6A1.2 1.2 0 0 1 12.6 13H3.4a1.2 1.2 0 0 1-1.2-1.2Z" />
     </svg>
     """
@@ -1724,7 +1664,16 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
 
   defp spark_icon(assigns) do
     ~H"""
-    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.55"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
       <path d="M8 2.2 9.4 6.6 13.8 8 9.4 9.4 8 13.8 6.6 9.4 2.2 8 6.6 6.6Z" />
     </svg>
     """
@@ -1732,7 +1681,16 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
 
   defp refresh_icon(assigns) do
     ~H"""
-    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
       <path d="M13 8a5 5 0 1 1-1.3-3.3M13 2.8v2.7h-2.7" />
     </svg>
     """
@@ -1740,7 +1698,16 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
 
   defp edit_icon(assigns) do
     ~H"""
-    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.55"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
       <path d="M10.8 2.8 13.2 5.2 5.6 12.8H3.2v-2.4Z" />
     </svg>
     """
@@ -1748,7 +1715,16 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
 
   defp arrow_right_icon(assigns) do
     ~H"""
-    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
       <path d="M3.5 8h9M9 4.5 12.5 8 9 11.5" />
     </svg>
     """
@@ -1756,35 +1732,32 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
 
   defp arrow_left_icon(assigns) do
     ~H"""
-    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
       <path d="M12.5 8h-9M7 4.5 3.5 8 7 11.5" />
-    </svg>
-    """
-  end
-
-  defp sliders_icon(assigns) do
-    ~H"""
-    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" aria-hidden="true">
-      <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />
-      <circle cx="5.5" cy="4.5" r="1.4" fill="white" />
-      <circle cx="10.5" cy="8" r="1.4" fill="white" />
-      <circle cx="6.5" cy="11.5" r="1.4" fill="white" />
-    </svg>
-    """
-  end
-
-  defp key_icon(assigns) do
-    ~H"""
-    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <circle cx="5.5" cy="8" r="2.7" />
-      <path d="M8.2 8h5.3M11.5 8v2.2M13.5 8v1.5" />
     </svg>
     """
   end
 
   defp x_icon(assigns) do
     ~H"""
-    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.8"
+      stroke-linecap="round"
+      aria-hidden="true"
+    >
       <path d="m4.5 4.5 7 7M11.5 4.5l-7 7" />
     </svg>
     """

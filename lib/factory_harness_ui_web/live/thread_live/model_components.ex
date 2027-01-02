@@ -1090,10 +1090,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
 
       readiness =
         cond do
-          row_meta != nil and row_meta.missing_key? -> :missing_key
-          row_meta != nil and row_meta.not_installed? -> :not_installed
-          row_meta != nil and row_meta.unavailable? and role in [:builder, :reviewer] -> :unavailable
-          true -> :ready
+          row_meta != nil and row_meta.missing_key? ->
+            :missing_key
+
+          row_meta != nil and row_meta.not_installed? ->
+            :not_installed
+
+          row_meta != nil and row_meta.unavailable? and role in [:builder, :reviewer] ->
+            :unavailable
+
+          true ->
+            :ready
         end
 
       %{
@@ -1185,12 +1192,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
     <div class="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-white">
       <div class="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
         <header class="shrink-0 border-b border-border bg-white">
-          <div class="flex h-[52px] items-center justify-between gap-3 px-6">
+          <div class="flex min-h-[52px] flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-6">
             <div class="flex min-w-0 items-center gap-2.5">
               <h1 class="font-display text-[17px] font-semibold leading-tight tracking-[-0.015em] text-ink">
                 Models
               </h1>
-              <span class="truncate rounded-pill bg-canvas px-2 py-0.5 font-mono text-[11.5px] font-medium text-muted">
+              <span class="hidden truncate rounded-pill bg-canvas px-2 py-0.5 font-mono text-[11.5px] font-medium text-muted sm:inline">
                 {@workspace.name}
               </span>
             </div>
@@ -1209,7 +1216,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                 type="button"
                 phx-click="refresh_model_catalog"
                 phx-disable-with="Refreshing…"
-                class="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-control border border-border bg-white px-3 text-[12.5px] font-medium text-ink-2 transition-colors hover:bg-surface-2 disabled:opacity-60"
+                class="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-control border border-border bg-white px-2.5 text-[12.5px] font-medium text-ink-2 transition-colors hover:bg-surface-2 disabled:opacity-60 sm:px-3"
               >
                 <svg
                   class="h-3.5 w-3.5 shrink-0"
@@ -1223,12 +1230,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                 >
                   <path d="M13 8a5 5 0 1 1-1.3-3.3M13 2.8v2.7h-2.7" />
                 </svg>
-                <span>Refresh catalog</span>
+                <span class="hidden sm:inline">Refresh catalog</span>
+                <span class="sm:hidden">Refresh</span>
               </button>
               <button
                 type="button"
                 phx-click="open_accounts"
-                class="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink transition-colors hover:bg-surface-2"
+                class="hidden h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink transition-colors hover:bg-surface-2 sm:inline-flex"
               >
                 <svg
                   class="h-3.5 w-3.5 shrink-0"
@@ -1425,7 +1433,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                   "inline-flex h-7 cursor-pointer items-center rounded-control border px-2 text-[12px] transition-colors",
                   @models_filter == value &&
                     "border-pine-border bg-pine-bg font-semibold text-pine-fg",
-                  @models_filter != value && "border-border bg-white font-medium text-ink-2 hover:bg-surface-2"
+                  @models_filter != value &&
+                    "border-border bg-white font-medium text-ink-2 hover:bg-surface-2"
                 ]}
               >
                 {label}
@@ -1574,7 +1583,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                           <span
                             title={
                               if Map.get(row, :utility_supported?, false),
-                                do: "Ready for Chat, Utility & System roles (Builder/Reviewer uses OpenRouter)",
+                                do:
+                                  "Ready for Chat, Utility & System roles (Builder/Reviewer uses OpenRouter)",
                                 else: "Unavailable for Builder/Reviewer"
                             }
                             class="inline-flex items-center rounded-pill bg-surface px-2.5 py-0.5 text-[11.5px] font-medium text-muted"
@@ -1654,7 +1664,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
                     Quick workspace profiles
                   </div>
                   <p class="mt-0.5 text-[12.5px] text-ink-2">
-                    Applies to new threads in <strong class="font-semibold text-ink">{@workspace.name}</strong>. Pick a starting recipe or click <strong class="font-semibold text-ink">Change</strong> on any role below.
+                    Applies to new threads in <strong class="font-semibold text-ink">{@workspace.name}</strong>. Pick a starting recipe or click
+                    <strong class="font-semibold text-ink">Change</strong> on any role below.
                   </p>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
@@ -1849,7 +1860,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
           phx-submit="pick_custom_planner_model"
           class="shrink-0 border-t border-border bg-canvas/65 px-4 py-3"
         >
-          <label for="models-planner-custom-input" class="block text-[11.5px] font-semibold text-ink-2">
+          <label
+            for="models-planner-custom-input"
+            class="block text-[11.5px] font-semibold text-ink-2"
+          >
             Other OpenRouter / Pi model ID
           </label>
           <div class="mt-1.5 flex items-center gap-1.5">
@@ -2137,6 +2151,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
 
   defp compatible_picker_options(role, current_value, rows, catalog, search) do
     q = search |> to_string() |> String.trim() |> String.downcase()
+
     options =
       for row <- rows,
           value = offered_value(role, row.key),
@@ -2162,7 +2177,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ModelComponents do
 
     options =
       if role == :decision do
-        Enum.sort_by(options, fn opt -> {if(opt.decision?, do: 0, else: 1), if(opt.preferred?, do: 0, else: 1), opt.label} end)
+        Enum.sort_by(options, fn opt ->
+          {if(opt.decision?, do: 0, else: 1), if(opt.preferred?, do: 0, else: 1), opt.label}
+        end)
       else
         options
       end

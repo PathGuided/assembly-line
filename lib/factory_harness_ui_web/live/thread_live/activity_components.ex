@@ -17,8 +17,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
 
   def activity_sidebar(assigns) do
     needs_count = Enum.count(assigns.activity_items, &Helpers.needs_attention?/1)
-    running_count = Enum.count(assigns.activity_items, &Helpers.working_thread?(&1, assigns.live_working_ids))
-    unread_count = Enum.count(assigns.activity_items, &MapSet.member?(assigns.unread_thread_ids, &1.id))
+
+    running_count =
+      Enum.count(assigns.activity_items, &Helpers.working_thread?(&1, assigns.live_working_ids))
+
+    unread_count =
+      Enum.count(assigns.activity_items, &MapSet.member?(assigns.unread_thread_ids, &1.id))
 
     counts_by_ws =
       Enum.frequencies_by(assigns.activity_items, & &1.workspace_id)
@@ -45,10 +49,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
     <nav
       id="left-sidebar"
       aria-label="Global Activity"
-      class="left-sidebar flex shrink-0 flex-col overflow-hidden border-r border-border bg-canvas text-[13px] text-ink"
+      class="left-sidebar hidden shrink-0 flex-col overflow-hidden bg-chrome-sidebar text-[13px] text-chrome-ink md:flex"
     >
-      <div class="flex h-[52px] shrink-0 items-center justify-between border-b border-border px-4">
-        <span class="font-display text-[15px] font-semibold tracking-[-0.02em] text-ink">
+      <div class="flex h-[52px] shrink-0 items-center justify-between px-4">
+        <span class="font-display text-[16px] font-bold tracking-[-0.01em] text-white">
           Activity
         </span>
         <%= if @needs_count > 0 do %>
@@ -56,15 +60,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
             {@needs_count} need you
           </span>
         <% else %>
-          <span class="rounded-pill bg-pine-bg px-2 py-0.5 text-[10.5px] font-semibold text-pine-fg">
+          <span class="rounded-pill bg-white/[0.12] px-2 py-0.5 text-[10.5px] font-semibold text-[#7DE5BA]">
             All clear
           </span>
         <% end %>
       </div>
 
-      <div class="flex-1 space-y-5 overflow-y-auto px-2 py-3">
+      <div class="flex-1 space-y-5 overflow-y-auto px-2.5 py-2">
         <div>
-          <div class="mb-1 px-2.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
+          <div class="mb-1 px-2.5 text-[11px] font-semibold uppercase tracking-wide text-chrome-muted">
             Triage Views
           </div>
           <div class="space-y-0.5">
@@ -83,16 +87,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
               phx-value-filter={id}
               aria-current={@filter == id && "page"}
               class={[
-                "flex h-8 w-full cursor-pointer items-center justify-between rounded-control px-2.5 text-left transition-colors",
+                "flex h-8 w-full cursor-pointer items-center justify-between rounded-[7px] px-2.5 text-left transition-colors",
                 @filter == id &&
-                  "border border-pine-border bg-pine-bg font-semibold text-pine-fg",
-                @filter != id && "font-medium text-ink-2 hover:bg-surface-2"
+                  "bg-chrome-active-bg font-semibold text-chrome-active-fg shadow-[0_1px_4px_rgba(0,0,0,0.14)]",
+                @filter != id &&
+                  "font-medium text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
               ]}
             >
               <span class="truncate">{label}</span>
               <span class={[
                 "font-mono text-[11px] tabular-nums",
-                urgent? and @filter != id && "font-bold text-waypoint"
+                (urgent? and @filter != id) && "font-bold text-[#F2C45A]",
+                @filter == id && "text-pine-fg",
+                (not urgent? and @filter != id) && "text-chrome-muted"
               ]}>
                 {count}
               </span>
@@ -101,7 +108,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
         </div>
 
         <div :if={@ws_list != []}>
-          <div class="mb-1 px-2.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
+          <div class="mb-1 px-2.5 text-[11px] font-semibold uppercase tracking-wide text-chrome-muted">
             Workspaces
           </div>
           <div class="space-y-0.5">
@@ -112,14 +119,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
               phx-value-workspace_id="all"
               aria-pressed={to_string(is_nil(@workspace_filter_id))}
               class={[
-                "flex h-8 w-full cursor-pointer items-center justify-between rounded-control px-2.5 text-left transition-colors",
+                "flex h-8 w-full cursor-pointer items-center justify-between rounded-[7px] px-2.5 text-left transition-colors",
                 is_nil(@workspace_filter_id) &&
-                  "bg-white font-semibold text-ink ring-1 ring-border",
-                not is_nil(@workspace_filter_id) && "font-medium text-ink-2 hover:bg-surface-2"
+                  "bg-chrome-active-bg font-semibold text-chrome-active-fg shadow-[0_1px_4px_rgba(0,0,0,0.14)]",
+                not is_nil(@workspace_filter_id) &&
+                  "font-medium text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
               ]}
             >
               <span class="truncate">All workspaces</span>
-              <span class="font-mono text-[11px] text-muted tabular-nums">
+              <span class={[
+                "font-mono text-[11px] tabular-nums",
+                is_nil(@workspace_filter_id) && "text-pine-fg",
+                not is_nil(@workspace_filter_id) && "text-chrome-muted"
+              ]}>
                 {length(@activity_items)}
               </span>
             </button>
@@ -132,14 +144,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
               phx-value-workspace_id={ws.id}
               aria-pressed={to_string(@workspace_filter_id == ws.id)}
               class={[
-                "flex h-8 w-full cursor-pointer items-center justify-between rounded-control px-2.5 text-left transition-colors",
+                "flex h-8 w-full cursor-pointer items-center justify-between rounded-[7px] px-2.5 text-left transition-colors",
                 @workspace_filter_id == ws.id &&
-                  "bg-white font-semibold text-ink ring-1 ring-border",
-                @workspace_filter_id != ws.id && "font-medium text-ink-2 hover:bg-surface-2"
+                  "bg-chrome-active-bg font-semibold text-chrome-active-fg shadow-[0_1px_4px_rgba(0,0,0,0.14)]",
+                @workspace_filter_id != ws.id &&
+                  "font-medium text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
               ]}
             >
               <span class="truncate">{ws.name}</span>
-              <span class="font-mono text-[11px] text-muted tabular-nums">
+              <span class={[
+                "font-mono text-[11px] tabular-nums",
+                @workspace_filter_id == ws.id && "text-pine-fg",
+                @workspace_filter_id != ws.id && "text-chrome-muted"
+              ]}>
                 {Map.get(@counts_by_ws, ws.id, 0)}
               </span>
             </button>
@@ -147,14 +164,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
         </div>
       </div>
 
-      <div :if={@workspace} class="shrink-0 border-t border-border bg-white/70 p-2.5">
+      <div :if={@workspace} class="shrink-0 p-2.5">
         <.link
           patch={
             if @active_thread,
               do: ~p"/workspaces/#{@workspace.id}/threads/#{@active_thread.id}",
               else: ~p"/workspaces/#{@workspace.id}"
           }
-          class="flex h-8 w-full items-center justify-center rounded-control border border-border bg-white px-3 text-[12px] font-medium text-ink-2 transition-colors hover:bg-surface-2"
+          class="flex h-8 w-full items-center justify-center rounded-[8px] bg-white/[0.08] px-3 text-[12px] font-semibold text-white transition-colors hover:bg-white/[0.14]"
         >
           ← Back to {@workspace.name}
         </.link>
@@ -189,7 +206,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
 
     unread_items =
       Enum.filter(visible, fn t ->
-        not Helpers.needs_attention?(t) and not Helpers.working_thread?(t, assigns.live_working_ids)
+        not Helpers.needs_attention?(t) and
+          not Helpers.working_thread?(t, assigns.live_working_ids)
       end)
 
     groups =
@@ -405,7 +423,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
                   <div class="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12.5px] text-muted">
                     <span>{(@selected.workspace && @selected.workspace.name) || "Workspace"}</span>
                     <span :if={@selected.repo_path not in [nil, ""]}>
-                      · <code class="font-mono text-[11.5px]">{Helpers.repo_basename(@selected.repo_path)}</code>
+                      ·
+                      <code class="font-mono text-[11.5px]">{Helpers.repo_basename(
+                        @selected.repo_path
+                      )}</code>
                     </span>
                     <span :if={sel_preview && sel_preview.actor}>
                       · {sel_preview.actor}
@@ -457,7 +478,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
 
               <div>
                 <div class="text-[11.5px] font-semibold uppercase tracking-wide text-muted">
-                  Latest output{if sel_preview && sel_preview.actor, do: " · #{sel_preview.actor}", else: ""}
+                  Latest output{if sel_preview && sel_preview.actor,
+                    do: " · #{sel_preview.actor}",
+                    else: ""}
                 </div>
                 <%= if sel_preview && sel_preview.body != "" do %>
                   <pre class="mt-2 whitespace-pre-wrap break-words border-l-[3px] border-l-border bg-canvas/65 px-4 py-3 font-mono text-[12.5px] leading-[1.6] text-ink">{sel_preview.body}</pre>
@@ -514,6 +537,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
 
   defp status_chip_label(t, :needs), do: Helpers.status_label(t.status)
   defp status_chip_label(_t, :running), do: "Running"
+
   defp status_chip_label(t, :unread) do
     case t.status do
       "pr_open" -> "PR open"
@@ -551,7 +575,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
     do: "Implementation finished and is ready for your review."
 
   defp surfaced_reason(t, :needs, _preview),
-    do: "Status is #{Helpers.status_label(t.status)} — review the latest output below and choose next steps."
+    do:
+      "Status is #{Helpers.status_label(t.status)} — review the latest output below and choose next steps."
 
   defp surfaced_reason(_t, :running, _preview),
     do: "A live run is actively executing in an isolated checkout."

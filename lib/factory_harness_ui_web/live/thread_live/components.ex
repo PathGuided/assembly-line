@@ -5,7 +5,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   use FactoryHarnessUiWeb, :html
 
   alias FactoryHarnessUi.Models
-  alias FactoryHarnessUiWeb.Markdown
+  alias FactoryHarnessUiWeb.{Markdown, WorkspaceShell}
 
   alias FactoryHarnessUiWeb.ThreadLive.{
     EpicComponents,
@@ -269,77 +269,6 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     >
       <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
       <circle cx="12" cy="12" r="3" />
-    </svg>
-    """
-  end
-
-  defp bell_icon(assigns) do
-    ~H"""
-    <svg
-      class="h-[16px] w-[16px] shrink-0"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.6"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M4.5 6.5a3.5 3.5 0 0 1 7 0c0 3 1.5 4 1.5 4H3s1.5-1 1.5-4Z" />
-      <path d="M6.7 13a1.5 1.5 0 0 0 2.6 0" />
-    </svg>
-    """
-  end
-
-  defp search_icon(assigns) do
-    ~H"""
-    <svg
-      class="h-3.5 w-3.5 shrink-0"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.7"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-    >
-      <circle cx="7" cy="7" r="4.5" />
-      <path d="m10.5 10.5 3 3" />
-    </svg>
-    """
-  end
-
-  defp folder_icon(assigns) do
-    ~H"""
-    <svg
-      class="h-3.5 w-3.5 shrink-0"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.6"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M2.5 4.5a1 1 0 0 1 1-1H6l1.5 1.5h5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1Z" />
-    </svg>
-    """
-  end
-
-  defp swatch_icon(assigns) do
-    ~H"""
-    <svg
-      class="h-3.5 w-3.5 shrink-0"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.6"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="2.5" y="3" width="11" height="10" rx="1.5" />
-      <path d="M6.5 3v10" />
     </svg>
     """
   end
@@ -658,7 +587,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     """
   end
 
-  # --- Left Borderless Cool Mist Workspace Rail (52px, cross-workspace & global only) ---
+  # --- Left Maritime Slate Ink Workspace Rail (delegates to canonical WorkspaceShell.rail) ---
 
   attr :workspaces, :list, required: true
   attr :active_workspace, :map, default: nil
@@ -672,243 +601,153 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :profile_popover_open?, :boolean, default: false
 
   def workspace_rail(assigns) do
-    settings_active? = assigns.view_mode in [:models, :accounts, :environment]
-    activity_active? = assigns.view_mode == :activity
+    active_nav =
+      case assigns.view_mode do
+        mode when mode in [:files, :architecture, :changes] -> :files
+        :models -> :models
+        :accounts -> :accounts
+        :environment -> :environment
+        :activity -> :activity
+        _ -> :threads
+      end
+
+    settings_path =
+      if assigns.active_workspace,
+        do: Helpers.models_path(assigns.active_workspace, assigns.active_thread),
+        else: ~p"/models"
+
+    accounts_path =
+      if assigns.active_workspace,
+        do: ~p"/accounts?workspace_id=#{assigns.active_workspace.id}",
+        else: ~p"/accounts"
 
     assigns =
-      assign(assigns, settings_active?: settings_active?, activity_active?: activity_active?)
+      assigns
+      |> assign(:active_nav, active_nav)
+      |> assign(:settings_path, settings_path)
+      |> assign(:accounts_path, accounts_path)
 
     ~H"""
-    <nav
-      aria-label="Workspaces"
-      class="relative z-20 flex w-[52px] shrink-0 flex-col items-center justify-between border-r border-border bg-surface py-3 text-ink"
+    <WorkspaceShell.rail
+      workspaces={@workspaces}
+      workspace={@active_workspace}
+      active_nav={@active_nav}
+      patch_navigation?={true}
+      on_add_workspace="open_workspace_modal"
+      on_open_files="open_workspace_view"
+      on_open_activity="open_activity"
+      settings_path={@settings_path}
+      accounts_path={@accounts_path}
+      freshness_count={@freshness_count}
+      global_needs_count={@global_needs_count}
+      unread_workspace_ids={@unread_workspace_ids}
     >
-      <div class="flex flex-col items-center gap-2">
-        <.link
-          patch={~p"/"}
-          aria-label="PathGuided Assembly Line (PAL) home"
-          title="PathGuided Assembly Line (PAL)"
-          class="mb-1.5 flex h-8 w-8 items-center justify-center rounded-[9px] shadow-[0_1px_3px_rgba(25,100,86,0.14)] transition-transform hover:scale-[1.03]"
-        >
-          <.brand_mark class="h-8 w-8 shrink-0" />
-        </.link>
-
-        <ul class="flex flex-col items-center gap-1.5">
-          <li
-            :for={{ws, idx} <- Enum.with_index(@workspaces, 1)}
-            class="relative flex items-center justify-center"
-          >
-            <% active? =
-              not @settings_active? and not @activity_active? and not is_nil(@active_workspace) and
-                @active_workspace.id == ws.id %>
-            <% unread? = not active? and MapSet.member?(@unread_workspace_ids, ws.id) %>
-            <span
-              :if={active?}
-              class="absolute -left-[10px] h-4 w-[3px] rounded-r-full bg-pine"
-              aria-hidden="true"
-            ></span>
-            <.link
-              patch={~p"/workspaces/#{ws.id}"}
-              data-workspace-tile={ws.id}
-              aria-label={ws.name}
-              aria-current={if active?, do: "true", else: nil}
-              title={"#{ws.name} (⌘#{idx})"}
-              class={[
-                "relative flex h-8 w-8 items-center justify-center rounded-[8px] font-sans text-[11.5px] tracking-tight transition-colors",
-                active? &&
-                  "border border-pine-border bg-white font-semibold text-pine-fg shadow-[0_1px_2px_rgba(19,32,48,0.06)]",
-                !active? &&
-                  "border border-border/80 bg-white/65 font-medium text-muted hover:bg-white hover:text-ink"
-              ]}
-            >
-              {Helpers.monogram(ws.name)}
-              <span
-                :if={unread?}
-                class="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-pill border-[1.5px] border-surface bg-pine"
-                title="Unread activity"
-              ></span>
-            </.link>
-          </li>
-        </ul>
-
-        <button
-          type="button"
-          phx-click="open_workspace_modal"
-          aria-label="Add workspace"
-          title="Add workspace"
-          class="flex h-7 w-7 items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-ink"
-        >
-          <.plus_icon />
-        </button>
-      </div>
-
-      <div class="flex flex-col items-center gap-1.5">
-        <button
-          id="rail-activity-btn"
-          type="button"
-          phx-click="open_activity"
-          aria-label={
-            if @global_needs_count > 0,
-              do: "Global Activity (#{@global_needs_count} need you)",
-              else: "Global Activity"
-          }
-          aria-current={if @activity_active?, do: "page", else: nil}
-          title={
-            if @global_needs_count > 0,
-              do: "Global Activity · #{@global_needs_count} need you",
-              else: "Global Activity"
-          }
-          class={[
-            "relative flex h-8 w-8 items-center justify-center rounded-[8px] transition-colors",
-            @activity_active? && "border border-border bg-white text-pine-fg shadow-xs",
-            !@activity_active? && "text-muted hover:bg-surface-2 hover:text-ink"
-          ]}
-        >
-          <.bell_icon />
-          <span
-            :if={@global_needs_count > 0}
-            id="rail-needs-badge"
-            class="absolute right-0 top-0 flex h-[14px] min-w-[14px] items-center justify-center rounded-pill bg-waypoint px-1 font-mono text-[9px] font-bold text-white"
-          >
-            {@global_needs_count}
-          </span>
-        </button>
-
-        <%= if @active_workspace do %>
-          <.link
-            id="rail-settings-link"
-            patch={Helpers.models_path(@active_workspace, @active_thread)}
-            aria-label={
-              if @freshness_count > 0,
-                do: "Settings (#{@freshness_count} model updates available)",
-                else: "Settings"
-            }
-            aria-current={if @settings_active?, do: "page", else: nil}
-            title={
-              if @freshness_count > 0,
-                do: "Settings · #{@freshness_count} model update(s) available",
-                else: "Settings: Workspace & Local Machine"
-            }
-            class={[
-              "relative flex h-8 w-8 items-center justify-center rounded-[8px] transition-colors",
-              @settings_active? && "border border-border bg-white text-pine-fg shadow-xs",
-              !@settings_active? && "text-muted hover:bg-surface-2 hover:text-ink"
-            ]}
-          >
-            <.gear_icon />
-            <span
-              :if={@freshness_count > 0}
-              id="rail-models-freshness-badge"
-              class="absolute right-0.5 top-0.5 flex h-[14px] min-w-[14px] items-center justify-center rounded-pill bg-pine px-1 font-mono text-[9px] font-bold text-white"
-            >
-              {@freshness_count}
-            </span>
-          </.link>
-        <% else %>
-          <button
-            id="rail-settings-link"
-            type="button"
-            phx-click="open_accounts"
-            aria-label="Settings"
-            aria-current={if @settings_active?, do: "page", else: nil}
-            title="Settings"
-            class={[
-              "relative flex h-8 w-8 items-center justify-center rounded-[8px] transition-colors",
-              @settings_active? && "border border-border bg-white text-pine-fg shadow-xs",
-              !@settings_active? && "text-muted hover:bg-surface-2 hover:text-ink"
-            ]}
-          >
-            <.gear_icon />
-          </button>
-        <% end %>
-
-        <div class="relative">
-          <button
-            id="rail-profile-btn"
-            type="button"
-            phx-click="toggle_profile_popover"
-            aria-expanded={to_string(@profile_popover_open?)}
-            aria-label={
-              if @github_user.authenticated and @github_user.login,
-                do: "Account menu (@#{@github_user.login})",
-                else: "Account menu (Local mode)"
-            }
-            title={
-              if @github_user.authenticated and @github_user.login,
-                do: "@#{@github_user.login} · Local engine",
-                else: "Local mode"
-            }
-            class="flex h-8 w-8 items-center justify-center rounded-[8px] border border-border bg-white font-display text-[11.5px] font-semibold text-pine-fg shadow-xs transition-colors hover:bg-canvas"
-          >
-            {if @github_user.authenticated and @github_user.login,
-              do: Helpers.monogram(@github_user.login),
-              else: "LO"}
-          </button>
-
-          <div
-            :if={@profile_popover_open?}
-            id="rail-profile-popover"
-            role="dialog"
-            aria-label="Account and engine status"
-            class="fixed bottom-4 left-[60px] z-50 w-[252px] rounded-panel border border-border bg-white p-3 text-left shadow-[0_10px_30px_rgba(19,32,48,0.16)]"
-          >
-            <div class="flex items-center gap-2.5 border-b border-border pb-2.5">
-              <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-pine-bg font-display text-[12px] font-semibold text-pine-fg">
-                {if @github_user.authenticated and @github_user.login,
-                  do: Helpers.monogram(@github_user.login),
-                  else: "LO"}
-              </div>
-              <div class="min-w-0">
-                <div class="truncate text-[13px] font-semibold text-ink">
-                  {if @github_user.authenticated and @github_user.login,
-                    do: "@" <> @github_user.login,
-                    else: "Local mode"}
-                </div>
-                <div class="truncate font-mono text-[11px] text-muted">
-                  {if @github_user.authenticated,
-                    do: "GitHub CLI detected",
-                    else: "No GitHub CLI session"}
-                </div>
-              </div>
-            </div>
-            <div class="mt-2 space-y-1.5 text-[12px]">
-              <div class="flex items-center justify-between">
-                <span class="text-muted">Local engine</span>
-                <span class="font-medium text-pine-fg">● Healthy</span>
-              </div>
-              <div class="flex items-center justify-between">
-                <span class="text-muted">PathGuided Cloud</span>
-                <span class="font-medium text-ink-2">
-                  {if is_map(@cloud_account) and is_map(@cloud_account["user"]),
-                    do: "Connected",
-                    else: "Local only"}
-                </span>
-              </div>
-            </div>
-            <div class="mt-2.5 flex flex-col gap-0.5 border-t border-border pt-2">
-              <button
-                type="button"
-                phx-click="open_accounts"
-                class="w-full rounded-control px-2.5 py-1.5 text-left text-[12.5px] font-medium text-ink hover:bg-canvas"
-              >
-                Accounts &amp; API keys
-              </button>
-              <.link
-                :if={@active_workspace}
-                patch={Helpers.models_path(@active_workspace, @active_thread)}
-                class="block w-full rounded-control px-2.5 py-1.5 text-left text-[12.5px] font-medium text-ink hover:bg-canvas"
-              >
-                Models &amp; role defaults
-              </.link>
-            </div>
-          </div>
-        </div>
-      </div>
-    </nav>
+      <:rail_profile>
+        <.rail_profile_menu
+          github_user={@github_user}
+          cloud_account={@cloud_account}
+          active_workspace={@active_workspace}
+          active_thread={@active_thread}
+          profile_popover_open?={@profile_popover_open?}
+        />
+      </:rail_profile>
+    </WorkspaceShell.rail>
     """
   end
 
-  # --- Unified Settings Sidebar (Workspace + Local Machine behind one Gear) ---
+  attr :github_user, :map, required: true
+  attr :cloud_account, :map, default: nil
+  attr :active_workspace, :map, default: nil
+  attr :active_thread, :map, default: nil
+  attr :profile_popover_open?, :boolean, default: false
+
+  def rail_profile_menu(assigns) do
+    ~H"""
+    <div class="relative">
+      <button
+        id="rail-profile-btn"
+        type="button"
+        phx-click="toggle_profile_popover"
+        aria-expanded={to_string(@profile_popover_open?)}
+        aria-label={
+          if @github_user.authenticated and @github_user.login,
+            do: "Account menu (@#{@github_user.login})",
+            else: "Account menu (Local mode)"
+        }
+        title={
+          if @github_user.authenticated and @github_user.login,
+            do: "@#{@github_user.login} · Local engine",
+            else: "Local mode"
+        }
+        class="grid h-[34px] w-[34px] cursor-pointer place-items-center rounded-[8px] bg-white/[0.12] font-display text-[11.5px] font-semibold text-chrome-ink transition-colors hover:bg-white/[0.20] hover:text-white"
+      >
+        {if @github_user.authenticated and @github_user.login,
+          do: Helpers.monogram(@github_user.login),
+          else: "LO"}
+      </button>
+
+      <div
+        :if={@profile_popover_open?}
+        id="rail-profile-popover"
+        role="dialog"
+        aria-label="Account and engine status"
+        class="fixed bottom-4 left-[68px] z-50 w-[252px] rounded-panel border border-hairline-med bg-white p-3 text-left text-ink shadow-[0_14px_36px_rgba(0,0,0,0.28)]"
+      >
+        <div class="flex items-center gap-2.5 border-b border-hairline pb-2.5">
+          <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-pine-bg font-display text-[12px] font-semibold text-pine-fg">
+            {if @github_user.authenticated and @github_user.login,
+              do: Helpers.monogram(@github_user.login),
+              else: "LO"}
+          </div>
+          <div class="min-w-0">
+            <div class="truncate text-[13px] font-semibold text-ink">
+              {if @github_user.authenticated and @github_user.login,
+                do: "@" <> @github_user.login,
+                else: "Local mode"}
+            </div>
+            <div class="truncate font-mono text-[11px] text-muted">
+              {if @github_user.authenticated,
+                do: "GitHub CLI detected",
+                else: "No GitHub CLI session"}
+            </div>
+          </div>
+        </div>
+        <div class="mt-2 space-y-1.5 text-[12px]">
+          <div class="flex items-center justify-between">
+            <span class="text-muted">Local engine</span>
+            <span class="font-medium text-pine-fg">● Healthy</span>
+          </div>
+          <div class="flex items-center justify-between">
+            <span class="text-muted">PathGuided Cloud</span>
+            <span class="font-medium text-ink-2">
+              {if is_map(@cloud_account) and is_map(@cloud_account["user"]),
+                do: "Connected",
+                else: "Local only"}
+            </span>
+          </div>
+        </div>
+        <div class="mt-2.5 flex flex-col gap-0.5 border-t border-hairline pt-2">
+          <button
+            type="button"
+            phx-click="open_accounts"
+            class="w-full cursor-pointer rounded-control px-2.5 py-1.5 text-left text-[12.5px] font-medium text-ink hover:bg-canvas"
+          >
+            Accounts &amp; API keys
+          </button>
+          <.link
+            :if={@active_workspace}
+            patch={Helpers.models_path(@active_workspace, @active_thread)}
+            class="block w-full rounded-control px-2.5 py-1.5 text-left text-[12.5px] font-medium text-ink hover:bg-canvas"
+          >
+            Models &amp; role defaults
+          </.link>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  # --- Unified Settings Sidebar (Maritime Slate Ink, Workspace + Local Machine behind one Gear) ---
 
   attr :workspace, :map, default: nil
   attr :active_thread, :map, default: nil
@@ -936,20 +775,20 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     <nav
       id="left-sidebar"
       aria-label="Settings"
-      class="left-sidebar flex shrink-0 flex-col overflow-hidden border-r border-border bg-canvas text-[13.5px] text-ink"
+      class="left-sidebar hidden shrink-0 flex-col overflow-hidden bg-chrome-sidebar text-[13.5px] text-chrome-ink md:flex"
     >
-      <div class="flex h-[52px] shrink-0 items-center justify-between border-b border-border px-4">
-        <h2 class="font-display text-[15.5px] font-semibold tracking-[-0.02em] text-ink">
+      <div class="flex h-[52px] shrink-0 items-center justify-between px-4">
+        <h2 class="font-display text-[16px] font-bold tracking-[-0.01em] text-white">
           Settings
         </h2>
-        <.link patch={@back_path} class="text-[12.5px] font-semibold text-pine-fg hover:underline">
+        <.link patch={@back_path} class="text-[12.5px] font-semibold text-[#7DE5BA] hover:underline">
           Done
         </.link>
       </div>
 
-      <div class="flex-1 space-y-5 overflow-y-auto p-2.5">
+      <div class="flex-1 space-y-5 overflow-y-auto px-2.5 pb-4 pt-1">
         <section :if={@workspace}>
-          <div class="mb-1 px-2.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
+          <div class="mb-1.5 truncate px-2.5 text-[11px] font-semibold uppercase tracking-wide text-chrome-muted">
             Workspace · {@workspace.name}
           </div>
           <ul class="space-y-0.5">
@@ -959,71 +798,78 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 patch={~p"/workspaces/#{@workspace.id}/environment"}
                 aria-current={if @view_mode == :environment, do: "page", else: nil}
                 class={[
-                  "flex h-[34px] items-center justify-between rounded-control px-2.5 transition-colors",
+                  "flex h-[32px] items-center justify-between rounded-[7px] px-2.5 transition-colors",
                   @view_mode == :environment &&
-                    "border border-pine-border bg-pine-bg font-semibold text-pine-fg",
-                  @view_mode != :environment && "text-ink-2 hover:bg-surface-2 hover:text-ink"
+                    "bg-chrome-active-bg font-semibold text-chrome-active-fg shadow-[0_1px_4px_rgba(0,0,0,0.14)]",
+                  @view_mode != :environment &&
+                    "text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
                 ]}
               >
                 <span class="truncate">Environment &amp; Sandbox</span>
-                <span class="font-mono text-[11px] text-muted">Podman</span>
+                <span class={[
+                  "font-mono text-[11px]",
+                  @view_mode == :environment && "text-pine-fg",
+                  @view_mode != :environment && "text-chrome-muted"
+                ]}>
+                  Podman
+                </span>
               </.link>
             </li>
             <li>
               <.link
                 id="settings-design-systems-link"
                 navigate={~p"/workspaces/#{@workspace.id}/design-systems"}
-                class="flex h-[34px] items-center justify-between rounded-control px-2.5 text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
+                class="flex h-[32px] items-center justify-between rounded-[7px] px-2.5 text-chrome-ink/90 transition-colors hover:bg-white/[0.08] hover:text-white"
               >
                 <span class="truncate">Design Systems</span>
-                <span class="font-mono text-[11px] text-muted">↗</span>
+                <span class="font-mono text-[11px] text-chrome-muted">↗</span>
               </.link>
             </li>
             <li>
               <.link
                 id="settings-journeys-link"
                 navigate={~p"/workspaces/#{@workspace.id}/journeys"}
-                class="flex h-[34px] items-center justify-between rounded-control px-2.5 text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
+                class="flex h-[32px] items-center justify-between rounded-[7px] px-2.5 text-chrome-ink/90 transition-colors hover:bg-white/[0.08] hover:text-white"
               >
                 <span class="truncate">Journeys &amp; Screens</span>
-                <span class="font-mono text-[11px] text-muted">↗</span>
+                <span class="font-mono text-[11px] text-chrome-muted">↗</span>
               </.link>
             </li>
             <li>
               <.link
                 id="settings-skills-link"
                 navigate={~p"/workspaces/#{@workspace.id}/skills"}
-                class="flex h-[34px] items-center justify-between rounded-control px-2.5 text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
+                class="flex h-[32px] items-center justify-between rounded-[7px] px-2.5 text-chrome-ink/90 transition-colors hover:bg-white/[0.08] hover:text-white"
               >
                 <span class="truncate">Skills Studio</span>
-                <span class="font-mono text-[11px] text-muted">↗</span>
+                <span class="font-mono text-[11px] text-chrome-muted">↗</span>
               </.link>
             </li>
             <li>
               <.link
                 id="settings-frozen-data-link"
                 navigate={~p"/workspaces/#{@workspace.id}/frozen-data"}
-                class="flex h-[34px] items-center justify-between rounded-control px-2.5 text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
+                class="flex h-[32px] items-center justify-between rounded-[7px] px-2.5 text-chrome-ink/90 transition-colors hover:bg-white/[0.08] hover:text-white"
               >
                 <span class="truncate">Frozen Data</span>
-                <span class="font-mono text-[11px] text-muted">↗</span>
+                <span class="font-mono text-[11px] text-chrome-muted">↗</span>
               </.link>
             </li>
             <li>
               <.link
                 id="settings-qa-link"
                 navigate={~p"/workspaces/#{@workspace.id}/qa"}
-                class="flex h-[34px] items-center justify-between rounded-control px-2.5 text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
+                class="flex h-[32px] items-center justify-between rounded-[7px] px-2.5 text-chrome-ink/90 transition-colors hover:bg-white/[0.08] hover:text-white"
               >
                 <span class="truncate">QA Workbench</span>
-                <span class="font-mono text-[11px] text-muted">↗</span>
+                <span class="font-mono text-[11px] text-chrome-muted">↗</span>
               </.link>
             </li>
           </ul>
         </section>
 
-        <section class={[@workspace && "border-t border-border/80 pt-4"]}>
-          <div class="mb-1 px-2.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
+        <section class={[@workspace && "border-t border-white/[0.08] pt-4"]}>
+          <div class="mb-1.5 px-2.5 text-[11px] font-semibold uppercase tracking-wide text-chrome-muted">
             Local Machine (Global)
           </div>
           <ul class="space-y-0.5">
@@ -1033,20 +879,25 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 patch={Helpers.models_path(@workspace, @active_thread)}
                 aria-current={if @view_mode == :models, do: "page", else: nil}
                 class={[
-                  "flex h-[34px] items-center justify-between rounded-control px-2.5 transition-colors",
+                  "flex h-[32px] items-center justify-between rounded-[7px] px-2.5 transition-colors",
                   @view_mode == :models &&
-                    "border border-pine-border bg-pine-bg font-semibold text-pine-fg",
-                  @view_mode != :models && "text-ink-2 hover:bg-surface-2 hover:text-ink"
+                    "bg-chrome-active-bg font-semibold text-chrome-active-fg shadow-[0_1px_4px_rgba(0,0,0,0.14)]",
+                  @view_mode != :models &&
+                    "text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
                 ]}
               >
                 <span class="truncate">Models &amp; Role Defaults</span>
                 <span class="flex shrink-0 items-center gap-1.5">
                   <span
                     :if={@freshness_count > 0}
-                    class="h-1.5 w-1.5 rounded-pill bg-pine"
+                    class="h-1.5 w-1.5 rounded-pill bg-[#52D19A]"
                     title={"#{@freshness_count} update(s)"}
                   ></span>
-                  <span class="font-mono text-[11px] text-muted">
+                  <span class={[
+                    "font-mono text-[11px]",
+                    @view_mode == :models && "text-pine-fg",
+                    @view_mode != :models && "text-chrome-muted"
+                  ]}>
                     {length(@preferred_models)}
                   </span>
                 </span>
@@ -1059,22 +910,29 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 phx-click="open_accounts"
                 aria-current={if @view_mode == :accounts, do: "page", else: nil}
                 class={[
-                  "flex h-[34px] w-full items-center justify-between rounded-control px-2.5 text-left transition-colors",
+                  "flex h-[32px] w-full cursor-pointer items-center justify-between rounded-[7px] px-2.5 text-left transition-colors",
                   @view_mode == :accounts &&
-                    "border border-pine-border bg-pine-bg font-semibold text-pine-fg",
-                  @view_mode != :accounts && "text-ink-2 hover:bg-surface-2 hover:text-ink"
+                    "bg-chrome-active-bg font-semibold text-chrome-active-fg shadow-[0_1px_4px_rgba(0,0,0,0.14)]",
+                  @view_mode != :accounts &&
+                    "text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
                 ]}
               >
                 <span class="truncate">Accounts &amp; API Keys</span>
-                <span class="font-mono text-[11px] text-muted">Keys</span>
+                <span class={[
+                  "font-mono text-[11px]",
+                  @view_mode == :accounts && "text-pine-fg",
+                  @view_mode != :accounts && "text-chrome-muted"
+                ]}>
+                  Keys
+                </span>
               </button>
             </li>
           </ul>
         </section>
       </div>
 
-      <div class="shrink-0 border-t border-border bg-white/70 px-4 py-2.5 text-[12px] text-muted">
-        <div class="font-semibold text-ink">
+      <div class="shrink-0 bg-white/[0.05] px-4 py-2.5 text-[12px] text-chrome-muted">
+        <div class="font-semibold text-white">
           {if @github_user.authenticated and @github_user.login,
             do: "@" <> @github_user.login <> " · Local engine",
             else: "Local mode"}
@@ -1113,7 +971,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       data-side={@side}
       phx-hook="PaneResizer"
       phx-update="ignore"
-      class="pane-separator"
+      class="pane-separator hidden md:block"
     >
       <div class="pane-separator-hit"></div>
     </div>
@@ -1217,12 +1075,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
     <nav
       id="left-sidebar"
       aria-label="Threads"
-      class="left-sidebar relative flex shrink-0 flex-col overflow-hidden border-r border-border bg-canvas text-[13.5px] text-ink"
+      class="left-sidebar relative hidden shrink-0 flex-col overflow-hidden bg-chrome-sidebar text-[13.5px] text-chrome-ink md:flex"
     >
       <!-- Zone 1: Clean Workspace Name + New Thread ONLY -->
-      <div class="flex h-[52px] shrink-0 items-center justify-between gap-2 px-3.5">
+      <div class="flex h-[52px] shrink-0 items-center justify-between gap-2 px-4">
         <span
-          class="truncate font-display text-[15.5px] font-semibold tracking-[-0.02em] text-ink"
+          class="truncate font-display text-[16.5px] font-bold tracking-[-0.01em] text-white"
           title={@workspace.name}
         >
           {@workspace.name}
@@ -1233,40 +1091,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           aria-label="New spec thread"
           title="New thread"
           class={[
-            "flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-border bg-white text-ink shadow-xs transition-colors hover:bg-surface-2",
-            @view_mode == :new_thread && "border-pine-border bg-pine-bg text-pine-fg"
+            "grid h-[30px] w-[30px] shrink-0 cursor-pointer place-items-center rounded-[8px] transition-colors",
+            @view_mode == :new_thread && "bg-chrome-active-bg text-chrome-active-fg",
+            @view_mode != :new_thread && "bg-white/[0.11] text-white hover:bg-white/[0.18]"
           ]}
         >
           <.plus_icon />
         </button>
       </div>
 
-      <!-- Integrated Search Trigger (⌘K) -->
-      <div class="shrink-0 px-3 pb-3">
-        <button
-          type="button"
-          phx-click="open_search"
-          aria-current={if @view_mode == :search, do: "page", else: nil}
-          class={[
-            "flex h-[32px] w-full items-center justify-between rounded-control border px-2.5 text-[13px] shadow-xs transition-colors",
-            @view_mode == :search &&
-              "border-pine-border bg-pine-bg font-semibold text-pine-fg",
-            @view_mode != :search &&
-              "border-border bg-white text-muted hover:border-border-strong hover:text-ink"
-          ]}
-        >
-          <span class="flex items-center gap-2">
-            <.search_icon />
-            <span>Search workspace…</span>
-          </span>
-          <kbd class="rounded border border-border bg-canvas px-1 py-0.5 font-mono text-[10.5px] text-muted">
-            ⌘K
-          </kbd>
-        </button>
-      </div>
-
       <!-- Zone 2: Scrollable Daily Work (Pinned #general, Active Threads, Inline Epics, Disclosures) -->
-      <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-2.5 pb-3">
+      <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-2.5 pb-3 pt-0.5">
         <ul class="space-y-0.5">
           <li>
             <.link
@@ -1278,26 +1113,34 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                   else: nil
               }
               class={[
-                "flex h-[32px] items-center justify-between rounded-control px-2.5 transition-colors",
+                "flex h-[31px] items-center justify-between rounded-[7px] px-2.5 transition-colors",
                 @active_thread && @active_thread.thread_type == "general" && @view_mode == :thread &&
-                  "border border-pine-border bg-pine-bg font-semibold text-pine-fg",
+                  "bg-chrome-active-bg font-semibold text-chrome-active-fg shadow-[0_1px_4px_rgba(0,0,0,0.14)]",
                 !(@active_thread && @active_thread.thread_type == "general" && @view_mode == :thread) &&
-                  "text-ink-2 hover:bg-surface-2 hover:text-ink"
+                  "text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
               ]}
             >
               <span class="flex items-center gap-1.5">
-                <span class="font-mono text-muted">#</span>
+                <span class="font-mono text-[12px] opacity-65">#</span>
                 <span>general</span>
               </span>
-              <span class="text-[11.5px] text-muted">Plan</span>
+              <span class={[
+                "font-mono text-[11px]",
+                @active_thread && @active_thread.thread_type == "general" && @view_mode == :thread &&
+                  "text-pine-fg",
+                !(@active_thread && @active_thread.thread_type == "general" && @view_mode == :thread) &&
+                  "text-chrome-muted"
+              ]}>
+                Plan
+              </span>
             </.link>
           </li>
         </ul>
 
         <!-- Active Threads with Inline Filter Menu + Uniform '#' Automatic Type Prefixes -->
         <section class="relative">
-          <div class="mb-1.5 flex items-center justify-between gap-1 px-2">
-            <h3 class="text-[12px] font-semibold text-muted">Active threads</h3>
+          <div class="mb-1 flex items-center justify-between gap-1 px-2.5">
+            <h3 class="text-[12px] font-semibold text-chrome-muted">Active threads</h3>
             <div class="flex items-center gap-1">
               <span
                 id="sidebar-needs-count"
@@ -1317,9 +1160,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 aria-expanded={to_string(@thread_filter_menu_open?)}
                 aria-haspopup="menu"
                 class={[
-                  "inline-flex h-5 items-center gap-0.5 rounded px-1.5 text-[11.5px] font-medium transition-colors",
-                  @filter_active? && "border border-pine-border bg-pine-bg text-pine-fg",
-                  !@filter_active? && "text-muted hover:bg-surface-2 hover:text-ink"
+                  "inline-flex h-5 cursor-pointer items-center gap-0.5 rounded px-1.5 text-[11.5px] font-medium transition-colors",
+                  @filter_active? && "bg-chrome-active-bg font-semibold text-chrome-active-fg",
+                  !@filter_active? && "text-chrome-muted hover:bg-white/[0.08] hover:text-white"
                 ]}
               >
                 <span>{@filter_label}</span>
@@ -1341,7 +1184,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 phx-click="clear_sidebar_filter"
                 title="Clear filter"
                 aria-label="Clear filter"
-                class="flex h-5 w-5 items-center justify-center rounded text-[11px] text-muted hover:bg-surface-2 hover:text-ink"
+                class="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-[11px] text-chrome-muted hover:bg-white/[0.08] hover:text-white"
               >
                 ×
               </button>
@@ -1354,7 +1197,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             id="thread-type-filter-bar"
             role="menu"
             aria-label="Filter threads"
-            class="absolute right-1 top-6 z-40 w-[196px] rounded-panel border border-border bg-white p-1.5 shadow-[0_10px_30px_rgba(19,32,48,0.14)]"
+            class="absolute right-1 top-6 z-40 w-[196px] rounded-panel border border-hairline-med bg-white p-1.5 text-ink shadow-[0_14px_36px_rgba(0,0,0,0.32)]"
           >
             <div class="px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wide text-muted">
               Filter threads
@@ -1364,7 +1207,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               phx-click="set_sidebar_filter"
               phx-value-filter="all"
               class={[
-                "flex w-full items-center justify-between rounded-control px-2.5 py-1.5 text-left text-[12.5px] hover:bg-canvas",
+                "flex w-full cursor-pointer items-center justify-between rounded-control px-2.5 py-1.5 text-left text-[12.5px] hover:bg-canvas",
                 not @filter_active? && "bg-pine-bg/60 font-semibold text-pine-fg"
               ]}
             >
@@ -1375,7 +1218,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               phx-click="set_sidebar_filter"
               phx-value-filter="unread"
               class={[
-                "flex w-full items-center justify-between rounded-control px-2.5 py-1.5 text-left text-[12.5px] hover:bg-canvas",
+                "flex w-full cursor-pointer items-center justify-between rounded-control px-2.5 py-1.5 text-left text-[12.5px] hover:bg-canvas",
                 @unread_filter && "bg-pine-bg/60 font-semibold text-pine-fg"
               ]}
             >
@@ -1387,14 +1230,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               phx-click="set_sidebar_filter"
               phx-value-filter="needs"
               class={[
-                "flex w-full items-center justify-between rounded-control px-2.5 py-1.5 text-left text-[12.5px] hover:bg-canvas",
+                "flex w-full cursor-pointer items-center justify-between rounded-control px-2.5 py-1.5 text-left text-[12.5px] hover:bg-canvas",
                 @needs_filter && "bg-pine-bg/60 font-semibold text-pine-fg"
               ]}
             >
               <span>Needs you</span>
               <span class="font-mono text-[11px] text-waypoint">{@needs_count}</span>
             </button>
-            <div class="my-1 border-t border-border"></div>
+            <div class="my-1 border-t border-hairline"></div>
             <button
               :for={
                 {val, label, pfx} <- [
@@ -1407,7 +1250,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               phx-click="set_sidebar_filter"
               phx-value-filter={val}
               class={[
-                "flex w-full items-center justify-between rounded-control px-2.5 py-1.5 text-left text-[12.5px] hover:bg-canvas",
+                "flex w-full cursor-pointer items-center justify-between rounded-control px-2.5 py-1.5 text-left text-[12.5px] hover:bg-canvas",
                 @type_filter == val && "bg-pine-bg/60 font-semibold text-pine-fg"
               ]}
             >
@@ -1417,12 +1260,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           </div>
 
           <%= if @threads == [] do %>
-            <div class="mx-1 border-l-[3px] border-l-border bg-white/75 px-3 py-2 text-[12px] leading-[1.45] text-muted">
-              No threads yet. Start one with <span class="font-semibold text-ink-2">+</span>
+            <div class="mx-1 border-l-[3px] border-l-white/25 bg-white/[0.06] px-3 py-2 text-[12px] leading-[1.45] text-chrome-muted">
+              No threads yet. Start one with <span class="font-semibold text-white">+</span>
               above or type in the prompt studio.
             </div>
           <% else %>
-            <p :if={@visible_active == []} class="px-2.5 py-1 text-[12.5px] text-muted">
+            <p :if={@visible_active == []} class="px-2.5 py-1 text-[12.5px] text-chrome-muted">
               {cond do
                 @needs_filter -> "Nothing waiting on you right now."
                 @unread_filter -> "No unread threads."
@@ -1444,26 +1287,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                   aria-current={if current?, do: "page", else: nil}
                   title={"##{prefix}#{name} · #{Helpers.repo_basename(t.repo_path)}"}
                   class={[
-                    "flex h-[34px] items-center justify-between gap-2 rounded-control px-2.5 -outline-offset-2 transition-colors",
-                    current? && "border border-pine-border bg-pine-bg font-semibold text-pine-fg",
-                    !current? && (unread? or needs?) && "font-semibold text-ink hover:bg-surface-2",
+                    "flex h-[31px] items-center justify-between gap-2 rounded-[7px] px-2.5 -outline-offset-2 transition-colors",
+                    current? &&
+                      "bg-chrome-active-bg font-semibold text-chrome-active-fg shadow-[0_1px_4px_rgba(0,0,0,0.14)]",
+                    !current? && (unread? or needs?) &&
+                      "font-semibold text-white hover:bg-white/[0.08]",
                     ((!current? && not unread?) and not needs?) &&
-                      "text-ink-2 hover:bg-surface-2 hover:text-ink"
+                      "text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
                   ]}
                 >
                   <span class="flex min-w-0 items-center gap-1.5">
-                    <span class={[
-                      "shrink-0 font-mono",
-                      current? && "text-pine-fg/70",
-                      !current? && "text-muted"
-                    ]}>
-                      #
-                    </span>
+                    <span class="shrink-0 font-mono text-[12px] opacity-65">#</span>
                     <span class="truncate">
-                      <span class={[
-                        current? && "font-medium text-pine-fg/75",
-                        !current? && "font-normal text-muted"
-                      ]}>{prefix}</span>{name}
+                      <span class="font-normal opacity-75">{prefix}</span>{name}
                     </span>
                   </span>
 
@@ -1475,22 +1311,22 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                     <% working? -> %>
                       <span class={[
                         "inline-flex shrink-0 items-center gap-1 rounded-pill px-1.5 py-0.5 text-[10.5px] font-semibold leading-none",
-                        current? && "bg-white text-pine-fg",
-                        !current? && "bg-pine-bg text-pine-fg"
+                        current? && "bg-pine-bg text-pine-fg",
+                        !current? && "bg-white/[0.12] text-[#7DE5BA]"
                       ]}>
-                        <span class="h-1.5 w-1.5 rounded-pill bg-pine"></span>Run
+                        <span class="h-1.5 w-1.5 rounded-pill bg-[#52D19A]"></span>Run
                       </span>
                     <% unread? -> %>
                       <span
                         data-unread-dot={t.id}
-                        class="h-2 w-2 shrink-0 rounded-pill bg-pine"
+                        class="h-2 w-2 shrink-0 rounded-pill bg-[#52D19A]"
                         title="New activity since you last viewed"
                       ></span>
                     <% effective_status == "pr_open" -> %>
                       <span class={[
                         "shrink-0 rounded-[4px] px-1.5 py-0.5 text-[10.5px] font-semibold leading-none",
-                        current? && "bg-white text-pine-fg",
-                        !current? && "bg-pine-bg text-pine-fg"
+                        current? && "bg-pine-bg text-pine-fg",
+                        !current? && "bg-white/[0.12] text-chrome-ink"
                       ]}>
                         PR
                       </span>
@@ -1504,27 +1340,27 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
 
         <!-- Inline Epics Section (Single Home — No Separate Epics Sidebar Swap) -->
         <section>
-          <div class="mb-1 flex items-center justify-between px-2">
+          <div class="mb-1 flex items-center justify-between px-2.5">
             <.link
               id="sidebar-epics-link"
               patch={~p"/workspaces/#{@workspace.id}/epics"}
               aria-current={if @view_mode == :epics, do: "page", else: nil}
               class={[
                 "text-[12px] font-semibold transition-colors",
-                @view_mode == :epics && "text-pine-fg underline",
-                @view_mode != :epics && "text-muted hover:text-ink"
+                @view_mode == :epics && "text-white underline",
+                @view_mode != :epics && "text-chrome-muted hover:text-white"
               ]}
             >
               Epics
             </.link>
             <div class="flex items-center gap-1">
-              <span class="font-mono text-[11px] text-muted">{@epics_count}</span>
+              <span class="font-mono text-[11px] text-chrome-muted">{@epics_count}</span>
               <button
                 type="button"
                 phx-click="open_new_epic_modal"
                 aria-label="New epic"
                 title="New epic"
-                class="flex h-5 w-5 items-center justify-center rounded text-muted hover:bg-surface-2 hover:text-ink"
+                class="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-chrome-muted hover:bg-white/[0.08] hover:text-white"
               >
                 +
               </button>
@@ -1537,9 +1373,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 patch={~p"/workspaces/#{@workspace.id}/epics/#{r.epic.slug}"}
                 aria-current={if ep_active?, do: "page", else: nil}
                 class={[
-                  "flex h-[30px] items-center justify-between gap-2 rounded-control px-2.5 transition-colors",
-                  ep_active? && "border border-pine-border bg-pine-bg font-semibold text-pine-fg",
-                  !ep_active? && "text-ink-2 hover:bg-surface-2 hover:text-ink"
+                  "flex h-[30px] items-center justify-between gap-2 rounded-[7px] px-2.5 transition-colors",
+                  ep_active? &&
+                    "bg-chrome-active-bg font-semibold text-chrome-active-fg shadow-[0_1px_4px_rgba(0,0,0,0.14)]",
+                  !ep_active? && "text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
                 ]}
               >
                 <span class="truncate">{r.epic.title || r.epic.slug}</span>
@@ -1552,7 +1389,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                     <span class={[
                       "shrink-0 font-mono text-[11px]",
                       ep_active? && "text-pine-fg",
-                      !ep_active? && "text-muted"
+                      !ep_active? && "text-chrome-muted"
                     ]}>
                       {r.specs_merged_count}/{r.specs_total_count}
                     </span>
@@ -1566,7 +1403,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         <!-- Collapsible Finished & Archived Disclosures -->
         <section
           :if={@finished_threads != [] or @archived_threads != []}
-          class="space-y-1 border-t border-border/80 pt-2.5"
+          class="space-y-1 border-t border-white/[0.08] pt-2.5"
         >
           <div :if={@finished_threads != []}>
             <button
@@ -1574,7 +1411,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               type="button"
               phx-click="toggle_finished_threads"
               aria-expanded={to_string(@finished_expanded?)}
-              class="flex h-[28px] w-full items-center justify-between rounded-control px-2 text-[12px] font-medium text-muted hover:bg-surface-2 hover:text-ink"
+              class="flex h-[28px] w-full cursor-pointer items-center justify-between rounded-[7px] px-2.5 text-[12px] font-semibold text-chrome-muted hover:bg-white/[0.08] hover:text-white"
             >
               <span>{if @finished_expanded?, do: "▾", else: "▸"} Finished</span>
               <span class="font-mono text-[11px]">{length(@finished_threads)}</span>
@@ -1589,18 +1426,25 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                   patch={~p"/workspaces/#{@workspace.id}/threads/#{t.id}"}
                   aria-current={if current?, do: "page", else: nil}
                   class={[
-                    "flex h-[30px] items-center justify-between gap-2 rounded-control px-2.5 text-[12.5px] transition-colors",
-                    current? && "border border-pine-border bg-pine-bg font-semibold text-pine-fg",
-                    !current? && "text-muted hover:bg-surface-2 hover:text-ink"
+                    "flex h-[30px] items-center justify-between gap-2 rounded-[7px] px-2.5 text-[13px] transition-colors",
+                    current? &&
+                      "bg-chrome-active-bg font-semibold text-chrome-active-fg shadow-[0_1px_4px_rgba(0,0,0,0.14)]",
+                    !current? && "text-chrome-muted hover:bg-white/[0.08] hover:text-white"
                   ]}
                 >
                   <span class="truncate">
-                    <span class="font-mono opacity-75">#</span>
+                    <span class="mr-1 font-mono text-[12px] opacity-70">
+                      {if t.status == "merged", do: "✓", else: "#"}
+                    </span>
                     <span class="opacity-80">{prefix}</span>{name}
                   </span>
-                  <span class={["shrink-0", Helpers.status_badge_class(t.status, current?)]}>
-                    {Helpers.status_label(t.status)}
-                  </span>
+                  <%= if t.status == "merged" do %>
+                    <span class="sr-only">Merged</span>
+                  <% else %>
+                    <span class="shrink-0 font-mono text-[10.5px] opacity-75">
+                      {Helpers.status_label(t.status)}
+                    </span>
+                  <% end %>
                 </.link>
               </li>
             </ul>
@@ -1612,7 +1456,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               type="button"
               phx-click="toggle_archived_threads"
               aria-expanded={to_string(@show_archived_threads)}
-              class="flex h-[28px] w-full items-center justify-between rounded-control px-2 text-[12px] font-medium text-muted hover:bg-surface-2 hover:text-ink"
+              class="flex h-[28px] w-full cursor-pointer items-center justify-between rounded-[7px] px-2.5 text-[12px] font-semibold text-chrome-muted hover:bg-white/[0.08] hover:text-white"
             >
               <span>{if @show_archived_threads, do: "▾", else: "▸"} Archived</span>
               <span class="font-mono text-[11px]">{length(@archived_threads)}</span>
@@ -1620,11 +1464,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             <ul :if={@show_archived_threads} id="archived-threads-list" class="mt-0.5 space-y-0.5">
               <li
                 :for={t <- @archived_threads}
-                class="flex items-center gap-1 rounded-control px-2 py-1 text-muted hover:bg-surface-2"
+                class="flex items-center gap-1 rounded-[7px] px-2.5 py-1 text-chrome-muted hover:bg-white/[0.08]"
               >
                 <.link
                   patch={~p"/workspaces/#{@workspace.id}/threads/#{t.id}"}
-                  class="min-w-0 flex-1 truncate text-[12.5px] hover:text-ink"
+                  class="min-w-0 flex-1 truncate text-[12.5px] hover:text-white"
                 >
                   #{t.slug}
                 </.link>
@@ -1632,7 +1476,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                   type="button"
                   phx-click="unarchive_thread"
                   phx-value-id={t.id}
-                  class="shrink-0 rounded-badge px-1.5 py-0.5 text-[11px] font-medium text-pine-fg hover:underline"
+                  class="shrink-0 cursor-pointer rounded-badge px-1.5 py-0.5 text-[11px] font-medium text-[#7DE5BA] hover:underline"
                 >
                   Restore
                 </button>
@@ -1642,204 +1486,161 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         </section>
       </div>
 
-      <!-- Zone 3: VS Code-Style Slide-Up Git Changes Drawer Panel -->
-      <section
-        id="sidebar-git-changes"
-        aria-label="Git changes"
-        class="shrink-0 border-t border-border bg-white/90"
-      >
-        <button
-          id="sidebar-git-changes-toggle"
-          type="button"
-          phx-click="toggle_git_changes_panel"
-          aria-expanded={to_string(@git_panel_open?)}
-          class="flex h-[36px] w-full items-center justify-between gap-2 px-3 text-left text-[12.5px] font-semibold text-ink transition-colors hover:bg-surface-2/70"
+      <!-- Zone 3: Quiet Translucent Footer (Slide-Up Git Changes + Active Builds Only) -->
+      <div class="shrink-0 space-y-1.5 p-2.5">
+        <section
+          id="sidebar-git-changes"
+          aria-label="Git changes"
+          class="overflow-hidden rounded-[8px] bg-white/[0.10]"
         >
-          <span class="flex min-w-0 items-center gap-1.5">
-            <svg
-              class={[
-                "h-3.5 w-3.5 shrink-0 text-muted transition-transform duration-200",
-                @git_panel_open? && "rotate-180"
-              ]}
-              viewBox="0 0 16 16"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              aria-hidden="true"
-            >
-              <path d="M4.5 9.5 8 6l3.5 3.5" />
-            </svg>
-            <span class="truncate">Git Changes</span>
-            <%= if @git_count > 0 do %>
-              <span class="rounded-pill bg-pine-bg px-1.5 py-0.5 font-mono text-[10.5px] font-semibold leading-none text-pine-fg">
-                {@git_count}
-              </span>
-            <% else %>
-              <span class="font-mono text-[11px] font-normal text-muted">Clean</span>
-            <% end %>
-          </span>
-          <span
-            :if={@git_count > 0 and (@git_changes.total_add > 0 or @git_changes.total_del > 0)}
-            class="shrink-0 font-mono text-[11px] font-medium"
-          >
-            <span class="text-pine-fg">+{@git_changes.total_add}</span>
-            <span :if={@git_changes.total_del > 0} class="ml-1 text-error-fg">
-              −{@git_changes.total_del}
-            </span>
-          </span>
-        </button>
-
-        <div class={[
-          "overflow-hidden transition-[max-height] duration-200 ease-out",
-          @git_panel_open? && "max-h-[248px] border-t border-border/80",
-          !@git_panel_open? && "max-h-0"
-        ]}>
-          <div class="flex items-center justify-between gap-2 bg-canvas/80 px-3 py-1.5 font-mono text-[11px] text-muted">
-            <span class="truncate" title={@git_changes.branch || "Working tree"}>
-              {@git_changes.branch || "Working tree"}
-            </span>
-            <button
-              :if={@sidebar_mode == :diff}
-              type="button"
-              phx-click="close_sidebar"
-              class="shrink-0 font-sans font-semibold text-pine-fg hover:underline"
-            >
-              Close diff
-            </button>
-          </div>
-          <%= if @git_count == 0 do %>
-            <div class="px-3 py-3 text-[12px] text-muted">
-              No uncommitted changes detected.
-            </div>
-          <% else %>
-            <ul
-              id="sidebar-git-changes-list"
-              class="max-h-[202px] space-y-0.5 overflow-y-auto p-1.5 font-mono text-[11.5px]"
-            >
-              <li :for={file <- Enum.take(@git_changes.files, 40)}>
-                <% active_file? = @sidebar_mode == :diff and @selected_diff_path == file.path %>
-                <% letter = Helpers.git_change_letter(file[:status]) %>
-                <button
-                  type="button"
-                  phx-click="open_sidebar_git_file"
-                  phx-value-path={file.path}
-                  phx-value-group={file[:change] && file.change.group}
-                  title={file.path}
-                  class={[
-                    "flex w-full items-center justify-between gap-1.5 rounded-[6px] px-2 py-1.5 text-left transition-colors",
-                    active_file? && "border border-pine-border bg-pine-bg font-semibold text-pine-fg",
-                    !active_file? && "text-ink-2 hover:bg-surface-2 hover:text-ink"
-                  ]}
-                >
-                  <span class="flex min-w-0 items-center gap-1.5">
-                    <span class={[
-                      "w-3 shrink-0 font-bold",
-                      letter == "A" && "text-pine-fg",
-                      letter == "D" && "text-error-fg",
-                      letter not in ["A", "D"] && "text-caution-fg"
-                    ]}>
-                      {letter}
-                    </span>
-                    <span class="truncate">{Path.basename(file.path)}</span>
-                    <span :if={file[:change] && file.change.group == :staged} class="text-muted">
-                      Staged
-                    </span>
-                  </span>
-                  <span
-                    :if={(file[:additions] || 0) > 0 or (file[:deletions] || 0) > 0}
-                    class="shrink-0 text-[10.5px]"
-                  >
-                    <span :if={(file[:additions] || 0) > 0} class="text-pine-fg">
-                      +{file[:additions]}
-                    </span>
-                    <span :if={(file[:deletions] || 0) > 0} class="ml-0.5 text-error-fg">
-                      −{file[:deletions]}
-                    </span>
-                  </span>
-                </button>
-              </li>
-            </ul>
-          <% end %>
-        </div>
-      </section>
-
-      <!-- Zone 4: Quiet Workspace Utility Strip + Engine Status Footer -->
-      <div class="shrink-0 space-y-2 border-t border-border bg-white/75 px-3 py-2.5">
-        <div class="grid grid-cols-2 gap-1.5 text-[11.5px] font-medium">
           <button
-            id="sidebar-files-arch-btn"
+            id="sidebar-git-changes-toggle"
             type="button"
-            phx-click="open_workspace_view"
-            phx-value-view="files"
-            aria-current={if @view_mode in [:files, :architecture, :changes], do: "page", else: nil}
-            class={[
-              "flex h-7 items-center justify-center gap-1 rounded-control border transition-colors",
-              @view_mode in [:files, :architecture, :changes] &&
-                "border-pine-border bg-pine-bg font-semibold text-pine-fg",
-              @view_mode not in [:files, :architecture, :changes] &&
-                "border-border bg-white text-ink-2 hover:bg-surface hover:text-ink"
-            ]}
+            phx-click="toggle_git_changes_panel"
+            aria-expanded={to_string(@git_panel_open?)}
+            class="flex h-[34px] w-full cursor-pointer items-center justify-between gap-2 px-3 text-left text-[12.5px] font-semibold text-white transition-colors hover:bg-white/[0.06]"
           >
-            <.folder_icon />
-            <span class="truncate">Files</span>
-          </button>
-          <.link
-            id="rail-design-systems"
-            navigate={~p"/workspaces/#{@workspace.id}/design-systems"}
-            class="flex h-7 items-center justify-center gap-1 rounded-control border border-border bg-white text-ink-2 transition-colors hover:bg-surface hover:text-ink"
-          >
-            <.swatch_icon />
-            <span class="truncate">Systems</span>
-          </.link>
-          <.link
-            id="rail-journeys"
-            navigate={~p"/workspaces/#{@workspace.id}/journeys"}
-            class="flex h-7 items-center justify-center gap-1 rounded-control border border-border bg-white text-ink-2 transition-colors hover:bg-surface hover:text-ink"
-          >
-            <span class="truncate">Journeys</span>
-          </.link>
-          <.link
-            id="rail-skills"
-            navigate={~p"/workspaces/#{@workspace.id}/skills"}
-            class="flex h-7 items-center justify-center gap-1 rounded-control border border-border bg-white text-ink-2 transition-colors hover:bg-surface hover:text-ink"
-          >
-            <span class="truncate">Skills</span>
-          </.link>
-          <.link
-            id="rail-qa"
-            navigate={~p"/workspaces/#{@workspace.id}/qa"}
-            class="flex h-7 items-center justify-center gap-1 rounded-control border border-border bg-white text-ink-2 transition-colors hover:bg-surface hover:text-ink"
-          >
-            <span class="truncate">QA</span>
-          </.link>
-        </div>
-
-        <div class="flex items-center justify-between text-[11.5px] text-muted">
-          <%= if @working_count > 0 and @first_working_thread do %>
-            <.link
-              patch={~p"/workspaces/#{@workspace.id}/threads/#{@first_working_thread.id}"}
-              class="flex items-center gap-1.5 font-medium text-pine-fg hover:underline"
-              title="Jump to active run"
-            >
-              <span class="h-1.5 w-1.5 rounded-pill bg-pine"></span>
-              <span>Local · <span id="sidebar-working-count">{@working_count}</span> running</span>
-            </.link>
-          <% else %>
-            <span class="flex items-center gap-1.5 font-medium text-ink-2">
-              <span class="h-1.5 w-1.5 rounded-pill bg-pine"></span>
-              <span>Local engine</span>
-              <span id="sidebar-working-count" class="sr-only">0</span>
+            <span class="flex min-w-0 items-center gap-1.5">
+              <svg
+                class={[
+                  "h-3.5 w-3.5 shrink-0 text-chrome-ink/80 transition-transform duration-200",
+                  @git_panel_open? && "rotate-180"
+                ]}
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                aria-hidden="true"
+              >
+                <path d="M4.5 9.5 8 6l3.5 3.5" />
+              </svg>
+              <span class="truncate">Git Changes</span>
+              <%= if @git_count > 0 do %>
+                <span class="font-mono text-[11px] font-semibold text-chrome-ink/85">
+                  · {@git_count}
+                </span>
+              <% else %>
+                <span class="font-mono text-[11px] font-normal text-chrome-ink/80">Clean</span>
+              <% end %>
             </span>
-          <% end %>
+            <span
+              :if={@git_count > 0 and (@git_changes.total_add > 0 or @git_changes.total_del > 0)}
+              class="shrink-0 font-mono text-[11px] font-medium"
+            >
+              <span class="text-[#6AD1A3]">+{@git_changes.total_add}</span>
+              <span :if={@git_changes.total_del > 0} class="ml-1 text-[#F08A7E]">
+                −{@git_changes.total_del}
+              </span>
+            </span>
+          </button>
+
+          <div class={[
+            "overflow-hidden transition-[max-height] duration-200 ease-out",
+            @git_panel_open? && "max-h-[248px] border-t border-white/[0.08] bg-chrome-rail/55",
+            !@git_panel_open? && "max-h-0"
+          ]}>
+            <div class="flex items-center justify-between gap-2 px-3 py-1.5 font-mono text-[11px] text-chrome-muted">
+              <span class="truncate" title={@git_changes.branch || "Working tree"}>
+                {@git_changes.branch || "Working tree"}
+              </span>
+              <button
+                :if={@sidebar_mode == :diff}
+                type="button"
+                phx-click="close_sidebar"
+                class="shrink-0 cursor-pointer font-sans font-semibold text-[#7DE5BA] hover:underline"
+              >
+                Close diff
+              </button>
+            </div>
+            <%= if @git_count == 0 do %>
+              <div class="px-3 py-3 text-[12px] text-chrome-muted">
+                No uncommitted changes detected.
+              </div>
+            <% else %>
+              <ul
+                id="sidebar-git-changes-list"
+                class="max-h-[202px] space-y-0.5 overflow-y-auto p-1.5 font-mono text-[11.5px]"
+              >
+                <li :for={file <- Enum.take(@git_changes.files, 40)}>
+                  <% active_file? = @sidebar_mode == :diff and @selected_diff_path == file.path %>
+                  <% letter = Helpers.git_change_letter(file[:status]) %>
+                  <button
+                    type="button"
+                    phx-click="open_sidebar_git_file"
+                    phx-value-path={file.path}
+                    phx-value-group={file[:change] && file.change.group}
+                    title={file.path}
+                    class={[
+                      "flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-[6px] px-2 py-1.5 text-left transition-colors",
+                      active_file? && "bg-chrome-active-bg font-semibold text-chrome-active-fg",
+                      !active_file? && "text-chrome-ink/90 hover:bg-white/[0.08] hover:text-white"
+                    ]}
+                  >
+                    <span class="flex min-w-0 items-center gap-1.5">
+                      <span class={[
+                        "w-3 shrink-0 font-bold",
+                        letter == "A" && if(active_file?, do: "text-pine-fg", else: "text-[#6AD1A3]"),
+                        letter == "D" &&
+                          if(active_file?, do: "text-error-fg", else: "text-[#F08A7E]"),
+                        letter not in ["A", "D"] &&
+                          if(active_file?, do: "text-caution-fg", else: "text-[#F2C45A]")
+                      ]}>
+                        {letter}
+                      </span>
+                      <span class="truncate">{Path.basename(file.path)}</span>
+                      <span
+                        :if={file[:change] && file.change.group == :staged}
+                        class={if active_file?, do: "text-muted", else: "text-chrome-muted"}
+                      >
+                        Staged
+                      </span>
+                    </span>
+                    <span
+                      :if={(file[:additions] || 0) > 0 or (file[:deletions] || 0) > 0}
+                      class="shrink-0 text-[10.5px]"
+                    >
+                      <span
+                        :if={(file[:additions] || 0) > 0}
+                        class={if active_file?, do: "text-pine-fg", else: "text-[#6AD1A3]"}
+                      >
+                        +{file[:additions]}
+                      </span>
+                      <span
+                        :if={(file[:deletions] || 0) > 0}
+                        class={[
+                          "ml-0.5",
+                          active_file? && "text-error-fg",
+                          !active_file? && "text-[#F08A7E]"
+                        ]}
+                      >
+                        −{file[:deletions]}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              </ul>
+            <% end %>
+          </div>
+        </section>
+
+        <%= if @working_count > 0 and @first_working_thread do %>
           <.link
-            id="sidebar-environment-link"
-            patch={~p"/workspaces/#{@workspace.id}/environment"}
-            class="hover:text-ink hover:underline"
-            title="Open Environment & Containerfile in Settings"
+            patch={~p"/workspaces/#{@workspace.id}/threads/#{@first_working_thread.id}"}
+            class="flex items-center justify-between rounded-[7px] px-2.5 py-1 text-[11.5px] font-medium text-[#7DE5BA] transition-colors hover:bg-white/[0.08]"
+            title="Jump to active run"
           >
-            Podman
+            <span class="flex items-center gap-1.5">
+              <span class="h-1.5 w-1.5 rounded-pill bg-[#52D19A]"></span>
+              <span>
+                <span id="sidebar-working-count">{@working_count}</span>
+                {if @working_count == 1, do: "build running", else: "builds running"}
+              </span>
+            </span>
+            <span aria-hidden="true">→</span>
           </.link>
-        </div>
+        <% else %>
+          <span id="sidebar-working-count" class="sr-only">0</span>
+        <% end %>
       </div>
     </nav>
     """
