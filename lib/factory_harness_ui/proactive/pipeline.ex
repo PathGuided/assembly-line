@@ -29,7 +29,7 @@ defmodule FactoryHarnessUi.Proactive.Pipeline do
     Workspaces
   }
 
-  alias FactoryHarnessUi.Proactive.{Config, Draft, Run}
+  alias FactoryHarnessUi.Proactive.{Config, Draft, QuotaGuard, Run}
   alias FactoryHarnessUi.Sync.DocBridge
   alias FactoryHarnessUi.Threads.Thread
 
@@ -325,6 +325,30 @@ defmodule FactoryHarnessUi.Proactive.Pipeline do
   # --- Stages 1 → 2 → 3 ---
 
   defp run_stages_1_to_3(workspace, thread, config, snapshot, trigger, now, started_ms, opts) do
+    target_model =
+      Keyword.get(opts, :scout_model) ||
+        thread.conversation_model ||
+        Workspaces.effective_conversation_model(workspace)
+
+    case QuotaGuard.check(workspace, target_model, Keyword.put(opts, :trigger, trigger)) do
+      {:error, {:quota_guarded, guard_reason}} ->
+        record_quiet(
+          workspace,
+          thread,
+          trigger,
+          "budget_exhausted",
+          0,
+          snapshot.digest,
+          guard_reason,
+          started_ms
+        )
+
+      :ok ->
+        execute_stages_1_to_3(workspace, thread, config, snapshot, trigger, now, started_ms, opts)
+    end
+  end
+
+  defp execute_stages_1_to_3(workspace, thread, config, snapshot, trigger, now, started_ms, opts) do
     # Stage 1: System One Gatekeeper
     case run_gatekeeper(workspace, thread, config, snapshot, opts) do
       {:skip, gate_model, reason} ->

@@ -10,7 +10,8 @@ defmodule FactoryHarnessUi.Proactive.Scheduler do
 
   require Logger
 
-  alias FactoryHarnessUi.{Proactive, Threads}
+  alias FactoryHarnessUi.{Proactive, Threads, Workspaces}
+  alias FactoryHarnessUi.Proactive.SemanticLint
 
   @max_concurrent 2
   @default_tick_ms :timer.minutes(15)
@@ -32,10 +33,12 @@ defmodule FactoryHarnessUi.Proactive.Scheduler do
     enabled? = Keyword.get(opts, :enabled, enabled_by_env?())
 
     if enabled? do
+      Threads.subscribe_activity()
+      Phoenix.PubSub.subscribe(FactoryHarnessUi.PubSub, "research_activity")
       Process.send_after(self(), :tick, tick_ms)
     end
 
-    {:ok, %{tick_ms: tick_ms, enabled?: enabled?, sweep: nil}}
+    {:ok, %{tick_ms: tick_ms, enabled?: enabled?, sweep: nil, linted_merges: MapSet.new()}}
   end
 
   @impl true
@@ -52,6 +55,45 @@ defmodule FactoryHarnessUi.Proactive.Scheduler do
 
   def handle_info({:DOWN, ref, :process, _, _}, %{sweep: ref} = state) do
     {:noreply, %{state | sweep: nil}}
+  end
+
+  def handle_info({:workspace_activity, _ws_id, thread_id}, state) when state.enabled? do
+    state =
+      if MapSet.member?(state.linted_merges, thread_id) do
+        state
+      else
+        case Threads.get_thread(thread_id) do
+          %Threads.Thread{status: "merged"} = merged ->
+            Task.start(fn ->
+              try do
+                _ = SemanticLint.lint_after_merge(merged, trigger: "event")
+              rescue
+                e -> Logger.warning("semantic lint failed thread_id=#{thread_id}: #{inspect(e)}")
+              end
+            end)
+
+            %{state | linted_merges: MapSet.put(state.linted_merges, thread_id)}
+
+          _ ->
+            state
+        end
+      end
+
+    {:noreply, state}
+  end
+
+  def handle_info({:research_updated, ws_id, slug}, state) when state.enabled? do
+    if ws = Workspaces.get_workspace(ws_id) do
+      Task.start(fn ->
+        try do
+          _ = SemanticLint.lint_after_research_update(ws, slug, trigger: "event")
+        rescue
+          e -> Logger.warning("research semantic lint failed slug=#{slug}: #{inspect(e)}")
+        end
+      end)
+    end
+
+    {:noreply, state}
   end
 
   def handle_info(_other, state), do: {:noreply, state}

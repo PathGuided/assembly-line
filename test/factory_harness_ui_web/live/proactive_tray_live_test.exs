@@ -151,6 +151,15 @@ defmodule FactoryHarnessUiWeb.ProactiveTrayLiveTest do
     assert has_element?(view, "#proactive-draft-#{draft2.id}")
     view |> element("#proactive-dismiss-#{draft2.id}-stale") |> render_click()
     refute has_element?(view, "#proactive-draft-#{draft2.id}")
-    assert Proactive.get_draft(draft2.id).dismiss_reason == "stale"
+
+    dismissed = Proactive.get_draft(draft2.id)
+    assert dismissed.dismiss_reason == "stale"
+    assert dismissed.resolved_by_name == "You"
+
+    # Recent Decisions section shows attributed resolved offers
+    html = render(view)
+    assert html =~ "Recent Decisions"
+    assert html =~ "dismissed · You"
+    assert html =~ "accepted · You"
   end
 end

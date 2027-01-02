@@ -3092,7 +3092,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
            FactoryHarnessUi.Proactive.get_draft(draft_id),
          %Thread{} = thread <- socket.assigns.active_thread,
          true <- draft.thread_id == thread.id and workspace_writable?(thread),
-         {:ok, result} <- FactoryHarnessUi.Proactive.accept_offer(draft, raw_idx) do
+         actor_opts = proactive_actor_opts(socket),
+         {:ok, result} <- FactoryHarnessUi.Proactive.accept_offer(draft, raw_idx, actor_opts) do
       case result do
         %{kind: "update_knowledge", filename: filename} ->
           {:noreply,
@@ -3139,7 +3140,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
          %Thread{} = thread <- socket.assigns.active_thread,
          true <- draft.thread_id == thread.id and workspace_writable?(thread),
          until_dt = DateTime.add(DateTime.utc_now(), days * 86_400, :second),
-         {:ok, _} <- FactoryHarnessUi.Proactive.snooze_draft(draft, until_dt) do
+         {:ok, _} <-
+           FactoryHarnessUi.Proactive.snooze_draft(
+             draft,
+             until_dt,
+             nil,
+             proactive_actor_opts(socket)
+           ) do
       {:noreply,
        socket
        |> maybe_reload_proactive()
@@ -3155,7 +3162,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
            FactoryHarnessUi.Proactive.get_draft(draft_id),
          %Thread{} = thread <- socket.assigns.active_thread,
          true <- draft.thread_id == thread.id and workspace_writable?(thread),
-         {:ok, _} <- FactoryHarnessUi.Proactive.dismiss_draft(draft, reason) do
+         {:ok, _} <-
+           FactoryHarnessUi.Proactive.dismiss_draft(draft, reason, proactive_actor_opts(socket)) do
       {:noreply,
        socket
        |> maybe_reload_proactive()
@@ -9501,6 +9509,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   end
 
   defp custom_emoji_error_message(_), do: "Could not save custom emoji."
+
+  defp proactive_actor_opts(socket) do
+    user = get_in(socket.assigns.cloud_account || %{}, ["user"]) || %{}
+
+    [
+      actor_name: user["name"] || "You",
+      actor_user_id: user["id"]
+    ]
+  end
 
   defp maybe_reload_proactive(%{assigns: %{active_thread: %Thread{id: tid}}} = socket) do
     socket

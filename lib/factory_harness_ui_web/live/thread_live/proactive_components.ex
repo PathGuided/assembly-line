@@ -255,6 +255,25 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ProactiveComponents do
           <% end %>
         </section>
 
+        <!-- Recent Resolved Offer Attribution -->
+        <% resolved = FactoryHarnessUi.Proactive.list_recent_resolved_drafts(@thread.id, limit: 5) %>
+        <section :if={resolved != []} class="border-t border-border pt-3">
+          <div class="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
+            Recent Decisions ({length(resolved)})
+          </div>
+          <ul class="space-y-1 text-[11.5px]">
+            <li
+              :for={d <- resolved}
+              class="flex items-center justify-between gap-2 rounded bg-canvas/45 px-2 py-1 text-ink-2"
+            >
+              <span class="truncate font-medium text-ink">{d.title}</span>
+              <span class="shrink-0 font-mono text-[10.5px] text-muted">
+                {d.status}{if d.resolved_by_name, do: " · #{d.resolved_by_name}", else: ""}
+              </span>
+            </li>
+          </ul>
+        </section>
+
         <!-- Private Run Ledger -->
         <section :if={@runs != []} class="border-t border-border pt-3">
           <div class="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
