@@ -5577,7 +5577,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             >{@composer_body}</textarea>
           </div>
 
-          <div class="flex h-[42px] items-center gap-0.5 border-t border-border/70 pr-2 pl-2.5">
+          <div class="flex h-[42px] items-center gap-0.5 border-t border-border/70 pr-2 pl-2.5 max-[440px]:col-span-2">
             <label
               :if={@chat_uploads}
               class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-ink"
@@ -5614,7 +5614,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           </div>
         </form>
 
-        <div class="flex h-[42px] min-w-0 items-center justify-end gap-1.5 border-t border-border/70 pr-2.5">
+        <div class="flex h-[42px] min-w-0 items-center justify-end gap-1.5 border-t border-border/70 pr-2.5 max-[440px]:col-span-2">
           <.composer_roles_control
             thread={@thread}
             workspace={@workspace}

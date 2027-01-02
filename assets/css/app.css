@@ -133,6 +133,29 @@
   );
 }
 
+/* Stack the planning channel and its todo list on phones. On short screens
+   the sheet scrolls so both panes retain room for their own controls. */
+@media (width < 48rem) {
+  .workspace-sheet:has(> #workspace-todo-panel) {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .workspace-sheet:has(> #workspace-todo-panel) > main {
+    min-height: 24rem;
+  }
+
+  #workspace-todo-panel {
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    height: 42%;
+    min-height: 18rem;
+    border-left: 0;
+    border-top: 1px solid var(--color-border);
+  }
+}
+
 /* Maritime Slate Ink Rail — active left pill indicator & pure-CSS tooltips */
 .pal-ws-tile-active::before {
   content: "";

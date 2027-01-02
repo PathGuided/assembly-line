@@ -1360,6 +1360,7 @@ defmodule FactoryHarnessUiWeb.SkillsLive do
     ~H"""
     <WorkspaceShell.workspace_shell
       id="skills-page"
+      file_dirty={to_string(@dirty?)}
       workspaces={@workspaces}
       workspace={@workspace}
       active_nav={:skills}

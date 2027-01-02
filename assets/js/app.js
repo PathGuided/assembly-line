@@ -223,6 +223,21 @@ topbar.config({barColors: {0: "#29d"}, shadowColor: "rgba(0, 0, 0, .3)"})
 window.addEventListener("phx:page-loading-start", _info => topbar.show(300))
 window.addEventListener("phx:page-loading-stop", _info => topbar.hide())
 
+// Live navigation bypasses beforeunload. Guard both shell clicks and the
+// search shortcut, including edits still in flight to the Skills LiveView.
+window.addEventListener("click", event => {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return
+  const link = event.target.closest?.("#skills-page a[data-phx-link]")
+  if (!link) return
+  const shell = link.closest("#skills-page")
+  const editing = shell.querySelector("#skill-editor-form.phx-change-loading")
+  if (shell.dataset.fileDirty !== "true" && !editing) return
+  if (!window.confirm("Discard unsaved skill changes and leave the editor?")) {
+    event.preventDefault()
+    event.stopImmediatePropagation()
+  }
+}, true)
+
 // Global Cmd+K / Ctrl+K shortcut for standalone workspace LiveViews (when MessageScroller isn't mounted)
 window.addEventListener("keydown", event => {
   if (event.defaultPrevented) return

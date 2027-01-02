@@ -197,7 +197,7 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
         </header>
 
         <!-- Inset Rounded White Workspace Sheet -->
-        <div class="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-white md:rounded-[12px] md:shadow-[0_4px_20px_rgba(0,0,0,0.22),0_0_0_1px_rgba(255,255,255,0.06)]">
+        <div class="workspace-sheet flex min-h-0 min-w-0 flex-1 overflow-hidden bg-white md:rounded-[12px] md:shadow-[0_4px_20px_rgba(0,0,0,0.22),0_0_0_1px_rgba(255,255,255,0.06)]">
           <%= if @sidebar != [] do %>
             {render_slot(@sidebar)}
           <% else %>
@@ -428,16 +428,16 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
     ~H"""
     <nav
       aria-label="Workspaces"
-      class="relative z-20 hidden w-[60px] shrink-0 flex-col items-center justify-between bg-chrome-rail pt-[6px] pb-[14px] text-chrome-ink md:flex"
+      class="relative z-20 hidden w-[60px] shrink-0 flex-col items-center justify-between gap-2 bg-chrome-rail [@media(max-height:560px)]:overflow-y-auto pt-[6px] pb-[14px] text-chrome-ink md:flex"
     >
       <!-- Top: PAL Brand Mark + Workspaces + Add Workspace -->
-      <div class="flex flex-col items-center gap-[10px]">
+      <div class="flex min-h-[126px] w-full flex-col items-center gap-[10px]">
         <%= if @patch_navigation? do %>
           <.link
             patch={~p"/"}
             aria-label="PathGuided Assembly Line (PAL) home"
             title="PathGuided Assembly Line (PAL)"
-            class="grid h-9 w-9 place-items-center rounded-[10px] bg-pine font-display text-[12px] font-bold tracking-[-0.01em] text-[#F4F1EA] shadow-[0_2px_8px_rgba(0,0,0,0.22)] transition-transform hover:scale-[1.03]"
+            class="grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-pine font-display text-[12px] font-bold tracking-[-0.01em] text-[#F4F1EA] shadow-[0_2px_8px_rgba(0,0,0,0.22)] transition-transform hover:scale-[1.03]"
           >
             PAL
           </.link>
@@ -446,16 +446,16 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
             navigate={~p"/"}
             aria-label="PathGuided Assembly Line (PAL) home"
             title="PathGuided Assembly Line (PAL)"
-            class="grid h-9 w-9 place-items-center rounded-[10px] bg-pine font-display text-[12px] font-bold tracking-[-0.01em] text-[#F4F1EA] shadow-[0_2px_8px_rgba(0,0,0,0.22)] transition-transform hover:scale-[1.03]"
+            class="grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-pine font-display text-[12px] font-bold tracking-[-0.01em] text-[#F4F1EA] shadow-[0_2px_8px_rgba(0,0,0,0.22)] transition-transform hover:scale-[1.03]"
           >
             PAL
           </.link>
         <% end %>
 
-        <ul class="flex flex-col items-center gap-[10px]">
+        <ul class="no-scrollbar flex min-h-9 w-full flex-col items-center gap-[10px] overflow-y-auto">
           <li
             :for={{ws, idx} <- Enum.with_index(@workspaces, 1)}
-            class="relative flex items-center justify-center"
+            class="relative flex shrink-0 items-center justify-center"
           >
             <% ws_active? =
               not @settings_active? and not @accounts_active? and not @activity_active? and
@@ -512,14 +512,14 @@ defmodule FactoryHarnessUiWeb.WorkspaceShell do
           data-tip="Add workspace"
           aria-label="Add workspace"
           title="Add workspace"
-          class="pal-rail-ico grid h-[34px] w-[34px] cursor-pointer place-items-center rounded-[8px] text-[17px] leading-none text-[#EBF2F9]/[0.86] transition-colors hover:bg-white/[0.08] hover:text-white"
+          class="pal-rail-ico grid h-[34px] w-[34px] shrink-0 cursor-pointer place-items-center rounded-[8px] text-[17px] leading-none text-[#EBF2F9]/[0.86] transition-colors hover:bg-white/[0.08] hover:text-white"
         >
           +
         </button>
       </div>
 
       <!-- Lower-Middle: 6 Workspace Tool Icons + Divider + Global Settings & Accounts -->
-      <div class="flex flex-col items-center gap-1">
+      <div class="flex shrink-0 flex-col items-center gap-1">
         <div :if={@workspace} class="flex flex-col items-center gap-1">
           <!-- 1. Files & Code -->
           <%= if @on_open_files do %>
