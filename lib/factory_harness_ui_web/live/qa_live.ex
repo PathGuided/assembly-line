@@ -803,9 +803,9 @@ defmodule FactoryHarnessUiWeb.QaLive do
     >
       <!-- Main Column -->
       <main class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
-        <header class="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-border px-6">
+        <header class="flex min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline px-4 py-2 sm:px-6 md:h-[52px] md:flex-nowrap md:py-0">
           <div class="flex min-w-0 items-center gap-2.5">
-            <h1 class="truncate text-[17px] font-semibold tracking-[-0.02em] text-ink">
+            <h1 class="truncate font-display text-[17px] font-semibold tracking-[-0.02em] text-ink">
               QA Workbench
             </h1>
             <span
@@ -816,7 +816,7 @@ defmodule FactoryHarnessUiWeb.QaLive do
             </span>
             <span
               :if={@suite_entries != []}
-              class="hidden shrink-0 rounded-pill bg-canvas px-2 py-0.5 font-mono text-[10.5px] text-muted ring-1 ring-border sm:inline"
+              class="hidden shrink-0 rounded-pill bg-canvas px-2 py-0.5 font-mono text-[10.5px] text-muted ring-1 ring-hairline sm:inline"
             >
               {@passing_suites} / {length(@suite_entries)} passing
             </span>
@@ -829,10 +829,10 @@ defmodule FactoryHarnessUiWeb.QaLive do
               type="button"
               phx-click="open_site_modal"
               class={[
-                "inline-flex h-8 cursor-pointer items-center rounded-control px-3.5 text-[12.5px] font-semibold",
+                "inline-flex min-h-[40px] cursor-pointer items-center rounded-control px-3.5 text-[12.5px] font-semibold transition-colors md:h-8 md:min-h-0",
                 @header_primary? && "bg-cta text-white hover:bg-cta-hover",
                 !@header_primary? &&
-                  "border border-border-strong bg-white text-ink hover:bg-canvas"
+                  "border border-hairline-med bg-white text-ink hover:bg-canvas"
               ]}
             >
               Register site
@@ -843,10 +843,10 @@ defmodule FactoryHarnessUiWeb.QaLive do
               type="button"
               phx-click="open_suite_modal"
               class={[
-                "inline-flex h-8 cursor-pointer items-center rounded-control px-3.5 text-[12.5px] font-semibold",
+                "inline-flex min-h-[40px] cursor-pointer items-center rounded-control px-3.5 text-[12.5px] font-semibold transition-colors md:h-8 md:min-h-0",
                 @header_primary? && "bg-cta text-white hover:bg-cta-hover",
                 !@header_primary? &&
-                  "border border-border-strong bg-white text-ink hover:bg-canvas"
+                  "border border-hairline-med bg-white text-ink hover:bg-canvas"
               ]}
             >
               New suite
@@ -854,8 +854,8 @@ defmodule FactoryHarnessUiWeb.QaLive do
           </div>
         </header>
 
-        <!-- Seam-aligned 42px Underline Tab Bar -->
-        <div class="flex h-[42px] shrink-0 items-center justify-between gap-4 border-b border-border bg-canvas/55 px-6">
+        <!-- Seam-aligned Underline Tab Bar -->
+        <div class="flex min-h-[44px] shrink-0 flex-wrap items-center justify-between gap-4 border-b border-hairline bg-canvas/55 px-4 sm:px-6 md:h-[42px] md:min-h-0">
           <div class="flex h-full items-stretch gap-5" role="tablist" aria-label="QA workbench views">
             <button
               id="qa-tab-suites"
@@ -865,7 +865,7 @@ defmodule FactoryHarnessUiWeb.QaLive do
               phx-click="switch_tab"
               phx-value-tab="suites"
               class={[
-                "flex h-full cursor-pointer items-center border-b-2 text-[12.5px] transition-colors",
+                "flex min-h-[44px] cursor-pointer items-center border-b-2 text-[12.5px] transition-colors md:h-full md:min-h-0",
                 @active_tab == :suites && "border-pine font-semibold text-pine-fg",
                 @active_tab != :suites && "border-transparent font-medium text-muted hover:text-ink"
               ]}
@@ -880,7 +880,7 @@ defmodule FactoryHarnessUiWeb.QaLive do
               phx-click="switch_tab"
               phx-value-tab="sites"
               class={[
-                "flex h-full cursor-pointer items-center border-b-2 text-[12.5px] transition-colors",
+                "flex min-h-[44px] cursor-pointer items-center border-b-2 text-[12.5px] transition-colors md:h-full md:min-h-0",
                 @active_tab == :sites && "border-pine font-semibold text-pine-fg",
                 @active_tab != :sites && "border-transparent font-medium text-muted hover:text-ink"
               ]}
@@ -900,7 +900,7 @@ defmodule FactoryHarnessUiWeb.QaLive do
         <div
           :if={@error}
           role="alert"
-          class="flex shrink-0 items-center justify-between gap-2 border-b border-border border-l-[3px] border-l-error bg-error-bg/75 px-6 py-2 text-[12.5px] font-medium text-error-fg"
+          class="flex shrink-0 items-center justify-between gap-2 border-b border-hairline border-l-[3px] border-l-error bg-error-bg/75 px-4 py-2 text-[12.5px] font-medium text-error-fg sm:px-6"
         >
           <span>{@error}</span>
           <button
@@ -914,7 +914,7 @@ defmodule FactoryHarnessUiWeb.QaLive do
         <div
           :if={@notice && !@error}
           role="status"
-          class="flex shrink-0 items-center justify-between gap-2 border-b border-border border-l-[3px] border-l-pine bg-pine-bg/60 px-6 py-2 text-[12.5px] font-medium text-pine-fg"
+          class="flex shrink-0 items-center justify-between gap-2 border-b border-hairline border-l-[3px] border-l-pine bg-pine-bg/60 px-4 py-2 text-[12.5px] font-medium text-pine-fg sm:px-6"
         >
           <span>{@notice}</span>
           <button
@@ -928,7 +928,7 @@ defmodule FactoryHarnessUiWeb.QaLive do
 
         <!-- Main Body -->
         <%= if @active_tab == :sites do %>
-          <div class="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+          <div class="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
             <div class="mx-auto max-w-[1040px]">
               <QaComponents.sites_view
                 workspace={@workspace}
@@ -939,7 +939,7 @@ defmodule FactoryHarnessUiWeb.QaLive do
             </div>
           </div>
         <% else %>
-          <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div class="flex min-h-0 flex-1 flex-col overflow-y-auto lg:overflow-hidden">
             <QaComponents.suites_triage_view
               workspace={@workspace}
               writable?={@writable?}

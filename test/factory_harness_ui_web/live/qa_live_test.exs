@@ -358,6 +358,8 @@ defmodule FactoryHarnessUiWeb.QaLiveTest do
       assert html =~ "Signup E2E"
       assert html =~ "Q2 Gate"
       assert has_element?(view, "#qa-kpi-open-p1s", "2")
+      assert has_element?(view, "#qa-failure-triage-summary", "Primary CTA clipped")
+      assert has_element?(view, "#qa-failure-triage-summary", "TypeError: plan is undefined")
 
       # Verified pin SVG renders ONLY the in-bounds pin (x=320, y=180), dropping x=9999
       assert has_element?(view, "#qa-verified-pins-svg")
@@ -463,6 +465,48 @@ defmodule FactoryHarnessUiWeb.QaLiveTest do
       refute fail_html =~ ~r/\sstyle=/i
       refute has_element?(fail_view, "#flash-group")
       assert_single_h1_and_cta(fail_html)
+    end
+
+    test "links QA sites and suites directly to their bound Frozen Data revision", %{
+      conn: conn,
+      ws: ws
+    } do
+      ref = "frozen:orders-seed@0123456789abcdef"
+
+      {:ok, site} =
+        Qa.create_site(ws, %{
+          slug: "orders-app",
+          name: "Orders App",
+          base_url: "http://localhost:4000",
+          frozen_dataset_ref: ref
+        })
+
+      {:ok, suite} =
+        Qa.create_suite(ws, %{
+          site_id: site.id,
+          slug: "orders-smoke",
+          title: "Orders Smoke",
+          frozen_dataset_ref: ref,
+          scenarios_json: [%{"id" => "s1", "name" => "Orders list", "route" => "/orders"}]
+        })
+
+      {:ok, run} = Qa.create_run(ws, suite, %{status: "passed", open_p1_count: 0})
+
+      {:ok, _} =
+        Qa.record_scenario_result(run, %{
+          scenario_id: "s1",
+          title: "Orders list",
+          route: "/orders",
+          status: "pass"
+        })
+
+      expected_href = "/workspaces/#{ws.id}/frozen-data/orders-seed?revision=0123456789abcdef"
+
+      {:ok, sites_view, _} = live(conn, ~p"/workspaces/#{ws.id}/qa?tab=sites")
+      assert has_element?(sites_view, "#qa-site-card-#{site.id} a[href='#{expected_href}']")
+
+      {:ok, suites_view, _} = live(conn, ~p"/workspaces/#{ws.id}/qa")
+      assert has_element?(suites_view, "#qa-suite-frozen-link[href='#{expected_href}']")
     end
   end
 

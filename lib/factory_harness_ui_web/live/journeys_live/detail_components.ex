@@ -59,9 +59,9 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
       |> assign(:frozen_fixture, frozen_fixture)
 
     ~H"""
-    <section id="explorable-journey-detail" class="space-y-5">
+    <section id="explorable-journey-detail" class="min-w-0 space-y-5">
       <%!-- Top Journey Summary & Action Bar --%>
-      <div class="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
+      <div class="flex flex-wrap items-start justify-between gap-4 border-b border-hairline pb-4">
         <div class="min-w-0 flex-1">
           <div class="flex flex-wrap items-center gap-2">
             <span class="rounded-badge bg-surface px-2 py-0.5 font-mono text-[11.5px] font-semibold text-ink-2">
@@ -97,35 +97,42 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
               navigate={
                 "/workspaces/#{@workspace.id}/frozen-data/#{@frozen_fixture.dataset_id}?revision=#{@frozen_fixture.revision}"
               }
-              class="inline-flex items-center gap-1 rounded-pill border border-border-strong bg-surface px-2 py-0.5 font-mono text-[11px] font-semibold text-ink-2 hover:border-pine hover:text-pine-fg"
+              class="inline-flex max-w-full items-center gap-1 rounded-pill border border-hairline-med bg-surface px-2 py-0.5 font-mono text-[11px] font-semibold text-ink-2 hover:border-pine hover:text-pine-fg"
             >
               <span>Fixture:</span>
-              <span>{@frozen_fixture.ref}</span>
+              <span class="truncate">{@frozen_fixture.ref}</span>
             </.link>
           </div>
 
-          <h2 class="mt-1.5 font-display text-[22px] font-semibold text-ink">
+          <h2 class="mt-1.5 font-display text-[21px] font-semibold tracking-[-0.02em] text-ink sm:text-[22px]">
             {@detail.record.title}
           </h2>
-          <p class="mt-1 text-[13px] text-muted">
+          <p class="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-muted">
             <span :if={@detail.record.actor}>
               Actor: <b class="font-semibold text-ink-2">{@detail.record.actor}</b>
             </span>
-            <span :if={@detail.record.trigger} class="ml-3">
+            <span :if={@detail.record.trigger}>
               Trigger: <span class="text-ink-2">{@detail.record.trigger}</span>
             </span>
-            <span :if={@detail.record.outcome} class="ml-3">
+            <span :if={@detail.record.outcome}>
               Outcome: <span class="text-ink-2">{@detail.record.outcome}</span>
             </span>
           </p>
         </div>
 
-        <div class="flex shrink-0 flex-wrap items-center gap-2">
+        <div class="flex w-full flex-wrap items-center gap-2 md:w-auto">
           <.link
             patch={"/workspaces/#{@workspace.id}/journeys?view=map&journey=#{@detail.record.journey_id}"}
-            class="inline-flex h-8 items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink hover:bg-surface"
+            class="inline-flex min-h-[40px] items-center rounded-control border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink transition-colors hover:bg-surface md:h-8 md:min-h-0"
           >
             Connection Map
+          </.link>
+
+          <.link
+            navigate={~p"/workspaces/#{@workspace.id}/design-systems"}
+            class="inline-flex min-h-[40px] items-center rounded-control border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink-2 transition-colors hover:bg-surface hover:text-ink md:h-8 md:min-h-0"
+          >
+            Design Systems
           </.link>
 
           <button
@@ -133,7 +140,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
             id="journey-refine-flagged-btn"
             type="button"
             phx-click="open_refine_batch"
-            class="inline-flex h-8 items-center gap-1 rounded-control border border-caution-border bg-caution-bg px-3 text-[12.5px] font-semibold text-caution-fg hover:border-waypoint"
+            class="inline-flex min-h-[40px] cursor-pointer items-center gap-1 rounded-control border border-caution-border bg-caution-bg px-3 text-[12.5px] font-semibold text-caution-fg hover:border-waypoint md:h-8 md:min-h-0"
           >
             Refine flagged ({length(@flagged_targets.surface_ids)})
           </button>
@@ -154,18 +161,26 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
               :if={length(@journey_qa_suites) > 1}
               name="suite_id"
               aria-label="QA suite"
-              class="h-8 max-w-48 rounded-control border border-border bg-white px-2 text-[12.5px] text-ink"
+              class="min-h-[40px] max-w-48 rounded-control border border-hairline-med bg-white px-2 text-[12.5px] text-ink md:h-8 md:min-h-0"
             >
               <option :for={suite <- @journey_qa_suites} value={suite.id}>{suite.title}</option>
             </select>
             <button
               id="journey-run-qa-btn"
               type="submit"
-              class="inline-flex h-8 items-center gap-1 rounded-control border border-pine-border bg-pine-bg px-3 text-[12.5px] font-semibold text-pine-fg hover:bg-pine hover:text-white"
+              class="inline-flex min-h-[40px] cursor-pointer items-center gap-1 rounded-control border border-pine-border bg-pine-bg px-3 text-[12.5px] font-semibold text-pine-fg transition-colors hover:bg-pine hover:text-white md:h-8 md:min-h-0"
             >
               Run QA
             </button>
           </form>
+
+          <.link
+            :if={@journey_qa_suites == []}
+            navigate={~p"/workspaces/#{@workspace.id}/qa"}
+            class="inline-flex min-h-[40px] items-center rounded-control border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink-2 transition-colors hover:bg-surface hover:text-ink md:h-8 md:min-h-0"
+          >
+            QA Workbench
+          </.link>
 
           <button
             :if={@writable?}
@@ -173,10 +188,10 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
             type="button"
             phx-click="spawn_epic_for_journey"
             class={[
-              "inline-flex h-8 cursor-pointer items-center gap-1 rounded-control px-3 text-[12.5px] font-semibold",
+              "inline-flex min-h-[40px] cursor-pointer items-center gap-1 rounded-control px-3 text-[12.5px] font-semibold transition-colors md:h-8 md:min-h-0",
               is_nil(@refine_modal) && "bg-cta text-white hover:bg-cta-hover",
               not is_nil(@refine_modal) &&
-                "border border-border-strong bg-white text-ink hover:bg-surface"
+                "border border-hairline-med bg-white text-ink hover:bg-surface"
             ]}
           >
             Create Epic →
@@ -194,21 +209,21 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
         {feedback_copy(@selection.feedback)}
       </div>
 
-      <%!-- Interactive Filmstrip + Seam Ribbon --%>
+      <%!-- Interactive Filmstrip + Seam Ribbon (vertical stacked rail on phones, horizontal strip on desktop) --%>
       <div
         id="journey-step-seam-ribbon"
-        class="border-y border-border bg-canvas/55 px-4 py-3.5"
+        class="border-y border-hairline bg-canvas/55 px-3.5 py-3.5 sm:px-4"
       >
-        <div class="mb-2.5 flex items-center justify-between text-[12px]">
+        <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px]">
           <span class="font-mono text-[11px] font-semibold uppercase tracking-wide text-muted">
-            Ordered Flow ({length(@detail.steps)} steps) · Click any step or seam connector
+            Ordered Flow ({length(@detail.steps)} steps) · Select any step or seam
           </span>
           <span :if={@detail_connection} class="font-semibold text-pine-fg">
             Inspecting seam after step {@detail_connection.step_position || 1}
           </span>
         </div>
 
-        <div class="flex items-stretch gap-2 overflow-x-auto pb-1">
+        <div class="flex flex-col gap-2 md:flex-row md:items-stretch md:overflow-x-auto md:pb-1">
           <%= for {step, pos} <- Enum.with_index(@detail.steps, 1) do %>
             <% sid = step["screen_id"] || step["surface_id"] %>
             <% surf = Map.get(@surfaces_by_id, sid) %>
@@ -220,29 +235,29 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
               aria-current={if @selected_pos == pos, do: "step", else: nil}
               patch={"/workspaces/#{@workspace.id}/journeys/#{@detail.record.journey_id}?position=#{pos}&surface=#{sid}"}
               class={[
-                "flex w-[168px] shrink-0 flex-col rounded-control border p-2.5 transition-colors",
+                "flex min-h-[44px] w-full shrink-0 flex-col rounded-control border p-2.5 transition-colors md:w-[168px]",
                 active_step? && "border-pine bg-pine-bg/40 ring-1 ring-pine-border",
-                not active_step? && "border-border bg-canvas hover:border-border-strong"
+                not active_step? && "border-hairline-med bg-white hover:border-pine/50 md:bg-canvas"
               ]}
             >
               <div class="flex items-center justify-between gap-1 text-[10.5px]">
                 <span class="font-mono font-semibold text-muted">Step {pos}</span>
                 <span
                   :if={surf && surf.repository}
-                  class="max-w-[96px] truncate rounded-badge bg-white px-1.5 py-0.5 font-mono text-[10px] text-ink-2"
+                  class="max-w-[120px] truncate rounded-badge bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-2 md:max-w-[96px] md:bg-white"
                 >
                   {surf.repository}
                 </span>
               </div>
-              <p class="mt-1 truncate text-[12.5px] font-semibold text-ink">
+              <p class="mt-1 truncate text-[13px] font-semibold text-ink md:text-[12.5px]">
                 {(surf && surf.name) || sid}
               </p>
-              <div class="mt-1.5 flex items-center justify-between gap-1 text-[10px]">
+              <div class="mt-1.5 flex items-center justify-between gap-1 text-[10.5px]">
                 <span class="truncate font-mono text-muted">{sid}</span>
                 <span
                   :if={prov}
                   class={[
-                    "rounded-badge px-1 py-0.5 font-semibold",
+                    "rounded-badge px-1.5 py-0.5 font-semibold",
                     prov == :live && "bg-pine text-white",
                     prov == :design_fallback && "bg-caution-bg text-caution-fg"
                   ]}
@@ -259,7 +274,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
                   @detail_connection.edge_key == edge.edge_key %>
               <% lost_n = if edge, do: length(edge.context_lost_json || []), else: 0 %>
 
-              <div class="flex shrink-0 items-center">
+              <div class="flex shrink-0 items-center pl-4 md:pl-0">
                 <.link
                   id={"detail-seam-pill-#{pos}"}
                   patch={
@@ -270,14 +285,14 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
                         "/workspaces/#{@workspace.id}/journeys/#{@detail.record.journey_id}?seam=#{pos}"
                   }
                   class={[
-                    "inline-flex items-center gap-1 rounded-pill border px-2.5 py-1 text-[10.5px] font-semibold transition-colors",
+                    "inline-flex min-h-[40px] items-center gap-1.5 rounded-pill border px-3 py-1 text-[11px] font-semibold transition-colors md:min-h-0 md:px-2.5 md:text-[10.5px]",
                     active_seam? && "border-ink bg-ink text-white",
                     (not active_seam? and edge) && edge.kind == "cross_repo_seam" &&
                       "border-pine-border bg-pine-bg text-pine-fg hover:bg-pine hover:text-white",
                     (not active_seam? and edge) && edge.kind == "external_seam" &&
                       "border-caution-border bg-caution-bg text-caution-fg",
                     (not active_seam? and (is_nil(edge) or edge.kind == "in_app")) &&
-                      "border-border bg-surface text-muted hover:text-ink"
+                      "border-hairline-med bg-surface text-ink-2 hover:text-ink"
                   ]}
                 >
                   <span>{seam_pill_label(edge)}</span>
@@ -297,7 +312,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
         <div
           :if={@step_exits != []}
           id="journey-step-exits-rail"
-          class="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-2.5 text-[11.5px]"
+          class="mt-3 flex flex-wrap items-center gap-2 border-t border-hairline pt-2.5 text-[11.5px]"
         >
           <span class="font-mono text-[10.5px] font-semibold uppercase text-muted">
             Branches &amp; Exits from step {@selected_pos}:
@@ -305,7 +320,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
           <.link
             :for={exit_edge <- @step_exits}
             patch={"/workspaces/#{@workspace.id}/journeys/#{@detail.record.journey_id}?edge=#{URI.encode_www_form(exit_edge.edge_key)}"}
-            class="inline-flex items-center gap-1 rounded-pill border border-caution-border bg-caution-bg px-2 py-0.5 font-medium text-caution-fg hover:border-waypoint"
+            class="inline-flex min-h-[36px] items-center gap-1 rounded-pill border border-caution-border bg-caution-bg px-2.5 py-0.5 font-medium text-caution-fg hover:border-waypoint md:min-h-0 md:px-2"
           >
             <span>↳ {exit_edge.trigger_cta || "Branch"}</span>
             <span :if={exit_edge.to_surface_id} class="font-mono text-[10.5px]">
@@ -385,9 +400,12 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
       |> assign(:citations, citations)
 
     ~H"""
-    <div id="journey-seam-inspector" class="space-y-4 border-l-[3px] border-l-pine bg-canvas/45 py-4 pl-5 pr-4">
-      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
-        <div>
+    <div
+      id="journey-seam-inspector"
+      class="min-w-0 space-y-4 border-l-[3px] border-l-pine bg-canvas/45 py-4 pl-4 pr-3.5 sm:pl-5 sm:pr-4"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
+        <div class="min-w-0">
           <span class="rounded-badge bg-pine-bg px-2 py-0.5 font-mono text-[11px] font-semibold text-pine-fg">
             {@edge.kind}
           </span>
@@ -402,10 +420,10 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
           </h3>
         </div>
 
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <.link
             patch={"/workspaces/#{@workspace.id}/journeys/#{@journey_id}?position=#{@edge.step_position || 1}&surface=#{@edge.from_surface_id}"}
-            class="inline-flex h-8 items-center rounded-control border border-border-strong bg-white px-3 text-[12px] font-semibold text-ink hover:bg-surface"
+            class="inline-flex min-h-[40px] items-center rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink hover:bg-surface md:h-8 md:min-h-0"
           >
             Back to step {@edge.step_position || 1}
           </.link>
@@ -415,32 +433,35 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
             type="button"
             phx-click="spawn_spec_for_seam"
             phx-value-edge_key={@edge.edge_key}
-            class="inline-flex h-8 cursor-pointer items-center rounded-control border border-pine-border bg-pine-bg px-3.5 text-[12px] font-semibold text-pine-fg hover:bg-pine hover:text-white"
+            class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-pine-border bg-pine-bg px-3.5 text-[12px] font-semibold text-pine-fg transition-colors hover:bg-pine hover:text-white md:h-8 md:min-h-0"
           >
             Fix seam →
           </button>
         </div>
       </div>
 
-      <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
-        <div class="rounded-control border border-border bg-canvas p-3.5">
+      <div class="grid grid-cols-1 gap-3 md:grid-cols-3 md:gap-4">
+        <div class="min-w-0 rounded-control border border-hairline bg-white p-3.5">
           <p class="font-mono text-[10.5px] font-semibold uppercase text-muted">Source Screen</p>
           <p class="mt-1 font-semibold text-ink">
             {(@from_s && @from_s.name) || @edge.from_surface_id}
           </p>
-          <p class="font-mono text-[11.5px] text-muted">
+          <p class="break-all font-mono text-[11.5px] text-muted">
             {@edge.from_surface_id} · {(@from_s && @from_s.repository) || "unassigned"}
           </p>
-          <p :if={@from_s && @from_s.route_pattern} class="mt-1 font-mono text-[11px] text-ink-2">
+          <p
+            :if={@from_s && @from_s.route_pattern}
+            class="mt-1 break-all font-mono text-[11px] text-ink-2"
+          >
             {@from_s.route_pattern}
           </p>
         </div>
 
-        <div class="rounded-control border border-pine-border bg-pine-bg/40 p-3.5">
+        <div class="min-w-0 rounded-control border border-pine-border bg-pine-bg/40 p-3.5">
           <p class="font-mono text-[10.5px] font-semibold uppercase text-pine-fg">
             Transition &amp; CTA
           </p>
-          <p class="mt-1 text-[13.5px] font-semibold text-ink">
+          <p class="mt-1 break-words text-[13.5px] font-semibold text-ink">
             {if @edge.trigger_cta, do: "\"#{@edge.trigger_cta}\"", else: "Direct transition"}
           </p>
           <p :if={@edge.risk_severity} class="mt-1 text-[12px] font-semibold text-error-fg">
@@ -448,41 +469,44 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
           </p>
         </div>
 
-        <div class="rounded-control border border-border bg-canvas p-3.5">
+        <div class="min-w-0 rounded-control border border-hairline bg-white p-3.5">
           <p class="font-mono text-[10.5px] font-semibold uppercase text-muted">Destination Screen</p>
           <p class="mt-1 font-semibold text-ink">
             {(@to_s && @to_s.name) || @edge.to_surface_id || "External / Exit"}
           </p>
-          <p class="font-mono text-[11.5px] text-muted">
+          <p class="break-all font-mono text-[11.5px] text-muted">
             {@edge.to_surface_id || "exit"} · {(@to_s && @to_s.repository) || "external"}
           </p>
-          <p :if={@to_s && @to_s.route_pattern} class="mt-1 font-mono text-[11px] text-ink-2">
+          <p
+            :if={@to_s && @to_s.route_pattern}
+            class="mt-1 break-all font-mono text-[11px] text-ink-2"
+          >
             {@to_s.route_pattern}
           </p>
         </div>
       </div>
 
-      <div class="grid grid-cols-1 gap-3 md:grid-cols-3 text-[12.5px]">
-        <div class="rounded-control border border-border bg-canvas p-3">
+      <div class="grid grid-cols-1 gap-3 text-[12.5px] md:grid-cols-3">
+        <div class="min-w-0 rounded-control border border-hairline bg-white p-3">
           <h4 class="font-mono text-[11px] font-semibold uppercase text-muted">
             Context Established
           </h4>
           <p :if={@established == []} class="mt-1.5 text-muted">None declared</p>
           <ul :if={@established != []} class="mt-1.5 space-y-1 font-mono text-[11.5px] text-pine-fg">
-            <li :for={f <- @established}>✓ {f}</li>
+            <li :for={f <- @established} class="break-all">✓ {f}</li>
           </ul>
         </div>
-        <div class="rounded-control border border-border bg-canvas p-3">
+        <div class="min-w-0 rounded-control border border-hairline bg-white p-3">
           <h4 class="font-mono text-[11px] font-semibold uppercase text-muted">Context Required</h4>
           <p :if={@required == []} class="mt-1.5 text-muted">None declared</p>
           <ul :if={@required != []} class="mt-1.5 space-y-1 font-mono text-[11.5px] text-ink-2">
-            <li :for={f <- @required}>{f}</li>
+            <li :for={f <- @required} class="break-all">{f}</li>
           </ul>
         </div>
         <div class={[
-          "rounded-control border p-3",
+          "min-w-0 rounded-control border p-3",
           @lost != [] && "border-error-border bg-error-bg",
-          @lost == [] && "border-border bg-canvas"
+          @lost == [] && "border-hairline bg-white"
         ]}>
           <h4 class={[
             "font-mono text-[11px] font-semibold uppercase",
@@ -491,20 +515,20 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
           ]}>
             Context Lost
           </h4>
-          <p :if={@lost == []} class="mt-1.5 text-pine-fg font-medium">No continuity gaps</p>
+          <p :if={@lost == []} class="mt-1.5 font-medium text-pine-fg">No continuity gaps</p>
           <ul
             :if={@lost != []}
             class="mt-1.5 space-y-1 font-mono text-[11.5px] font-semibold text-error-fg"
           >
-            <li :for={f <- @lost}>⚠ {f}</li>
+            <li :for={f <- @lost} class="break-all">⚠ {f}</li>
           </ul>
         </div>
       </div>
 
-      <div :if={@citations != []} class="border-t border-border pt-3">
+      <div :if={@citations != []} class="border-t border-hairline pt-3">
         <h4 class="font-mono text-[11px] font-semibold uppercase text-muted">Code Citations</h4>
         <ul class="mt-1.5 space-y-1 font-mono text-[12px] text-pine-fg">
-          <li :for={c <- @citations}>{c}</li>
+          <li :for={c <- @citations} class="break-all">{c}</li>
         </ul>
       </div>
     </div>
@@ -556,10 +580,10 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
     ~H"""
     <div
       id="journey-step-inspector"
-      class="overflow-hidden border-y border-border bg-white"
+      class="min-w-0 overflow-hidden border-y border-hairline bg-white"
     >
-      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-canvas/70 px-5 py-3">
-        <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline bg-canvas/70 px-4 py-3 sm:px-5">
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
           <span :if={@position} class="font-mono text-[11.5px] font-semibold text-muted">
             Step {@position}
           </span>
@@ -569,22 +593,25 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
           </h3>
           <span
             :if={@surface}
-            class="rounded-badge bg-white px-2 py-0.5 font-mono text-[11px] text-ink-2 ring-1 ring-border"
+            class="rounded-badge bg-white px-2 py-0.5 font-mono text-[11px] text-ink-2 ring-1 ring-hairline-med"
           >
             {@surface.screen_id}
           </span>
-          <span :if={@surface && @surface.route_pattern} class="font-mono text-[11.5px] text-muted">
+          <span
+            :if={@surface && @surface.route_pattern}
+            class="break-all font-mono text-[11.5px] text-muted"
+          >
             {@surface.route_pattern}
           </span>
         </div>
 
-        <div :if={@writable? and @surface != nil} class="flex items-center gap-2">
+        <div :if={@writable? and @surface != nil} class="flex flex-wrap items-center gap-2">
           <button
             id="step-design-handoff-btn"
             type="button"
             phx-click="spawn_design_for_surface"
             phx-value-surface_id={@surface.screen_id}
-            class="inline-flex h-8 items-center rounded-control border border-border-strong bg-white px-3 text-[12px] font-semibold text-ink hover:bg-surface"
+            class="hidden h-8 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink transition-colors hover:bg-surface md:inline-flex"
           >
             Design / Redesign →
           </button>
@@ -593,7 +620,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
             type="button"
             phx-click="spawn_spec_for_step"
             phx-value-surface_id={@surface.screen_id}
-            class="inline-flex h-8 cursor-pointer items-center rounded-control border border-pine-border bg-pine-bg px-3 text-[12px] font-semibold text-pine-fg hover:bg-pine hover:text-white"
+            class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-pine-border bg-pine-bg px-3 text-[12px] font-semibold text-pine-fg transition-colors hover:bg-pine hover:text-white md:h-8 md:min-h-0"
           >
             Create Spec →
           </button>
@@ -601,7 +628,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
       </div>
 
       <nav
-        class="flex flex-wrap items-center gap-1 border-b border-border px-5 py-2"
+        class="flex flex-wrap items-center gap-1.5 border-b border-hairline px-4 py-2 sm:px-5"
         aria-label="Step inspector lenses"
       >
         <button
@@ -612,7 +639,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
           phx-value-lens={key}
           aria-pressed={to_string(@lens == key)}
           class={[
-            "rounded-control px-3 py-1.5 text-[12.5px] font-semibold transition-colors",
+            "min-h-[40px] cursor-pointer rounded-control px-3 py-1.5 text-[12.5px] font-semibold transition-colors md:min-h-0",
             @lens == key && "bg-pine-bg text-pine-fg",
             @lens != key && "text-muted hover:bg-surface hover:text-ink"
           ]}
@@ -621,12 +648,12 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
         </button>
       </nav>
 
-      <div class="p-5">
+      <div class="p-4 sm:p-5">
         <%= case @lens do %>
           <% :visuals -> %>
             <div id="lens-panel-visuals" class="space-y-4">
               <div class="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-                <div class="inline-flex rounded-control border border-border bg-canvas p-0.5 font-semibold">
+                <div class="inline-flex flex-wrap rounded-control border border-hairline-med bg-canvas p-0.5 font-semibold">
                   <button
                     :for={
                       {mode, label} <- [
@@ -639,7 +666,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
                     phx-click="set_detail_capture_mode"
                     phx-value-mode={mode}
                     class={[
-                      "rounded-badge px-2.5 py-1",
+                      "min-h-[36px] cursor-pointer rounded-badge px-2.5 py-1 md:min-h-0",
                       @capture_mode == mode && "bg-white text-ink shadow-xs",
                       @capture_mode != mode && "text-muted hover:text-ink"
                     ]}
@@ -648,16 +675,16 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
                   </button>
                 </div>
 
-                <div class="inline-flex items-center gap-1 font-mono text-[11px]">
+                <div class="inline-flex flex-wrap items-center gap-1 font-mono text-[11px]">
                   <button
                     :for={vp <- ["original", "1280", "1440", "390"]}
                     type="button"
                     phx-click="set_detail_viewport"
                     phx-value-viewport={vp}
                     class={[
-                      "rounded-control border px-2 py-1",
+                      "min-h-[36px] cursor-pointer rounded-control border px-2.5 py-1 md:min-h-0 md:px-2",
                       @viewport == vp && "border-pine bg-pine-bg font-semibold text-pine-fg",
-                      @viewport != vp && "border-border bg-white text-muted hover:text-ink"
+                      @viewport != vp && "border-hairline-med bg-white text-muted hover:text-ink"
                     ]}
                   >
                     {if vp == "original", do: "Original", else: "#{vp}px"}
@@ -675,9 +702,9 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
                 ]}>
                   <figure
                     :if={@capture_mode in [:side_by_side, :live]}
-                    class="overflow-hidden rounded-control border border-border bg-canvas"
+                    class="overflow-hidden rounded-control border border-hairline bg-canvas"
                   >
-                    <figcaption class="flex items-center justify-between border-b border-border bg-surface px-3 py-1.5 text-[11.5px] font-semibold">
+                    <figcaption class="flex items-center justify-between border-b border-hairline bg-surface px-3 py-1.5 text-[11.5px] font-semibold">
                       <span>Live Capture</span>
                       <span :if={@viewport != "original"} class="font-mono text-muted">{@viewport}px</span>
                     </figcaption>
@@ -696,9 +723,9 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
 
                   <figure
                     :if={@capture_mode in [:side_by_side, :design]}
-                    class="overflow-hidden rounded-control border border-border bg-canvas"
+                    class="overflow-hidden rounded-control border border-hairline bg-canvas"
                   >
-                    <figcaption class="flex items-center justify-between border-b border-border bg-surface px-3 py-1.5 text-[11.5px] font-semibold">
+                    <figcaption class="flex items-center justify-between border-b border-hairline bg-surface px-3 py-1.5 text-[11.5px] font-semibold">
                       <span>Design Baseline</span>
                       <span class="font-mono text-muted">
                         {@surface.design_screen_id || "baseline"}
@@ -723,7 +750,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
             <div id="lens-panel-connections" class="space-y-4">
               <div
                 :if={@blast_radius}
-                class="rounded-control border border-pine-border bg-pine-bg/50 p-3.5 text-[12.5px]"
+                class="border-l-[3px] border-l-pine bg-pine-bg/50 px-3.5 py-3 text-[12.5px]"
               >
                 <p class="font-semibold text-pine-fg">
                   Shared across {length(@blast_radius.affected_journeys)}
@@ -744,7 +771,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
               </div>
 
               <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div class="rounded-control border border-border bg-canvas p-3.5">
+                <div class="min-w-0 rounded-control border border-hairline bg-canvas p-3.5">
                   <h4 class="font-mono text-[11px] font-semibold uppercase text-muted">
                     Arriving From ({if @neighborhood,
                       do: length(@neighborhood.upstream_edges),
@@ -762,7 +789,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
                   >
                     <li
                       :for={edge <- @neighborhood.upstream_edges}
-                      class="flex items-center justify-between gap-2 rounded-control border border-border bg-white px-3 py-2"
+                      class="flex flex-wrap items-center justify-between gap-2 rounded-control border border-hairline bg-white px-3 py-2"
                     >
                       <span class="font-mono font-semibold text-pine-fg">← {edge.from_surface_id}</span>
                       <span class="truncate text-muted">{edge.trigger_cta || edge.kind}</span>
@@ -770,7 +797,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
                   </ul>
                 </div>
 
-                <div class="rounded-control border border-border bg-canvas p-3.5">
+                <div class="min-w-0 rounded-control border border-hairline bg-canvas p-3.5">
                   <h4 class="font-mono text-[11px] font-semibold uppercase text-muted">
                     Continuing To ({if @neighborhood,
                       do: length(@neighborhood.downstream_edges),
@@ -788,7 +815,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
                   >
                     <li
                       :for={edge <- @neighborhood.downstream_edges}
-                      class="flex items-center justify-between gap-2 rounded-control border border-border bg-white px-3 py-2"
+                      class="flex flex-wrap items-center justify-between gap-2 rounded-control border border-hairline bg-white px-3 py-2"
                     >
                       <.link
                         patch={
@@ -810,13 +837,13 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
 
               <div
                 :if={@step && is_list(@step["citations"]) && @step["citations"] != []}
-                class="border-t border-border pt-3"
+                class="border-t border-hairline pt-3"
               >
                 <h4 class="font-mono text-[11px] font-semibold uppercase text-muted">
                   Step Code Citations
                 </h4>
                 <ul class="mt-1.5 space-y-1 font-mono text-[12px] text-pine-fg">
-                  <li :for={c <- @step["citations"]}>{c}</li>
+                  <li :for={c <- @step["citations"]} class="break-all">{c}</li>
                 </ul>
               </div>
             </div>
@@ -842,15 +869,15 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
 
               <div
                 :if={@surface && (@surface.source_files_json || []) != []}
-                class="border-t border-border pt-3"
+                class="border-t border-hairline pt-3"
               >
                 <h4 class="font-mono text-[11px] font-semibold uppercase text-muted">Source Files</h4>
                 <ul class="mt-1.5 space-y-1 font-mono text-[12px] text-ink-2">
-                  <li :for={file <- @surface.source_files_json}>{file}</li>
+                  <li :for={file <- @surface.source_files_json} class="break-all">{file}</li>
                 </ul>
               </div>
 
-              <div class="border-t border-border pt-3">
+              <div class="border-t border-hairline pt-3">
                 <h4 class="font-mono text-[11px] font-semibold uppercase text-muted">
                   Recent Repository Verifications
                 </h4>
@@ -860,29 +887,29 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
                 <ul :if={@verifications != []} class="mt-2 space-y-1.5 text-[12.5px]">
                   <li
                     :for={v <- @verifications}
-                    class="flex items-center justify-between rounded-control border border-border bg-canvas px-3 py-2"
+                    class="flex min-h-[44px] flex-wrap items-center justify-between gap-2 rounded-control border border-hairline bg-canvas px-3 py-2 md:min-h-0"
                   >
                     <.link
                       navigate={~p"/workspaces/#{@workspace.id}/threads/#{v.thread_id}"}
-                      class="font-medium text-ink hover:text-pine-fg hover:underline"
+                      class="min-w-0 break-words font-medium text-ink hover:text-pine-fg hover:underline"
                     >
                       {v.thread.title}
                     </.link>
-                    <span class="rounded-badge bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-ink-2 ring-1 ring-border">
+                    <span class="rounded-badge bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-ink-2 ring-1 ring-hairline-med">
                       {v.status}
                     </span>
                   </li>
                 </ul>
               </div>
 
-              <div id="journey-step-qa-results" class="border-t border-border pt-3">
+              <div id="journey-step-qa-results" class="border-t border-hairline pt-3">
                 <div class="flex items-center justify-between gap-2">
                   <h4 class="font-mono text-[11px] font-semibold uppercase text-muted">
                     Recent QA Results
                   </h4>
                   <.link
                     navigate={~p"/workspaces/#{@workspace.id}/qa"}
-                    class="text-[11.5px] font-semibold text-pine-fg hover:underline"
+                    class="inline-flex min-h-[36px] items-center text-[12px] font-semibold text-pine-fg hover:underline md:min-h-0 md:text-[11.5px]"
                   >
                     QA Workbench →
                   </.link>
@@ -893,13 +920,13 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
                 <ul :if={@qa_results != []} class="mt-2 space-y-1.5 text-[12.5px]">
                   <li
                     :for={res <- @qa_results}
-                    class="flex items-center justify-between rounded-control border border-border bg-canvas px-3 py-2"
+                    class="flex min-h-[44px] flex-wrap items-center justify-between gap-2 rounded-control border border-hairline bg-canvas px-3 py-2 md:min-h-0"
                   >
                     <.link
                       navigate={
                         ~p"/workspaces/#{@workspace.id}/qa/runs/#{res.qa_run_id}?scenario=#{res.scenario_id}"
                       }
-                      class="font-medium text-ink hover:text-pine-fg hover:underline"
+                      class="min-w-0 break-words font-medium text-ink hover:text-pine-fg hover:underline"
                     >
                       {res.title}
                       <span
@@ -925,7 +952,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
             <div id="lens-panel-polish" class="space-y-4">
               <div
                 :if={@surface}
-                class="flex flex-wrap items-center justify-between gap-3 rounded-control border border-border bg-canvas p-3.5"
+                class="flex flex-wrap items-center justify-between gap-3 rounded-control border border-hairline bg-canvas p-3.5"
               >
                 <div>
                   <p class="font-mono text-[11px] font-semibold uppercase text-muted">Polish State</p>
@@ -947,10 +974,10 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
                     phx-value-surface_id={@surface.screen_id}
                     phx-value-state={st}
                     class={[
-                      "h-7 rounded-control border px-2.5 text-[12px] font-semibold transition-colors",
+                      "min-h-[40px] cursor-pointer rounded-control border px-2.5 text-[12px] font-semibold transition-colors md:h-7 md:min-h-0",
                       @surface.polish_state == st && "border-pine bg-pine-bg text-pine-fg",
                       @surface.polish_state != st &&
-                        "border-border-strong bg-white text-ink-2 hover:bg-surface"
+                        "border-hairline-med bg-white text-ink-2 hover:bg-surface"
                     ]}
                   >
                     {label}
@@ -975,7 +1002,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
                         do: "Compare Design baseline vs Live capture with Vision model",
                         else: "Requires both Design baseline and Live captures"
                     }
-                    class="inline-flex h-7 items-center rounded-control border border-pine-border bg-pine-bg px-2.5 text-[11.5px] font-semibold text-pine-fg hover:bg-pine hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                    class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-pine-border bg-pine-bg px-2.5 text-[12px] font-semibold text-pine-fg hover:bg-pine hover:text-white disabled:cursor-not-allowed disabled:opacity-50 md:h-7 md:min-h-0 md:text-[11.5px]"
                   >
                     Run visual parity check
                   </button>
@@ -986,7 +1013,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
                 <ul :if={@triage_notes != []} class="mt-2 space-y-1.5 text-[13px] text-ink-2">
                   <li
                     :for={note <- @triage_notes}
-                    class="rounded-control border border-caution-border bg-caution-bg/50 px-3 py-2"
+                    class="border-l-[3px] border-l-caution-fg bg-caution-bg/50 px-3 py-2"
                   >
                     {note}
                   </li>
@@ -1011,7 +1038,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
       aria-modal="true"
       class="fixed inset-0 z-40 flex items-center justify-center bg-dark/50 p-6 backdrop-blur-xs"
     >
-      <div class="w-full max-w-lg rounded-panel border border-border-strong bg-white p-6 shadow-2xl">
+      <div class="w-full max-w-lg rounded-panel border border-hairline-med bg-white p-5 shadow-2xl sm:p-6">
         <h2 class="font-display text-[19px] font-semibold text-ink">
           Refine flagged surfaces
         </h2>
@@ -1019,7 +1046,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
         <p
           :if={@modal[:error]}
           role="alert"
-          class="mt-3 rounded-control border border-error-border bg-error-bg px-3 py-2 text-[12.5px] text-error-fg"
+          class="mt-3 border-l-[3px] border-l-error bg-error-bg px-3 py-2 text-[12.5px] text-error-fg"
         >
           {@modal.error}
         </p>
@@ -1157,7 +1184,9 @@ defmodule FactoryHarnessUiWeb.JourneysLive.DetailComponents do
         "Repo seam"
 
       is_binary(edge.trigger_cta) and edge.trigger_cta != "" ->
-        String.slice(edge.trigger_cta, 0, 18)
+        if String.length(edge.trigger_cta) <= 24,
+          do: edge.trigger_cta,
+          else: String.slice(edge.trigger_cta, 0, 23) <> "…"
 
       true ->
         "→"

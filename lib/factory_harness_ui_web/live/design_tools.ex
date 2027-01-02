@@ -568,7 +568,13 @@ defmodule FactoryHarnessUiWeb.DesignTools do
       <div class="dt-dock" role="toolbar" aria-label="Design studio tools">
         <%= if @screen do %>
           <button
-            :for={{mode, label, hint} <- [{:pick, "Pick", "Pick elements"}, {:sketch, "Sketch", "Sketch annotations"}, {:edit, "Edit", "Visual edit"}]}
+            :for={
+              {mode, label, hint} <- [
+                {:pick, "Pick", "Pick elements"},
+                {:sketch, "Sketch", "Sketch annotations"},
+                {:edit, "Edit", "Visual edit"}
+              ]
+            }
             type="button"
             title={hint}
             phx-click="tool_mode"
@@ -615,7 +621,8 @@ defmodule FactoryHarnessUiWeb.DesignTools do
           <button type="button" phx-click="attach_targets" phx-target={@myself}>Attach to thread</button>
           <form class="dt-inline" phx-submit="target_prompt" phx-target={@myself}>
             <label class="text-[11.5px] font-medium text-muted">
-              Change <input name="instruction" required maxlength="1024" placeholder="Describe change…" />
+              Change
+              <input name="instruction" required maxlength="1024" placeholder="Describe change…" />
             </label>
             <button type="submit" class="dt-btn-primary">Send request</button>
           </form>
@@ -657,16 +664,18 @@ defmodule FactoryHarnessUiWeb.DesignTools do
         </div>
 
         <div class="dt-editor-body">
-          <p :if={!@target} class="text-[12px] leading-relaxed text-muted">
+          <p :if={!@target} class="text-[12.5px] leading-relaxed text-ink-2">
             Click an element in the preview, pick a layer below, or double-click text to edit copy inline.
           </p>
 
           <%= if @target do %>
-            <div class="dt-inspector space-y-3.5">
+            <div class="dt-inspector space-y-4">
               <div>
-                <div class="dt-sec-title flex items-center justify-between">
+                <div class="dt-sec-title flex items-center justify-between gap-2">
                   <span>Selected Element</span>
-                  <span class="text-pine-fg">{@target.tag}{if @target.dom_id, do: "##{@target.dom_id}"}</span>
+                  <span class="truncate font-mono text-[11px] font-semibold text-pine-fg">
+                    {@target.tag}{if @target.dom_id, do: "##{@target.dom_id}"}
+                  </span>
                 </div>
                 <div class="dt-inline">
                   <button type="button" data-tool-action="parent">Select parent</button>
@@ -731,9 +740,9 @@ defmodule FactoryHarnessUiWeb.DesignTools do
                 <div class="dt-sec-title">Theme Swatches</div>
                 <div
                   :for={{kind, label} <- [{"text", "Text"}, {"bg", "Fill"}, {"border", "Border"}]}
-                  class="space-y-1"
+                  class="space-y-1.5"
                 >
-                  <span class="block text-[11px] font-medium text-muted">{label}</span>
+                  <span class="block text-[11.5px] font-medium text-ink-2">{label}</span>
                   <div class="dt-inline">
                     <button
                       :for={{name, color} <- colors(@theme)}
@@ -773,12 +782,25 @@ defmodule FactoryHarnessUiWeb.DesignTools do
                   >{class} ×</button>
                 </div>
                 <form class="dt-inline" phx-submit="tool_class" phx-target={@myself}>
-                  <input id={"#{@id}-utility"} name="token" maxlength="64" size="14" required placeholder="Add utility…" class="flex-1" />
+                  <input
+                    id={"#{@id}-utility"}
+                    name="token"
+                    maxlength="64"
+                    size="14"
+                    required
+                    placeholder="Add utility…"
+                    class="flex-1"
+                  />
                   <button type="submit">Add class</button>
                 </form>
               </div>
 
-              <form :if={@fonts != []} class="space-y-1.5" phx-submit="tool_class" phx-target={@myself}>
+              <form
+                :if={@fonts != []}
+                class="space-y-1.5"
+                phx-submit="tool_class"
+                phx-target={@myself}
+              >
                 <label class="dt-sec-title block" for={"#{@id}-font"}>Brand Font</label>
                 <div class="dt-inline">
                   <select id={"#{@id}-font"} name="token" class="flex-1">
@@ -868,7 +890,9 @@ defmodule FactoryHarnessUiWeb.DesignTools do
                 else: "PNG, JPEG or WebP · up to 12 references"} · 5 MiB each
               <.live_file_input upload={upload} />
             </label>
-            <p :for={_ <- upload_errors(upload)} role="alert" class="studio-error">Choose fewer files.</p>
+            <p :for={_ <- upload_errors(upload)} role="alert" class="studio-error">
+              Choose fewer files.
+            </p>
             <div :for={entry <- upload.entries} class="dt-inline">
               <span>{entry.client_name} · {entry.progress}%</span>
               <span :for={_ <- upload_errors(upload, entry)} role="alert" class="text-error-fg">

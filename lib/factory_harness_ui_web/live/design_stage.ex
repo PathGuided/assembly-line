@@ -498,438 +498,494 @@ defmodule FactoryHarnessUiWeb.DesignStage do
       phx-target={@myself}
       aria-label="Design stage"
     >
-      <!-- Single 44px Top Canvas Bar -->
-      <div class="studio-topbar">
-        <div class="studio-topbar-group">
+      <!-- Mobile Desktop-Recommended Guard (< 768px) for Interactive Design Studio Canvas -->
+      <div
+        :if={@thread && !@compact}
+        id="design-studio-mobile-notice"
+        role="status"
+        class="flex flex-1 flex-col justify-center gap-4 border-l-[3px] border-l-pine bg-canvas px-5 py-6 md:hidden"
+      >
+        <div class="space-y-1.5">
+          <p class="font-mono text-[11px] font-semibold uppercase tracking-wide text-pine-fg">
+            Desktop Recommended
+          </p>
+          <h2 class="font-display text-[17px] font-semibold tracking-[-0.02em] text-ink">
+            Best on desktop — switch to a wider screen to edit the visual canvas
+          </h2>
+          <p class="text-[13.5px] leading-[1.55] text-ink-2">
+            The interactive Design Studio canvas, element picker, and visual inspector are tailored for screens 768px and wider. You can still review chat, handoff readiness, and token references from your phone.
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2.5">
           <button
-            :if={@screen && !@compact}
+            id="design-studio-mobile-back-btn"
             type="button"
-            class="studio-crumb-btn"
-            phx-click="focus"
-            phx-target={@myself}
-            phx-value-id=""
+            phx-click="studio_expand"
+            phx-value-return="chat"
+            class="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-control border border-pine-border bg-pine-bg px-3.5 text-[13px] font-semibold text-pine-fg transition-colors hover:bg-pine hover:text-white"
           >
-            Canvas · {length(@screens)}
+            ← Back to thread chat
           </button>
-          <span
-            :if={!@screen}
-            class="px-1 font-mono text-[11.5px] font-semibold text-ink"
-          >
-            Canvas · {length(@screens)}
-          </span>
-          <%= if @screen && !@compact do %>
-            <span class="text-border-strong" aria-hidden="true">/</span>
-            <button
-              type="button"
-              class="studio-crumb-btn"
-              aria-label="Previous screen"
-              title="Previous screen"
-              phx-click="step"
-              phx-target={@myself}
-              phx-value-step="previous"
-            >←</button>
-            <strong class="studio-screen-title" title={@screen.title}>{@screen.title}</strong>
-            <button
-              type="button"
-              class="studio-crumb-btn"
-              aria-label="Next screen"
-              title="Next screen"
-              phx-click="step"
-              phx-target={@myself}
-              phx-value-step="next"
-            >→</button>
-          <% end %>
-        </div>
-
-        <div class="studio-topbar-group">
-          <div class="studio-group" role="group" aria-label="Viewport width">
-            <button
-              :for={width <- @widths}
-              type="button"
-              phx-click="width"
-              phx-target={@myself}
-              phx-value-width={width}
-              aria-pressed={to_string(@breakpoint == width)}
-            >{width}</button>
-          </div>
-          <div class="studio-group" role="group" aria-label="Preview theme">
-            <button
-              :for={color <- ~w(source light dark)}
-              type="button"
-              phx-click="color"
-              phx-target={@myself}
-              phx-value-choice={color}
-              aria-pressed={to_string(@color == color)}
-            >{String.capitalize(color)}</button>
-          </div>
-          <button
-            :if={@screen && @mode == :view && (@screen.capture_1440_rel || @screen.capture_1280_rel)}
-            type="button"
-            class="studio-crumb-btn"
-            phx-click="capture"
-            phx-target={@myself}
-            aria-pressed={to_string(@capture)}
-          >Capture</button>
-          <button
-            :if={!@compact}
-            type="button"
-            class="studio-crumb-btn"
-            aria-label="Keyboard shortcuts"
-            title="Keyboard shortcuts"
-            phx-click="shortcuts"
-            phx-target={@myself}
-          >?</button>
-        </div>
-      </div>
-
-      <!-- Slim 36px Focus Mode & Product-Graph Seam Subbar -->
-      <div :if={@thread && !@compact && @screen} class="studio-subbar">
-        <div class="studio-mode-tabs">
-          <button
-            type="button"
-            class="studio-mode-tab"
-            phx-click="mode"
-            phx-target={@myself}
-            phx-value-choice="view"
-            aria-pressed={to_string(@mode in [:view, :pick, :sketch, :edit])}
-          >Preview</button>
-          <button
-            :for={{mode, name} <- [play: "Play flow", variants: "Variants", history: "History"]}
-            type="button"
-            class="studio-mode-tab"
-            phx-click="mode"
-            phx-target={@myself}
-            phx-value-choice={mode}
-            aria-pressed={to_string(@mode == mode)}
-          >{name}</button>
-          <%= if @mode == :play do %>
-            <div class="flex items-center gap-1.5 pl-1">
-              <button
-                type="button"
-                disabled={@trail == []}
-                phx-click="design_flow"
-                phx-value-screen="__back__"
-                phx-target={@myself}
-                class="inline-flex h-6 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2 text-[11px] font-semibold text-ink-2 hover:bg-canvas disabled:opacity-45"
-              >Back</button>
-              <button
-                type="button"
-                phx-click="pulse"
-                phx-target={@myself}
-                aria-pressed={to_string(@pulse)}
-                class={[
-                  "inline-flex h-6 cursor-pointer items-center rounded-control border px-2 text-[11px] font-semibold",
-                  @pulse && "border-pine-border bg-pine-bg text-pine-fg",
-                  !@pulse && "border-border-strong bg-white text-ink-2 hover:bg-canvas"
-                ]}
-              >Highlight hotspots</button>
-            </div>
-          <% end %>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-2 py-1">
-          <form
-            :if={@workspace_surfaces != [] || @screen.surface_id}
-            id={"design-surface-bind-form-#{@thread.id}"}
-            phx-change="bind_surface"
-            phx-auto-recover="ignore"
-            phx-target={@myself}
-            class="flex items-center gap-1.5 text-[11.5px]"
-          >
-            <input type="hidden" name="package_key" value={Revisions.digest(@package.path)} />
-            <input type="hidden" name="screen_id" value={@screen.id} />
-            <input type="hidden" name="previous" value={@screen.surface_id || ""} />
-            <label for={"design-surface-select-#{@thread.id}"} class="font-medium text-muted">
-              Surface
-            </label>
-            <select
-              id={"design-surface-select-#{@thread.id}"}
-              name="surface_id"
-              disabled={!DocBridge.writable?(@workspace)}
-              class="h-6 rounded-control border border-border-strong bg-white px-1.5 font-mono text-[11px] text-ink focus:border-pine focus:outline-none"
-            >
-              <option value="" selected={is_nil(@screen.surface_id)}>Unbound</option>
-              <option
-                :if={
-                  @screen.surface_id &&
-                    !Enum.any?(@workspace_surfaces, &(&1.screen_id == @screen.surface_id))
-                }
-                selected
-                disabled
-                value={@screen.surface_id}
-              >
-                {@screen.surface_id} · unavailable
-              </option>
-              <option
-                :for={surf <- @workspace_surfaces}
-                value={surf.screen_id}
-                selected={@screen.surface_id == surf.screen_id}
-              >
-                {surf.screen_id} · {surf.name}
-              </option>
-            </select>
-          </form>
-
-          <.screen_connections_bar
-            :if={
-              @journey_impact &&
-                (@screen.surface_id ||
-                   Map.has_key?(@audit.flow_graph.surface_links_by_path, @screen.html_rel))
+          <.link
+            :if={@workspace}
+            id="design-studio-mobile-tokens-link"
+            navigate={
+              if @system,
+                do: "/workspaces/#{@workspace.id}/design-systems/#{@system.slug}?tab=tokens",
+                else: "/workspaces/#{@workspace.id}/design-systems"
             }
-            workspace={@workspace}
-            screen={@screen}
-            impact={@journey_impact}
-            exits={Map.get(@audit.flow_graph.surface_links_by_path, @screen.html_rel, [])}
-          />
+            class="inline-flex min-h-[44px] items-center gap-1.5 rounded-control border border-hairline-med bg-white px-3.5 text-[13px] font-semibold text-ink transition-colors hover:bg-surface"
+          >
+            Design Systems tokens →
+          </.link>
         </div>
       </div>
 
-      <p :if={@error} class="studio-error" role="alert">{@error}</p>
-
-      <div class="studio-scroll">
-        <%= cond do %>
-          <% @screens == [] -> %>
-            <div class="mx-auto max-w-[460px] py-12 text-center space-y-1.5">
-              <p class="text-[14px] font-semibold text-ink">
-                {if @thread, do: "No screens in this studio yet", else: "No HTML specimens in this system"}
-              </p>
-              <p class="text-[12.5px] text-muted">
-                {if @thread,
-                  do: "Ask the Designer in chat to generate the first screen.",
-                  else: "Open a Design thread to add specimens."}
-              </p>
-            </div>
-          <% !@screen -> %>
-            <div
-              :if={@thread && (@selected != [] || @layout)}
-              class="mb-4 flex items-center justify-between gap-2 border-l-[3px] border-l-pine bg-white px-3.5 py-2 text-[12px] shadow-2xs"
+      <div class={if @thread && !@compact, do: "hidden md:contents", else: "contents"}>
+        <!-- Single 44px Top Canvas Bar -->
+        <div class="studio-topbar flex-wrap border-b border-hairline">
+          <div class="studio-topbar-group">
+            <button
+              :if={@screen && !@compact}
+              type="button"
+              class="studio-crumb-btn"
+              phx-click="focus"
+              phx-target={@myself}
+              phx-value-id=""
             >
-              <span class="font-medium text-ink-2">
-                {if @selected != [],
-                  do: "#{length(@selected)} #{if length(@selected) == 1, do: "screen", else: "screens"} selected",
-                  else: "Custom screen order active"}
-              </span>
-              <div class="flex items-center gap-2">
-                <button
-                  :if={@selected != []}
-                  type="button"
-                  phx-target={@myself}
-                  phx-click="attach"
-                  class="inline-flex h-7 cursor-pointer items-center rounded-control bg-pine-bg px-2.5 text-[11.5px] font-semibold text-pine-fg hover:bg-pine hover:text-white"
-                >Attach {length(@selected)} screens</button>
-                <button
-                  :if={@layout}
-                  type="button"
-                  phx-target={@myself}
-                  phx-click="order"
-                  phx-value-reset="true"
-                  class="inline-flex h-7 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[11.5px] font-semibold text-ink-2 hover:bg-canvas"
-                >Reset order</button>
-              </div>
+              Canvas · {length(@screens)}
+            </button>
+            <span
+              :if={!@screen}
+              class="px-1 font-mono text-[11.5px] font-semibold text-ink"
+            >
+              Canvas · {length(@screens)}
+            </span>
+            <%= if @screen && !@compact do %>
+              <span class="text-hairline-med" aria-hidden="true">/</span>
+              <button
+                type="button"
+                class="studio-crumb-btn"
+                aria-label="Previous screen"
+                title="Previous screen"
+                phx-click="step"
+                phx-target={@myself}
+                phx-value-step="previous"
+              >←</button>
+              <strong class="studio-screen-title" title={@screen.title}>{@screen.title}</strong>
+              <button
+                type="button"
+                class="studio-crumb-btn"
+                aria-label="Next screen"
+                title="Next screen"
+                phx-click="step"
+                phx-target={@myself}
+                phx-value-step="next"
+              >→</button>
+            <% end %>
+          </div>
+
+          <div class="studio-topbar-group">
+            <div class="studio-group" role="group" aria-label="Viewport width">
+              <button
+                :for={width <- @widths}
+                type="button"
+                phx-click="width"
+                phx-target={@myself}
+                phx-value-width={width}
+                aria-pressed={to_string(@breakpoint == width)}
+              >{width}</button>
             </div>
-            <div class="studio-grid">
-              <article
-                :for={{s, i} <- Enum.with_index(@screens)}
-                data-card={s.id}
-                draggable={to_string(!is_nil(@thread))}
+            <div class="studio-group" role="group" aria-label="Preview theme">
+              <button
+                :for={color <- ~w(source light dark)}
+                type="button"
+                phx-click="color"
+                phx-target={@myself}
+                phx-value-choice={color}
+                aria-pressed={to_string(@color == color)}
+              >{String.capitalize(color)}</button>
+            </div>
+            <button
+              :if={
+                @screen && @mode == :view && (@screen.capture_1440_rel || @screen.capture_1280_rel)
+              }
+              type="button"
+              class="studio-crumb-btn"
+              phx-click="capture"
+              phx-target={@myself}
+              aria-pressed={to_string(@capture)}
+            >Capture</button>
+            <button
+              :if={!@compact}
+              type="button"
+              class="studio-crumb-btn"
+              aria-label="Keyboard shortcuts"
+              title="Keyboard shortcuts"
+              phx-click="shortcuts"
+              phx-target={@myself}
+            >?</button>
+          </div>
+        </div>
+
+        <!-- Slim 36px Focus Mode & Product-Graph Seam Subbar -->
+        <div :if={@thread && !@compact && @screen} class="studio-subbar">
+          <div class="studio-mode-tabs">
+            <button
+              type="button"
+              class="studio-mode-tab"
+              phx-click="mode"
+              phx-target={@myself}
+              phx-value-choice="view"
+              aria-pressed={to_string(@mode in [:view, :pick, :sketch, :edit])}
+            >Preview</button>
+            <button
+              :for={{mode, name} <- [play: "Play flow", variants: "Variants", history: "History"]}
+              type="button"
+              class="studio-mode-tab"
+              phx-click="mode"
+              phx-target={@myself}
+              phx-value-choice={mode}
+              aria-pressed={to_string(@mode == mode)}
+            >{name}</button>
+            <%= if @mode == :play do %>
+              <div class="flex items-center gap-1.5 pl-1">
+                <button
+                  type="button"
+                  disabled={@trail == []}
+                  phx-click="design_flow"
+                  phx-value-screen="__back__"
+                  phx-target={@myself}
+                  class="inline-flex h-6 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-2 text-[11px] font-semibold text-ink-2 hover:bg-canvas disabled:opacity-45"
+                >Back</button>
+                <button
+                  type="button"
+                  phx-click="pulse"
+                  phx-target={@myself}
+                  aria-pressed={to_string(@pulse)}
+                  class={[
+                    "inline-flex h-6 cursor-pointer items-center rounded-control border px-2 text-[11px] font-semibold",
+                    @pulse && "border-pine-border bg-pine-bg text-pine-fg",
+                    !@pulse && "border-hairline-med bg-white text-ink-2 hover:bg-canvas"
+                  ]}
+                >Highlight hotspots</button>
+              </div>
+            <% end %>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 py-1">
+            <form
+              :if={@workspace_surfaces != [] || @screen.surface_id}
+              id={"design-surface-bind-form-#{@thread.id}"}
+              phx-change="bind_surface"
+              phx-auto-recover="ignore"
+              phx-target={@myself}
+              class="flex items-center gap-1.5 text-[11.5px]"
+            >
+              <input type="hidden" name="package_key" value={Revisions.digest(@package.path)} />
+              <input type="hidden" name="screen_id" value={@screen.id} />
+              <input type="hidden" name="previous" value={@screen.surface_id || ""} />
+              <label for={"design-surface-select-#{@thread.id}"} class="font-medium text-muted">
+                Surface
+              </label>
+              <select
+                id={"design-surface-select-#{@thread.id}"}
+                name="surface_id"
+                disabled={!DocBridge.writable?(@workspace)}
+                class="h-6 rounded-control border border-border-strong bg-white px-1.5 font-mono text-[11px] text-ink focus:border-pine focus:outline-none"
               >
-                <.frame
-                  id={"#{@id}-tile-#{i}"}
-                  refresh={@refresh}
-                  width={@breakpoint}
-                  digest={s.sha256}
-                  title={s.title}
-                  color={@color}
-                  url={asset(@thread, @system, s.html_rel)}
-                  thumbnail
-                />
-                <div class="studio-card-bar">
-                  <input
-                    :if={@thread}
-                    type="checkbox"
-                    aria-label={"Select #{s.title}"}
-                    checked={s.id in @selected}
-                    phx-click="select"
-                    phx-value-id={s.id}
+                <option value="" selected={is_nil(@screen.surface_id)}>Unbound</option>
+                <option
+                  :if={
+                    @screen.surface_id &&
+                      !Enum.any?(@workspace_surfaces, &(&1.screen_id == @screen.surface_id))
+                  }
+                  selected
+                  disabled
+                  value={@screen.surface_id}
+                >
+                  {@screen.surface_id} · unavailable
+                </option>
+                <option
+                  :for={surf <- @workspace_surfaces}
+                  value={surf.screen_id}
+                  selected={@screen.surface_id == surf.screen_id}
+                >
+                  {surf.screen_id} · {surf.name}
+                </option>
+              </select>
+            </form>
+
+            <.screen_connections_bar
+              :if={
+                @journey_impact &&
+                  (@screen.surface_id ||
+                     Map.has_key?(@audit.flow_graph.surface_links_by_path, @screen.html_rel))
+              }
+              workspace={@workspace}
+              screen={@screen}
+              impact={@journey_impact}
+              exits={Map.get(@audit.flow_graph.surface_links_by_path, @screen.html_rel, [])}
+            />
+          </div>
+        </div>
+
+        <p :if={@error} class="studio-error" role="alert">{@error}</p>
+
+        <div class="studio-scroll">
+          <%= cond do %>
+            <% @screens == [] -> %>
+              <div class="mx-auto max-w-[460px] py-12 text-center space-y-1.5">
+                <p class="text-[14px] font-semibold text-ink">
+                  {if @thread,
+                    do: "No screens in this studio yet",
+                    else: "No HTML specimens in this system"}
+                </p>
+                <p class="text-[12.5px] text-muted">
+                  {if @thread,
+                    do: "Ask the Designer in chat to generate the first screen.",
+                    else: "Open a Design thread to add specimens."}
+                </p>
+              </div>
+            <% !@screen -> %>
+              <div
+                :if={@thread && (@selected != [] || @layout)}
+                class="mb-4 flex items-center justify-between gap-2 border-l-[3px] border-l-pine bg-white px-3.5 py-2 text-[12px] shadow-2xs"
+              >
+                <span class="font-medium text-ink-2">
+                  {if @selected != [],
+                    do:
+                      "#{length(@selected)} #{if length(@selected) == 1, do: "screen", else: "screens"} selected",
+                    else: "Custom screen order active"}
+                </span>
+                <div class="flex items-center gap-2">
+                  <button
+                    :if={@selected != []}
+                    type="button"
                     phx-target={@myself}
-                    class="relative z-10 h-4 w-4 accent-pine"
+                    phx-click="attach"
+                    class="inline-flex h-7 cursor-pointer items-center rounded-control bg-pine-bg px-2.5 text-[11.5px] font-semibold text-pine-fg hover:bg-pine hover:text-white"
+                  >Attach {length(@selected)} screens</button>
+                  <button
+                    :if={@layout}
+                    type="button"
+                    phx-target={@myself}
+                    phx-click="order"
+                    phx-value-reset="true"
+                    class="inline-flex h-7 cursor-pointer items-center rounded-control border border-hairline-med bg-white px-2.5 text-[11.5px] font-semibold text-ink-2 hover:bg-canvas"
+                  >Reset order</button>
+                </div>
+              </div>
+              <div class="studio-grid">
+                <article
+                  :for={{s, i} <- Enum.with_index(@screens)}
+                  data-card={s.id}
+                  draggable={to_string(!is_nil(@thread))}
+                >
+                  <.frame
+                    id={"#{@id}-tile-#{i}"}
+                    refresh={@refresh}
+                    width={@breakpoint}
+                    digest={s.sha256}
+                    title={s.title}
+                    color={@color}
+                    url={asset(@thread, @system, s.html_rel)}
+                    thumbnail
                   />
+                  <div class="studio-card-bar">
+                    <input
+                      :if={@thread}
+                      type="checkbox"
+                      aria-label={"Select #{s.title}"}
+                      checked={s.id in @selected}
+                      phx-click="select"
+                      phx-value-id={s.id}
+                      phx-target={@myself}
+                      class="relative z-10 h-4 w-4 accent-pine"
+                    />
+                    <button
+                      type="button"
+                      class="studio-open"
+                      phx-click="focus"
+                      phx-value-id={s.id}
+                      phx-target={@myself}
+                    >{s.title}</button>
+                    <span
+                      :if={s[:surface_id]}
+                      class="shrink-0 rounded-badge bg-pine-bg px-1.5 py-0.5 font-mono text-[10px] font-semibold text-pine-fg"
+                    >
+                      {s.surface_id}
+                    </span>
+                  </div>
+                  <div
+                    :if={
+                      @thread &&
+                        Map.get(@audit.flow_graph.surface_links_by_path, s.html_rel, []) != []
+                    }
+                    class="flex flex-wrap gap-1 border-t border-hairline bg-canvas/50 px-2.5 py-1.5"
+                  >
+                    <span
+                      :for={
+                        exit_link <- Map.get(@audit.flow_graph.surface_links_by_path, s.html_rel, [])
+                      }
+                      class="rounded-pill border border-caution-border bg-caution-bg px-2 py-0.5 font-mono text-[10px] font-semibold text-caution-fg"
+                    >
+                      → {exit_link.to_surface_id}
+                    </span>
+                  </div>
+                </article>
+                <svg :if={@thread} class="studio-arrows" aria-hidden="true">
+                  <defs>
+                    <marker
+                      id="arrow-end"
+                      markerWidth="6"
+                      markerHeight="6"
+                      refX="5"
+                      refY="3"
+                      orient="auto"
+                    >
+                      <path d="M0 0L6 3L0 6Z" fill="currentColor" />
+                    </marker>
+                  </defs>
+                  <path
+                    :for={edge <- @audit.flow_graph.canvas_edges}
+                    data-from={edge.from_id}
+                    data-to={edge.to_id}
+                    stroke="currentColor"
+                    fill="none"
+                    stroke-width="2"
+                    marker-end="url(#arrow-end)"
+                  />
+                </svg>
+              </div>
+            <% @mode == :variants -> %>
+              <.compare
+                variants={@variants}
+                thread={@thread}
+                directions={@directions}
+                myself={@myself}
+                width={@breakpoint}
+                color={@color}
+              />
+            <% true -> %>
+              <div class={if @compact, do: "", else: "studio-focus-frame"}>
+                <.frame
+                  :if={!@capture}
+                  id={"#{@id}-focus"}
+                  refresh={@refresh}
+                  target={@myself}
+                  tools={if @thread && !@compact, do: "tools-#{@thread.id}"}
+                  mode={@mode}
+                  pulse={@pulse}
+                  width={@breakpoint}
+                  digest={@screen.sha256}
+                  title={@screen.title}
+                  color={@color}
+                  url={asset(@thread, @system, @screen.html_rel)}
+                />
+                <img
+                  :if={@capture}
+                  alt={@screen.title}
+                  src={asset(@thread, @system, @screen.capture_1440_rel || @screen.capture_1280_rel)}
+                />
+              </div>
+              <.timeline
+                :if={@mode == :history}
+                revisions={@revisions}
+                revision={@revision}
+                thread={@thread}
+                width={@breakpoint}
+                color={@color}
+                myself={@myself}
+              />
+              <section
+                :if={@surface_preview}
+                id="play-flow-surface-preview"
+                role="dialog"
+                aria-label="Cross-surface seam preview"
+                class="absolute right-4 top-24 z-20 max-h-[65%] w-[min(380px,92%)] overflow-auto border border-pine-border border-l-[3px] border-l-pine bg-white p-4 shadow-lg"
+              >
+                <div class="flex items-start justify-between gap-2">
+                  <div>
+                    <span class="font-mono text-[11px] font-semibold text-pine-fg">
+                      Cross-surface exit → {@surface_preview.surface.screen_id}
+                    </span>
+                    <h3 class="font-display text-[15.5px] font-semibold text-ink">
+                      {@surface_preview.surface.name}
+                    </h3>
+                    <p class="font-mono text-[11.5px] text-muted">
+                      {@surface_preview.surface.repository || "unassigned"} · {@surface_preview.surface.route_pattern ||
+                        @surface_preview.surface.slug}
+                    </p>
+                  </div>
                   <button
                     type="button"
-                    class="studio-open"
-                    phx-click="focus"
-                    phx-value-id={s.id}
+                    phx-click="close_surface_preview"
                     phx-target={@myself}
-                  >{s.title}</button>
-                  <span
-                    :if={s[:surface_id]}
-                    class="shrink-0 rounded-badge bg-pine-bg px-1.5 py-0.5 font-mono text-[10px] font-semibold text-pine-fg"
+                    class="cursor-pointer rounded-control border border-hairline-med bg-white px-2.5 py-1 text-[11.5px] font-semibold text-ink hover:bg-canvas"
                   >
-                    {s.surface_id}
-                  </span>
+                    Close
+                  </button>
                 </div>
-                <div
-                  :if={
-                    @thread && Map.get(@audit.flow_graph.surface_links_by_path, s.html_rel, []) != []
-                  }
-                  class="flex flex-wrap gap-1 border-t border-border/70 bg-canvas/50 px-2.5 py-1.5"
-                >
-                  <span
-                    :for={
-                      exit_link <- Map.get(@audit.flow_graph.surface_links_by_path, s.html_rel, [])
-                    }
-                    class="rounded-pill border border-caution-border bg-caution-bg px-2 py-0.5 font-mono text-[10px] font-semibold text-caution-fg"
-                  >
-                    → {exit_link.to_surface_id}
-                  </span>
-                </div>
-              </article>
-              <svg :if={@thread} class="studio-arrows" aria-hidden="true">
-                <defs>
-                  <marker
-                    id="arrow-end"
-                    markerWidth="6"
-                    markerHeight="6"
-                    refX="5"
-                    refY="3"
-                    orient="auto"
-                  >
-                    <path d="M0 0L6 3L0 6Z" fill="currentColor" />
-                  </marker>
-                </defs>
-                <path
-                  :for={edge <- @audit.flow_graph.canvas_edges}
-                  data-from={edge.from_id}
-                  data-to={edge.to_id}
-                  stroke="currentColor"
-                  fill="none"
-                  stroke-width="2"
-                  marker-end="url(#arrow-end)"
+                <img
+                  :if={@surface_preview.has_capture?}
+                  src={"/workspaces/#{@workspace.id}/product-graph/surfaces/#{@surface_preview.surface.screen_id}/capture"}
+                  alt={@surface_preview.surface.name}
+                  class="mt-3 max-h-64 w-full rounded-control border border-hairline object-contain"
                 />
-              </svg>
-            </div>
-          <% @mode == :variants -> %>
-            <.compare
-              variants={@variants}
-              thread={@thread}
-              directions={@directions}
-              myself={@myself}
-              width={@breakpoint}
-              color={@color}
-            />
-          <% true -> %>
-            <div class={if @compact, do: "", else: "studio-focus-frame"}>
-              <.frame
-                :if={!@capture}
-                id={"#{@id}-focus"}
-                refresh={@refresh}
-                target={@myself}
-                tools={if @thread && !@compact, do: "tools-#{@thread.id}"}
-                mode={@mode}
-                pulse={@pulse}
-                width={@breakpoint}
-                digest={@screen.sha256}
-                title={@screen.title}
-                color={@color}
-                url={asset(@thread, @system, @screen.html_rel)}
-              />
-              <img
-                :if={@capture}
-                alt={@screen.title}
-                src={asset(@thread, @system, @screen.capture_1440_rel || @screen.capture_1280_rel)}
-              />
-            </div>
-            <.timeline
-              :if={@mode == :history}
-              revisions={@revisions}
-              revision={@revision}
-              thread={@thread}
-              width={@breakpoint}
-              color={@color}
-              myself={@myself}
-            />
-            <section
-              :if={@surface_preview}
-              id="play-flow-surface-preview"
-              role="dialog"
-              aria-label="Cross-surface seam preview"
-              class="absolute right-4 top-24 z-20 max-h-[65%] w-[min(380px,92%)] overflow-auto border border-pine-border border-l-[3px] border-l-pine bg-white p-4 shadow-lg"
-            >
-              <div class="flex items-start justify-between gap-2">
-                <div>
-                  <span class="font-mono text-[11px] font-semibold text-pine-fg">
-                    Cross-surface exit → {@surface_preview.surface.screen_id}
-                  </span>
-                  <h3 class="font-display text-[15.5px] font-semibold text-ink">
-                    {@surface_preview.surface.name}
-                  </h3>
-                  <p class="font-mono text-[11.5px] text-muted">
-                    {@surface_preview.surface.repository || "unassigned"} · {@surface_preview.surface.route_pattern ||
-                      @surface_preview.surface.slug}
-                  </p>
+                <div class="mt-3 flex flex-wrap gap-2 text-[12px]">
+                  <.link
+                    navigate={"/workspaces/#{@workspace.id}/journeys?view=map&surface=#{@surface_preview.surface.screen_id}"}
+                    class="inline-flex h-7 items-center rounded-control border border-pine-border bg-pine-bg px-2.5 font-semibold text-pine-fg hover:bg-pine hover:text-white"
+                  >
+                    Inspect on Connection Map →
+                  </.link>
                 </div>
-                <button
-                  type="button"
-                  phx-click="close_surface_preview"
-                  phx-target={@myself}
-                  class="cursor-pointer rounded-control border border-border-strong bg-white px-2.5 py-1 text-[11.5px] font-semibold text-ink hover:bg-canvas"
-                >
-                  Close
-                </button>
-              </div>
-              <img
-                :if={@surface_preview.has_capture?}
-                src={"/workspaces/#{@workspace.id}/product-graph/surfaces/#{@surface_preview.surface.screen_id}/capture"}
-                alt={@surface_preview.surface.name}
-                class="mt-3 max-h-64 w-full rounded-control border border-border object-contain"
-              />
-              <div class="mt-3 flex flex-wrap gap-2 text-[12px]">
-                <.link
-                  navigate={"/workspaces/#{@workspace.id}/journeys?view=map&surface=#{@surface_preview.surface.screen_id}"}
-                  class="inline-flex h-7 items-center rounded-control border border-pine-border bg-pine-bg px-2.5 font-semibold text-pine-fg hover:bg-pine hover:text-white"
-                >
-                  Inspect on Connection Map →
-                </.link>
-              </div>
-            </section>
-            <details :if={!@compact && @screen.md_content} class="studio-guide">
-              <summary>Interaction guide · {@screen.md_rel}</summary>
-              <div class="prose prose-sm mt-2 max-w-none text-ink-2">
-                <Markdown.markdown content={@screen.md_content} />
-              </div>
-            </details>
-        <% end %>
-      </div>
-
-      <.live_component
-        :if={@thread && !@compact}
-        module={DesignTools}
-        id={"tools-#{@thread.id}"}
-        stage_id={@id}
-        workspace={@workspace}
-        thread={@thread}
-        package={@package}
-        system={@system}
-        screen={@screen}
-        mode={@mode}
-        selected={@selected}
-        theme={@theme}
-        audit={@audit}
-        breakpoint={@breakpoint}
-      />
-
-      <section :if={@shortcuts} role="dialog" aria-label="Keyboard shortcuts" class="studio-shortcuts">
-        <div class="flex items-center justify-between">
-          <strong class="text-[13px] font-semibold text-ink">Keyboard shortcuts</strong>
-          <button type="button" phx-click="shortcuts" phx-target={@myself}>Close shortcuts</button>
+              </section>
+              <details :if={!@compact && @screen.md_content} class="studio-guide">
+                <summary>Interaction guide · {@screen.md_rel}</summary>
+                <div class="prose prose-sm mt-2 max-w-none text-ink-2">
+                  <Markdown.markdown content={@screen.md_content} />
+                </div>
+              </details>
+          <% end %>
         </div>
-        <p class="text-ink-2">
-          Arrow keys move between screens. Enter opens Focus. Escape leaves the active tool, then returns to Canvas.
-        </p>
-        <p :if={@thread} class="text-ink-2">
-          Use Alt and an arrow key to reorder. Shift-click a screen to select it.
-        </p>
-      </section>
+
+        <.live_component
+          :if={@thread && !@compact}
+          module={DesignTools}
+          id={"tools-#{@thread.id}"}
+          stage_id={@id}
+          workspace={@workspace}
+          thread={@thread}
+          package={@package}
+          system={@system}
+          screen={@screen}
+          mode={@mode}
+          selected={@selected}
+          theme={@theme}
+          audit={@audit}
+          breakpoint={@breakpoint}
+        />
+
+        <section
+          :if={@shortcuts}
+          role="dialog"
+          aria-label="Keyboard shortcuts"
+          class="studio-shortcuts"
+        >
+          <div class="flex items-center justify-between">
+            <strong class="text-[13px] font-semibold text-ink">Keyboard shortcuts</strong>
+            <button type="button" phx-click="shortcuts" phx-target={@myself}>Close shortcuts</button>
+          </div>
+          <p class="text-ink-2">
+            Arrow keys move between screens. Enter opens Focus. Escape leaves the active tool, then returns to Canvas.
+          </p>
+          <p :if={@thread} class="text-ink-2">
+            Use Alt and an arrow key to reorder. Shift-click a screen to select it.
+          </p>
+        </section>
+      </div>
     </section>
     """
   end
@@ -973,7 +1029,7 @@ defmodule FactoryHarnessUiWeb.DesignStage do
 
   defp timeline(assigns) do
     ~H"""
-    <aside class="studio-panel" aria-label="Revision history">
+    <aside class="studio-panel mb-16" aria-label="Revision history">
       <div class="studio-row">
         <button
           :for={r <- @revisions}
