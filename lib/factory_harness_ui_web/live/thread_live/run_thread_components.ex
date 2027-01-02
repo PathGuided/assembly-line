@@ -194,6 +194,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
   attr :shared_trace, :list, default: []
   attr :shared_control, :boolean, default: false
   attr :custom_emojis, :list, default: []
+  attr :profile_versions, :map, default: %{}
+  attr :viewer_profile_id, :string, default: nil
 
   def run_thread_pane(assigns) do
     now = assigns.now || DateTime.utc_now()
@@ -598,6 +600,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
                   latest_run={@latest_run}
                   active_decision_id={@active_decision_id}
                   primary_cta={@primary_cta}
+                  profile_versions={@profile_versions}
+                  viewer_profile_id={@viewer_profile_id}
                 />
               </li>
             </ol>
@@ -1530,6 +1534,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
   attr :latest_run, :map, default: nil
   attr :active_decision_id, :integer, default: nil
   attr :primary_cta, :atom, required: true
+  attr :profile_versions, :map, default: %{}
+  attr :viewer_profile_id, :string, default: nil
 
   defp stream_item(assigns) do
     msg = assigns.item.message
@@ -1543,6 +1549,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
       |> assign(:msg, msg)
       |> assign(:active_decision?, active_decision?)
       |> assign(:scopes, scopes_string(assigns.item.scopes))
+      |> assign(:display_author, Helpers.display_author(msg, assigns.viewer_profile_id))
+      |> assign(
+        :profile_version,
+        if(assigns.item.type == :user_chat,
+          do: Helpers.profile_image_version(msg, assigns.profile_versions || %{}),
+          else: nil
+        )
+      )
 
     ~H"""
     <%= if @item.type == :tool_segment do %>
@@ -1622,20 +1636,52 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
             data-rs-entry
             data-rs-row
             data-rs-scope={@scopes}
-            title={"#{@msg.author} · #{@msg.role}"}
+            title={
+              if type == :user_chat,
+                do: "#{@display_author} · #{@msg.role}",
+                else: "#{@msg.author} · #{@msg.role}"
+            }
           >
-            <span
-              class={[
-                "inline-block min-w-0 select-none font-bold",
-                type == :user_chat && delivery_glyph_class(@msg),
-                type == :assistant_chat && "text-term-green"
-              ]}
-              aria-hidden="true"
-            >
-              {if type == :user_chat, do: "❯", else: "✦"}
-            </span>
+            <%= if type == :user_chat do %>
+              <span
+                id={"stream-avatar-#{@msg.id}"}
+                phx-hook="ProfileImage"
+                data-profile-image-fallback={@profile_version}
+                class="relative inline-flex h-5 w-5 min-w-0 select-none items-center justify-center overflow-hidden font-bold"
+                aria-hidden="true"
+              >
+                <span
+                  data-profile-image-fallback-text
+                  class={delivery_glyph_class(@msg)}
+                >❯</span>
+                <img
+                  :if={@profile_version}
+                  data-profile-image-img
+                  data-version={@profile_version}
+                  src={"/profile-images/#{@profile_version}"}
+                  alt=""
+                  class="absolute inset-0 hidden h-5 w-5 object-cover"
+                />
+              </span>
+            <% else %>
+              <span
+                class="inline-block min-w-0 select-none font-bold text-term-green"
+                aria-hidden="true"
+              >
+                ✦
+              </span>
+            <% end %>
             <div class="min-w-0 [overflow-wrap:anywhere]">
-              <span class="sr-only select-none" data-rs-sr>{@msg.author} {@msg.role}</span>
+              <span
+                :if={type == :user_chat}
+                class="sr-only select-none"
+                data-rs-sr
+              >{@display_author} {@msg.role}</span>
+              <span
+                :if={type != :user_chat}
+                class="sr-only select-none"
+                data-rs-sr
+              >{@msg.author} {@msg.role}</span>
               <span
                 :if={delivery_label(@msg)}
                 class={[

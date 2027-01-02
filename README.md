@@ -141,6 +141,7 @@ If the app stops while loading the search model, delete `<state_dir>/models` and
 - **Stack:** Elixir, Phoenix, LiveView, Tailwind CSS v4, and local SQLite (`ecto_sqlite3`).
 - **Supervision:** OTP `GenServer` + `Port` supervision per active run broadcasting over `Phoenix.PubSub`, with the compiled `factory-harness` binary discovered locally or bundled in `priv/bin/`.
 - **Local-first security:** Loopback-only (`127.0.0.1`), zero required env vars, OS keychain / `0600` credential storage outside SQLite.
+- **Browser profile images:** Each browser profile gets a signed, installation-scoped profile cookie (scoped to the configured database and signing identity, so independent installations on one host stay separate; the port never affects it). A portrait chosen in **Accounts & credentials** is visible to everyone viewing the same running instance, across workspaces, beside that participant's new messages. Anyone sharing the same browser profile can edit it. Switching browsers or losing the cookie can leave the old image beyond the sender's control, since editing follows the cookie identity, not the GitHub login. After upgrading, open pages may need a reload once so the new scoped session/profile cookies are established.
 
 ## Shared workspaces
 

@@ -377,4 +377,67 @@ defmodule FactoryHarnessUi.WorkspacesAndThreadsTest do
       assert Enum.any?(rows, &(&1.key == "codex:retired-model"))
     end
   end
+
+  describe "author_profile_id attribution" do
+    @tag :profile_image
+    test "insert validation, string keys and update immutability" do
+      {:ok, ws} = Workspaces.create_workspace(%{name: "PI WS", repo_paths: ["/tmp/pi"]})
+      {:ok, thread} = Threads.create_thread(ws, %{title: "PI thread"})
+      id = Ecto.UUID.generate()
+
+      assert {:ok, msg} =
+               Threads.create_message(thread, %{
+                 "role" => "user",
+                 "author" => "You",
+                 "author_profile_id" => id,
+                 "kind" => "chat",
+                 "body" => "hello"
+               })
+
+      assert msg.author_profile_id == id
+
+      assert {:error, changeset} =
+               Threads.create_message(thread, %{
+                 role: "user",
+                 author: "You",
+                 author_profile_id: "  ",
+                 kind: "chat",
+                 body: "x"
+               })
+
+      assert {"is invalid", _} = changeset.errors[:author_profile_id]
+      # No message event / row for the invalid insert.
+      assert Threads.list_messages(thread.id) |> Enum.map(& &1.id) == [msg.id]
+
+      assert {:ok, updated} =
+               Threads.update_message(msg, %{author_profile_id: nil, body: "edited"})
+
+      assert updated.author_profile_id == id
+    end
+
+    @tag :profile_image
+    test "absent and nil attribution are allowed for any role" do
+      {:ok, ws} = Workspaces.create_workspace(%{name: "PI2 WS", repo_paths: ["/tmp/pi2"]})
+      {:ok, thread} = Threads.create_thread(ws, %{title: "PI2 thread"})
+
+      assert {:ok, _} =
+               Threads.create_message(thread, %{
+                 role: "planner",
+                 author: "P",
+                 kind: "chat",
+                 body: "x"
+               })
+
+      assert {:ok, msg} =
+               Threads.create_message(thread, %{
+                 role: "user",
+                 author: "You",
+                 author_profile_id: nil,
+                 kind: "chat",
+                 body: "y"
+               })
+
+      assert msg.author_profile_id == nil
+    end
+  end
 end

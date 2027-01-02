@@ -391,7 +391,8 @@ defmodule FactoryHarnessUi.Runtime.DetachedRunServerTest do
                thread,
                Keyword.merge(base_opts,
                  harness_bin: bin,
-                 prompt: "Focus on detached durability"
+                 prompt: "Focus on detached durability",
+                 author_profile_id: "11111111-1111-4111-8111-111111111111"
                )
              )
 
@@ -429,10 +430,12 @@ defmodule FactoryHarnessUi.Runtime.DetachedRunServerTest do
                thread.id,
                run.id,
                "follow_up",
-               "Keep stderr outside run_dir"
+               "Keep stderr outside run_dir",
+               author_profile_id: "22222222-2222-4222-8222-222222222222"
              )
 
     assert builder_msg.metadata["delivery_state"] == "queued"
+    assert builder_msg.author_profile_id == "22222222-2222-4222-8222-222222222222"
 
     # Wait for run completion
     wait_until(fn -> not Runtime.run_active?(thread.id) end)
@@ -459,6 +462,7 @@ defmodule FactoryHarnessUi.Runtime.DetachedRunServerTest do
       Enum.find(messages, &(&1.role == "user" and &1.body == "Focus on detached durability"))
 
     assert initial_prompt_msg.metadata["delivery_state"] == "delivered"
+    assert initial_prompt_msg.author_profile_id == "11111111-1111-4111-8111-111111111111"
     assert_secret_absent_from_db!(thread.id, @test_api_key)
   end
 
@@ -472,8 +476,12 @@ defmodule FactoryHarnessUi.Runtime.DetachedRunServerTest do
          tracked_pids: tracked_pids
        } do
     {:ok, _} =
-      FactoryHarnessUi.WorkspaceSecrets.put(thread.workspace_id, "BUILD_TOKEN", "fixture-build-key",
-        scope: "run_env", home: base_opts[:home]
+      FactoryHarnessUi.WorkspaceSecrets.put(
+        thread.workspace_id,
+        "BUILD_TOKEN",
+        "fixture-build-key",
+        scope: "run_env",
+        home: base_opts[:home]
       )
 
     trigger_file = Path.join(tmp_root, "emit_while_disconnected.trigger")
@@ -748,8 +756,12 @@ defmodule FactoryHarnessUi.Runtime.DetachedRunServerTest do
     """)
 
     {:ok, _} =
-      FactoryHarnessUi.WorkspaceSecrets.put(thread.workspace_id, "BUILD_TOKEN", "fixture-build-key",
-        scope: "run_env", home: base_opts[:home]
+      FactoryHarnessUi.WorkspaceSecrets.put(
+        thread.workspace_id,
+        "BUILD_TOKEN",
+        "fixture-build-key",
+        scope: "run_env",
+        home: base_opts[:home]
       )
 
     assert {:ok, run} =
@@ -1096,8 +1108,12 @@ defmodule FactoryHarnessUi.Runtime.DetachedRunServerTest do
       })
 
     {:ok, _} =
-      FactoryHarnessUi.WorkspaceSecrets.put(thread.workspace_id, "BUILD_TOKEN", "fixture-build-key",
-        scope: "run_env", credentials_dir: root
+      FactoryHarnessUi.WorkspaceSecrets.put(
+        thread.workspace_id,
+        "BUILD_TOKEN",
+        "fixture-build-key",
+        scope: "run_env",
+        credentials_dir: root
       )
 
     File.write!(RunServer.events_file_path(root), """

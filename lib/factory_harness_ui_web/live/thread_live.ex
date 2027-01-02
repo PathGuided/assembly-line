@@ -24,6 +24,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     ModelPreferences,
     Models,
     PlannerSelection,
+    ProfileImages,
     Reasoning,
     RunnerImages,
     Search,
@@ -64,7 +65,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
   }
 
   @impl true
-  def mount(_params, _session, socket) do
+  def mount(_params, session, socket) do
+    profile_id =
+      case session do
+        %{"profile_id" => id} -> if ProfileImages.valid_id?(id), do: id, else: nil
+        _ -> nil
+      end
+
     socket =
       socket
       |> assign(:page_title, nil)
@@ -315,6 +322,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> assign(:control_search, "")
       |> assign(:clamp_notice, nil)
       |> assign(:model_catalog_subscribed, false)
+      |> assign(:profile_id, profile_id)
+      |> assign(:profile_image_versions, %{})
+      |> assign(:profile_image_viewer_error, false)
+      |> assign(:profile_image_subscribed, false)
+      |> subscribe_profile_images()
       |> subscribe_model_catalog()
       |> subscribe_model_preferences()
       |> refresh_local_accounts()
@@ -345,15 +357,25 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     accounts_route? = socket.assigns.live_action == :accounts
 
     socket =
-      if accounts_route? and params["connection"] == "cloud" do
-        assign(socket,
-          accounts_selected_id: "cloud:account",
-          accounts_filter: "all",
-          editing_credential_provider: nil,
-          credential_error: nil
-        )
-      else
-        socket
+      cond do
+        accounts_route? and params["connection"] == "cloud" ->
+          assign(socket,
+            accounts_selected_id: "cloud:account",
+            accounts_filter: "all",
+            editing_credential_provider: nil,
+            credential_error: nil
+          )
+
+        accounts_route? and params["connection"] == "profile" ->
+          assign(socket,
+            accounts_selected_id: "profile:image",
+            accounts_filter: "all",
+            editing_credential_provider: nil,
+            credential_error: nil
+          )
+
+        true ->
+          socket
       end
 
     models_route? = socket.assigns.live_action == :models
@@ -419,6 +441,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           else
             socket
           end
+
+        socket = refresh_profile_images(socket)
 
         {:noreply, socket}
 
@@ -816,6 +840,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             do: reset_spawn_epic_modal(socket),
             else: socket
 
+        socket =
+          if view_mode == :accounts or is_nil(socket.assigns.active_thread) do
+            refresh_profile_images(socket)
+          else
+            socket
+          end
+
         cond do
           view_mode == :new_thread ->
             handle_event("start_new_thread", %{}, socket)
@@ -880,6 +911,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             scan={@accounts_scan}
             back_label="Back to setup"
             model_catalog={@model_catalog}
+            profile_version={Map.get(@profile_image_versions, @profile_id)}
+            profile_display_name={current_user_author(assigns)}
+            profile_editable={not is_nil(@profile_id)}
+            profile_viewer_error={@profile_image_viewer_error}
           />
         </div>
       <% else %>
@@ -951,6 +986,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
             active_workspace={@active_workspace}
             active_thread={@active_thread}
             profile_popover_open?={@profile_popover_open?}
+            profile_version={Map.get(@profile_image_versions, @profile_id)}
           />
         </:rail_profile>
 
@@ -1152,6 +1188,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                 scan={@accounts_scan}
                 back_label="Back"
                 model_catalog={@model_catalog}
+                profile_version={Map.get(@profile_image_versions, @profile_id)}
+                profile_display_name={current_user_author(assigns)}
+                profile_editable={not is_nil(@profile_id)}
+                profile_viewer_error={@profile_image_viewer_error}
               />
             <% @view_mode == :new_thread -> %>
               <Components.new_thread_form
@@ -1658,6 +1698,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
                                 }
                                 verification_evidence_filter={@verification_evidence_filter}
                                 now={@now}
+                                profile_versions={@profile_image_versions}
+                                viewer_profile_id={@profile_id}
                               />
                             <% {:run, run} -> %>
                               <RunThreadComponents.run_card
@@ -1950,6 +1992,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           thread_reply_body={@thread_reply_body}
           thread_reply_broadcast={@thread_reply_broadcast}
           custom_emojis={@custom_emojis}
+          profile_versions={@profile_image_versions}
+          viewer_profile_id={@profile_id}
         />
 
         <EmojiComponents.custom_emoji_modal
@@ -2027,7 +2071,26 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     {:noreply,
      socket
      |> reset_model_control()
+     |> subscribe_profile_images()
+     |> refresh_profile_images()
      |> refresh_local_accounts()
+     |> assign(:profile_popover_open?, false)
+     |> assign(:view_mode, :accounts)
+     |> assign(:editing_credential_provider, nil)
+     |> assign(:credential_error, nil)
+     |> assign(:page_title, "Accounts & credentials")}
+  end
+
+  def handle_event("open_profile_image", _params, socket) do
+    {:noreply,
+     socket
+     |> reset_model_control()
+     |> subscribe_profile_images()
+     |> refresh_profile_images()
+     |> refresh_local_accounts()
+     |> assign(:profile_popover_open?, false)
+     |> assign(:accounts_selected_id, "profile:image")
+     |> assign(:accounts_filter, "all")
      |> assign(:view_mode, :accounts)
      |> assign(:editing_credential_provider, nil)
      |> assign(:credential_error, nil)
@@ -2356,12 +2419,22 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
 
     {:noreply,
      socket
+     |> subscribe_profile_images()
+     |> refresh_profile_images()
      |> return_to_thread()
      |> assign(:open_role, nil)
      |> assign(:control_search, "")
      |> assign(:editing_credential_provider, nil)
      |> assign(:credential_error, nil)
      |> assign(:page_title, title)}
+  end
+
+  def handle_event("save_profile_image", params, socket) do
+    reply_profile_image_mutation(socket, params, :save)
+  end
+
+  def handle_event("remove_profile_image", params, socket) do
+    reply_profile_image_mutation(socket, params, :remove)
   end
 
   def handle_event("rescan_accounts", _params, socket) do
@@ -2877,6 +2950,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       case Threads.create_message(thread, %{
              role: "user",
              author: author,
+             author_profile_id: socket.assigns.profile_id,
              kind: "chat",
              body: body,
              metadata: meta
@@ -3417,7 +3491,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
          %Thread{} = thread <- selected_activity_thread(socket, parse_int(tid_str)),
          true <- workspace_writable?(thread) do
       author = current_user_author(socket, thread.workspace)
-      attrs = %{role: "user", author: author, kind: "chat", body: body}
+
+      attrs = %{
+        role: "user",
+        author: author,
+        author_profile_id: socket.assigns.profile_id,
+        kind: "chat",
+        body: body
+      }
 
       # This view refreshes directly. Its own queued broadcasts would mark the reply unread.
       case Threads.create_message(thread, attrs, exclude: self()) do
@@ -5862,17 +5943,24 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         result =
           cond do
             function_exported?(mod, :enqueue_follow_up, 4) ->
-              mod.enqueue_follow_up(thread.id, run_id, body, author: author)
+              mod.enqueue_follow_up(thread.id, run_id, body,
+                author: author,
+                author_profile_id: socket.assigns.profile_id
+              )
 
             function_exported?(mod, :send_builder_message, 5) ->
-              case mod.send_builder_message(thread.id, run_id, "follow_up", body, author: author) do
+              case mod.send_builder_message(thread.id, run_id, "follow_up", body,
+                     author: author,
+                     author_profile_id: socket.assigns.profile_id
+                   ) do
                 {:ok, msg} ->
                   {:ok,
                    %{
                      id: "q-#{Map.get(msg, :id) || System.unique_integer([:positive])}",
                      run_id: run_id,
                      body: String.trim(body),
-                     author: author
+                     author: author,
+                     author_profile_id: socket.assigns.profile_id
                    }}
 
                 {:error, reason} ->
@@ -5917,7 +6005,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         result =
           if function_exported?(mod, :send_builder_message, 5) do
             mod.send_builder_message(thread.id, run_id, mode, body,
-              author: current_user_author(socket)
+              author: current_user_author(socket),
+              author_profile_id: socket.assigns.profile_id
             )
           else
             {:error, :not_running}
@@ -5955,14 +6044,13 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     run_id = parse_int(run_id_param)
     queue_id_str = to_string(queue_id)
     mod = runtime_mod()
-    author = current_user_author(socket)
 
     cond do
       is_nil(thread) or not pending_follow_up?(socket, run_id, queue_id_str) ->
         {:noreply, socket}
 
       function_exported?(mod, :promote_queued_follow_up, 4) ->
-        case mod.promote_queued_follow_up(thread.id, run_id, queue_id_str, author: author) do
+        case mod.promote_queued_follow_up(thread.id, run_id, queue_id_str, []) do
           {:ok, _msg} ->
             remaining =
               Enum.reject(
@@ -5991,7 +6079,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           item ->
             result =
               if function_exported?(mod, :send_builder_message, 5) do
-                mod.send_builder_message(thread.id, run_id, "steer", item.body, author: author)
+                mod.send_builder_message(thread.id, run_id, "steer", item.body,
+                  author: item.author,
+                  author_profile_id: Map.get(item, :author_profile_id)
+                )
               else
                 {:error, :not_running}
               end
@@ -6082,8 +6173,15 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
          current_drawer_action?(socket, params, :follow_up) do
       opts =
         case String.trim(params["prompt"] || "") do
-          "" -> []
-          prompt -> [prompt: prompt, author: current_user_author(socket)]
+          "" ->
+            []
+
+          prompt ->
+            [
+              prompt: prompt,
+              author: current_user_author(socket),
+              author_profile_id: socket.assigns.profile_id
+            ]
         end
 
       do_start_run(socket, [expected_result: drawer_result(params)] ++ opts)
@@ -6261,6 +6359,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
         Threads.create_message(thread, %{
           role: "user",
           author: author,
+          author_profile_id: socket.assigns.profile_id,
           kind: "chat",
           body: "Decision answer: #{summary}",
           metadata: %{"run_id" => run.id}
@@ -8114,6 +8213,25 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     end
   end
 
+  def handle_info({:profile_image_changed, profile_id}, socket) do
+    if ProfileImages.valid_id?(profile_id) do
+      viewer = socket.assigns[:profile_id]
+
+      loaded_author? =
+        Enum.any?(socket.assigns[:messages] || [], fn m ->
+          Map.get(m, :role) == "user" and Map.get(m, :author_profile_id) == profile_id
+        end)
+
+      if profile_id == viewer or loaded_author? do
+        {:noreply, refresh_profile_image_owner(socket, profile_id)}
+      else
+        {:noreply, socket}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_info({:model_preferences_updated, keys}, socket) do
     {:noreply, assign(socket, :preferred_models, keys)}
   end
@@ -8831,6 +8949,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     Threads.create_message(thread, %{
       role: "user",
       author: current_user_author(socket),
+      author_profile_id: socket.assigns.profile_id,
       kind: "chat",
       body: body,
       metadata: metadata
@@ -9541,7 +9660,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       end)
 
     global_needs = Enum.count(all_active, &Helpers.needs_attention?/1)
-    previews = load_activity_previews(items)
+    previews = load_activity_previews(items, socket.assigns.profile_id)
 
     socket
     |> assign(:workspaces, workspaces)
@@ -9554,9 +9673,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     |> select_visible_activity()
   end
 
-  defp load_activity_previews([]), do: %{}
+  defp load_activity_previews([], _viewer_id), do: %{}
 
-  defp load_activity_previews(items) do
+  defp load_activity_previews(items, viewer_id) do
     import Ecto.Query
     ids = Enum.map(items, & &1.id)
 
@@ -9564,7 +9683,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       from m in Message,
         where: m.thread_id in ^ids and is_nil(m.deleted_at),
         order_by: [desc: m.inserted_at, desc: m.id],
-        select: %{thread_id: m.thread_id, author: m.author, role: m.role, body: m.body}
+        select: map(m, [:thread_id, :author, :author_profile_id, :role, :body])
     )
     |> Enum.reduce(%{}, fn row, acc ->
       if Map.has_key?(acc, row.thread_id) do
@@ -9576,7 +9695,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
           acc
         else
           Map.put(acc, row.thread_id, %{
-            actor: row.author || String.capitalize(row.role || "Agent"),
+            actor:
+              Helpers.display_author(row, viewer_id) || String.capitalize(row.role || "Agent"),
             body: String.slice(body, 0, 800)
           })
         end
@@ -9831,6 +9951,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       |> refresh_spec_files(thread)
       |> refresh_verification_drawer_buffer()
       |> refresh_sidebar_git_changes()
+      |> refresh_profile_images()
 
     if Keyword.get(opts, :reset_composer_mode?, false) or run_active? do
       assign(socket, :composer_mode, :plan)
@@ -10663,17 +10784,23 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
       List.first(threads)
   end
 
-  defp current_user_author(socket),
-    do: current_user_author(socket, socket.assigns.active_workspace)
+  defp current_user_author(%{assigns: assigns}),
+    do: current_user_author(assigns, assigns[:active_workspace])
+
+  defp current_user_author(assigns) when is_map(assigns),
+    do: current_user_author(assigns, assigns[:active_workspace])
+
+  defp current_user_author(%{assigns: assigns}, workspace),
+    do: current_user_author(assigns, workspace)
 
   defp current_user_author(
-         %{assigns: %{cloud_account: %{"user" => %{"name" => name}}}},
+         %{cloud_account: %{"user" => %{"name" => name}}},
          %{sync_mode: "linked"}
        ),
        do: name
 
-  defp current_user_author(socket, _workspace) do
-    case socket.assigns.github_user do
+  defp current_user_author(assigns, _workspace) when is_map(assigns) do
+    case assigns[:github_user] do
       %{authenticated: true, login: login} when is_binary(login) and login != "" ->
         "@#{login}"
 
@@ -11241,6 +11368,157 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
     |> MapSet.new(& &1.id)
   end
 
+  defp reply_profile_image_mutation(socket, params, action) do
+    raw_map? = is_map(params)
+    params = if raw_map?, do: params, else: %{}
+    owner = socket.assigns[:profile_id]
+
+    cond do
+      socket.assigns.view_mode != :accounts or not ProfileImages.valid_id?(owner) or
+          target_selector_present?(params) ->
+        {:reply, %{ok: false, code: "forbidden"}, socket}
+
+      action == :save ->
+        if Map.keys(params) == ["profile_pixels"] do
+          case ProfileImages.put(owner, params["profile_pixels"]) do
+            {:ok, version} ->
+              {:reply, %{ok: true, version: version},
+               apply_profile_version(socket, owner, version)}
+
+            {:error, reason} ->
+              {:reply, %{ok: false, code: Atom.to_string(reason)}, socket}
+          end
+        else
+          {:reply, %{ok: false, code: "invalid_image"}, socket}
+        end
+
+      true ->
+        if raw_map? and Map.keys(params) == [] do
+          case ProfileImages.remove(owner) do
+            {:ok, version} ->
+              {:reply, %{ok: true, version: version},
+               apply_profile_version(socket, owner, version)}
+
+            {:error, reason} ->
+              {:reply, %{ok: false, code: Atom.to_string(reason)}, socket}
+          end
+        else
+          {:reply, %{ok: false, code: "invalid_image"}, socket}
+        end
+    end
+  end
+
+  defp target_selector_present?(params) do
+    Enum.any?(
+      [
+        "profile_id",
+        "author_profile_id",
+        "target_id",
+        :profile_id,
+        :author_profile_id,
+        :target_id
+      ],
+      &Map.has_key?(params, &1)
+    )
+  end
+
+  defp apply_profile_version(socket, owner, version) do
+    versions = socket.assigns[:profile_image_versions] || %{}
+
+    versions =
+      if is_nil(version), do: Map.delete(versions, owner), else: Map.put(versions, owner, version)
+
+    assign(socket, :profile_image_versions, versions)
+  end
+
+  # --- Profile image reads / subscription (never carries pixels) ---
+
+  defp subscribe_profile_images(socket) do
+    cond do
+      socket.assigns[:profile_image_subscribed] == true ->
+        socket
+
+      connected?(socket) ->
+        case ProfileImages.subscribe() do
+          :ok -> assign(socket, :profile_image_subscribed, true)
+          _ -> assign(socket, :profile_image_subscribed, false)
+        end
+
+      true ->
+        socket
+    end
+  end
+
+  defp refresh_profile_images(socket) do
+    viewer = socket.assigns[:profile_id]
+    messages = socket.assigns[:messages] || []
+
+    author_ids =
+      messages
+      |> Enum.flat_map(fn m ->
+        id = Map.get(m, :author_profile_id)
+        if Map.get(m, :role) == "user" and ProfileImages.valid_id?(id), do: [id], else: []
+      end)
+
+    ids =
+      ([viewer] ++ author_ids)
+      |> Enum.filter(&ProfileImages.valid_id?/1)
+      |> Enum.uniq()
+
+    case ProfileImages.versions(ids) do
+      {:ok, versions} ->
+        socket
+        |> assign(:profile_image_versions, versions)
+        |> assign(:profile_image_viewer_error, false)
+
+      _ ->
+        viewer_error =
+          if ProfileImages.valid_id?(viewer),
+            do: true,
+            else: socket.assigns[:profile_image_viewer_error] || false
+
+        socket
+        |> assign(:profile_image_versions, %{})
+        |> assign(:profile_image_viewer_error, viewer_error)
+    end
+  end
+
+  defp refresh_profile_image_owner(socket, owner) do
+    case ProfileImages.versions([owner]) do
+      {:ok, versions} ->
+        current = socket.assigns[:profile_image_versions] || %{}
+
+        current =
+          case Map.fetch(versions, owner) do
+            {:ok, version} -> Map.put(current, owner, version)
+            :error -> Map.delete(current, owner)
+          end
+
+        socket
+        |> assign(:profile_image_versions, current)
+        |> assign(
+          :profile_image_viewer_error,
+          if(owner == socket.assigns[:profile_id],
+            do: false,
+            else: socket.assigns[:profile_image_viewer_error]
+          )
+        )
+
+      _ ->
+        current = Map.delete(socket.assigns[:profile_image_versions] || %{}, owner)
+
+        socket
+        |> assign(:profile_image_versions, current)
+        |> assign(
+          :profile_image_viewer_error,
+          if(owner == socket.assigns[:profile_id],
+            do: true,
+            else: socket.assigns[:profile_image_viewer_error] || false
+          )
+        )
+    end
+  end
+
   defp subscribe_model_catalog(%{assigns: %{model_catalog_subscribed: true}} = socket),
     do: socket
 
@@ -11524,6 +11802,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive do
               Threads.create_message(thread, %{
                 role: "user",
                 author: current_user_author(socket),
+                author_profile_id: socket.assigns.profile_id,
                 kind: "chat",
                 body: prompt
               })

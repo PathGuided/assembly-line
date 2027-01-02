@@ -799,6 +799,7 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
           run_id: state.run.id,
           body: text,
           author: Keyword.get(opts, :author) || "You",
+          author_profile_id: Keyword.get(opts, :author_profile_id),
           queued_at: DateTime.utc_now()
         }
 
@@ -841,7 +842,10 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
           {:reply, {:error, :not_found}, state}
 
         {[item | _], remaining} ->
-          deliver_opts = Keyword.put_new(opts, :author, item.author)
+          deliver_opts =
+            opts
+            |> Keyword.put(:author, item.author)
+            |> Keyword.put(:author_profile_id, Map.get(item, :author_profile_id))
 
           case deliver_builder_message(state, "steer", item.body, deliver_opts) do
             {:ok, message} ->
@@ -2908,6 +2912,7 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
     Threads.create_message(state.thread, %{
       role: "user",
       author: Keyword.get(opts, :author) || "You",
+      author_profile_id: Keyword.get(opts, :author_profile_id),
       kind: "chat",
       body: text,
       metadata:
@@ -3380,7 +3385,13 @@ defmodule FactoryHarnessUi.Runtime.RunServer do
   defp flush_next_queued_follow_up(%{run_ended: true} = state), do: state
 
   defp flush_next_queued_follow_up(%{queued_follow_ups: [item | rest]} = state) do
-    case deliver_builder_message(state, "follow_up", item.body, author: item.author) do
+    case deliver_builder_message(
+           state,
+           "follow_up",
+           item.body,
+           author: item.author,
+           author_profile_id: Map.get(item, :author_profile_id)
+         ) do
       {:ok, _message} ->
         state = %{state | queued_follow_ups: rest}
         broadcast_queued_follow_ups(state)

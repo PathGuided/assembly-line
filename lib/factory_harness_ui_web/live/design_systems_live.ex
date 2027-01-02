@@ -40,7 +40,16 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
   ]
 
   @impl true
-  def mount(%{"workspace_id" => raw} = params, _session, socket) do
+  def mount(%{"workspace_id" => raw} = params, session, socket) do
+    profile_id =
+      case session do
+        %{"profile_id" => id} ->
+          if FactoryHarnessUi.ProfileImages.valid_id?(id), do: id, else: nil
+
+        _ ->
+          nil
+      end
+
     with {id, ""} when id in 1..9_223_372_036_854_775_807 <- Integer.parse(raw),
          %{} = workspace <- Workspaces.get_workspace(id) do
       workspaces = Workspaces.list_workspaces()
@@ -54,6 +63,7 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
 
       socket =
         assign(socket,
+          profile_id: profile_id,
           workspace: workspace,
           workspaces: workspaces,
           threads: threads,
@@ -410,6 +420,7 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
            Threads.create_message(thread, %{
              role: "user",
              author: "You",
+             author_profile_id: socket.assigns[:profile_id],
              kind: "chat",
              body: prompt
            }),
