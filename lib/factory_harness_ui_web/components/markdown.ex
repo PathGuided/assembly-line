@@ -8,6 +8,9 @@ defmodule FactoryHarnessUiWeb.Markdown do
   """
   use Phoenix.Component
 
+  alias FactoryHarnessUi.Emojis
+  alias FactoryHarnessUi.Emojis.CustomEmoji
+
   @base_render_options [
     escape: true,
     unsafe: true,
@@ -23,9 +26,20 @@ defmodule FactoryHarnessUiWeb.Markdown do
   attr :breaks, :boolean, default: true
   attr :class, :any, default: nil
   attr :terminal, :boolean, default: false
+  attr :emojis, :boolean, default: false
+  attr :custom_emojis, :any, default: %{}
 
   def markdown(assigns) do
-    case render_content(assigns.content, assigns.breaks, assigns.terminal) do
+    custom_map = Emojis.custom_emojis_map(assigns.custom_emojis)
+    resolve_emojis? = assigns.emojis or map_size(custom_map) > 0
+
+    case render_content(
+           assigns.content,
+           assigns.breaks,
+           assigns.terminal,
+           resolve_emojis?,
+           custom_map
+         ) do
       :blank ->
         assigns =
           assigns
@@ -96,14 +110,15 @@ defmodule FactoryHarnessUiWeb.Markdown do
       "[&_tr>*:last-child]:border-r-0 [&_tr:last-child>*]:border-b-0"
   end
 
-  defp render_content(nil, _breaks, _terminal), do: :blank
+  defp render_content(nil, _breaks, _terminal, _resolve_emojis?, _custom_map), do: :blank
 
-  defp render_content(content, breaks, terminal) when is_binary(content) do
+  defp render_content(content, breaks, terminal, resolve_emojis?, custom_map)
+       when is_binary(content) do
     if String.trim(content) == "" do
       :blank
     else
       try do
-        case convert(content, breaks) do
+        case convert(content, breaks, resolve_emojis?, custom_map) do
           {:ok, html} when is_binary(html) and html != "" ->
             if String.trim(html) == "" do
               {:text, content}
@@ -124,14 +139,28 @@ defmodule FactoryHarnessUiWeb.Markdown do
     _ -> {:text, content}
   end
 
-  defp render_content(content, _breaks, _terminal), do: {:text, inspect(content)}
+  defp render_content(content, _breaks, _terminal, _resolve_emojis?, _custom_map),
+    do: {:text, inspect(content)}
 
-  defp convert(content, breaks) do
+  defp convert(content, breaks, resolve_emojis?, custom_map) do
     options = options(breaks)
 
+    emoji_ctx =
+      if resolve_emojis? do
+        %{
+          nonce: :crypto.strong_rand_bytes(8) |> Base.encode16(case: :lower),
+          custom_map: custom_map
+        }
+      else
+        nil
+      end
+
     with {:ok, document} <- MDEx.parse_document(content, options) do
-      document = rewrite_document(document)
-      MDEx.to_html(document, options)
+      document = rewrite_document(document, emoji_ctx)
+
+      with {:ok, html} <- MDEx.to_html(document, options) do
+        {:ok, inject_custom_emoji_imgs(html, emoji_ctx)}
+      end
     end
   end
 
@@ -172,18 +201,23 @@ defmodule FactoryHarnessUiWeb.Markdown do
     ]
   end
 
-  defp rewrite_document(%{nodes: nodes} = document) do
-    %{document | nodes: rewrite_nodes(nodes)}
+  defp rewrite_document(%{nodes: nodes} = document, emoji_ctx) do
+    %{document | nodes: rewrite_nodes(nodes, emoji_ctx)}
   end
 
-  defp rewrite_nodes(nodes) when is_list(nodes) do
-    Enum.flat_map(nodes, &rewrite_node/1)
+  defp rewrite_nodes(nodes, emoji_ctx) when is_list(nodes) do
+    Enum.flat_map(nodes, &rewrite_node(&1, emoji_ctx))
   end
 
-  defp rewrite_node(%MDEx.Image{nodes: nodes}), do: rewrite_nodes(nodes)
+  defp rewrite_node(%MDEx.Image{nodes: nodes}, emoji_ctx), do: rewrite_nodes(nodes, emoji_ctx)
 
-  defp rewrite_node(%MDEx.Link{} = link) do
-    children = rewrite_nodes(link.nodes)
+  defp rewrite_node(%MDEx.Link{} = link, emoji_ctx) do
+    children =
+      if autolink_text?(link) do
+        link.nodes
+      else
+        rewrite_nodes(link.nodes, emoji_ctx)
+      end
 
     if allowed_url?(link.url) do
       attrs = %MDEx.Attributes{
@@ -196,38 +230,40 @@ defmodule FactoryHarnessUiWeb.Markdown do
     end
   end
 
-  defp rewrite_node(%MDEx.Heading{} = heading) do
+  defp rewrite_node(%MDEx.Heading{} = heading, emoji_ctx) do
     [
       %{
         heading
         | level: heading_level(heading.level),
           attrs: nil,
-          nodes: rewrite_nodes(heading.nodes)
+          nodes: rewrite_nodes(heading.nodes, emoji_ctx)
       }
     ]
   end
 
-  defp rewrite_node(%MDEx.CodeBlock{} = block) do
+  defp rewrite_node(%MDEx.Code{} = code, _emoji_ctx), do: [code]
+
+  defp rewrite_node(%MDEx.CodeBlock{} = block, _emoji_ctx) do
     [
       %{
         block
         | info: safe_code_info(block.info),
           attrs: nil,
-          nodes: rewrite_nodes(block.nodes)
+          nodes: rewrite_nodes(block.nodes, nil)
       }
     ]
   end
 
-  defp rewrite_node(%MDEx.HtmlInline{literal: literal}) do
+  defp rewrite_node(%MDEx.HtmlInline{literal: literal}, _emoji_ctx) do
     [%MDEx.Text{literal: literal}]
   end
 
-  defp rewrite_node(%MDEx.HtmlBlock{literal: literal}) do
+  defp rewrite_node(%MDEx.HtmlBlock{literal: literal}, _emoji_ctx) do
     [%MDEx.Text{literal: literal}]
   end
 
-  defp rewrite_node(%MDEx.Paragraph{} = paragraph) do
-    nodes = rewrite_nodes(paragraph.nodes)
+  defp rewrite_node(%MDEx.Paragraph{} = paragraph, emoji_ctx) do
+    nodes = rewrite_nodes(paragraph.nodes, emoji_ctx)
 
     if nodes == [] do
       []
@@ -236,11 +272,70 @@ defmodule FactoryHarnessUiWeb.Markdown do
     end
   end
 
-  defp rewrite_node(%{nodes: nodes} = node) do
-    [%{node | nodes: rewrite_nodes(nodes)}]
+  defp rewrite_node(%MDEx.Text{literal: literal} = node, %{nonce: nonce, custom_map: custom_map})
+       when is_binary(literal) do
+    replaced = replace_shortcodes_in_text(literal, nonce, custom_map)
+    [%{node | literal: replaced}]
   end
 
-  defp rewrite_node(node), do: [node]
+  defp rewrite_node(%{nodes: nodes} = node, emoji_ctx) do
+    [%{node | nodes: rewrite_nodes(nodes, emoji_ctx)}]
+  end
+
+  defp rewrite_node(node, _emoji_ctx), do: [node]
+
+  defp autolink_text?(%MDEx.Link{url: url, nodes: [%MDEx.Text{literal: literal}]})
+       when is_binary(url) and is_binary(literal) do
+    trimmed = String.trim(literal)
+    down = String.downcase(trimmed)
+
+    trimmed == url or
+      String.starts_with?(down, "http://") or
+      String.starts_with?(down, "https://") or
+      String.starts_with?(down, "mailto:") or
+      String.starts_with?(down, "www.")
+  end
+
+  defp autolink_text?(_), do: false
+
+  defp replace_shortcodes_in_text(literal, nonce, custom_map) do
+    if String.contains?(literal, ":") do
+      Regex.replace(
+        ~r/(?<![A-Za-z0-9]):([a-zA-Z0-9_+-]{1,32}):(?![A-Za-z0-9])/,
+        literal,
+        fn full, code ->
+          case Emojis.lookup_shortcode(code, custom_map) do
+            {:unicode, emoji} ->
+              emoji
+
+            {:custom, %CustomEmoji{id: id, shortcode: sc}} ->
+              "FHUIEMOJI#{nonce}_#{id}_#{sc}END"
+
+            :error ->
+              full
+          end
+        end
+      )
+    else
+      literal
+    end
+  end
+
+  defp inject_custom_emoji_imgs(html, nil), do: html
+
+  defp inject_custom_emoji_imgs(html, %{nonce: nonce}) do
+    marker = "FHUIEMOJI#{nonce}_"
+
+    if String.contains?(html, marker) do
+      regex = ~r/FHUIEMOJI#{nonce}_(\d+)_([a-z0-9][a-z0-9_-]{0,31})END/
+
+      Regex.replace(regex, html, fn _full, id, sc ->
+        ~s(<img src="/custom-emojis/#{id}" alt=":#{sc}:" title=":#{sc}:" class="inline-block h-[1.25em] w-[1.25em] align-[-0.2em] object-contain">)
+      end)
+    else
+      html
+    end
+  end
 
   defp heading_level(1), do: 4
   defp heading_level(2), do: 5

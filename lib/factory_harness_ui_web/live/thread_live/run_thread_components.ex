@@ -9,6 +9,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
 
   attr :message, :map, required: true
   attr :terminal, :boolean, default: false
+  attr :custom_emojis, :any, default: %{}
 
   def chat_body(assigns) do
     {content, diagnostic} = Helpers.chat_parts(assigns.message)
@@ -18,6 +19,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
     <Markdown.markdown
       content={@content}
       terminal={@terminal}
+      emojis={true}
+      custom_emojis={@custom_emojis}
     />
     <div
       :if={@diagnostic}
@@ -190,6 +193,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
 
   attr :shared_trace, :list, default: []
   attr :shared_control, :boolean, default: false
+  attr :custom_emojis, :list, default: []
 
   def run_thread_pane(assigns) do
     now = assigns.now || DateTime.utc_now()
@@ -589,6 +593,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
               >
                 <.stream_item
                   item={item}
+                  custom_emojis={@custom_emojis}
                   run={@run}
                   latest_run={@latest_run}
                   active_decision_id={@active_decision_id}
@@ -733,6 +738,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
               mode={@builder_mode}
               error={@builder_error}
               primary_cta={@primary_cta}
+              custom_emojis={@custom_emojis}
             />
           <% :process_ending -> %>
             <p class="text-ink-2">
@@ -808,6 +814,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
   attr :mode, :string, default: "follow_up"
   attr :error, :string, default: nil
   attr :primary_cta, :atom, required: true
+  attr :custom_emojis, :list, default: []
 
   def builder_composer(assigns) do
     ~H"""
@@ -815,9 +822,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
       id="builder-composer-form"
       phx-hook="RunComposer"
       data-input-id="builder-composer-body"
+      data-custom-emojis={
+        Jason.encode!(FactoryHarnessUi.Emojis.serialize_custom_emojis(@custom_emojis))
+      }
       phx-submit="send_builder_message"
       phx-change="builder_draft_change"
-      class="space-y-1.5"
+      class="relative space-y-1.5"
     >
       <input type="hidden" name="builder[run_id]" value={@run.id} />
       <input type="hidden" name="builder[mode]" value={@mode} />
@@ -1465,6 +1475,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
   # --- Stream entries ---
 
   attr :item, :map, required: true
+  attr :custom_emojis, :list, required: true
   attr :run, :map, required: true
   attr :latest_run, :map, default: nil
   attr :active_decision_id, :integer, default: nil
@@ -1588,7 +1599,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
                 <span class="italic text-term-dim">(empty prompt)</span>
               <% else %>
                 <div class="min-w-0" data-rs-copy-source>
-                  <.stream_chat_body message={@msg} />
+                  <.stream_chat_body message={@msg} custom_emojis={@custom_emojis} />
                 </div>
               <% end %>
             </div>
@@ -1860,9 +1871,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.RunThreadComponents do
 
   attr :message, :map, required: true
 
+  attr :custom_emojis, :any, default: %{}
+
   defp stream_chat_body(assigns) do
     ~H"""
-    <.chat_body message={@message} terminal />
+    <.chat_body message={@message} terminal custom_emojis={@custom_emojis} />
     """
   end
 

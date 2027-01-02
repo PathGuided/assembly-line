@@ -3960,6 +3960,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :shared_user_id, :string, default: nil
   attr :shared_can_write, :boolean, default: true
   attr :reaction_picker_open?, :boolean, default: false
+  attr :custom_emojis, :list, default: []
   attr :thread_replies, :list, default: []
   attr :own_comment, :boolean, default: false
   attr :editing_message_id, :integer, default: nil
@@ -4351,7 +4352,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
               <% _ -> %>
                 <%= if @message.kind == "chat" do %>
                   <div class="mt-1 min-w-0 w-full text-[15px] leading-[1.56] text-ink">
-                    <RunThreadComponents.chat_body message={@message} />
+                    <RunThreadComponents.chat_body message={@message} custom_emojis={@custom_emojis} />
                   </div>
                   <% refs =
                     case (@message.metadata || %{})["references"] do
@@ -4495,6 +4496,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
           user_id={@shared_user_id}
           can_write={@shared_can_write}
           picker_open?={@reaction_picker_open?}
+          custom_emojis={@custom_emojis}
         />
         <button
           :if={@thread_replies != []}
@@ -5588,6 +5590,17 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             >
               <.slash_icon />
             </button>
+            <button
+              type="button"
+              data-composer-emoji-trigger="true"
+              title="Insert emoji"
+              aria-label="Insert emoji"
+              aria-haspopup="dialog"
+              aria-expanded="false"
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] text-muted transition-colors hover:bg-canvas hover:text-ink"
+            >
+              <.smile_icon />
+            </button>
             <.dictation_control
               id={"dictation-thread-#{@thread.id}"}
               editor="thread-composer"
@@ -5700,6 +5713,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :sidebar_message_id, :integer, default: nil
   attr :thread_reply_body, :string, default: ""
   attr :thread_reply_broadcast, :boolean, default: false
+  attr :custom_emojis, :list, default: []
 
   def right_sidebar(assigns) do
     grant =
@@ -5797,6 +5811,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             parent_message_id={@sidebar_message_id}
             reply_body={@thread_reply_body}
             reply_broadcast={@thread_reply_broadcast}
+            custom_emojis={@custom_emojis}
           />
         <% @sidebar_mode == :run_thread -> %>
           <RunThreadComponents.run_thread_pane
@@ -5825,6 +5840,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
             builder_error={@builder_error}
             queued_follow_ups={@queued_follow_ups}
             focus_on_open={@focus_on_open}
+            custom_emojis={@custom_emojis}
           />
         <% true -> %>
       <% end %>
@@ -5847,6 +5863,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
   attr :parent_message_id, :integer, default: nil
   attr :reply_body, :string, default: ""
   attr :reply_broadcast, :boolean, default: false
+  attr :custom_emojis, :list, default: []
 
   defp message_thread_pane(assigns) do
     parent = Enum.find(assigns.messages, &(&1.id == assigns.parent_message_id))
@@ -5900,7 +5917,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                 <p class="mt-1 text-[13px] italic text-muted">Message deleted.</p>
               <% else %>
                 <div class="mt-0.5 text-[13.5px] leading-[1.5] text-ink-2">
-                  <RunThreadComponents.chat_body message={@parent} />
+                  <RunThreadComponents.chat_body message={@parent} custom_emojis={@custom_emojis} />
                 </div>
               <% end %>
             </div>
@@ -5943,7 +5960,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
                   </button>
                 </div>
                 <div class="mt-0.5 text-[13.5px] leading-[1.5] text-ink-2">
-                  <RunThreadComponents.chat_body message={reply} />
+                  <RunThreadComponents.chat_body message={reply} custom_emojis={@custom_emojis} />
                 </div>
               </div>
             </li>
@@ -5960,9 +5977,14 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
       <form
         :if={@parent && is_nil(@parent.deleted_at)}
         id="message-thread-reply-form"
+        phx-hook="EmojiAutocomplete"
+        data-input-id="message-thread-reply-input"
+        data-custom-emojis={
+          Jason.encode!(FactoryHarnessUi.Emojis.serialize_custom_emojis(@custom_emojis))
+        }
         phx-change="thread_reply_change"
         phx-submit="send_thread_reply"
-        class="shrink-0 border-t border-border bg-white p-3"
+        class="relative shrink-0 border-t border-border bg-white p-3"
       >
         <input type="hidden" name="reply[parent_id]" value={@parent.id} />
         <div class="rounded-[10px] border border-border-strong bg-white transition-all focus-within:border-pine focus-within:ring-2 focus-within:ring-pine/15">
@@ -5996,6 +6018,26 @@ defmodule FactoryHarnessUiWeb.ThreadLive.Components do
         </div>
       </form>
     </section>
+    """
+  end
+
+  defp smile_icon(assigns) do
+    ~H"""
+    <svg
+      class="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.5"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="8" cy="8" r="5.8" />
+      <path d="M5.7 9.4a2.7 2.7 0 0 0 4.6 0" />
+      <circle cx="6.2" cy="6.8" r="0.6" fill="currentColor" />
+      <circle cx="9.8" cy="6.8" r="0.6" fill="currentColor" />
+    </svg>
     """
   end
 

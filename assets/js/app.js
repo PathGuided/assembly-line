@@ -36,6 +36,7 @@ import {Dictation} from "./dictation.mjs"
 import {Readback} from "./readback.mjs"
 import {DiscardDialog, MarkdownEditor} from "./markdown_editor"
 import {ChatComposer} from "./chat_composer"
+import {EmojiAutocomplete, EmojiPicker, attachTextareaEmojiAutocomplete} from "./emoji_picker"
 import topbar from "../vendor/topbar"
 
 function safeStorage(getStorage) {
@@ -232,6 +233,25 @@ const RunComposer = {
     this.input = () =>
       document.getElementById(this.el.dataset.inputId || "builder-composer-body")
 
+    this.parseCustomEmojis = () => {
+      try {
+        return JSON.parse(this.el.dataset.customEmojis || "[]")
+      } catch (_e) {
+        return []
+      }
+    }
+
+    this.customEmojis = this.parseCustomEmojis()
+    this.emojiAc = attachTextareaEmojiAutocomplete({
+      containerEl: this.el,
+      getInput: () => this.input(),
+      getCustomEmojis: () => this.customEmojis,
+    })
+
+    this.handleEvent("custom_emojis:updated", ({custom_emojis}) => {
+      this.customEmojis = custom_emojis || []
+    })
+
     this.onClick = event => {
       const btn = event.target?.closest?.("[data-run-composer-trigger]")
       if (!btn || !this.el.contains(btn)) return
@@ -250,6 +270,7 @@ const RunComposer = {
     this.onKeydown = event => {
       const field = this.input()
       if (!field || event.target !== field) return
+      if (this.emojiAc?.handleKeydown(event)) return
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
         event.preventDefault()
         const form = field.closest("form")
@@ -260,9 +281,13 @@ const RunComposer = {
     this.el.addEventListener("click", this.onClick)
     this.el.addEventListener("keydown", this.onKeydown)
   },
+  updated() {
+    this.customEmojis = this.parseCustomEmojis()
+  },
   destroyed() {
     this.el.removeEventListener("click", this.onClick)
     this.el.removeEventListener("keydown", this.onKeydown)
+    this.emojiAc?.destroy()
   },
 }
 
@@ -294,6 +319,9 @@ const MessageScroller = {
         return
       }
       if (event.key === "Escape") {
+        if (document.getElementById("custom-emoji-modal")) {
+          this.pushEvent("close_custom_emoji_modal", {})
+        }
         if (document.getElementById("thread-type-filter-bar") || document.getElementById("rail-profile-popover")) {
           this.pushEvent("close_sidebar_popovers", {})
         }
@@ -336,6 +364,8 @@ const liveSocket = new LiveSocket("/live", Socket, {
     DiscardDialog,
     MarkdownEditor,
     ChatComposer,
+    EmojiPicker,
+    EmojiAutocomplete,
     RunComposer,
     SearchInput,
     CopyCheckoutPath,

@@ -398,6 +398,11 @@ defmodule FactoryHarnessUi.Toolbox do
         }
       end)
 
+    custom_emoji_items =
+      (Keyword.get(opts, :custom_emojis) ||
+         FactoryHarnessUi.Emojis.list_custom_emojis(workspace.id))
+      |> FactoryHarnessUi.Emojis.serialize_custom_emojis()
+
     %{
       models: model_items,
       repos: repo_items,
@@ -405,7 +410,8 @@ defmodule FactoryHarnessUi.Toolbox do
       threads: thread_items,
       journeys: journey_items,
       surfaces: surface_items,
-      skills: skill_items
+      skills: skill_items,
+      custom_emojis: custom_emoji_items
     }
   end
 

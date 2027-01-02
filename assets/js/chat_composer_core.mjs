@@ -1,7 +1,22 @@
-// Pure logic for TipTap rich chat composer triggers (@, #, /) and entity chips.
+// Pure logic for TipTap rich chat composer triggers (@, #, /, :) and entity chips.
+import {searchEmojis} from "./emoji_catalog.mjs"
 
 export function findActiveTrigger(textBeforeCursor) {
   if (typeof textBeforeCursor !== "string") return null
+
+  const emojiMatch = textBeforeCursor.match(/(?:^|[\s(])(:)([a-zA-Z0-9_+-]{1,32})$/)
+  if (emojiMatch) {
+    const trigger = emojiMatch[1]
+    const query = emojiMatch[2]
+    const tokenLength = trigger.length + query.length
+    return {
+      trigger,
+      query,
+      fromOffset: textBeforeCursor.length - tokenLength,
+      toOffset: textBeforeCursor.length,
+    }
+  }
+
   const match = textBeforeCursor.match(/(?:^|[\s(])([@#/])([a-zA-Z0-9._-]{0,48})$/)
   if (!match) return null
   const trigger = match[1]
@@ -25,6 +40,21 @@ export function filterCatalogForTrigger(catalog, trigger, query) {
     if (!q) return true
     const haystack = `${item.alias || ""} ${item.label || ""} ${item.id || ""} ${item.sublabel || ""}`.toLowerCase()
     return haystack.includes(q)
+  }
+
+  if (trigger === ":") {
+    const items = searchEmojis(query, catalog.custom_emojis || [], 10).map(item => ({
+      entity: "emoji",
+      kind: item.kind,
+      id: item.kind === "custom" ? String(item.id) : item.shortcode,
+      shortcode: item.shortcode,
+      alias: item.shortcode,
+      emoji: item.emoji || null,
+      url: item.url || null,
+      label: `:${item.shortcode}:`,
+      sublabel: item.category,
+    }))
+    return items.length > 0 ? [{title: "Emojis", entity: "emoji", items}] : []
   }
 
   if (trigger === "@") {
@@ -51,6 +81,15 @@ export function filterCatalogForTrigger(catalog, trigger, query) {
   return []
 }
 
+export function emojiInsertText(item, textBeforeCursor = "") {
+  if (!item) return ""
+  if (item.kind === "custom") {
+    const separator = /[a-zA-Z0-9]$/.test(textBeforeCursor) ? " " : ""
+    return `${separator}:${item.shortcode}: `
+  }
+  return `${item.emoji} `
+}
+
 export function flattenGroups(groups) {
   const flat = []
   for (const group of groups) {
@@ -64,10 +103,12 @@ export function flattenGroups(groups) {
 export function chipPrefix(entity) {
   if (entity === "thread") return "#"
   if (entity === "skill") return "/"
+  if (entity === "emoji") return ":"
   return "@"
 }
 
 export function chipDisplayText(item) {
+  if (item.entity === "emoji") return `:${item.shortcode || item.alias || item.id}:`
   if (["surface", "journey"].includes(item.entity)) return "@" + item.entity + ":" + item.id
   const prefix = chipPrefix(item.entity)
   const core = (item.alias || item.label || item.id || "").replace(/^[@#/]+/, "")

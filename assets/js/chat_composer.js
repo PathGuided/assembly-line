@@ -1,11 +1,13 @@
 import {
   chipDisplayText,
+  emojiInsertText,
   findActiveTrigger,
   filterCatalogForTrigger,
   flattenGroups,
   serializeEditorDocument,
   toolbarTriggerText,
 } from "./chat_composer_core.mjs"
+import {buildComposerEmojiPicker} from "./emoji_picker.js"
 
 function chipClasses(entity) {
   switch (entity) {
@@ -31,6 +33,7 @@ function entityBadgeLabel(entity) {
     case "person": return "Person"
     case "thread": return "Channel"
     case "skill": return "Skill"
+    case "emoji": return "Emoji"
     default: return ""
   }
 }
@@ -58,6 +61,7 @@ export const ChatComposer = {
     this.editor = null
     this.catalog = parseCatalog(this.el)
     this.menuEl = null
+    this.emojiPicker = null
     this.activeTrigger = null
     this.activeGroups = []
     this.selectedIndex = 0
@@ -81,11 +85,22 @@ export const ChatComposer = {
     }
     this.textarea?.addEventListener("input", this.onInput)
     this.onTriggerClick = event => {
+      const emojiBtn =
+        event.target && event.target.closest
+          ? event.target.closest("[data-composer-emoji-trigger]")
+          : null
+      if (emojiBtn) {
+        event.preventDefault()
+        this.toggleEmojiPicker(emojiBtn)
+        return
+      }
+
       const btn = event.target && event.target.closest ? event.target.closest("[data-composer-trigger]") : null
       if (!btn) return
       const token = btn.getAttribute("data-composer-trigger")
       if (!token) return
       event.preventDefault()
+      this.closeEmojiPicker()
       if (this.editor) {
         const {doc, selection: {from}} = this.editor.state
         const before = doc.textBetween(Math.max(0, from - 1), from, "\n", "\ufffc")
@@ -97,30 +112,113 @@ export const ChatComposer = {
         this.textarea.dispatchEvent(new Event("input", {bubbles: true}))
       }
     }
+    this.onDocMouseDown = event => {
+      if (!this.emojiPicker) return
+      if (this.emojiPicker.el.contains(event.target)) return
+      if (event.target?.closest?.("[data-composer-emoji-trigger]")) return
+      this.closeEmojiPicker()
+    }
+    this.onWindowKeydown = event => {
+      if (event.key === "Escape" && this.emojiPicker) {
+        event.preventDefault()
+        this.closeEmojiPicker()
+      }
+    }
     this.composerRoot = this.el.closest("[data-composer-root]") || this.form?.parentElement
     this.composerRoot?.addEventListener("click", this.onTriggerClick)
+    document.addEventListener("mousedown", this.onDocMouseDown)
+    window.addEventListener("keydown", this.onWindowKeydown)
+
     this.handleEvent("composer:clear", ({thread_id}) => {
       if (String(thread_id) !== this.el.dataset.threadId) return
       this.editor?.commands.clearContent(false)
       if (this.textarea) this.textarea.value = ""
       if (this.entitiesInput) this.entitiesInput.value = "[]"
       this.closeMenu()
+      this.closeEmojiPicker()
     })
+
+    this.handleEvent("custom_emojis:updated", ({custom_emojis}) => {
+      this.catalog = {...this.catalog, custom_emojis: custom_emojis || []}
+      this.emojiPicker?.updateCustomEmojis(this.catalog.custom_emojis)
+    })
+
     this.initEditor()
   },
 
   updated() {
-    this.catalog = parseCatalog(this.el)
+    const parsed = parseCatalog(this.el)
+    this.catalog = {
+      ...parsed,
+      custom_emojis: parsed.custom_emojis || this.catalog.custom_emojis || [],
+    }
+    this.emojiPicker?.updateCustomEmojis(this.catalog.custom_emojis)
   },
 
   destroyed() {
     this.destroyedHook = true
     this.textarea?.removeEventListener("input", this.onInput)
     this.composerRoot?.removeEventListener("click", this.onTriggerClick)
+    document.removeEventListener("mousedown", this.onDocMouseDown)
+    window.removeEventListener("keydown", this.onWindowKeydown)
     this.closeMenu()
+    this.closeEmojiPicker()
     if (this.editor) {
       this.editor.destroy()
       this.editor = null
+    }
+  },
+
+  toggleEmojiPicker(triggerBtn) {
+    if (this.emojiPicker) {
+      this.closeEmojiPicker()
+      return
+    }
+    this.closeMenu()
+    this.emojiPicker = buildComposerEmojiPicker({
+      customEmojis: this.catalog.custom_emojis || [],
+      onSelect: item => {
+        this.insertEmojiAtCursor(item)
+        this.closeEmojiPicker()
+      },
+      onAddCustom: () => {
+        this.closeEmojiPicker()
+        this.pushEvent("open_custom_emoji_modal", {})
+      },
+      onClose: () => this.closeEmojiPicker(),
+    })
+    this.el.appendChild(this.emojiPicker.el)
+    if (triggerBtn) triggerBtn.setAttribute("aria-expanded", "true")
+    requestAnimationFrame(() => this.emojiPicker?.focusSearch())
+  },
+
+  closeEmojiPicker() {
+    if (this.emojiPicker) {
+      this.emojiPicker.el.remove()
+      this.emojiPicker = null
+    }
+    const triggerBtn = this.composerRoot?.querySelector("[data-composer-emoji-trigger]")
+    if (triggerBtn) triggerBtn.setAttribute("aria-expanded", "false")
+  },
+
+  insertEmojiAtCursor(item) {
+    if (!item) return
+    if (this.editor) {
+      const {doc, selection: {from}} = this.editor.state
+      const before = doc.textBetween(Math.max(0, from - 1), from, "\n", "\ufffc")
+      const text = emojiInsertText(item, before)
+      this.editor.chain().focus().insertContent(text).run()
+      this.syncHiddenInputs()
+    } else if (this.textarea) {
+      const start = this.textarea.selectionStart ?? this.textarea.value.length
+      const end = this.textarea.selectionEnd ?? this.textarea.value.length
+      const val = this.textarea.value || ""
+      const text = emojiInsertText(item, val.slice(0, start))
+      this.textarea.value = val.slice(0, start) + text + val.slice(end)
+      const nextPos = start + text.length
+      this.textarea.focus()
+      this.textarea.setSelectionRange(nextPos, nextPos)
+      this.textarea.dispatchEvent(new Event("input", {bubbles: true}))
     }
   },
 
@@ -177,7 +275,7 @@ export const ChatComposer = {
             orderedList: false,
           }),
           vendor.Placeholder.configure({
-            placeholder: this.textarea.placeholder || "Message channel… (@ for models/repos/people, # for channels, / for skills)",
+            placeholder: this.textarea.placeholder || "Message channel… (@ for models/repos/people, # for channels, / for skills, : for emojis)",
           }),
           EntityChip,
         ],
@@ -287,6 +385,19 @@ export const ChatComposer = {
   insertChip(item) {
     if (!this.editor || !this.activeTrigger) return
     const {replaceFrom, replaceTo} = this.activeTrigger
+
+    if (item.entity === "emoji") {
+      this.editor
+        .chain()
+        .focus()
+        .deleteRange({from: replaceFrom, to: replaceTo})
+        .insertContent(emojiInsertText(item))
+        .run()
+      this.closeMenu()
+      this.syncHiddenInputs()
+      return
+    }
+
     this.editor
       .chain()
       .focus()
@@ -313,7 +424,7 @@ export const ChatComposer = {
       this.menuEl = document.createElement("div")
       this.menuEl.setAttribute("role", "listbox")
       this.menuEl.className =
-        "absolute bottom-full left-2 z-50 mb-1.5 w-[360px] max-h-[280px] overflow-y-auto rounded-panel border border-border-strong bg-white p-1.5 shadow-lg"
+        "absolute bottom-full left-0 z-50 mb-1.5 w-[340px] max-w-full max-h-[280px] overflow-y-auto rounded-panel border border-border-strong bg-white p-1.5 shadow-lg"
       this.el.appendChild(this.menuEl)
     }
 
@@ -332,26 +443,56 @@ export const ChatComposer = {
         btn.setAttribute("role", "option")
         btn.setAttribute("aria-selected", String(currentIdx === this.selectedIndex))
         btn.className =
-          "flex w-full items-center justify-between gap-2 rounded-control px-2 py-1.5 text-left text-[13px] " +
+          "flex w-full cursor-pointer items-center justify-between gap-2 rounded-control px-2 py-1.5 text-left text-[13px] " +
           (currentIdx === this.selectedIndex ? "bg-pine-bg text-ink" : "text-ink-2 hover:bg-surface")
 
-        const left = document.createElement("div")
-        left.className = "min-w-0 flex-1"
-        const title = document.createElement("div")
-        title.className = "truncate font-semibold text-ink"
-        title.textContent = `${chipDisplayText(item)} · ${item.label}`
-        const sub = document.createElement("div")
-        sub.className = "truncate font-mono text-[11px] text-muted"
-        sub.textContent = item.sublabel || ""
-        left.appendChild(title)
-        if (item.sublabel) left.appendChild(sub)
+        if (item.entity === "emoji") {
+          const left = document.createElement("div")
+          left.className = "flex min-w-0 flex-1 items-center gap-2.5"
+          if (item.kind === "custom" && item.url) {
+            const img = document.createElement("img")
+            img.src = item.url
+            img.alt = item.label
+            img.className = "h-5 w-5 shrink-0 object-contain"
+            left.appendChild(img)
+          } else {
+            const glyph = document.createElement("span")
+            glyph.className = "w-6 shrink-0 text-center text-[18px] leading-none"
+            glyph.textContent = item.emoji || ""
+            left.appendChild(glyph)
+          }
 
-        const tag = document.createElement("span")
-        tag.className = "shrink-0 rounded-badge bg-surface-2 px-1.5 py-0.5 font-mono text-[10.5px] text-muted"
-        tag.textContent = entityBadgeLabel(item.entity)
+          const title = document.createElement("div")
+          title.className = "truncate font-mono text-[13px] font-semibold text-ink"
+          title.textContent = item.label
+          left.appendChild(title)
 
-        btn.appendChild(left)
-        btn.appendChild(tag)
+          const tag = document.createElement("span")
+          tag.className = "shrink-0 rounded-badge bg-surface-2 px-1.5 py-0.5 font-mono text-[10.5px] text-ink-2"
+          tag.textContent = item.sublabel || "Emoji"
+
+          btn.appendChild(left)
+          btn.appendChild(tag)
+        } else {
+          const left = document.createElement("div")
+          left.className = "min-w-0 flex-1"
+          const title = document.createElement("div")
+          title.className = "truncate font-semibold text-ink"
+          title.textContent = `${chipDisplayText(item)} · ${item.label}`
+          const sub = document.createElement("div")
+          sub.className = "truncate font-mono text-[11px] text-muted"
+          sub.textContent = item.sublabel || ""
+          left.appendChild(title)
+          if (item.sublabel) left.appendChild(sub)
+
+          const tag = document.createElement("span")
+          tag.className = "shrink-0 rounded-badge bg-surface-2 px-1.5 py-0.5 font-mono text-[10.5px] text-muted"
+          tag.textContent = entityBadgeLabel(item.entity)
+
+          btn.appendChild(left)
+          btn.appendChild(tag)
+        }
+
         btn.addEventListener("mousedown", e => {
           e.preventDefault()
           this.insertChip(item)
