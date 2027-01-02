@@ -201,6 +201,11 @@ defmodule FactoryHarnessUiWeb.GlobalActivityLiveTest do
     assert length(Regex.scan(~r/bg-cta text-white/, html)) <= 1
     refute html =~ "style=\""
 
+    render_click(view, "set_activity_workspace", %{"workspace_id" => to_string(ws.id)})
+    assert state(view).activity_workspace_id == ws.id
+    view |> element("#activity-mobile-clear-workspace") |> render_click()
+    assert is_nil(state(view).activity_workspace_id)
+
     view |> element("#activity-mobile-filter-running") |> render_click()
     assert has_element?(view, "#activity-empty-slate")
 

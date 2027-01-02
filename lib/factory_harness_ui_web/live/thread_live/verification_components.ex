@@ -378,7 +378,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
                 </span>
               </div>
               <progress
-                value={max(@progress_pct, 8)}
+                value={if @total_count > 0, do: @progress_pct}
                 max="100"
                 aria-label="Verification progress"
                 class="usage-meter usage-meter-ok mt-2"
@@ -1262,13 +1262,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
         <% budget = get_in(@data, ["budget", "p95Ms"]) %>
         <% p95 = m["p95Ms"] %>
         <% over? = is_number(p95) and is_number(budget) and p95 > budget %>
-        <% bar_pct =
-          if is_number(p95) do
-            scale = if is_number(budget), do: max(budget * 2, p95), else: max(p95, 100)
-            min(100, round(p95 * 100 / max(scale, 1)))
-          else
-            0
-          end %>
+        <% scale =
+          max(if(is_number(budget), do: budget * 2, else: 100), if(is_number(p95), do: p95, else: 0))
+          |> max(1) %>
+        <% bar_pct = if is_number(p95), do: round(p95 * 100 / scale), else: 0 %>
+        <% budget_pct = if is_number(budget), do: budget * 100 / scale %>
         <div class="mt-2 flex flex-wrap items-center gap-3 text-[11.5px]">
           <div :if={is_number(p95)} class="flex items-center gap-2">
             <svg
@@ -1287,9 +1285,9 @@ defmodule FactoryHarnessUiWeb.ThreadLive.VerificationComponents do
               />
               <line
                 :if={is_number(budget)}
-                x1="50"
+                x1={budget_pct}
                 y1="0"
-                x2="50"
+                x2={budget_pct}
                 y2="8"
                 stroke="currentColor"
                 stroke-width="2"

@@ -101,7 +101,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.FileReader do
                 Code editing is best on a wider screen. Showing a stacked read-only preview below.
               </p>
             </div>
-            <pre class="min-h-0 flex-1 overflow-auto bg-white p-4 font-mono text-[12px] leading-[1.6] text-ink"><code>{@draft || @file.content}</code></pre>
+            <pre class="min-h-0 flex-1 overflow-auto bg-white p-4 font-mono text-[12px] leading-[1.6] text-ink"><code data-draft-preview>{@draft || @file.content}</code></pre>
           </div>
           <div
             data-source

@@ -223,10 +223,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
     visible_unread_count =
       Enum.count(visible, &MapSet.member?(assigns.unread_thread_ids, &1.id))
 
-    total_needs_count = Enum.count(assigns.activity_items, &Helpers.needs_attention?/1)
+    scoped_items =
+      if assigns.workspace_filter_id do
+        Enum.filter(assigns.activity_items, &(&1.workspace_id == assigns.workspace_filter_id))
+      else
+        assigns.activity_items
+      end
 
-    total_running_count =
-      Enum.count(assigns.activity_items, &Helpers.working_thread?(&1, assigns.live_working_ids))
+    mobile_counts = %{
+      all: length(scoped_items),
+      needs: Enum.count(scoped_items, &Helpers.needs_attention?/1),
+      running: Enum.count(scoped_items, &Helpers.working_thread?(&1, assigns.live_working_ids)),
+      unread: Enum.count(scoped_items, &MapSet.member?(assigns.unread_thread_ids, &1.id))
+    }
 
     total_unread_count =
       Enum.count(assigns.activity_items, &MapSet.member?(assigns.unread_thread_ids, &1.id))
@@ -241,8 +250,8 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
       |> assign(:needs_count, length(needs_items))
       |> assign(:running_count, length(running_items))
       |> assign(:visible_unread_count, visible_unread_count)
-      |> assign(:total_needs_count, total_needs_count)
-      |> assign(:total_running_count, total_running_count)
+      |> assign(:mobile_counts, mobile_counts)
+      |> assign(:scope, List.first(scoped_items))
       |> assign(:total_unread_count, total_unread_count)
       |> assign(:filtered?, filtered?)
 
@@ -278,6 +287,19 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
           </div>
         </div>
 
+        <button
+          :if={@workspace_filter_id}
+          type="button"
+          id="activity-mobile-clear-workspace"
+          phx-click="set_activity_workspace"
+          phx-value-workspace_id="all"
+          class="flex min-h-10 w-full items-center justify-between gap-2 border-t border-hairline px-4 text-[12px] md:hidden"
+        >
+          <span class="truncate">{(@scope && @scope.workspace && @scope.workspace.name) ||
+            "Filtered workspace"}</span>
+          <span class="shrink-0 font-semibold text-pine-fg">Show all workspaces</span>
+        </button>
+
         <!-- Mobile triage filter bar (sidebar is hidden on < 768px) -->
         <div
           id="activity-mobile-filters"
@@ -286,10 +308,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.ActivityComponents do
           <button
             :for={
               {id, label, count, urgent?} <- [
-                {"all", "All", length(@activity_items), false},
-                {"needs", "Needs you", @total_needs_count, @total_needs_count > 0},
-                {"running", "Live runs", @total_running_count, false},
-                {"unread", "Unread", @total_unread_count, false}
+                {"all", "All", @mobile_counts.all, false},
+                {"needs", "Needs you", @mobile_counts.needs, @mobile_counts.needs > 0},
+                {"running", "Live runs", @mobile_counts.running, false},
+                {"unread", "Unread", @mobile_counts.unread, false}
               ]
             }
             id={"activity-mobile-filter-#{id}"}
