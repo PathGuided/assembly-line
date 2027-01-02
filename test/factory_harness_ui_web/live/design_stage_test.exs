@@ -165,4 +165,25 @@ defmodule FactoryHarnessUiWeb.DesignStageTest do
     render_click(view, :studio_dismiss_error)
     refute has_element?(view, "button[phx-click=studio_dismiss_error]")
   end
+
+  test "renders a mobile desktop-recommended notice that returns cleanly to thread chat", c do
+    {:ok, view, _html} = live(c.conn, c.url)
+    render_click(view, :studio_expand)
+
+    assert has_element?(
+             view,
+             "#design-studio-mobile-notice",
+             "Best on desktop — switch to a wider screen to edit the visual canvas"
+           )
+
+    assert has_element?(
+             view,
+             "#design-studio-mobile-tokens-link[href='/workspaces/#{c.ws.id}/design-systems/guide?tab=tokens']"
+           )
+
+    # Clicking the mobile back button collapses the Design Studio stage back into thread chat
+    view |> element("#design-studio-mobile-back-btn") |> render_click()
+    refute has_element?(view, "#design-studio-mobile-notice")
+    refute has_element?(view, ".studio-split")
+  end
 end

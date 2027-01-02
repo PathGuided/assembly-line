@@ -46,6 +46,11 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
       design_threads = Enum.filter(threads, &(&1.thread_type == "design"))
       systems = DesignSystems.list(workspace)
 
+      initial_tab =
+        if params["tab"] in ~w(specimens docs tokens usage),
+          do: params["tab"],
+          else: "specimens"
+
       socket =
         assign(socket,
           workspace: workspace,
@@ -58,7 +63,7 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
           error: nil,
           notice: nil,
           refreshed?: false,
-          tab: "specimens",
+          tab: initial_tab,
           export_tab: "tailwind",
           refresh: 0,
           sources: @sources,
@@ -506,12 +511,12 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
 
   defp catalog(assigns) do
     ~H"""
-    <header class="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-border px-4 sm:px-6">
+    <header class="flex min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline px-4 py-2 sm:px-6 md:h-[52px] md:flex-nowrap md:py-0">
       <div class="flex min-w-0 items-center gap-2.5">
-        <h1 class="truncate text-[17px] font-semibold tracking-[-0.02em] text-ink">
+        <h1 class="truncate font-display text-[17px] font-semibold tracking-[-0.02em] text-ink">
           Design systems
         </h1>
-        <span class="hidden shrink-0 rounded-pill bg-canvas px-2 py-0.5 font-mono text-[11px] text-muted sm:inline-flex">
+        <span class="hidden shrink-0 rounded-pill bg-canvas px-2 py-0.5 font-mono text-[11px] text-muted ring-1 ring-hairline sm:inline-flex">
           {length(@cards)} {if length(@cards) == 1, do: "package", else: "packages"}
         </span>
       </div>
@@ -521,7 +526,7 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
           type="button"
           phx-click="add"
           phx-value-source="repository"
-          class="hidden h-8 cursor-pointer items-center gap-1.5 rounded-control border border-border-strong bg-white px-3 text-[12px] font-semibold text-ink-2 hover:bg-canvas sm:inline-flex"
+          class="hidden h-8 cursor-pointer items-center gap-1.5 rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas sm:inline-flex"
         >
           <.repo_icon />
           <span>From repository</span>
@@ -531,7 +536,7 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
           type="button"
           phx-click="add"
           phx-value-source="url"
-          class="hidden h-8 cursor-pointer items-center gap-1.5 rounded-control border border-border-strong bg-white px-3 text-[12px] font-semibold text-ink-2 hover:bg-canvas sm:inline-flex"
+          class="hidden h-8 cursor-pointer items-center gap-1.5 rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas sm:inline-flex"
         >
           <.globe_icon />
           <span>From URL</span>
@@ -540,9 +545,9 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
           type="button"
           phx-click="add"
           class={[
-            "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control px-3.5 text-[12.5px] font-semibold",
+            "inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-control px-3.5 text-[12.5px] font-semibold transition-colors md:h-8 md:min-h-0",
             is_nil(@modal) && "bg-cta text-white hover:bg-cta-hover",
-            not is_nil(@modal) && "border border-border-strong bg-white text-ink hover:bg-surface"
+            not is_nil(@modal) && "border border-hairline-med bg-white text-ink hover:bg-surface"
           ]}
         >
           <.plus_icon />
@@ -551,7 +556,7 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
       </div>
     </header>
 
-    <div class="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+    <div class="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6">
       <div class="mx-auto max-w-[1040px] space-y-6">
         <p
           :if={@error && !@modal}
@@ -578,26 +583,26 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
               <div class="font-mono text-[11px] font-semibold uppercase tracking-wide text-pine-fg">
                 Shared Visual Language
               </div>
-              <h2 class="text-[21px] font-semibold tracking-[-0.02em] text-ink">
+              <h2 class="font-display text-[21px] font-semibold tracking-[-0.02em] text-ink">
                 No design systems yet
               </h2>
-              <p class="text-[13.5px] leading-[1.6] text-muted">
+              <p class="text-[13.5px] leading-[1.6] text-ink-2">
                 Link a package, choose repository files, or extract tokens and specimens from an existing product so Designer and Builder stay aligned across threads.
               </p>
             </div>
 
-            <div class="divide-y divide-border border-y border-border">
+            <div class="divide-y divide-hairline border-y border-hairline">
               <button
                 type="button"
                 phx-click="add"
                 phx-value-source="repository"
-                class="flex w-full cursor-pointer items-center justify-between gap-4 px-2 py-4 text-left transition-colors hover:bg-canvas"
+                class="flex min-h-[56px] w-full cursor-pointer flex-wrap items-center justify-between gap-3 px-2 py-4 text-left transition-colors hover:bg-canvas sm:flex-nowrap"
               >
-                <div class="flex items-start gap-3">
+                <div class="flex min-w-0 items-start gap-3">
                   <span class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-control bg-pine-bg text-pine-fg">
                     <.repo_icon />
                   </span>
-                  <div>
+                  <div class="min-w-0">
                     <div class="text-[14px] font-semibold text-ink">Extract from repository</div>
                     <div class="mt-0.5 text-[12.5px] text-muted">
                       Have the Designer inspect a workspace checkout and generate specimens, tokens, and DESIGN.md.
@@ -611,13 +616,13 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
                 type="button"
                 phx-click="add"
                 phx-value-source="url"
-                class="flex w-full cursor-pointer items-center justify-between gap-4 px-2 py-4 text-left transition-colors hover:bg-canvas"
+                class="flex min-h-[56px] w-full cursor-pointer flex-wrap items-center justify-between gap-3 px-2 py-4 text-left transition-colors hover:bg-canvas sm:flex-nowrap"
               >
-                <div class="flex items-start gap-3">
+                <div class="flex min-w-0 items-start gap-3">
                   <span class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-control bg-pine-bg text-pine-fg">
                     <.globe_icon />
                   </span>
-                  <div>
+                  <div class="min-w-0">
                     <div class="text-[14px] font-semibold text-ink">Extract from live URL</div>
                     <div class="mt-0.5 text-[12.5px] text-muted">
                       Capture a public page or local app at desktop or mobile viewport and synthesize a system package.
@@ -631,13 +636,13 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
                 type="button"
                 phx-click="add"
                 phx-value-source="repo_paths"
-                class="flex w-full cursor-pointer items-center justify-between gap-4 px-2 py-4 text-left transition-colors hover:bg-canvas"
+                class="flex min-h-[56px] w-full cursor-pointer flex-wrap items-center justify-between gap-3 px-2 py-4 text-left transition-colors hover:bg-canvas sm:flex-nowrap"
               >
-                <div class="flex items-start gap-3">
+                <div class="flex min-w-0 items-start gap-3">
                   <span class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-control bg-surface text-ink-2">
                     <.folder_icon />
                   </span>
-                  <div>
+                  <div class="min-w-0">
                     <div class="text-[14px] font-semibold text-ink">
                       Select repository files or link a package
                     </div>
@@ -652,15 +657,15 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
           </section>
         <% else %>
           <!-- Inline Active Bindings Matrix -->
-          <section aria-label="Assignments" class="border-y border-border bg-canvas/65 px-4 py-3">
+          <section aria-label="Assignments" class="border-y border-hairline bg-canvas/65 px-4 py-3.5">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="text-[11px] font-semibold uppercase tracking-wide text-muted">
                 Active Bindings
-                <span class="font-normal normal-case text-muted">
+                <span class="font-normal normal-case text-ink-2">
                   — injected automatically into Design &amp; Spec threads
                 </span>
               </div>
-              <span class="font-mono text-[10.5px] text-pine-fg">Auto-saved on change</span>
+              <span class="font-mono text-[11px] text-pine-fg">Auto-saved on change</span>
             </div>
             <div class="mt-2.5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div :for={row <- assignment_rows(@workspace)}>
@@ -670,9 +675,9 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
                     <span
                       title={row.title}
                       class={[
-                        "block truncate font-mono text-[11px]",
+                        "block truncate font-mono text-[11.5px]",
                         row.highlight? && "font-semibold text-pine-fg",
-                        not row.highlight? && "text-muted"
+                        not row.highlight? && "font-medium text-ink-2"
                       ]}
                     >
                       {row.label}
@@ -680,9 +685,9 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
                     <select
                       name="id"
                       class={[
-                        "mt-1 h-8 w-full cursor-pointer rounded-control border bg-white px-2 text-[12.5px] text-ink focus:border-pine focus:outline-none",
+                        "mt-1 min-h-[40px] w-full cursor-pointer rounded-control border bg-white px-2.5 text-[12.5px] text-ink focus:border-pine focus:outline-none md:h-8 md:min-h-0 md:px-2",
                         row.highlight? && "border-pine-border font-medium",
-                        not row.highlight? && "border-border-strong"
+                        not row.highlight? && "border-hairline-med"
                       ]}
                     >
                       <option value="">
@@ -704,7 +709,7 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
 
           <!-- Open Square-Rail System Ledger -->
           <section aria-label="Systems">
-            <div class="mb-2 flex items-center justify-between">
+            <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
               <h2 class="font-mono text-[11px] font-semibold uppercase tracking-wide text-muted">
                 Design System Packages ({length(@cards)})
               </h2>
@@ -713,36 +718,39 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
               </span>
             </div>
 
-            <div class="divide-y divide-border border-y border-border">
+            <div class="divide-y divide-hairline border-y border-hairline">
               <div
                 :for={card <- @cards}
                 class={[
-                  "border-l-[3px] py-4 pl-4 pr-3 transition-colors hover:bg-canvas/75",
+                  "border-l-[3px] py-4 pl-3.5 pr-2 transition-colors hover:bg-canvas/75 sm:pl-4 sm:pr-3",
                   @workspace.default_design_system_id == card.system.id &&
                     "border-l-pine bg-pine-bg/20",
                   @workspace.default_design_system_id != card.system.id && "border-l-transparent"
                 ]}
               >
                 <% bound = bound_repos_for(@workspace, card.system.id) %>
-                <div class="flex flex-wrap items-start justify-between gap-4">
+                <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
                   <.link
                     navigate={"#{@catalog}/#{card.system.slug}"}
                     class="min-w-0 flex-1 text-left"
                   >
                     <div class="flex flex-wrap items-center gap-2">
-                      <span class="text-[15.5px] font-semibold text-ink">{card.system.name}</span>
+                      <span class="font-display text-[16px] font-semibold text-ink">{card.system.name}</span>
                       <span
                         :if={@workspace.default_design_system_id == card.system.id}
-                        class="rounded-pill bg-pine-bg px-2 py-0.5 font-mono text-[10.5px] font-semibold text-pine-fg"
+                        class="rounded-pill bg-pine-bg px-2 py-0.5 font-mono text-[11px] font-semibold text-pine-fg"
                       >
                         Workspace default
                       </span>
-                      <span class="rounded-badge bg-surface px-1.5 py-0.5 font-mono text-[10.5px] text-muted">
+                      <span class="rounded-badge bg-surface px-1.5 py-0.5 font-mono text-[11px] text-ink-2">
                         {if card.system.source_kind == "repo_paths", do: "repo files", else: "package"}
                       </span>
                     </div>
 
-                    <p :if={card.system.description} class="mt-1 max-w-[66ch] text-[13px] text-ink-2">
+                    <p
+                      :if={card.system.description}
+                      class="mt-1 max-w-[66ch] text-[13px] leading-relaxed text-ink-2"
+                    >
                       {card.system.description}
                     </p>
                     <p :if={card.error} class="mt-1 text-[12.5px] font-medium text-error-fg">
@@ -751,7 +759,7 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
 
                     <div
                       :if={!card.error}
-                      class="mt-2.5 flex flex-wrap items-center gap-3.5 text-[12px]"
+                      class="mt-2.5 flex flex-wrap items-center gap-x-3.5 gap-y-2 text-[12px]"
                     >
                       <div
                         :if={card.swatches != []}
@@ -762,34 +770,42 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
                           :for={color <- Enum.take(card.swatches, 6)}
                           data-swatch={color}
                           title={color}
-                          class="h-4 w-4 rounded-[4px] ring-1 ring-inset ring-ink/25"
+                          class="h-4 w-4 rounded-[4px] ring-1 ring-inset ring-ink/20"
                         ></span>
                       </div>
                       <span
                         :if={card.display_font}
-                        class="border-l border-border pl-3 text-[12px] text-ink-2"
+                        class="text-[12px] text-ink-2 sm:border-l sm:border-hairline-med sm:pl-3"
                       >
                         <b class="font-semibold text-ink">Aa</b>
-                        <span class="ml-1 text-muted">
+                        <span class="ml-1 text-ink-2">
                           {card.display_font}{if card.mono_font, do: " · #{card.mono_font}", else: ""}
                         </span>
                       </span>
-                      <span class="font-mono text-[11.5px] tabular-nums text-muted">
-                        <b class="text-ink">{card.specimens}</b>
-                        HTML {if card.specimens == 1, do: "specimen", else: "specimens"} ·
-                        <b class="text-ink">{card.guides}</b>
-                        Markdown {if card.guides == 1, do: "guide", else: "guides"} ·
-                        <b class="text-ink">{card.tokens}</b>
-                        CSS {if card.tokens == 1, do: "token", else: "tokens"}
+                      <span class="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11.5px] tabular-nums text-ink-2">
+                        <span class="whitespace-nowrap">
+                          <b class="text-ink">{card.specimens}</b>
+                          HTML {if card.specimens == 1, do: "specimen", else: "specimens"}
+                        </span>
+                        <span class="text-muted" aria-hidden="true">·</span>
+                        <span class="whitespace-nowrap">
+                          <b class="text-ink">{card.guides}</b>
+                          Markdown {if card.guides == 1, do: "guide", else: "guides"}
+                        </span>
+                        <span class="text-muted" aria-hidden="true">·</span>
+                        <span class="whitespace-nowrap">
+                          <b class="text-ink">{card.tokens}</b>
+                          CSS {if card.tokens == 1, do: "token", else: "tokens"}
+                        </span>
                       </span>
                     </div>
 
-                    <div class="mt-2 flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-muted">
+                    <div class="mt-2 flex flex-wrap items-center gap-1.5 font-mono text-[11.5px] text-muted">
                       <span>Bound:</span>
                       <%= if bound != [] do %>
                         <span
                           :for={repo <- bound}
-                          class="rounded-badge bg-white px-1.5 py-0.5 text-ink-2 ring-1 ring-border"
+                          class="rounded-badge bg-white px-1.5 py-0.5 text-ink-2 ring-1 ring-hairline-med"
                         >
                           {Path.basename(repo)}
                         </span>
@@ -802,7 +818,7 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
                   <div class="flex shrink-0 items-center gap-2 pt-0.5">
                     <.link
                       navigate={"#{@catalog}/#{card.system.slug}"}
-                      class="inline-flex h-8 items-center gap-1 rounded-control border border-border-strong bg-white px-3 text-[12px] font-semibold text-ink hover:bg-surface"
+                      class="inline-flex min-h-[40px] w-full items-center justify-center gap-1 rounded-control border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink transition-colors hover:bg-surface sm:w-auto md:h-8 md:min-h-0 md:text-[12px]"
                     >
                       <span>Inspect</span>
                       <.arrow_right_icon />
@@ -830,35 +846,36 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
       |> assign(:linked_threads, linked_threads)
 
     ~H"""
-    <header class="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-border px-6">
+    <header class="flex min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline px-4 py-2 sm:px-6 md:h-[52px] md:flex-nowrap md:py-0">
       <div class="flex min-w-0 items-center gap-2">
         <.link
           navigate={@catalog}
-          class="inline-flex h-7 shrink-0 items-center gap-1 rounded-control px-2 text-[12.5px] font-medium text-muted hover:bg-canvas hover:text-ink"
+          class="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-control px-2 text-[12.5px] font-medium text-muted transition-colors hover:bg-canvas hover:text-ink md:h-7 md:min-h-0"
         >
           <.arrow_left_icon />
-          <span>Design systems</span>
+          <span class="hidden sm:inline">Design systems</span>
+          <span class="sm:hidden">Catalog</span>
         </.link>
-        <span class="text-border-strong" aria-hidden="true">/</span>
-        <h1 class="truncate text-[16.5px] font-semibold tracking-[-0.02em] text-ink">
+        <span class="text-hairline-med" aria-hidden="true">/</span>
+        <h1 class="truncate font-display text-[16.5px] font-semibold tracking-[-0.02em] text-ink">
           {@system.name}
         </h1>
         <span
           :if={@system.source_kind == "repo_paths"}
-          class="hidden shrink-0 rounded-pill bg-canvas px-2 py-0.5 font-mono text-[10.5px] text-muted lg:inline"
+          class="hidden shrink-0 rounded-pill bg-canvas px-2 py-0.5 font-mono text-[11px] text-muted ring-1 ring-hairline lg:inline"
         >
           {length(@system.artifact_paths)} tracked files
         </span>
       </div>
 
-      <div class="flex shrink-0 items-center gap-1.5">
+      <div class="flex flex-wrap items-center gap-1.5 sm:shrink-0">
         <button
           type="button"
           phx-click="refresh"
           class={[
-            "inline-flex h-8 cursor-pointer items-center gap-1 rounded-control border px-2.5 text-[12px] font-medium",
-            @refreshed? && "border-pine-border bg-pine-bg text-pine-fg font-semibold",
-            not @refreshed? && "border-border-strong bg-white text-ink-2 hover:bg-canvas"
+            "inline-flex min-h-[40px] cursor-pointer items-center gap-1 rounded-control border px-2.5 text-[12px] font-medium transition-colors md:h-8 md:min-h-0",
+            @refreshed? && "border-pine-border bg-pine-bg font-semibold text-pine-fg",
+            not @refreshed? && "border-hairline-med bg-white text-ink-2 hover:bg-canvas"
           ]}
         >
           <.refresh_icon />
@@ -867,7 +884,7 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
         <button
           type="button"
           phx-click="edit"
-          class="inline-flex h-8 cursor-pointer items-center gap-1 rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-medium text-ink-2 hover:bg-canvas"
+          class="inline-flex min-h-[40px] cursor-pointer items-center gap-1 rounded-control border border-hairline-med bg-white px-2.5 text-[12px] font-medium text-ink-2 transition-colors hover:bg-canvas md:h-8 md:min-h-0"
         >
           <.edit_icon />
           <span>Edit system</span>
@@ -876,7 +893,7 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
           type="button"
           phx-click="remove"
           data-confirm={"Remove #{@system.name} and its assignments? The files will stay on disk."}
-          class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-medium text-muted hover:border-error-border hover:bg-error-bg/60 hover:text-error-fg"
+          class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-2.5 text-[12px] font-medium text-muted transition-colors hover:border-error-border hover:bg-error-bg/60 hover:text-error-fg md:h-8 md:min-h-0"
         >
           Remove system
         </button>
@@ -886,9 +903,9 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
           phx-click="iterate"
           phx-disable-with="Opening…"
           class={[
-            "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control px-3.5 text-[12.5px] font-semibold",
+            "hidden h-8 cursor-pointer items-center gap-1.5 rounded-control px-3.5 text-[12.5px] font-semibold transition-colors md:inline-flex",
             is_nil(@modal) && "bg-cta text-white hover:bg-cta-hover",
-            not is_nil(@modal) && "border border-border-strong bg-white text-ink hover:bg-surface"
+            not is_nil(@modal) && "border border-hairline-med bg-white text-ink hover:bg-surface"
           ]}
         >
           <.spark_icon />
@@ -897,12 +914,12 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
       </div>
     </header>
 
-    <!-- Seam-aligned 40px underline tab bar -->
+    <!-- Seam-aligned underline tab bar (wraps cleanly on phones with >= 40px tap targets) -->
     <nav
       aria-label="Design system"
-      class="flex h-[40px] shrink-0 items-center justify-between border-b border-border bg-canvas/55 px-6 text-[12.5px]"
+      class="flex min-h-[42px] shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-hairline bg-canvas/55 px-4 text-[12.5px] sm:px-6"
     >
-      <div class="flex h-full items-stretch gap-5">
+      <div class="flex flex-wrap items-stretch gap-x-4 gap-y-0.5 sm:gap-x-5">
         <button
           :for={{key, label} <- @tabs}
           type="button"
@@ -910,7 +927,7 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
           phx-value-tab={key}
           aria-pressed={to_string(@tab == key)}
           class={[
-            "relative flex h-full cursor-pointer items-center border-b-2 transition-colors",
+            "relative flex min-h-[40px] cursor-pointer items-center whitespace-nowrap border-b-2 transition-colors md:h-[42px] md:min-h-0",
             @tab == key && "border-pine font-semibold text-pine-fg",
             @tab != key && "border-transparent font-medium text-muted hover:text-ink"
           ]}
@@ -923,7 +940,7 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
       </span>
     </nav>
 
-    <div class="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+    <div class="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
       <p
         :if={(@package.error || @error) && !@modal}
         role="alert"
@@ -940,9 +957,9 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
             </p>
             <article
               :for={doc <- @package.docs}
-              class="border-l-[3px] border-l-pine pl-4 space-y-2"
+              class="space-y-2 border-l-[3px] border-l-pine pl-4"
             >
-              <h2 class="font-mono text-[12.5px] font-semibold text-pine-fg">{doc.rel}</h2>
+              <h2 class="break-all font-mono text-[12.5px] font-semibold text-pine-fg">{doc.rel}</h2>
               <div class="prose prose-sm max-w-none text-ink-2">
                 <Markdown.markdown content={doc.content} />
               </div>
@@ -971,10 +988,13 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
                   </.link>.
                 </p>
               <% else %>
-                <div class="divide-y divide-border border-y border-border text-[13px]">
-                  <div :for={repo <- @bound_repos} class="flex items-center justify-between py-2.5">
+                <div class="divide-y divide-hairline border-y border-hairline text-[13px]">
+                  <div
+                    :for={repo <- @bound_repos}
+                    class="flex flex-wrap items-center justify-between gap-2 py-2.5"
+                  >
                     <span class="font-mono font-semibold text-ink">{Path.basename(repo)}</span>
-                    <span class="text-[12px] text-muted">
+                    <span class="text-[12px] text-ink-2">
                       {if (@workspace.repo_design_system_map || %{})[repo] == @system.id,
                         do: "Explicit repo binding",
                         else: "Inherits workspace default"}
@@ -990,30 +1010,54 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
               </h2>
               <%= if @linked_threads == [] do %>
                 <p class="text-[13px] text-muted">
-                  No Design or Spec threads are bound to this system yet. Click
-                  <b class="font-semibold text-ink">Iterate in Design thread</b> to start one.
+                  No Design or Spec threads are bound to this system yet.
+                  <span class="hidden md:inline">
+                    Click <b class="font-semibold text-ink">Iterate in Design thread</b> to start one.
+                  </span>
                 </p>
               <% else %>
-                <div class="divide-y divide-border border-y border-border text-[13px]">
+                <div class="divide-y divide-hairline border-y border-hairline text-[13px]">
                   <.link
                     :for={t <- @linked_threads}
                     navigate={~p"/workspaces/#{@workspace.id}/threads/#{t.id}"}
-                    class="flex items-center justify-between py-2.5 hover:bg-canvas px-2 -mx-2"
+                    class="-mx-2 flex min-h-[44px] flex-wrap items-center justify-between gap-2 px-2 py-2 transition-colors hover:bg-canvas md:min-h-0 md:py-2.5"
                   >
-                    <span class="font-mono font-medium text-pine-fg">#{t.slug || t.title}</span>
+                    <span class="truncate font-mono font-medium text-pine-fg">
+                      #{t.slug || t.title}
+                    </span>
                     <span class="text-[12px] text-muted">{t.thread_type} · {t.status}</span>
                   </.link>
                 </div>
               <% end %>
             </section>
+
+            <section class="border-t border-hairline pt-4">
+              <h2 class="mb-2 font-mono text-[11px] font-semibold uppercase tracking-wide text-muted">
+                Related Surfaces
+              </h2>
+              <div class="flex flex-wrap items-center gap-2 text-[12.5px]">
+                <.link
+                  navigate={~p"/workspaces/#{@workspace.id}/journeys"}
+                  class="inline-flex min-h-[40px] items-center rounded-control border border-hairline-med bg-white px-3 font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-ink md:h-8 md:min-h-0"
+                >
+                  Product Journeys →
+                </.link>
+                <.link
+                  navigate={~p"/workspaces/#{@workspace.id}/qa"}
+                  class="inline-flex min-h-[40px] items-center rounded-control border border-hairline-med bg-white px-3 font-semibold text-ink-2 transition-colors hover:bg-canvas hover:text-ink md:h-8 md:min-h-0"
+                >
+                  QA Workbench →
+                </.link>
+              </div>
+            </section>
           </div>
         <% _specimens -> %>
           <div class="ds-stage">
             <%= if @package.screens == [] do %>
-              <div class="mx-auto max-w-[520px] py-12 text-center space-y-2">
-                <h2 class="text-[17px] font-semibold text-ink">No specimens yet</h2>
+              <div class="mx-auto max-w-[520px] space-y-2 py-12 text-center">
+                <h2 class="font-display text-[17px] font-semibold text-ink">No specimens yet</h2>
                 <p class="text-[13.5px] text-muted">
-                  Open a Design thread to create the first HTML specimen and its companion guide.
+                  Open a Design thread on desktop to create the first HTML specimen and its companion guide.
                 </p>
               </div>
             <% else %>
@@ -1058,9 +1102,15 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
           No CSS tokens found. You can still use this system’s specimens and guides.
         </p>
 
-        <section :for={grp <- @groups}>
+        <section :for={grp <- @groups} class="min-w-0">
+          <div class="mb-1.5 flex items-center justify-between sm:hidden">
+            <h2 class="font-mono text-[11px] font-semibold uppercase tracking-wide text-muted">
+              {grp.title}
+            </h2>
+            <span class="font-mono text-[11px] text-muted">{length(grp.items)}</span>
+          </div>
           <div class={[
-            "mb-1.5 grid items-center gap-3 font-mono text-[10.5px] font-semibold uppercase tracking-wide text-muted",
+            "mb-1.5 hidden items-center gap-3 font-mono text-[11px] font-semibold uppercase tracking-wide text-muted sm:grid",
             grp.mode_split? && "grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,1fr)]",
             not grp.mode_split? && "grid-cols-[minmax(0,1.25fr)_minmax(0,2fr)]"
           ]}>
@@ -1069,25 +1119,35 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
             <span :if={grp.mode_split?}>Dark</span>
             <span :if={not grp.mode_split?}>Value</span>
           </div>
-          <div class="divide-y divide-border border-y border-border">
+          <div class="divide-y divide-hairline border-y border-hairline">
             <div
               :for={item <- grp.items}
               class={[
-                "grid items-center gap-3 py-2 text-[12.5px]",
-                grp.mode_split? && "grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,1fr)]",
-                not grp.mode_split? && "grid-cols-[minmax(0,1.25fr)_minmax(0,2fr)]"
+                "flex flex-col gap-1.5 py-3 text-[12.5px] sm:grid sm:items-center sm:gap-3 sm:py-2.5",
+                grp.mode_split? && "sm:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,1fr)]",
+                not grp.mode_split? && "sm:grid-cols-[minmax(0,1.25fr)_minmax(0,2fr)]"
               ]}
             >
-              <code class="truncate font-mono text-[12px] font-semibold text-ink">{item.name}</code>
+              <code class="break-all font-mono text-[12.5px] font-semibold text-ink sm:truncate sm:text-[12px]">
+                {item.name}
+              </code>
               <%= if grp.mode_split? do %>
-                <div class="min-w-0 truncate font-mono text-[11.5px] text-ink-2">
-                  <.token_value value={item.light} tokens={@theme.light} />
-                </div>
-                <div class="min-w-0 truncate font-mono text-[11.5px] text-muted">
-                  <.token_value value={item.dark} tokens={Map.merge(@theme.light, @theme.dark)} />
+                <div class="grid grid-cols-1 gap-1.5 sm:contents">
+                  <div class="flex min-w-0 items-center gap-2 font-mono text-[12px] text-ink-2 sm:block sm:truncate sm:text-[11.5px]">
+                    <span class="w-10 shrink-0 font-sans text-[11px] font-medium text-muted sm:hidden">
+                      Light
+                    </span>
+                    <.token_value value={item.light} tokens={@theme.light} />
+                  </div>
+                  <div class="flex min-w-0 items-center gap-2 font-mono text-[12px] text-ink-2 sm:block sm:truncate sm:text-[11.5px]">
+                    <span class="w-10 shrink-0 font-sans text-[11px] font-medium text-muted sm:hidden">
+                      Dark
+                    </span>
+                    <.token_value value={item.dark} tokens={Map.merge(@theme.light, @theme.dark)} />
+                  </div>
                 </div>
               <% else %>
-                <div class="min-w-0 truncate font-mono text-[11.5px] text-ink-2">
+                <div class="min-w-0 break-words font-mono text-[12px] text-ink-2 sm:truncate sm:text-[11.5px]">
                   <.token_value value={item.light || item.dark} tokens={@theme.light} />
                 </div>
               <% end %>
@@ -1103,7 +1163,7 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
         <% export_content =
           if active_export == "tailwind", do: @tailwind_code, else: @design_md_code %>
 
-        <div class="flex items-center justify-between border-b border-border pb-2">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2">
           <div class="flex items-center gap-4 text-[12.5px]">
             <button
               :if={@names != []}
@@ -1111,7 +1171,7 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
               phx-click="export_tab"
               phx-value-tab="tailwind"
               class={[
-                "cursor-pointer",
+                "inline-flex min-h-[40px] cursor-pointer items-center md:min-h-0",
                 active_export == "tailwind" && "font-semibold text-pine-fg",
                 active_export != "tailwind" && "font-medium text-muted hover:text-ink"
               ]}
@@ -1123,7 +1183,7 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
               phx-click="export_tab"
               phx-value-tab="design_md"
               class={[
-                "cursor-pointer",
+                "inline-flex min-h-[40px] cursor-pointer items-center md:min-h-0",
                 active_export == "design_md" && "font-semibold text-pine-fg",
                 active_export != "design_md" && "font-medium text-muted hover:text-ink"
               ]}
@@ -1135,7 +1195,7 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
             type="button"
             data-copy-from={export_id}
             aria-live="polite"
-            class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-control border border-border-strong bg-white px-2.5 text-[11.5px] font-semibold text-ink-2 hover:bg-canvas"
+            class="inline-flex min-h-[40px] cursor-pointer items-center gap-1 rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas md:h-7 md:min-h-0 md:px-2.5 md:text-[11.5px]"
           >
             Copy
           </button>
@@ -1144,7 +1204,7 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
         <pre
           id={export_id}
           aria-label={if active_export == "tailwind", do: "Tailwind @theme", else: "DESIGN.md"}
-          class="max-h-[460px] overflow-y-auto whitespace-pre-wrap break-words border-l-[3px] border-l-pine bg-canvas p-3.5 font-mono text-[11.5px] leading-[1.6] text-ink"
+          class="max-h-[460px] max-w-full overflow-x-auto overflow-y-auto whitespace-pre-wrap break-all border-l-[3px] border-l-pine bg-canvas p-3.5 font-mono text-[11.5px] leading-[1.6] text-ink sm:break-words"
         ><code>{export_content}</code></pre>
       </aside>
     </div>
@@ -1156,13 +1216,13 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
     assigns = assign(assigns, color: if(DesignTokens.valid_preview_color?(color), do: color))
 
     ~H"""
-    <span class="inline-flex max-w-full items-center gap-2">
+    <span class="inline-flex min-w-0 max-w-full items-center gap-2">
       <span
         :if={@color}
         data-swatch={@color}
-        class="inline-block h-3.5 w-3.5 shrink-0 rounded-[3px] ring-1 ring-inset ring-ink/25"
+        class="inline-block h-4 w-4 shrink-0 rounded-[4px] ring-1 ring-inset ring-ink/20"
       ></span>
-      <span class="truncate">{@value || "—"}</span>
+      <span class="break-all sm:truncate">{@value || "—"}</span>
     </span>
     """
   end
@@ -1182,18 +1242,18 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
         phx-window-keydown="cancel"
         phx-key="Escape"
         phx-mounted={JS.focus_first()}
-        class="flex h-full w-full max-w-[480px] flex-col border-l border-border bg-white shadow-xl"
+        class="flex h-full w-full max-w-[480px] flex-col border-l border-hairline bg-white shadow-xl"
       >
         <form id="ds-form" phx-change="change" phx-submit="save" class="flex min-h-0 flex-1 flex-col">
-          <header class="flex h-[52px] shrink-0 items-center justify-between border-b border-border px-5">
-            <h2 id="ds-form-title" class="text-[15px] font-semibold text-ink">
+          <header class="flex h-[52px] shrink-0 items-center justify-between border-b border-hairline px-5">
+            <h2 id="ds-form-title" class="font-display text-[15.5px] font-semibold text-ink">
               {if @modal == :edit, do: "Edit design system", else: "Add design system"}
             </h2>
             <button
               type="button"
               phx-click="cancel"
               aria-label="Close"
-              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-canvas hover:text-ink"
+              class="flex h-10 w-10 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-canvas hover:text-ink md:h-7 md:w-7"
             >
               <.x_icon />
             </button>
@@ -1404,18 +1464,18 @@ defmodule FactoryHarnessUiWeb.DesignSystemsLive do
             </p>
           </div>
 
-          <footer class="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-canvas px-5 py-3">
+          <footer class="flex shrink-0 items-center justify-end gap-2 border-t border-hairline bg-canvas px-5 py-3">
             <button
               type="button"
               phx-click="cancel"
-              class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12.5px] font-semibold text-ink-2 hover:bg-surface"
+              class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12.5px] font-semibold text-ink-2 hover:bg-surface md:h-8 md:min-h-0"
             >
               Cancel
             </button>
             <button
               type="submit"
               phx-disable-with="Saving…"
-              class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control bg-cta px-3.5 text-[12.5px] font-semibold text-white hover:bg-cta-hover disabled:opacity-60"
+              class="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-control bg-cta px-3.5 text-[12.5px] font-semibold text-white hover:bg-cta-hover disabled:opacity-60 md:h-8 md:min-h-0"
             >
               <%= cond do %>
                 <% @modal == :edit -> %>

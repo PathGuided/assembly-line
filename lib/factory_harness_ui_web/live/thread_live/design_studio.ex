@@ -138,7 +138,12 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
       )
       |> reload()
     else
-      _ -> assign(socket, :design_error, "Could not create a package. Check the workspace directory.")
+      _ ->
+        assign(
+          socket,
+          :design_error,
+          "Could not create a package. Check the workspace directory."
+        )
     end
   end
 
@@ -183,7 +188,11 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
         socket |> reload() |> assign(design_undo: nil, design_error: nil)
 
       _ ->
-        assign(socket, :design_error, "The screens changed again. Reload and review their history.")
+        assign(
+          socket,
+          :design_error,
+          "The screens changed again. Reload and review their history."
+        )
     end
   end
 
@@ -257,10 +266,10 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
       role="dialog"
       aria-label="Handoff readiness"
     >
-      <div class="flex items-start justify-between gap-2">
+      <div class="flex items-start justify-between gap-2 border-b border-hairline pb-3">
         <div>
-          <h2 class="text-[14.5px] font-semibold text-ink">Handoff readiness</h2>
-          <p class="mt-0.5 text-[12px] text-muted">
+          <h2 class="font-display text-[15px] font-semibold text-ink">Handoff readiness</h2>
+          <p class="mt-0.5 text-[12px] text-ink-2">
             {Handoff.status(@audit)} · You can hand off any design.
           </p>
         </div>
@@ -268,7 +277,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
           :if={!@in_rail?}
           type="button"
           phx-click="studio_readiness"
-          class="inline-flex h-7 cursor-pointer items-center rounded-control border border-border-strong bg-white px-2.5 text-[11.5px] font-semibold text-ink-2 hover:bg-canvas"
+          class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-canvas md:h-7 md:min-h-0 md:text-[11.5px]"
         >
           Close
         </button>
@@ -282,7 +291,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
                @journey_impact.surface_bindings != %{})
         }
         id="handoff-journey-impact"
-        class="border-l-[3px] border-l-pine bg-pine-bg/55 px-3 py-2.5 text-[12px] space-y-1.5"
+        class="space-y-1.5 border-l-[3px] border-l-pine bg-pine-bg/55 px-3 py-2.5 text-[12px]"
       >
         <p class="font-semibold text-pine-fg">
           Journey &amp; Seam Impact · {length(@journey_impact.affected_journeys)}
@@ -298,7 +307,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
           <.link
             :for={jid <- @journey_impact.affected_journeys}
             navigate={if @workspace_id, do: "/workspaces/#{@workspace_id}/journeys/#{jid}", else: "#"}
-            class="rounded-pill border border-pine-border bg-white px-2 py-0.5 font-mono text-[10.5px] font-semibold text-pine-fg hover:bg-pine hover:text-white"
+            class="rounded-pill border border-pine-border bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-pine-fg transition-colors hover:bg-pine hover:text-white"
           >
             {jid}
           </.link>
@@ -310,7 +319,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
           :if={@audit.snappable_count > 0}
           type="button"
           phx-click="studio_snap"
-          class="inline-flex h-8 cursor-pointer items-center rounded-control border border-pine-border bg-pine-bg px-3 text-[12px] font-semibold text-pine-fg hover:bg-pine hover:text-white"
+          class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-pine-border bg-pine-bg px-3 text-[12px] font-semibold text-pine-fg transition-colors hover:bg-pine hover:text-white md:h-8 md:min-h-0"
         >
           Snap all screens to @theme
         </button>
@@ -318,26 +327,26 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
           :if={@undo}
           type="button"
           phx-click="studio_undo"
-          class="inline-flex h-8 cursor-pointer items-center rounded-control border border-border-strong bg-white px-3 text-[12px] font-semibold text-ink-2 hover:bg-canvas"
+          class="inline-flex min-h-[40px] cursor-pointer items-center rounded-control border border-hairline-med bg-white px-3 text-[12px] font-semibold text-ink-2 hover:bg-canvas md:h-8 md:min-h-0"
         >
           {if elem(@undo, 0), do: "Undo batch snap", else: "Undo"}
         </button>
       </div>
 
       <div :if={map_size(@theme.light) > 0} class="space-y-1.5">
-        <div class="font-mono text-[10px] font-semibold uppercase tracking-wide text-muted">
+        <div class="font-mono text-[10.5px] font-semibold uppercase tracking-wide text-muted">
           Active @theme Tokens ({map_size(@theme.light)})
         </div>
         <div class="flex flex-wrap gap-1">
           <code
             :for={key <- Map.keys(@theme.light) |> Enum.sort()}
-            class="rounded bg-canvas px-1.5 py-0.5 font-mono text-[10.5px] text-pine-fg ring-1 ring-border"
+            class="rounded bg-canvas px-1.5 py-0.5 font-mono text-[11px] text-pine-fg ring-1 ring-hairline-med"
           >{key}</code>
         </div>
       </div>
 
       <div class="space-y-2">
-        <div class="font-mono text-[10px] font-semibold uppercase tracking-wide text-muted">
+        <div class="font-mono text-[10.5px] font-semibold uppercase tracking-wide text-muted">
           Screen Audit ({length(@audit.screens)})
         </div>
         <section
@@ -355,7 +364,7 @@ defmodule FactoryHarnessUiWeb.ThreadLive.DesignStudio do
             </span>
             <p :for={issue <- s.audit.issues} class="mt-1 text-ink-2">
               {issue.summary}
-              <code class="ml-1 font-mono text-[11px] text-ink">
+              <code class="ml-1 break-all font-mono text-[11px] text-ink">
                 {Enum.join(issue.samples, ", ")}
               </code>
             </p>

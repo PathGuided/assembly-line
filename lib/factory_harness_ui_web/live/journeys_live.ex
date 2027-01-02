@@ -1293,24 +1293,24 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
     >
       <!-- Main Column -->
       <main class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
-        <header class="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-border px-4 sm:px-6">
+        <header class="flex min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline px-4 py-2 sm:px-6 md:h-[52px] md:flex-nowrap md:py-0">
           <div class="flex min-w-0 items-center gap-2">
             <%= if @live_action == :show and @detail_journey do %>
               <.link
                 patch={~p"/workspaces/#{@workspace.id}/journeys"}
-                class="inline-flex h-7 shrink-0 items-center gap-1 rounded-control px-2 text-[12.5px] font-medium text-muted hover:bg-canvas hover:text-ink"
+                class="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-control px-2 text-[12.5px] font-medium text-muted transition-colors hover:bg-canvas hover:text-ink md:h-7 md:min-h-0"
               >
                 <span>← Journeys</span>
               </.link>
-              <span class="text-border-strong" aria-hidden="true">/</span>
-              <h1 class="truncate text-[16px] font-semibold tracking-[-0.02em] text-ink">
+              <span class="text-hairline-med" aria-hidden="true">/</span>
+              <h1 class="truncate font-display text-[16px] font-semibold tracking-[-0.02em] text-ink">
                 <span class="mr-1.5 font-mono text-[13px] text-pine-fg">
                   {@detail_journey.record.journey_id}
                 </span>
                 {@detail_journey.record.title}
               </h1>
             <% else %>
-              <h1 class="truncate text-[17px] font-semibold tracking-[-0.02em] text-ink">
+              <h1 class="truncate font-display text-[17px] font-semibold tracking-[-0.02em] text-ink">
                 Journeys
               </h1>
               <span
@@ -1339,7 +1339,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
               class={[
                 "hidden h-8 cursor-pointer items-center gap-1.5 rounded-control border px-2.5 text-[12px] font-semibold transition-colors sm:inline-flex",
                 @drift_checked? && "border-pine-border bg-pine-bg text-pine-fg",
-                !@drift_checked? && "border-border-strong bg-white text-ink-2 hover:bg-canvas"
+                !@drift_checked? && "border-hairline-med bg-white text-ink-2 hover:bg-canvas"
               ]}
             >
               {if @drift_checked?, do: "Drift checked ✓", else: "Check drift"}
@@ -1349,9 +1349,9 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
               type="button"
               phx-click="refresh_graph"
               class={[
-                "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border px-2.5 text-[12px] font-semibold transition-colors",
+                "inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-control border px-2.5 text-[12px] font-semibold transition-colors md:h-8 md:min-h-0",
                 @refreshed? && "border-pine-border bg-pine-bg text-pine-fg",
-                !@refreshed? && "border-border-strong bg-white text-ink-2 hover:bg-canvas"
+                !@refreshed? && "border-hairline-med bg-white text-ink-2 hover:bg-canvas"
               ]}
             >
               {if @refreshed?, do: "Refreshed ✓", else: "Refresh"}
@@ -1360,7 +1360,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
               id="journeys-link-folder-btn"
               type="button"
               phx-click="open_link_modal"
-              class="hidden h-8 cursor-pointer items-center gap-1.5 rounded-control border border-border-strong bg-white px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-canvas sm:inline-flex"
+              class="hidden h-8 cursor-pointer items-center gap-1.5 rounded-control border border-hairline-med bg-white px-2.5 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-canvas sm:inline-flex"
             >
               Link folder
             </button>
@@ -1370,10 +1370,10 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
               type="button"
               phx-click="map_workspace_journeys"
               class={[
-                "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control px-3 text-[12.5px] font-semibold",
+                "inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-control px-3 text-[12.5px] font-semibold transition-colors md:h-8 md:min-h-0",
                 @header_primary? && "bg-cta text-white hover:bg-cta-hover",
                 !@header_primary? &&
-                  "border border-border-strong bg-white text-ink hover:bg-surface"
+                  "border border-hairline-med bg-white text-ink hover:bg-surface"
               ]}
             >
               Map journeys
@@ -1381,12 +1381,15 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
           </div>
         </header>
 
-        <!-- Single Flat 42px Underline Tab Bar + Search / Repo Filters -->
+        <!-- Single Flat Underline Tab Bar + Search / Repo Filters -->
         <div
           :if={@live_action == :index and not @empty?}
-          class="flex min-h-[42px] shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-canvas/55 px-6"
+          class="flex min-h-[42px] shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-hairline bg-canvas/55 px-4 py-1 sm:px-6 md:py-0"
         >
-          <nav class="flex h-[42px] items-stretch gap-5" aria-label="Product graph section">
+          <nav
+            class="flex flex-wrap items-stretch gap-x-4 gap-y-0.5 sm:gap-x-5"
+            aria-label="Product graph section"
+          >
             <button
               id="view-filmstrips-btn"
               type="button"
@@ -1394,7 +1397,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
               phx-value-view="filmstrips"
               aria-pressed={to_string(@tab == :journeys and @view == :filmstrips)}
               class={[
-                "flex h-full cursor-pointer items-center border-b-2 text-[12.5px] transition-colors",
+                "flex min-h-[40px] cursor-pointer items-center whitespace-nowrap border-b-2 text-[12.5px] transition-colors md:h-[42px] md:min-h-0",
                 (@tab == :journeys and @view == :filmstrips) &&
                   "border-pine font-semibold text-pine-fg",
                 !(@tab == :journeys and @view == :filmstrips) &&
@@ -1410,7 +1413,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
               phx-value-view="map"
               aria-pressed={to_string(@tab == :journeys and @view == :map)}
               class={[
-                "flex h-full cursor-pointer items-center border-b-2 text-[12.5px] transition-colors",
+                "flex min-h-[40px] cursor-pointer items-center whitespace-nowrap border-b-2 text-[12.5px] transition-colors md:h-[42px] md:min-h-0",
                 (@tab == :journeys and @view == :map) && "border-pine font-semibold text-pine-fg",
                 !(@tab == :journeys and @view == :map) &&
                   "border-transparent font-medium text-muted hover:text-ink"
@@ -1425,7 +1428,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
               phx-value-view="table"
               aria-pressed={to_string(@tab == :journeys and @view == :table)}
               class={[
-                "flex h-full cursor-pointer items-center border-b-2 text-[12.5px] transition-colors",
+                "flex min-h-[40px] cursor-pointer items-center whitespace-nowrap border-b-2 text-[12.5px] transition-colors md:h-[42px] md:min-h-0",
                 (@tab == :journeys and @view == :table) && "border-pine font-semibold text-pine-fg",
                 !(@tab == :journeys and @view == :table) &&
                   "border-transparent font-medium text-muted hover:text-ink"
@@ -1440,7 +1443,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
               phx-value-tab="surfaces"
               aria-current={if @tab == :surfaces, do: "page", else: nil}
               class={[
-                "flex h-full cursor-pointer items-center border-b-2 text-[12.5px] transition-colors",
+                "flex min-h-[40px] cursor-pointer items-center whitespace-nowrap border-b-2 text-[12.5px] transition-colors md:h-[42px] md:min-h-0",
                 @tab == :surfaces && "border-pine font-semibold text-pine-fg",
                 @tab != :surfaces && "border-transparent font-medium text-muted hover:text-ink"
               ]}
@@ -1449,8 +1452,13 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
             </button>
           </nav>
 
-          <div class="flex flex-wrap items-center gap-2 py-1.5">
-            <form id="journeys-search-form" phx-change="search" phx-submit="search">
+          <div class="flex w-full flex-wrap items-center gap-2 pb-1.5 sm:w-auto sm:py-1.5">
+            <form
+              id="journeys-search-form"
+              phx-change="search"
+              phx-submit="search"
+              class="min-w-0 flex-1 sm:flex-none"
+            >
               <label for="journeys-search-input" class="sr-only">Search journeys or screens</label>
               <input
                 id="journeys-search-input"
@@ -1462,16 +1470,20 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
                     do: "Filter screens, routes, SCRN-…",
                     else: "Filter journeys, actors, JRNY-…"
                 }
-                class="h-7 w-52 rounded-control border border-border-strong bg-white px-2.5 text-[12px] text-ink placeholder:text-sublabel focus:border-pine focus:outline-none"
+                class="min-h-[40px] w-full rounded-control border border-hairline-med bg-white px-2.5 text-[12.5px] text-ink placeholder:text-muted focus:border-pine focus:outline-none sm:w-52 md:h-7 md:min-h-0 md:text-[12px]"
               />
             </form>
 
-            <form id="journeys-repo-form" phx-change="select_repo">
+            <form
+              id="journeys-repo-form"
+              phx-change="select_repo"
+              class="w-full sm:w-auto"
+            >
               <label for="journeys-repo-select" class="sr-only">Filter by repository</label>
               <select
                 id="journeys-repo-select"
                 name="repo"
-                class="h-7 rounded-control border border-border-strong bg-white px-2 font-mono text-[11.5px] text-ink focus:border-pine focus:outline-none"
+                class="min-h-[40px] w-full rounded-control border border-hairline-med bg-white px-2.5 font-mono text-[12px] text-ink focus:border-pine focus:outline-none sm:w-auto md:h-7 md:min-h-0 md:px-2 md:text-[11.5px]"
               >
                 <option value="all" selected={@repo_filter == "all"}>All repositories</option>
                 <option
@@ -1490,7 +1502,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
         <div
           :if={@error}
           role="alert"
-          class="flex shrink-0 items-center justify-between gap-2 border-b border-border border-l-[3px] border-l-error bg-error-bg/75 px-6 py-2 text-[12.5px] font-medium text-error-fg"
+          class="flex shrink-0 items-center justify-between gap-2 border-b border-hairline border-l-[3px] border-l-error bg-error-bg/75 px-4 py-2 text-[12.5px] font-medium text-error-fg sm:px-6"
         >
           <span>{@error}</span>
           <button
@@ -1504,7 +1516,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
         <div
           :if={@notice && !@error}
           role="status"
-          class="flex shrink-0 items-center justify-between gap-2 border-b border-border border-l-[3px] border-l-pine bg-pine-bg/60 px-6 py-2 text-[12.5px] font-medium text-pine-fg"
+          class="flex shrink-0 items-center justify-between gap-2 border-b border-hairline border-l-[3px] border-l-pine bg-pine-bg/60 px-4 py-2 text-[12.5px] font-medium text-pine-fg sm:px-6"
         >
           <span>{@notice}</span>
           <button
@@ -1538,7 +1550,7 @@ defmodule FactoryHarnessUiWeb.JourneysLive do
             />
           </div>
         <% else %>
-          <div class="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+          <div class="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
             <div class="mx-auto max-w-[1160px]">
               <%= cond do %>
                 <% @live_action == :show and @detail_journey != nil -> %>

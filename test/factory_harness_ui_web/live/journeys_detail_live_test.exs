@@ -83,6 +83,8 @@ defmodule FactoryHarnessUiWeb.JourneysDetailLiveTest do
     assert html =~ "Trial Sign Up"
     assert has_element?(view, "#journey-step-inspector")
     assert has_element?(view, "#lens-panel-visuals")
+    assert has_element?(view, "a[href='/workspaces/#{ws.id}/design-systems']")
+    assert has_element?(view, "a[href='/workspaces/#{ws.id}/qa']")
 
     # Connections & Seams lens shows upstream screen and blast radius
     view |> element("#lens-tab-connections") |> render_click()
